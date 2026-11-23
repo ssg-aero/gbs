@@ -364,6 +364,107 @@ edge. OpenCascade's fillet of the same root, on the same solid, is not a valid s
 :alt: Close view of the leading edge of a blade on its hub, the fillet of radius 0.03 round its root
 ```
 
+## Pockets swallowed by a fillet
+
+:::{note}
+**In review** (pull request #244, *Fillets that swallow a pocket (PR 1)*, branch
+`feat/brep-swallowed-faces`; not merged, not in this version). The results and the figures of
+this section come from that branch. The script
+[`pockets.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/pockets.py)
+checks them; the tests skip it while the module does not have the behaviour.
+:::
+
+A fillet can pass under a small face next to its edge without touching it. The two faces of the
+edge meet again past the small face, along another edge between the same two faces. The small
+faces, and the edges and vertices between them, form a **pocket**. Inside the radius, the result
+CATIA and SolidWorks give is the fillet of the solid without the pocket: the pocket disappears and
+the fillet runs from one edge to the other. `fillet`, with a radius or a law, does the same.
+
+A cylinder of radius 1 and height 2 is cut above the plane through (0, 0, 1.5) tilted by 30°
+about y (`tilted_cut` in the script). That plane also cuts the top, for x < −cos 30°: a sliver of
+the top remains between the cut face and the circle of the top. The rim of the cut face is two
+elliptic arcs and a segment, which meet at real corners of 34°.
+
+```{literalinclude} ../examples/pockets.py
+:start-after: "# [rim]"
+:end-before: "# [/rim]"
+:dedent: 4
+```
+
+At a radius of 0.14 the fillet of the arcs passes under the sliver. The sliver, the segment and
+the arc of the top circle between them are swallowed. The result has the volume of the fillet of
+the cylinder of height 3 cut by the same plane, whose rim is one closed edge: the two agree
+within 1e-6. The fillet comes in three faces, one per edge of the chain (on the right below).
+
+```{image} ../images/po_tilted_rim.png
+:alt: Three cut cylinders, seen from the side of the sliver - as cut, the sliver of the top in green; filleted at 0.03, three small fillets meeting the sliver at mitres; filleted at 0.14, the sliver gone, the fillet in three faces round the whole ellipse
+```
+
+A swallowed edge needs not be given. The two arcs alone give the same solid, and a point of a
+radius law on a swallowed edge has no effect:
+
+```{literalinclude} ../examples/pockets.py
+:start-after: "# [arcs]"
+:end-before: "# [/arcs]"
+:dedent: 4
+```
+
+The radius decides between three cases:
+
+| Radius on the cut cylinder | Result |
+|---|---|
+| up to 0.03 | the fillet touches the sliver: three fillets, mitres at the corners (in the middle above) |
+| 0.04 to 0.105 | the ball cuts the sliver without swallowing it: it rolls over the segment, from one pair of faces to another (an *overflow*), refused |
+| from 0.108 | the ball passes under the sliver: swallowed |
+
+The ball clears the top from r = 0.1057 (design note `brep_swallowed_faces.md` § 1.2). An
+overflow is refused under its own message:
+
+```{literalinclude} ../examples/pockets.py
+:start-after: "# [regimes]"
+:end-before: "# [/regimes]"
+:dedent: 4
+```
+
+A shallow flat at 45° across the middle of a vertical edge of a box splits that edge in two
+(`notched_box`). The flat lies 0.1 from the edge along the bisector, within the fillet of radius
+0.5, which reaches $r(\sqrt{2} - 1) \approx 0.21$ from the edge. The fillet of the two pieces
+swallows the flat and its two triangles:
+
+```{literalinclude} ../examples/pockets.py
+:start-after: "# [flat]"
+:end-before: "# [/flat]"
+:dedent: 4
+```
+
+The result has the volume of the filleted box within 1e-9, with two more faces: three faces of
+fillet (the two pieces and the bridge between them) for one. The model gains the result only.
+A flat 0.3 deep meets a fillet of 0.5: it is refused as an overflow. A fillet of 0.2 stays clear
+of the flat and ends on its floor and its ceiling.
+
+```{image} ../images/po_flat.png
+:alt: Left, a box with a small flat across the middle of a vertical edge; right, the same box after the fillet of the two pieces of that edge, a rounded edge in three faces and no flat
+```
+
+A concave edge works the same way. A bump in the inner corner of an L, within the fillet of the
+inner edge, is swallowed: the fillet adds material, and the result is the fillet of the L without
+the bump within 1e-9.
+
+```{image} ../images/po_concave.png
+:alt: Left, an L-shaped block with a small bump in its inner vertical corner; right, the inner corner filleted in three faces, the bump gone
+```
+
+`fillet` fills the pocket on a copy of the solid, fillets the chain through the edge that fills
+it, and keeps the result only if nothing of the pocket is left outside the material taken off
+(or inside the material added). Otherwise it fillets the solid as it is; if that is refused too,
+the refusal is the overflow. [Pockets](../architecture/fillets.md#pockets-in-review) gives the
+steps.
+
+Not swallowed yet: a pocket under a chamfer (the second pull request of the design); a pocket
+crossed by the seam of one of the two faces; a pocket bounded by the two ends of a single edge.
+An overflow is refused, where SolidWorks keeps the edge or the surface (*overflow type*) and CATIA
+lets the user pick the edges to keep: below the target.
+
 ## Options
 
 `FilletOptions` holds the options of `fillet`, `chamfer`, `fillet_geometry` and
@@ -437,6 +538,9 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
 - A mitre joins two blends at a vertex of three edges only; one operation does not mix fillets
   and chamfers.
 - The reference face of an unequal chamfer is the same for all its edges.
+- A fillet that rolls over a sharp edge next to it (an overflow) is refused. A fillet that passes
+  under a small face is refused in this version; pull request #244, in review, swallows it (see
+  [above](#pockets-swallowed-by-a-fillet)).
 - An edge that meets the face at its end at a grazing angle (19° in the case measured) can need
   the blend continued further than a B-spline face allows: it is refused.
 

@@ -19,14 +19,21 @@ sys.path.insert(0, str(HERE))
 # the example scripts, in the order of the chapters of the guide
 CHAPTERS = ["getting_started", "concepts", "building", "exploring", "editing", "sweeps", "booleans", "offsets", "fillets", "nsided", "meshing", "exchange"]
 
+# the scripts of sections in review: each has `available()`, false while the module loaded lacks
+# the behaviour of its pull request (pockets: pull request #244)
+IN_REVIEW = ["pockets"]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("chapters", nargs="*", default=CHAPTERS, help="example scripts to run (default: all)")
+    parser.add_argument("chapters", nargs="*", default=CHAPTERS + IN_REVIEW, help="example scripts to run (default: all)")
     parser.add_argument("--out", help="folder of the figures (default: docs/sources/brep/images)")
     args = parser.parse_args()
     for name in args.chapters:
         module = importlib.import_module(name)
+        if name in IN_REVIEW and not module.available():
+            print(f"skipped {name}: the module loaded lacks the pull request in review")
+            continue
         module.verify()
         module.render(args.out)
 

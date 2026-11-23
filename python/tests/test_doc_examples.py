@@ -18,6 +18,15 @@ def test_chapter_examples(name):
     importlib.import_module(name).verify()
 
 
+@pytest.mark.parametrize("name", render_all.IN_REVIEW)
+def test_examples_in_review(name):
+    """The sections of pull requests in review: skipped while the module lacks their behaviour."""
+    module = importlib.import_module(name)
+    if not module.available():
+        pytest.skip(f"{name}: the module loaded lacks the pull request in review")
+    module.verify()
+
+
 def test_python_reference_is_current():
     """docs/sources/brep/reference/python.md lists every public name of gbs.brep, by theme
     (python_themes.py), and is the page make_python_reference.py writes: a binding added, renamed

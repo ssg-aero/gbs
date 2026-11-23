@@ -313,6 +313,76 @@ Decisions and their reasons:
   three coordinates (up to 860 MB and 26 s instead of 340 MB and 7 s)
   (`brep6_pr03_vertex_blends.md` § 4.6).
 
+## Pockets (in review)
+
+**In review** (pull request #244, branch `feat/brep-swallowed-faces`, not merged): a fillet that
+passes under small faces next to its edge swallows them, as CATIA and SolidWorks do. The design
+note is [`brep_swallowed_faces.md`](https://github.com/ssg-aero/gbs/blob/feat/brep-swallowed-faces/docs/sources/design/brep_swallowed_faces.md), the note of the pull request
+[`brep_swallowed_faces_pr01.md`](https://github.com/ssg-aero/gbs/blob/feat/brep-swallowed-faces/docs/sources/design/brep_swallowed_faces_pr01.md) (both in French).
+
+A **pocket** lies between two ends v and w of filleted edges bounded by the same two faces F₁
+and F₂: the boundaries of F₁ and of F₂ both run from v to w through edges that are not filleted
+(or given, but swallowed), and enclose small faces. Its **bridge** is the intersection of the
+surfaces of F₁ and F₂ continued from v to w. `through_pockets`, a pass before the blend
+(design note `brep_swallowed_faces_pr01.md` § 4.2):
+
+1. **Candidates.** At an end v of a given edge, the boundaries of its two faces are followed
+   away from it. A chain of tangent edges through v excludes it; only the given edges at v
+   count.
+2. **Samples.** Interior points of each face of the candidate, and seven points on each of its
+   edges, on the solid given.
+3. **Bridge.** The surfaces of the two faces continued (twice the extent of the pocket), their
+   intersection, the branch through v and w within 10 tol, the arc on the side of the pocket. On
+   a closed elementary curve (circle, ellipse) the curve is cut to that arc and its pcurves are
+   made again from its start: the arc can cross the origin of the parameter. A candidate without
+   a bridge, or whose bridge runs along an edge of both faces (the rest of the solid, seen from
+   the other end), or that raises an exception, is dropped. No candidate left: the ordinary
+   fillet, without a copy.
+4. **Fill.** On a copy of the solid, the continued surfaces become those of the two faces, the
+   bridge edge replaces the run of each face through the pocket (`replace_run`), the faces of the
+   pocket leave the shell and are erased with their edges and vertices; the filled solid is
+   checked.
+5. **Fillet** of the filled solid, on the given edges outside the pockets and on the bridges.
+   Laws (radius, rho) and setbacks are carried over to the copies of their edges and vertices,
+   except those on swallowed edges; the bridge takes its value from the law by arc length, as a
+   link of the chain.
+6. **Checks.** The middle of the bridge gives the side expected: outside the result for a convex
+   fillet, inside for a concave one. Every sample of the pocket must be on that side
+   (`classify`), and the section of the result by each face of the pocket must be empty
+   (`section`). The filled copy is then erased: the model keeps the result only.
+7. A failure in steps 4 to 6 rolls the copy back and fillets the solid as it is. If step 6
+   failed and that fillet is refused (`non_generic_configuration`), the refusal becomes *a blend
+   that rolls over a sharp edge next to it (overflow, not handled)*.
+
+Decisions and their reasons:
+
+- **The pocket filled on a copy, not a virtual edge.** The design proposed to build one blend
+  along a virtual edge (edge, bridge, edge). Filling makes that edge real: the material added
+  lies between the pocket and the bridge, inside the volume the fillet takes off (for a concave
+  edge, the material removed lies inside the volume it adds), so the result is the same, and
+  the construction of fillets (ends, mitres, chains, corners) is unchanged. The chain keeps one
+  fillet face per edge, the bridge included (`brep_swallowed_faces_pr01.md` § 4.1, § 8).
+- **A section as well as points.** The sampled points alone let r = 0.105 through on the cut
+  cylinder: the ball crosses the top by 5e-4 in a small area that no sample touches. The section
+  of the result by the faces of the pocket sees it (§ 4.3).
+- **Swallowed edges accepted, given or not.** A given edge swallowed disappears without error,
+  as in CATIA and SolidWorks; `BuildResult` has no channel for a warning
+  (`brep_swallowed_faces.md` § 8, questions 2 and 3).
+- **Overflow refused, not built.** Rolling over a sharp edge changes the pair of faces along the
+  fillet, with a point where the ball touches three faces: a separate piece of work (§ 5 of the
+  design note).
+- **Joints of chains.** Where a fillet of an edge and that of the bridge end on the same arc
+  parametrized differently (one rational segment against two: 3.8e-3 apart at one parameter,
+  1e-8 as curves), `joint` refused. It now checks that each point of the first arc lies on the
+  second and projects the pcurve on the second fillet from the first (§ 4.4).
+
+Measured (`tests_brep_fillet`, `pockets.py`): the rim of the cut cylinder of the guide matches the
+fillet of the cylinder of height 3 within 3e-8, for r = 0.11, 0.14 and 0.2; the flat on the box
+edge gives the filleted box within 1e-9, with a law (2e-5), conic sections (2e-5), all 13 edges
+of the box (2.6e-9) or setbacks at a corner (1e-8); the bump in the corner of an L gives the
+filleted L within 1e-9; a chip across the rim of a dome gives the filleted dome within 1e-8,
+also where the bridge crosses the origin of the circle (§ 6).
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -322,6 +392,8 @@ that target.
 |---|---|---|
 | Sections of circle only: no conic section, no constant chord, no curvature-continuous (G2) fillet | Below the target: options of CATIA and SolidWorks | `brep_palier5_variable_fillets.md` § 1.2 |
 | Chamfers at constant distances only | Below the target; variable chamfers and distance-angle in review (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
+| An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, in review) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
+| Pull request #244: no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | No face blend (between faces that share no edge) | Below the target | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
