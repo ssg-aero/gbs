@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="680" viewBox="0 0 1000 680" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#333333"/>
+    </marker>
+    <marker id="arrow-geo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#c25e00"/>
+    </marker>
+    <style>
+      .entity { fill: #eef3f8; stroke: #4e79a7; stroke-width: 1.6; }
+      .geometry { fill: #fff6eb; stroke: #e8710a; stroke-width: 1.6; stroke-dasharray: 6 4; }
+      .panel { fill: none; stroke: #bbbbbb; stroke-width: 1.2; }
+      .title { font-size: 15px; font-weight: bold; fill: #1b1b1b; }
+      .idtype { font-size: 13px; fill: #4e79a7; }
+      .field { font-family: DejaVu Sans Mono, Menlo, Consolas, monospace; font-size: 12.5px; fill: #333333; }
+      .small { font-family: DejaVu Sans Mono, Menlo, Consolas, monospace; font-size: 11.5px; fill: #333333; }
+      .label { font-size: 12.5px; fill: #555555; font-style: italic; }
+      .note { font-size: 13px; fill: #444444; }
+      .link { stroke: #333333; stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+      .geolink { stroke: #c25e00; stroke-width: 1.5; fill: none; marker-end: url(#arrow-geo); }
+    </style>
+  </defs>
+  <rect x="0" y="0" width="1000" height="680" fill="#ffffff"/>
+
+  <text x="40" y="34" class="note">Model: an arena with one table per entity type; an id is an index into its table, and the entities refer to each other by ids.</text>
+
+  <!-- the hierarchy -->
+  <rect x="40" y="56" width="330" height="64" rx="6" class="entity"/>
+  <text x="54" y="78" class="title">Compound</text><text x="250" y="78" class="idtype">CompoundId</text>
+  <text x="54" y="100" class="field">shapes: [ShapeId, ...]</text>
+
+  <rect x="40" y="142" width="330" height="64" rx="6" class="entity"/>
+  <text x="54" y="164" class="title">Solid</text><text x="250" y="164" class="idtype">SolidId</text>
+  <text x="54" y="186" class="field">outer: ShellId</text>
+  <text x="54" y="201" class="field">voids: [ShellId, ...]</text>
+
+  <rect x="40" y="228" width="330" height="64" rx="6" class="entity"/>
+  <text x="54" y="250" class="title">Shell</text><text x="250" y="250" class="idtype">ShellId</text>
+  <text x="54" y="272" class="field">faces: [FaceUse(face, orient)]</text>
+  <text x="54" y="287" class="field">closed</text>
+
+  <rect x="40" y="314" width="330" height="64" rx="6" class="entity"/>
+  <text x="54" y="336" class="title">Face</text><text x="250" y="336" class="idtype">FaceId</text>
+  <text x="54" y="358" class="field">wires: [WireId] (wires[0]: outer)</text>
+  <text x="54" y="373" class="field">surface, tol, natural_bounds</text>
+
+  <rect x="40" y="400" width="330" height="64" rx="6" class="entity"/>
+  <text x="54" y="422" class="title">Wire</text><text x="250" y="422" class="idtype">WireId</text>
+  <text x="54" y="444" class="field">coedges: [CoEdge(edge, orient,</text>
+  <text x="54" y="459" class="field">  pcurve)], closed</text>
+
+  <rect x="40" y="486" width="330" height="64" rx="6" class="entity"/>
+  <text x="54" y="508" class="title">Edge</text><text x="250" y="508" class="idtype">EdgeId</text>
+  <text x="54" y="530" class="field">v1, v2, curve, u1 &lt; u2, tol,</text>
+  <text x="54" y="545" class="field">degenerate, same_parameter</text>
+
+  <rect x="40" y="572" width="330" height="64" rx="6" class="entity"/>
+  <text x="54" y="594" class="title">Vertex</text><text x="250" y="594" class="idtype">VertexId</text>
+  <text x="54" y="616" class="field">pnt, tol</text>
+
+  <!-- links down the hierarchy -->
+  <line x1="205" y1="120" x2="205" y2="140" class="link"/><text x="215" y="135" class="label">shapes (ids of any type)</text>
+  <line x1="205" y1="206" x2="205" y2="226" class="link"/><text x="215" y="221" class="label">outer, voids</text>
+  <line x1="205" y1="292" x2="205" y2="312" class="link"/><text x="215" y="307" class="label">FaceUse.face</text>
+  <line x1="205" y1="378" x2="205" y2="398" class="link"/><text x="215" y="393" class="label">wires</text>
+  <line x1="205" y1="464" x2="205" y2="484" class="link"/><text x="215" y="479" class="label">CoEdge.edge</text>
+  <line x1="205" y1="550" x2="205" y2="570" class="link"/><text x="215" y="565" class="label">v1, v2</text>
+
+  <!-- geometry, outside the arena -->
+  <text x="420" y="300" class="label">geometry: outside the arena, shared</text>
+  <rect x="420" y="314" width="205" height="64" rx="6" class="geometry"/>
+  <text x="434" y="338" class="title">Surface3d</text>
+  <text x="434" y="360" class="small">plane, cylinder, B-spline</text>
+  <rect x="420" y="400" width="205" height="64" rx="6" class="geometry"/>
+  <text x="434" y="424" class="title">Curve2d</text>
+  <text x="434" y="446" class="small">the pcurve, in (u, v)</text>
+  <rect x="420" y="486" width="205" height="64" rx="6" class="geometry"/>
+  <text x="434" y="510" class="title">Curve3d</text>
+  <text x="434" y="532" class="small">None if degenerate</text>
+  <line x1="370" y1="346" x2="418" y2="346" class="geolink"/>
+  <line x1="370" y1="432" x2="418" y2="432" class="geolink"/>
+  <line x1="370" y1="518" x2="418" y2="518" class="geolink"/>
+  <text x="374" y="340" class="label" font-size="11">surface</text>
+  <text x="374" y="426" class="label" font-size="11">pcurve</text>
+  <text x="374" y="512" class="label" font-size="11">curve</text>
+
+  <!-- sharing -->
+  <rect x="640" y="105" width="350" height="531" rx="8" class="panel"/>
+  <text x="655" y="130" class="title">Sharing: one edge, two faces</text>
+
+  <rect x="660" y="150" width="140" height="44" rx="6" class="entity"/>
+  <text x="730" y="177" class="title" text-anchor="middle">Face A</text>
+  <rect x="830" y="150" width="140" height="44" rx="6" class="entity"/>
+  <text x="900" y="177" class="title" text-anchor="middle">Face B</text>
+
+  <rect x="660" y="230" width="140" height="44" rx="6" class="entity"/>
+  <text x="730" y="257" class="title" text-anchor="middle">Wire of A</text>
+  <rect x="830" y="230" width="140" height="44" rx="6" class="entity"/>
+  <text x="900" y="257" class="title" text-anchor="middle">Wire of B</text>
+
+  <rect x="650" y="310" width="160" height="56" rx="6" class="entity"/>
+  <text x="730" y="332" class="title" text-anchor="middle">CoEdge</text>
+  <text x="730" y="354" class="small" text-anchor="middle">orient, pcurve on A</text>
+  <rect x="820" y="310" width="160" height="56" rx="6" class="entity"/>
+  <text x="900" y="332" class="title" text-anchor="middle">CoEdge</text>
+  <text x="900" y="354" class="small" text-anchor="middle">orient, pcurve on B</text>
+
+  <rect x="740" y="410" width="150" height="44" rx="6" class="entity"/>
+  <text x="815" y="437" class="title" text-anchor="middle">Edge</text>
+
+  <rect x="680" y="500" width="110" height="40" rx="6" class="entity"/>
+  <text x="735" y="525" class="title" text-anchor="middle">Vertex v1</text>
+  <rect x="840" y="500" width="110" height="40" rx="6" class="entity"/>
+  <text x="895" y="525" class="title" text-anchor="middle">Vertex v2</text>
+
+  <line x1="730" y1="194" x2="730" y2="228" class="link"/>
+  <line x1="900" y1="194" x2="900" y2="228" class="link"/>
+  <line x1="730" y1="274" x2="730" y2="308" class="link"/>
+  <line x1="900" y1="274" x2="900" y2="308" class="link"/>
+  <line x1="745" y1="366" x2="795" y2="408" class="link"/>
+  <line x1="885" y1="366" x2="835" y2="408" class="link"/>
+  <line x1="790" y1="454" x2="750" y2="498" class="link"/>
+  <line x1="840" y1="454" x2="880" y2="498" class="link"/>
+
+  <text x="655" y="572" class="note">One edge, used once by each face: each use</text>
+  <text x="655" y="590" class="note">has its own sense and pcurve. A co-edge has</text>
+  <text x="655" y="608" class="note">no id: it is named by (wire, index).</text>
+</svg>

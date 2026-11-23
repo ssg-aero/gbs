@@ -15,8 +15,9 @@ meshes and exchange files:
 - STEP files read and written, IGES files written.
 
 The kernel is header-only C++23, templated on the floating-point type, and has Python bindings in
-the sub-module `gbs.brep` of `pygbs`. This guide shows the Python API first; the C++ API has the same
-functions under the same names, in the namespace `gbs::brep`.
+the sub-module `gbs.brep` of `pygbs`. This guide shows the Python API first. The C++ API has the
+same functions, in the namespace `gbs::brep`; the few names that differ are listed in
+[Using the C++ API](guide/12_cpp.md).
 
 The quality aimed at is that of the kernels of CATIA and SolidWorks. OpenCascade serves as a point
 of comparison, not as the reference: where gbs does no better than OpenCascade, the documentation
