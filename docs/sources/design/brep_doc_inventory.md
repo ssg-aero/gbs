@@ -4,7 +4,7 @@
 |---|---|
 | Objet | Inventaire des fonctions du noyau BREP (gbs-brep), du maillage de formes, de l'import et de l'export, et de leurs bindings Python, préalable à la documentation publique |
 | État | `origin/master` au commit c88445f (après la PR #240), le 2026-11-23 ; la PR #241 (palier 7, PR 1, chanfreins variables) est inventoriée à part comme « en cours de revue » |
-| Statut | Document de travail, à valider avec le plan (`plan.md`) |
+| Statut | Validé le 2026-11-23 avec le plan (`brep_doc_plan.md`) |
 | Sources | En-têtes lus en entier, tests C++ et Python, bindings, notes de `docs/sources/design/`, `News.md`, exemples de `docs/sources/examples/`, illustrations publiées (artefacts claude.ai) |
 
 Chaque ligne des tableaux thématiques donne la signature courte, `fichier:ligne`, les notes

@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Objet | Plan de la documentation publique du noyau BREP : documentation technique et guide d'utilisation illustré |
-| Base | `inventory.md` (même dossier), établi sur `origin/master` au commit c88445f |
+| Base | `brep_doc_inventory.md` (même dossier), établi sur `origin/master` au commit c88445f |
 | Branche | `docs/brep-guide`, créée depuis `origin/master`, non poussée |
-| Statut | À valider (§ 7) avant toute rédaction |
+| Statut | Validé le 2026-11-23 : recommandations du § 7 retenues ; question 13 sans réponse (« non vérifié ») |
 
 ## 1. Périmètre
 
@@ -36,7 +36,7 @@ pages y renvoient par lien GitHub. Ce choix revient à Sébastien (question 2).
 ```
 docs/
   index.rst                      toctree : guide BREP, concepts, architecture, limites, référence, exemples existants
-  conf.py                        + myst_parser ; exclude_patterns pour sources/design, inventory.md, plan.md
+  conf.py                        + myst_parser ; exclude_patterns pour sources/design (notes françaises, dont ce plan)
   requirements.txt               sphinx, breathe, myst-parser, sphinx_rtd_theme
   sources/brep/
     index.md                     page d'accueil du noyau : ce qu'il fait, cible de qualité, état, organisation
@@ -76,7 +76,6 @@ docs/
       render_all.py              rend toutes les figures : python render_all.py --out ../images
       cpp/                       exemples C++ compilés et testés
     images/                      PNG commités
-    inventory.md, plan.md        documents de travail en français, exclus de la construction
 ```
 
 ## 4. Chapitres
@@ -127,8 +126,8 @@ matplotlib, déjà dépendance de pyvista.
 2. **Bindings à jour.** Le `pygbs` installé date du 19 nov. et n'a ni `fill_n_sided` ni les
    raccords de sommet. Je compile les bindings de master dans un dossier `build-doc` et les
    charge par `PYTHONPATH`, sans réinstaller le `pygbs` de l'environnement.
-3. **`conf.py`.** Ajouter `myst_parser`, exclure `sources/design/**`, `sources/brep/inventory.md`
-   et `plan.md`, créer `_static` (avertissement actuel), corriger le chemin du Doxyfile pour Read
+3. **`conf.py`.** Ajouter `myst_parser`, exclure `sources/design/**` (où vivent l'inventaire et ce plan),
+   créer `_static` (avertissement actuel), corriger le chemin du Doxyfile pour Read
    the Docs (`../doxygen` n'existe pas).
 4. **`Doxyfile`.** Ajouter `gbs-io/iges.h`, `iges_brep.h`, `mesh_writer.h`, `obj.h`, `files.h` à
    `INPUT` ; exclure les espaces `*_detail` et `detail` de la référence.
