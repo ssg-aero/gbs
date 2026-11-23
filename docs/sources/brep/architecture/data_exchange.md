@@ -19,7 +19,9 @@ The code lives in `gbs-io/`, header-only:
 | `knot_cleanup.h` | the removal of short knot spans, shared by STEP and IGES |
 | `iges.h`, `iges_brep.h` | the IGES writer, through libIGES |
 
-The STEP reader and writer depend on nothing but gbs. The IGES export depends on libIGES.
+The STEP reader and writer depend on nothing but gbs. The IGES export depends on libIGES. The
+conversion to NURBS, the knot cleanup and the files of curves and surfaces alone are described
+with the geometry: [Export](../../geometry/algorithms/export.md).
 
 ## The STEP reader
 

@@ -119,7 +119,8 @@ two corners on a pole are gone, which leaves the jagged rows at v = ±π/2.
 4. **Removal** of the triangles outside, at the end.
 
 The orientation and incircle tests are Shewchuk's exact-sign predicates: the same decisions on
-every platform. Triangles are counter-clockwise.
+every platform. Triangles are counter-clockwise. The triangulation on its own, with its cost and
+its limits, is in [Meshing](../../geometry/algorithms/meshing.md) of the geometry.
 
 ### The refinement
 

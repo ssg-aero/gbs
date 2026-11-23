@@ -5,7 +5,8 @@ a given plane: the tangent plane of the surface next to that side. The fillet op
 for the corners where fillets of different radii meet (the vertex blends of
 [Fillets and chamfers](08_fillets_and_chamfers.md)); it also works on its own, on curves and
 directions of any origin. It belongs to the core of gbs (`gbs/nsided.h`), not to the BREP kernel:
-it takes curves and returns a surface, with no model.
+it takes curves and returns a surface, with no model. The other ways to build a surface from
+curves are in [Building surfaces](../../geometry/guide/07_building_surfaces.md).
 
 ```{image} ../images/ns_holes.png
 :alt: Left, a hexagonal hole in a paraboloid filled by an orange surface; right, a pentagonal hole in a saddle filled the same way

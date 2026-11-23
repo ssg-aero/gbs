@@ -13,7 +13,8 @@ The booleans of gbs are built in layers, each usable on its own:
 | unification of the faces of a result | `gbs-brep/unify.h` | `unify_faces`, `unify=` |
 
 They rest on the intersections of `gbs/intersect` (curve-curve, curve-surface, surface-surface),
-which return every solution on bounded ranges and say whether the search was complete. The use of
+which return every solution on bounded ranges and say whether the search was complete
+([how they work](../../geometry/algorithms/intersections.md)). The use of
 the guide is in chapter [Booleans, sections and splits](../guide/06_booleans_sections.md).
 
 ## One tolerance, one confusion radius
