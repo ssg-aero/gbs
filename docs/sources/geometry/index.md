@@ -36,6 +36,19 @@ project: the pages on algorithms name its algorithms by their numbers.
 guide/01_getting_started
 ```
 
+## Concepts
+
+```{toctree}
+:maxdepth: 1
+
+concepts/basis_and_knots
+concepts/rational
+concepts/parametrization
+concepts/classes_and_types
+concepts/tolerances
+concepts/errors_and_execution
+```
+
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
 Python tests, which check every result the chapters state, and they render the figures of the
 guide:
