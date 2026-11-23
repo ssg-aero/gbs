@@ -48,6 +48,7 @@ guide/12_transformations
 guide/13_meshing
 guide/14_files
 guide/15_plotting
+guide/16_cpp
 ```
 
 ## Concepts

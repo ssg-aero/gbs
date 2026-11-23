@@ -60,6 +60,16 @@ if ( MSVC )
         SET_OUT_DIR(tests_doc_examples ${CMAKE_BINARY_DIR})
 endif ( MSVC )
 
+# the examples of the C++ chapter of the geometry guide (docs/sources/geometry/guide/16_cpp.md),
+# built the same way
+file(GLOB DOC_GEOMETRY_EXAMPLES_SRC "${gbs_SOURCE_DIR}/docs/sources/geometry/examples/cpp/*.cpp")
+add_executable(tests_doc_geometry_examples ${DOC_GEOMETRY_EXAMPLES_SRC})
+target_link_libraries(tests_doc_geometry_examples PRIVATE gbs gbs_testing ${GBS_MODULES})
+doctest_discover_tests(tests_doc_geometry_examples TEST_PREFIX "doc_geometry_examples.")
+if ( MSVC )
+        SET_OUT_DIR(tests_doc_geometry_examples ${CMAKE_BINARY_DIR})
+endif ( MSVC )
+
 # the macros it defines must come before every header, the precompiled ones too
 set_source_files_properties(tests_system_macros.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
