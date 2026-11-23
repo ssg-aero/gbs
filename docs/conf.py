@@ -18,8 +18,8 @@ import subprocess, os
 read_the_docs_build = os.environ.get('READTHEDOCS', None) == 'True'
 
 if read_the_docs_build:
-    # subprocess.call('pip install breathe', shell=True)
-    subprocess.call('cd ../doxygen; doxygen', shell=True)
+    # the Doxyfile is in this folder and writes xml/ next to it, where breathe reads it
+    subprocess.call('doxygen Doxyfile', shell=True, cwd=os.path.dirname(os.path.abspath(__file__)))
 
 # -- Project information -----------------------------------------------------
 
@@ -46,7 +46,13 @@ extensions = [
     "sphinx.ext.mathjax",
     "sphinx.ext.viewcode",
     "sphinx_rtd_theme",
+    "myst_parser",
 ]
+
+# MyST Markdown pages (the BREP guide), next to the reStructuredText ones
+source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
+myst_enable_extensions = ["colon_fence", "deflist", "dollarmath"]
+myst_heading_anchors = 3
 # Breathe Configuration
 breathe_projects = {
     "GBS":"../docs/xml/",
@@ -58,7 +64,10 @@ templates_path = ['_templates']
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This pattern also affects html_static_path and html_extra_path.
-exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
+exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store', 'html', 'xml',
+                    # the design notes (in French) are sources of the documentation, linked on
+                    # GitHub, not pages of it
+                    'sources/design/**']
 
 
 # -- Options for HTML output -------------------------------------------------
@@ -74,3 +83,5 @@ html_theme = "sphinx_rtd_theme"
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ['_static']
+
+html_css_files = ["custom.css"]

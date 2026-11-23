@@ -1,0 +1,2 @@
+/* Images of the BREP guide: never wider than the text */
+.rst-content img { max-width: 100%; height: auto; }
