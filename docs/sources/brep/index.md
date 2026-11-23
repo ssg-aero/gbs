@@ -39,6 +39,52 @@ this order:
 :maxdepth: 2
 
 guide/01_getting_started
+guide/02_building_shapes
+guide/03_exploring
+guide/04_checking_and_editing
+guide/05_sweeps
+guide/06_booleans_sections
+guide/07_offsets_and_thick
+guide/08_fillets_and_chamfers
+guide/09_n_sided_filling
+guide/10_meshing
+guide/11_data_exchange
+guide/12_cpp
+```
+
+## Concepts
+
+```{toctree}
+:maxdepth: 1
+
+concepts/data_model
+concepts/orientation
+concepts/pcurves
+concepts/tolerances
+concepts/invariants_and_errors
+```
+
+## How it works
+
+```{toctree}
+:maxdepth: 1
+
+architecture/builders_and_sewing
+architecture/booleans
+architecture/sweeps_and_offsets
+architecture/fillets
+architecture/meshing
+architecture/data_exchange
+```
+
+## Limits and reference
+
+```{toctree}
+:maxdepth: 1
+
+limits
+reference/cpp
+reference/python
 ```
 
 The examples of every chapter are scripts in `docs/sources/brep/examples`. They are run by the
