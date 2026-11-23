@@ -641,7 +641,6 @@ def _grid(shape):
 
     p = pv.Plotter(off_screen=True, window_size=rd.SIZE, shape=shape, border=False)
     p.set_background("white")
-    p.enable_anti_aliasing("ssaa")
     return p
 
 

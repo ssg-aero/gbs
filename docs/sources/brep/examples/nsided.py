@@ -288,7 +288,6 @@ def render(out=None):
     def plotter(shape):
         p = pv.Plotter(off_screen=True, window_size=rd.SIZE, shape=shape, border=False)
         p.set_background("white")
-        p.enable_anti_aliasing("ssaa")
         return p
 
     def sides(p, ribbons):

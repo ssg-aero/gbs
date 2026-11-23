@@ -332,7 +332,6 @@ def render(out=None):
     def views(n):
         p = pv.Plotter(off_screen=True, window_size=rd.SIZE, shape=(1, n), border=False)
         p.set_background("white")
-        p.enable_anti_aliasing("ssaa")
         return p
 
     def titled(p, text):

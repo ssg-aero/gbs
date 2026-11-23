@@ -118,7 +118,9 @@ def plotter(size=SIZE):
     vtkMapper.SetResolveCoincidentTopologyPolygonOffsetParameters(2.0, 8.0)
     p = pv.Plotter(off_screen=True, window_size=size)
     p.set_background("white")
-    p.enable_anti_aliasing("ssaa")
+    # anti-aliased by the multisampling of the render window (8 samples by default): the
+    # supersampling of VTK (enable_anti_aliasing("ssaa")) replaces its render passes and disables
+    # the depth peeling of the translucent faces (see save)
     return p
 
 
@@ -128,6 +130,9 @@ def save(p, path):
 
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # transparency independent of the order of the triangles (depth peeling): without it,
+    # translucent faces are blended in the order of their triangles and show blotches
+    p.enable_depth_peeling(number_of_peels=16, occlusion_ratio=0.0)
     p.screenshot(str(path))
     p.close()
     with Image.open(path) as image:

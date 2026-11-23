@@ -399,7 +399,6 @@ def render(out=None):
     def two_views():
         p = pv.Plotter(off_screen=True, window_size=rd.SIZE, shape=(1, 2), border=False)
         p.set_background("white")
-        p.enable_anti_aliasing("ssaa")
         return p
 
     p = rd.plotter()

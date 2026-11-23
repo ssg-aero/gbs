@@ -294,7 +294,6 @@ def render(out=None):
     # faces colored by the kind of their surface: two solids written by OpenCascade
     p = pv.Plotter(off_screen=True, window_size=rd.SIZE, shape=(1, 2), border=False)
     p.set_background("white")
-    p.enable_anti_aliasing("ssaa")
     for k, name in enumerate(("occt_loft.stp", "occt_partial_torus.stp")):
         p.subplot(0, k)
         mk = brep.Model()
