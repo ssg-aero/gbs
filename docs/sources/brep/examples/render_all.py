@@ -17,7 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 # the example scripts, in the order of the chapters of the guide
-CHAPTERS = ["getting_started"]
+CHAPTERS = ["getting_started", "exchange"]
 
 
 def main():

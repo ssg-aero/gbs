@@ -1,0 +1,579 @@
+"""Data exchange of the native BREP of gbs: the examples of the chapter
+`docs/sources/brep/guide/11_data_exchange.md`.
+
+    python exchange.py            # runs the examples and checks their results
+    python exchange.py --render   # also renders the figures of the chapter
+
+STEP files of the test suite (`tests/in/step`) are read: a box, a plate in inches, a torus elbow
+without seam edge, a box with an unsupported face, an assembly. Shapes are written to STEP and
+read back, a face on a surface of revolution shows what the writer approximates, a B-spline with
+two knots 1e-13 apart shows the knot cleanup. Shapes are exported to IGES, and a polygon mesh is
+written to OBJ and read back.
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import pathlib
+import re
+import tempfile
+
+import pygbs.gbs as gbs
+
+brep = gbs.brep
+
+# the STEP files of the test suite, at the root of the repository
+STEP_DIR = pathlib.Path(__file__).resolve().parents[4] / "tests" / "in" / "step"
+
+
+def volume(m, shape):
+    """The volume of the solids of `shape`."""
+    return sum(brep.signed_volume(m, m.solid(s).outer, 128)
+               for s in brep.explore_solids(m, shape))
+
+
+def seam_edges(m, face):
+    """The edges that the wires of `face` use twice: its seams."""
+    seen, seams = set(), []
+    for w in m.face(face).wires:
+        for coedge in m.wire(w).coedges:
+            if coedge.edge in seen:
+                seams.append(coedge.edge)
+            seen.add(coedge.edge)
+    return seams
+
+
+def vase(m):
+    """A face on a surface of revolution: the profile, a B-spline in the
+    half-plane (z, r), turned about the axis z."""
+    profile = gbs.BSCurve2d([[0.0, 1.0], [0.8, 2.0], [1.6, 0.6], [2.5, 1.2]],
+                            [0, 0, 0, 0, 1, 1, 1, 1], 3)
+    return brep.make_face(m, gbs.SurfaceOfRevolution(profile), 1e-7)
+
+
+def close_knots(m):
+    """A face on a B-spline surface whose v knots hold 0.5 and 0.5 + 1e-13:
+    a span of 1e-13, valid for gbs, merged by some readers."""
+    poles = [[i / 3.0, j / 5.0, 0.1 * math.sin(i + j)]
+             for j in range(6) for i in range(4)]
+    v_knots = [0, 0, 0, 0, 0.5, 0.5 + 1e-13, 1, 1, 1, 1]
+    surface = gbs.BSSurface3d(poles, [0, 0, 0, 0, 1, 1, 1, 1], v_knots, 3, 3)
+    return brep.make_face(m, surface, 1e-7)
+
+
+def reading():
+    """Reading STEP files: a box, units, analytic geometry, partial import."""
+    # [read]
+    m = brep.Model()
+    box, report = brep.read_step(m, STEP_DIR / "box.stp")
+    print(type(box).__name__, m.name(box))              # SolidId BOX
+    print(report.solids, report.faces, report.edges)    # 1 6 12
+    print(report.length_unit, report.file_tolerance)    # MILLI METRE 1e-07
+    print(report.check.ok())                            # True
+    print(round(volume(m, box), 9))                     # 24.0
+    # [/read]
+
+    # [names]
+    faces = brep.explore_faces(m, box)
+    print([m.name(f) for f in faces])   # ['', '', '', '', '', 'TOP']
+    print(m.external_id(faces[5]))      # 153: its #id in the file
+    # [/names]
+
+    # [units]
+    mm = brep.Model()                   # a new model is in millimetres
+    plate, report = brep.read_step(mm, STEP_DIR / "plate_inch.stp")
+    print(report.length_unit, report.length_factor)     # INCH 25.4
+    low, high = brep.bounding_box(mm, plate)    # tolerances included
+    print(round(high[0] - low[0], 4), round(high[1] - low[1], 4))
+    # 101.6 50.8
+
+    inch = brep.Model()
+    plate_in, report = brep.read_step(inch, STEP_DIR / "plate_inch.stp",
+                                      target_unit_mm=25.4)
+    print(report.length_factor, inch.unit_scale)        # 1.0 25.4
+    low, high = brep.bounding_box(inch, plate_in)
+    print(round(high[0] - low[0], 4), round(high[1] - low[1], 4))
+    # 4.0 2.0
+    # [/units]
+
+    # [elbow]
+    t = brep.Model()
+    elbow, report = brep.read_step(t, STEP_DIR / "torus_elbow.stp")
+    for f in brep.explore_faces(t, elbow):
+        print(type(t.face(f).surface).__name__, len(seam_edges(t, f)))
+    # ToroidalSurface 1
+    # Plane 0
+    # Plane 0
+    print(report.edges)                 # 3: two circles and the seam
+    print(volume(t, elbow))             # 24.674..., 5 pi^2 / 2
+    # [/elbow]
+
+    # [partial]
+    p = brep.Model()
+    shell, report = brep.read_step(p, STEP_DIR / "box_unsupported_face.stp")
+    print(type(shell).__name__, report.faces)   # ShellId 5
+    for issue in report.unsupported + report.failed:
+        print(issue.id, issue.type)
+    # 147 SURFACE_REPLICA
+    # 154 ADVANCED_FACE
+    # 156 MANIFOLD_SOLID_BREP
+    # [/partial]
+
+    # [strict]
+    s = brep.Model()
+    try:
+        brep.read_step(s, STEP_DIR / "box_unsupported_face.stp", strict=True)
+    except brep.BRepError as error:
+        print(error.code)                       # BuildErrc.unsupported_entity
+    print(s.count(brep.ShapeType.Face))         # 0: the model is unchanged
+    # [/strict]
+
+    return dict(m=m, box=box, faces=faces, mm=mm, plate=plate, inch=inch, plate_in=plate_in,
+                t=t, elbow=elbow, p=p, shell=shell, partial=report, s=s)
+
+
+def assembly():
+    """Reading an assembly: compounds named after the products, instances."""
+    # [assembly]
+    m = brep.Model()
+    asm, report = brep.read_step(m, STEP_DIR / "assembly.stp")
+    print(type(asm).__name__, m.name(asm), report.solids)  # CompoundId ASM 3
+    members = m.compound(asm).shapes
+    print([m.name(s) for s in members])         # ['BOX', 'BOX', 'SUB']
+    first = brep.instance(m, members[0])
+    second = brep.instance(m, members[1])
+    print(first.part == second.part)            # True: one part, twice
+    print(second.place.apply([0.0, 0.0, 0.0]))  # [0.0, 20.0, 0.0]
+    # [/assembly]
+    return dict(m=m, asm=asm, members=members, first=first, second=second, report=report)
+
+
+def writing(out: pathlib.Path):
+    """Writing STEP files: a round trip, options, approximations, assemblies,
+    the knot cleanup."""
+    # [write]
+    m = brep.Model()
+    loft, _ = brep.read_step(m, STEP_DIR / "occt_loft.stp")
+    path = out / "loft.stp"
+    report = brep.write_step(m, loft, path)     # AP214
+    print(report.parts, report.solids, report.faces)    # 1 1 7
+    print(report.approximated_curves, report.approximated_surfaces)  # 0 0
+
+    back = brep.Model()
+    copy, read = brep.read_step(back, path)
+    print(read.faces, read.edges, read.vertices)        # 7 15 10
+    print(volume(m, loft), volume(back, copy))          # 109.803... twice
+    # [/write]
+
+    # [text]
+    text, report = brep.write_step_text(m, loft, schema="AP242",
+                                        author="me", organization="gbs")
+    print(text.splitlines()[4])
+    # FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF ...
+    other = brep.Model()
+    shape, read = brep.read_step_text(other, text)
+    print(read.faces)                           # 7
+    # [/text]
+
+    # [approximated]
+    v = brep.Model()
+    face = vase(v)
+    text, report = brep.write_step_text(v, face)
+    print(report.approximated_surfaces)         # 1: the surface of revolution
+    print(report.approximated_curves)           # 3: its two circles, its seam
+    print(report.over_tolerance)                # 0: all within approx_tol
+    print(report.max_deviation)                 # 6.4e-06
+    print(report.uncertainty)                   # 6.4e-06
+    # [/approximated]
+
+    # [assembly-write]
+    a = brep.Model()
+    asm, _ = brep.read_step(a, STEP_DIR / "assembly.stp")
+    text, report = brep.write_step_text(a, asm)
+    print(report.parts, report.assemblies, report.occurrences)   # 2 2 4
+    print(report.solids)                        # 2: BOX is written once
+    text, report = brep.write_step_text(a, asm, flatten=True)
+    print(report.parts, report.assemblies, report.solids)        # 1 0 3
+    # [/assembly-write]
+
+    # [knots]
+    k = brep.Model()
+    face = close_knots(k)
+    text, report = brep.write_step_text(k, face, knot_tol=0.0)
+    print("(0.,0.5,0.5000000000001,1.)" in text)    # True: as it is
+    text, report = brep.write_step_text(k, face)    # knot_tol: 1e-6
+    print("(4,2,4),(0.,0.5,1.)" in text)            # True: one knot, twice
+    print(report.knot_cleanup.cleaned_surfaces,
+          report.knot_cleanup.removed_spans)        # 1 3
+    print(report.knot_cleanup.max_deviation)        # 4.4e-14
+    # [/knots]
+
+    return dict(m=m, loft=loft, back=back, copy=copy, path=path, v=v, a=a, asm=asm, k=k)
+
+
+def iges(out: pathlib.Path):
+    """IGES export of a shape read from STEP."""
+    # [iges]
+    m = brep.Model()
+    cylinder, _ = brep.read_step(m, STEP_DIR / "cylinder.stp")
+    writer = gbs.IgesWriter()
+    report = writer.add_brep(m, cylinder, "cyl")
+    writer.write(str(out / "cylinder.igs"))
+    print(report.faces, report.wires, report.free_edges)    # 3 3 0
+    print(report.approximated_surfaces)         # 0: exact NURBS
+    print(report.approximated_curves)           # 4: pcurves on the cylinder
+    # [/iges]
+    return dict(m=m, cylinder=cylinder, report=report, path=out / "cylinder.igs")
+
+
+def obj(out: pathlib.Path):
+    """OBJ files of polygon meshes."""
+    # [obj]
+    pyramid = brep.PolygonMesh(
+        [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0], [1, 1, 1.5]],
+        faces=[[0, 3, 2, 1], [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+    brep.write_obj(pyramid, out / "pyramid.obj", comment="a pyramid")
+    back, skipped = brep.read_obj(out / "pyramid.obj")
+    print(back == pyramid, skipped)             # True []
+    print(back.faces[0])                        # [0, 3, 2, 1]: a quad
+    # [/obj]
+
+    # [obj-skipped]
+    # what a modeller adds: an object name, normals, a material
+    text = ("o Part\nv 0 0 0\nv 2 0 0\nv 2 2 0\n"
+            "vn 0 0 1\nf 1//1 2//1 3//1\nusemtl steel\n")
+    mesh, skipped = brep.read_obj_text(text)
+    print(mesh.faces, skipped)
+    # [[0, 1, 2]] [('o', 1), ('vn', 1), ('usemtl', 1)]
+    try:
+        brep.read_obj_text("v 0 0 0\nv 1 0 0\nf 1 2\n")
+    except brep.ObjError as error:
+        print(error.line, error.reason)   # 3 a face needs 3 vertices or more
+    # [/obj-skipped]
+    return dict(pyramid=pyramid, back=back, mesh=mesh, skipped=skipped)
+
+
+def verify():
+    """Runs the chapter and checks every result it states."""
+    T = brep.ShapeType
+    r = reading()
+    m, box = r["m"], r["box"]
+    assert isinstance(box, brep.SolidId) and m.name(box) == "BOX"
+    rep = brep.read_step(brep.Model(), STEP_DIR / "box.stp")[1]
+    assert (rep.solids, rep.shells, rep.faces, rep.edges, rep.vertices) == (1, 1, 6, 12, 8)
+    assert rep.length_unit == "MILLI METRE" and rep.angle_unit == "RADIAN" and rep.length_factor == 1.0
+    assert rep.file_tolerance == 1e-7 and rep.check.ok()
+    assert rep.schemas == ["AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }"]
+    assert not rep.unsupported and not rep.failed and rep.sense_mismatches == 0 and rep.raised_tolerances == 0
+    assert rep.max_tolerance == 1e-6  # vertex and edge tolerance: max(1e-6, file uncertainty)
+    assert math.isclose(volume(m, box), 24.0, rel_tol=1e-12)
+    assert [m.name(f) for f in r["faces"]] == ["", "", "", "", "", "TOP"]
+    assert m.external_id(r["faces"][5]) == 153
+    assert "#153=ADVANCED_FACE('TOP'" in (STEP_DIR / "box.stp").read_text()
+    # units
+    mm, inch = r["mm"], r["inch"]
+    rep_mm = brep.read_step(brep.Model(), STEP_DIR / "plate_inch.stp")[1]
+    assert rep_mm.length_unit == "INCH" and rep_mm.length_factor == 25.4 and mm.unit_scale == 1.0
+    assert math.isclose(rep_mm.file_tolerance, 2.54e-6, rel_tol=1e-12)
+    lo, hi = brep.bounding_box(mm, r["plate"])
+    assert (round(hi[0] - lo[0], 4), round(hi[1] - lo[1], 4)) == (101.6, 50.8)
+    rep_in = brep.read_step(brep.Model(), STEP_DIR / "plate_inch.stp", target_unit_mm=25.4)[1]
+    assert rep_in.length_factor == 1.0 and inch.unit_scale == 25.4 and rep_in.file_tolerance == 1e-7
+    lo, hi = brep.bounding_box(inch, r["plate_in"])
+    assert (round(hi[0] - lo[0], 4), round(hi[1] - lo[1], 4)) == (4.0, 2.0)
+    assert isinstance(r["plate"], brep.ShellId)
+    # a non-empty model only reads files into its own unit
+    try:
+        brep.read_step(mm, STEP_DIR / "box.stp", target_unit_mm=25.4)
+        assert False
+    except brep.BRepError as error:
+        assert error.code == brep.BuildErrc.invalid_file
+    # angles in degrees
+    assert brep.read_step(brep.Model(), STEP_DIR / "cone.stp")[1].angle_unit == "DEGREE"
+    # torus elbow: analytic surfaces, a seam inserted
+    t, elbow = r["t"], r["elbow"]
+    kinds = [(type(t.face(f).surface).__name__, len(seam_edges(t, f))) for f in brep.explore_faces(t, elbow)]
+    assert kinds == [("ToroidalSurface", 1), ("Plane", 0), ("Plane", 0)]
+    assert "SEAM_CURVE" not in (STEP_DIR / "torus_elbow.stp").read_text()
+    assert brep.read_step(brep.Model(), STEP_DIR / "torus_elbow.stp")[1].edges == 3
+    assert math.isclose(volume(t, elbow), 2.5 * math.pi**2, rel_tol=1e-6)
+    assert brep.check(t, elbow).ok()
+    # partial import
+    part = r["partial"]
+    assert isinstance(r["shell"], brep.ShellId) and part.faces == 5 and part.solids == 0
+    assert [(i.id, i.type) for i in part.unsupported] == [(147, "SURFACE_REPLICA")]
+    assert [(i.id, i.type) for i in part.failed] == [(154, "ADVANCED_FACE"), (156, "MANIFOLD_SOLID_BREP")]
+    assert "the shell is returned instead of the solid" in part.failed[1].message
+    assert part.check.ok()
+    assert r["s"].count(T.Face) == 0 and r["s"].count(T.Vertex) == 0
+    try:
+        brep.read_step(brep.Model(), STEP_DIR / "box_unsupported_face.stp", strict=True)
+        assert False
+    except brep.BRepError as error:
+        assert error.code == brep.BuildErrc.unsupported_entity
+    # errors of the whole reading
+    for call, code in ((lambda: brep.read_step_text(brep.Model(), "not a step file"), brep.BuildErrc.invalid_file),
+                       (lambda: brep.read_step(brep.Model(), STEP_DIR / "no_such_file.stp"), brep.BuildErrc.invalid_file),
+                       (lambda: brep.read_step(brep.Model(), STEP_DIR / "box.stp", target_unit_mm=0.0), brep.BuildErrc.invalid_tolerance),
+                       (lambda: brep.read_step(brep.Model(), STEP_DIR / "box.stp",
+                                               face_options=brep.MakeFaceOptions(pcurve_degree=0)), brep.BuildErrc.invalid_options)):
+        try:
+            call()
+            assert False
+        except brep.BRepError as error:
+            assert error.code == code
+    # a file written by OpenCascade: one loop against same_sense
+    occt = brep.read_step(brep.Model(), STEP_DIR / "occt_partial_torus.stp")[1]
+    assert occt.sense_mismatches == 1 and occt.check.ok()
+
+    a = assembly()
+    am, asm = a["m"], a["asm"]
+    assert isinstance(asm, brep.CompoundId) and am.name(asm) == "ASM" and a["report"].solids == 3
+    assert [am.name(s) for s in a["members"]] == ["BOX", "BOX", "SUB"]
+    assert a["first"].part == a["second"].part
+    assert a["first"].place.apply([0.0, 0.0, 0.0]) == [10.0, 0.0, 0.0]
+    assert a["second"].place.apply([0.0, 0.0, 0.0]) == [0.0, 20.0, 0.0]
+    sub = a["members"][2]
+    cyl = am.compound(sub).shapes[0]
+    assert am.name(cyl) == "CYL"
+    assert brep.instance(am, cyl).place.apply([0.0, 0.0, 0.0]) == [5.0, 5.0, 10.0]
+    assert brep.instance(am, asm).place.is_identity()
+    # the #id of a compound is that of its PRODUCT_DEFINITION
+    assert "#247=PRODUCT_DEFINITION(" in (STEP_DIR / "assembly.stp").read_text() and am.external_id(asm) == 247
+    # instances placed by mapped items: no provenance
+    mi = brep.Model()
+    root = brep.read_step(mi, STEP_DIR / "mapped_items.stp")[0]
+    assert [brep.instance(mi, s) for s in mi.compound(root).shapes] == [None, None]
+    # read_step_text
+    tm = brep.Model()
+    root, rep = brep.read_step_text(tm, (STEP_DIR / "cylinder.stp").read_text())
+    assert math.isclose(volume(tm, root), 250 * math.pi, rel_tol=1e-6)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp)
+        w = writing(out)
+        m, loft, back, copy = w["m"], w["loft"], w["back"], w["copy"]
+        rep = brep.write_step(m, loft, out / "again.stp")
+        assert (rep.parts, rep.assemblies, rep.occurrences, rep.solids, rep.faces) == (1, 0, 0, 1, 7)
+        assert (rep.approximated_curves, rep.approximated_surfaces, rep.over_tolerance) == (0, 0, 0) and rep.skipped == []
+        assert rep.entities > 0 and rep.uncertainty == 1e-6
+        rb = brep.read_step(brep.Model(), w["path"])[1]
+        assert (rb.solids, rb.faces, rb.edges, rb.vertices) == (1, 7, 15, 10) and rb.check.ok() and not rb.failed
+        orig = brep.read_step(brep.Model(), STEP_DIR / "occt_loft.stp")[1]
+        assert (orig.faces, orig.edges, orig.vertices) == (7, 15, 10)
+        assert math.isclose(volume(m, loft), volume(back, copy), rel_tol=1e-9)
+        assert math.isclose(volume(m, loft), 109.803209, rel_tol=1e-6)
+        # text, schema, header
+        text, rep = brep.write_step_text(m, loft, schema="AP242", author="me", organization="gbs")
+        assert text.splitlines()[4] == "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'));"
+        assert re.search(r"FILE_NAME\('','[0-9T:-]+',\('me'\),\('gbs'\),'gbs','gbs',''\);", text)
+        assert brep.read_step_text(brep.Model(), text)[1].faces == 7
+        text, _ = brep.write_step_text(m, loft)
+        assert "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }" in text and "PCURVE" in text
+        assert "PCURVE" not in brep.write_step_text(m, loft, pcurves=False)[0]
+        try:
+            brep.write_step_text(m, loft, schema="AP203")
+            assert False
+        except brep.BRepError as error:
+            assert error.code == brep.BuildErrc.invalid_file
+        try:
+            brep.write_step(m, loft, out / "no" / "such" / "folder.stp")
+            assert False
+        except brep.BRepError as error:
+            assert error.code == brep.BuildErrc.invalid_file
+        for bad in (3, [loft, "x"]):
+            try:
+                brep.write_step_text(m, bad)
+                assert False
+            except TypeError:
+                pass
+        # names: the face name survives, an unnamed shape gets part<n> or product_name
+        bm = brep.Model()
+        b = brep.read_step(bm, STEP_DIR / "box.stp")[0]
+        bm2 = brep.Model()
+        b2 = brep.read_step_text(bm2, brep.write_step_text(bm, b)[0])[0]
+        assert bm2.name(b2) == "BOX" and [bm2.name(f) for f in brep.explore_faces(bm2, b2)][5] == "TOP"
+        um = brep.Model()
+        sheet = brep.make_face(um, gbs.Plane([[0, 0, 0], [0, 0, 1], [1, 0, 0]], [0, 1, 0, 1]), 1e-7)
+        assert re.findall(r"PRODUCT\('([^']*)'", brep.write_step_text(um, sheet)[0]) == ["part1"]
+        assert re.findall(r"PRODUCT\('([^']*)'", brep.write_step_text(um, sheet, product_name="sheet")[0]) == ["sheet"]
+        # free edges are skipped and listed
+        fa, fb = brep.make_vertex(um, [0, 0, 0]), brep.make_vertex(um, [1, 0, 0])
+        free = brep.make_edge(um, fa, fb)
+        rep = brep.write_step_text(um, [sheet, free])[1]
+        assert rep.skipped == [free] and rep.parts == 1
+        # a dead shape
+        um.erase(sheet)
+        try:
+            brep.write_step_text(um, sheet)
+            assert False
+        except brep.BRepError as error:
+            assert error.code == brep.BuildErrc.invalid_id
+        # units written: the model unit
+        im = brep.Model()
+        p = brep.read_step(im, STEP_DIR / "plate_inch.stp", target_unit_mm=25.4)[0]
+        text = brep.write_step_text(im, p)[0]
+        assert "CONVERSION_BASED_UNIT('INCH'" in text
+        mm2 = brep.Model()
+        p2, rep = brep.read_step_text(mm2, text)
+        assert rep.length_unit == "INCH" and rep.length_factor == 25.4
+        # degenerate edges are left out: the sphere bounded by its seam
+        sm = brep.Model()
+        sp = brep.read_step(sm, STEP_DIR / "sphere.stp")[0]
+        assert brep.read_step(brep.Model(), STEP_DIR / "sphere.stp")[1].edges == 3
+        assert sorted(sm.edge(e).degenerate for e in brep.explore_edges(sm, sp)) == [False, True, True]
+        assert (STEP_DIR / "sphere.stp").read_text().count("=EDGE_CURVE(") == 1
+        rep = brep.write_step_text(sm, sp)[1]
+        assert rep.edges == 1 and rep.vertices == 2
+        # approximations
+        v = w["v"]
+        rep = brep.write_step_text(v, v.ids(T.Face)[0])[1]
+        assert (rep.approximated_surfaces, rep.approximated_curves, rep.over_tolerance) == (1, 3, 0)
+        assert 1e-6 < rep.max_deviation < 1e-5 and rep.uncertainty == rep.max_deviation
+        assert round(rep.max_deviation, 7) == 6.4e-6
+        rep = brep.write_step_text(v, v.ids(T.Face)[0], approx_tol=1e-3)[1]
+        assert rep.max_deviation <= 1e-3 and rep.over_tolerance == 0
+        assert isinstance(brep.read_step_text(brep.Model(), brep.write_step_text(v, v.ids(T.Face)[0])[0])[0], brep.ShellId)
+        # assemblies
+        a, asm = w["a"], w["asm"]
+        rep = brep.write_step_text(a, asm)[1]
+        assert (rep.parts, rep.assemblies, rep.occurrences, rep.solids) == (2, 2, 4, 2)
+        back = brep.Model()
+        broot, brep_ = brep.read_step_text(back, brep.write_step_text(a, asm)[0])
+        assert brep_.solids == 3 and back.name(broot) == "ASM"
+        assert math.isclose(volume(back, broot), volume(a, asm), rel_tol=1e-9)
+        bm = back.compound(broot).shapes
+        assert brep.instance(back, bm[0]).part == brep.instance(back, bm[1]).part
+        rep = brep.write_step_text(a, asm, flatten=True)[1]
+        assert (rep.parts, rep.assemblies, rep.solids) == (1, 0, 3)
+        rep = brep.write_step_text(mi, mi.ids(T.Compound)[0])[1]
+        assert (rep.parts, rep.assemblies, rep.occurrences, rep.solids) == (2, 1, 2, 2)
+        # knots
+        k = w["k"]
+        kf = k.ids(T.Face)[0]
+        text, rep = brep.write_step_text(k, kf, knot_tol=0.0)
+        assert "(4,1,1,4),(0.,0.5,0.5000000000001,1.)" in text and rep.knot_cleanup.removed_spans == 0
+        text, rep = brep.write_step_text(k, kf)
+        kc = rep.knot_cleanup
+        assert "(4,2,4),(0.,0.5,1.)" in text
+        assert (kc.cleaned_surfaces, kc.cleaned_curves, kc.cleaned_pcurves, kc.removed_spans, kc.kept_spans) == (1, 2, 0, 3, 0)
+        assert 0 < kc.max_deviation < 1e-13 and round(kc.max_deviation, 15) == 4.4e-14
+        assert rep.uncertainty == 1e-6
+        rb = brep.read_step_text(brep.Model(), text)[1]
+        assert rb.faces == 1 and not rb.failed and rb.check.ok()
+        # with an uncertainty given, knot_tol is at most its half
+        rep = brep.write_step_text(k, kf, uncertainty=1e-3)[1]
+        assert rep.uncertainty == 1e-3
+
+        g = iges(out)
+        rep = g["report"]
+        assert (rep.faces, rep.wires, rep.free_edges, rep.approximated_surfaces, rep.approximated_curves) == (3, 3, 0, 0, 4)
+        assert rep.over_tolerance == 0 and 0 < rep.max_deviation <= 1e-5
+        entities = {}
+        lines = [x for x in g["path"].read_text().splitlines() if len(x) >= 73 and x[72] == "D"]
+        for i in range(0, len(lines), 2):
+            entities[int(lines[i][0:8])] = entities.get(int(lines[i][0:8]), 0) + 1
+        assert entities == {102: 6, 126: 12, 128: 3, 142: 3, 144: 3}
+        # a box: no approximation at all
+        bm = brep.Model()
+        rep = gbs.IgesWriter().add_brep(bm, brep.read_step(bm, STEP_DIR / "box.stp")[0])
+        assert (rep.faces, rep.approximated_curves, rep.approximated_surfaces) == (6, 0, 0)
+
+        o = obj(out)
+        assert o["back"] == o["pyramid"] and o["back"].faces[0] == [0, 3, 2, 1]
+        assert o["mesh"].faces == [[0, 1, 2]] and o["skipped"] == [("o", 1), ("vn", 1), ("usemtl", 1)]
+        assert (out / "pyramid.obj").read_text().startswith("# a pyramid\nv 0 0 0\n")
+        try:
+            brep.read_obj_text("v 0 0 0\nv 1 0 0\nf 1 2\n")
+            assert False
+        except brep.ObjError as error:
+            assert isinstance(error, ValueError) and error.line == 3 and error.reason == "a face needs 3 vertices or more"
+        try:
+            brep.write_obj_text(brep.PolygonMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 9]]))
+            assert False
+        except ValueError:
+            pass
+        try:
+            brep.read_obj(out / "none.obj")
+            assert False
+        except OSError:
+            pass
+
+
+def render(out=None):
+    """Renders the figures of the chapter into `out` (the images folder of the guide by default)."""
+    import _render as rd
+
+    out = pathlib.Path(out) if out else rd.IMAGES
+    fine = brep.MeshOptions(deflection=0.002)
+    r = reading()
+    a = assembly()
+
+    def view(p, vector, zoom=1.2):
+        p.view_vector(vector)
+        p.reset_camera()
+        p.camera.zoom(zoom)
+
+    # the assembly: one color per part, the two instances of BOX alike
+    m, asm = a["m"], a["asm"]
+    colors = {}
+    p = rd.plotter()
+    for s in brep.explore_solids(m, asm):
+        key = brep.instance(m, s).part
+        color = colors.setdefault(key, rd.PALETTE[len(colors) % len(rd.PALETTE)])
+        rd.add_shape(p, m, s, color=color, options=fine)
+    rd.frame(p, zoom=1.35)
+    rd.save(p, out / "dx_assembly.png")
+
+    # the plate read from a file in inches, in a model in millimetres
+    p = rd.plotter()
+    rd.add_shape(p, r["mm"], r["plate"])
+    view(p, (0.0, -0.35, 1.0), 1.3)
+    rd.save(p, out / "dx_plate_inch.png")
+
+    # the torus elbow, the seam inserted by the reader in red
+    t, elbow = r["t"], r["elbow"]
+    p = rd.plotter()
+    rd.add_shape(p, t, elbow, options=fine)
+    for f in brep.explore_faces(t, elbow):
+        for e in seam_edges(t, f):
+            p.add_mesh(rd.edge_lines(t, e, seams=True), color="#d62728",
+                       line_width=8, render_lines_as_tubes=True)
+    view(p, (1.0, -0.3, 0.45), 1.4)
+    rd.save(p, out / "dx_torus_elbow.png")
+
+    # partial import: the shell of five faces returned instead of the solid
+    p = rd.plotter()
+    rd.add_shape(p, r["p"], r["shell"])
+    view(p, (1.0, -0.8, 1.4), 0.9)
+    rd.save(p, out / "dx_partial.png")
+
+    # round trip: the loft read from OpenCascade's file, and read back from the file gbs wrote
+    with tempfile.TemporaryDirectory() as tmp:
+        w = writing(pathlib.Path(tmp))
+    m, loft, back, copy = w["m"], w["loft"], w["back"], w["copy"]
+    (lo, hi) = brep.bounding_box(m, loft)
+    shift = 1.4 * (hi[0] - lo[0])
+    moved = brep.copy_shape(back, copy, brep.Placement.frame([shift, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]))
+    p = rd.plotter()
+    rd.add_shape(p, m, loft, options=fine)
+    rd.add_shape(p, back, moved, options=fine)
+    rd.frame(p)
+    rd.save(p, out / "dx_round_trip.png")
+
+    # an approximated face: the surface of revolution
+    p = rd.plotter()
+    rd.add_shape(p, w["v"], w["v"].ids(brep.ShapeType.Face)[0], options=fine)
+    view(p, (1.0, -1.0, 0.45), 1.1)
+    rd.save(p, out / "dx_vase.png")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--render", action="store_true", help="render the figures of the chapter")
+    parser.add_argument("--out", help="folder of the figures (default: the images of the guide)")
+    args = parser.parse_args()
+    verify()
+    print("checked")
+    if args.render:
+        render(args.out)
