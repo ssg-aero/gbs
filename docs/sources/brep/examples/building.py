@@ -709,7 +709,7 @@ def render(out=None):
         lines = rd.edge_lines(m, f)
         shift = np.asarray(poly.center) - centre
         shift = 0.35 * shift / np.linalg.norm(shift)
-        p.add_mesh(poly.translate(shift), color=rd.PALETTE[k % len(rd.PALETTE)], smooth_shading=True, **rd.LIGHTING)
+        p.add_mesh(poly.translate(shift), color=rd.PALETTE[k % len(rd.PALETTE)], **rd.SHADE, **rd.LIGHTING)
         p.add_mesh(lines.translate(shift), color="#222222", line_width=2)
     p.add_text("six faces: 24 edges, 24 vertices", font_size=10, color="black")
     rd.frame(p, zoom=1.0)
@@ -732,7 +732,7 @@ def render(out=None):
         poly, _ = rd.face_polydata(m, s, fine)
         rgb = np.array([[int(c[k:k + 2], 16) for k in (1, 3, 5)] for c in rd.PALETTE], dtype=np.uint8)
         poly.cell_data["rgb"] = rgb[poly.cell_data["face"] % len(rd.PALETTE)]
-        p.add_mesh(poly.translate(shift), scalars="rgb", rgb=True, smooth_shading=True, **rd.LIGHTING)
+        p.add_mesh(poly.translate(shift), scalars="rgb", rgb=True, **rd.SHADE, **rd.LIGHTING)
         lines = rd.edge_lines(m, s)
         if lines is not None:  # (the sphere and the torus have only seams and poles)
             p.add_mesh(lines.translate(shift), color="#222222", line_width=2)

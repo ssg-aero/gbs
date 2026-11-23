@@ -48,7 +48,16 @@ def edge_lines(m, shape, samples=48, seams=False):
     if not points:
         return None
     return pv.PolyData(np.array(points), lines=np.hstack(lines))
-face_polydata = ex.face_polydata
+
+
+def face_polydata(m, shape, options=None):
+    """The mesh of `shape` as PyVista polydata (three points per triangle, a `face` cell array),
+    its exact normals at the corners (`Mesh.normals`) set as the active normals; returns
+    (polydata, mesh). Draw it with `**SHADE`."""
+    poly, mesh = ex.face_polydata(m, shape, options)
+    if poly is not None:
+        poly.point_data.active_normals = mesh.normals
+    return poly, mesh
 PALETTE = ex.PALETTE
 
 IMAGES = pathlib.Path(__file__).resolve().parent.parent / "images"
@@ -57,6 +66,10 @@ SIZE = (1200, 800)
 
 # lighter than the defaults of PyVista, so that the faces turned away from the light keep their color
 LIGHTING = dict(ambient=0.3, diffuse=0.7, specular=0.15, specular_power=20)
+# shading by the exact normals of the mesh. smooth_shading=True would make PyVista compute its own
+# normals, and since no two triangles share a point, each corner would get the normal of its
+# triangle: a faceted picture
+SHADE = dict(smooth_shading=False, interpolation="phong")
 
 
 def add_shape(plotter, m, shape, opacity=1.0, color=None, edges=True, options=None, seams=False):
@@ -69,9 +82,9 @@ def add_shape(plotter, m, shape, opacity=1.0, color=None, edges=True, options=No
         if color is None:
             rgb = np.array([[int(c[k:k + 2], 16) for k in (1, 3, 5)] for c in PALETTE], dtype=np.uint8)
             poly.cell_data["rgb"] = rgb[poly.cell_data["face"] % len(PALETTE)]
-            plotter.add_mesh(poly, scalars="rgb", rgb=True, opacity=opacity, smooth_shading=True, **LIGHTING)
+            plotter.add_mesh(poly, scalars="rgb", rgb=True, opacity=opacity, **SHADE, **LIGHTING)
         else:
-            plotter.add_mesh(poly, color=color, opacity=opacity, smooth_shading=True, **LIGHTING)
+            plotter.add_mesh(poly, color=color, opacity=opacity, **SHADE, **LIGHTING)
     if edges:
         lines = edge_lines(m, shape, seams=seams)
         if lines is not None:
