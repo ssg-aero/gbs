@@ -10,6 +10,7 @@ Welcome to GBS's documentation!
    :maxdepth: 2
    :caption: Contents:
 
+   sources/geometry/index
    sources/brep/index
    sources/examples/index
 
