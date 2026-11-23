@@ -150,8 +150,8 @@ the mesh of a solid is closed.
 :dedent: 4
 ```
 
-Here the mesh has 524 triangles and no open side; its volume, 5.36605, differs from the exact
-one by 4e-5 of it.
+Here the mesh has about 520 triangles and no open side; its volume, 5.36605, differs from the
+exact one by 4e-5 of it.
 
 ```{image} ../images/gs_mesh.png
 :alt: The triangles of the mesh of the part

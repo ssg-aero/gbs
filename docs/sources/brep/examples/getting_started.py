@@ -108,7 +108,7 @@ def tutorial(out: pathlib.Path):
 
     # [mesh]
     mesh = brep.mesh(m, part, brep.MeshOptions(deflection=0.005))
-    print(len(mesh.triangles), mesh.open_sides())   # 524 0
+    print(len(mesh.triangles), mesh.open_sides())   # about 520, 0
     print(mesh.volume())                            # 5.36605...
     # [/mesh]
 

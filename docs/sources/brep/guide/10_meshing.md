@@ -36,6 +36,10 @@ in the sphere: the volume of the mesh is below that of the sphere. The figure at
 same sphere at 1e-1, 1e-2 and 1e-3 (288, 1222 and 13180 triangles). The mesh is computed without
 the Python GIL.
 
+The counts of triangles in this chapter come from the platform that rendered it (macOS on Apple
+silicon). The triangulation depends on the last bits of the floating-point arithmetic, so another
+platform or compiler may give a few triangles more or fewer.
+
 ## Options
 
 | Option | Default | Meaning |
