@@ -66,6 +66,7 @@ documentation.
 | [Palier 7, PR 1 : chanfreins variables](https://claude.ai/artifact/1yZwLR8SR7X6wGSoMc7QLi) | 2026-11-23 | 7 + 1 schéma | PR 241 : chanfrein à deux lois, distance-angle, loi lisse sur chaîne fermée |
 | [Palier 7 : sections de congé](https://claude.ai/artifact/5mAQxa6K5EFidRQre75mpz) | 2026-11-23 | 8 (7 tracés, 1 rendu) | à venir : section conique, corde constante, G2 |
 | [GBS : un noyau de modélisation géométrique](https://claude.ai/artifact/PLzkGAbw19YetLvfXAzNez) | 2026-10-21 | 4 (galerie CI) | booléens, maillage |
+| [Palier 7, PR 2 : sections coniques, corde constante](https://claude.ai/artifact/SVcqYw5foNh8ApP98xk2Nc) | publié après ce relevé | non relevées | à venir (aucune PR ouverte au 2026-11-23) : sections coniques et à corde constante |
 
 ## 3. Constats transverses
 
@@ -106,6 +107,14 @@ Ceux qui pèsent sur le plan :
    justifiées par « OCCT fait pareil » (sewing sans découpe, solide découpé qui reste un
    solide, coutures des faces qui font le tour), et au-dessus d'OCCT (coïncidence partielle,
    té de cylindres de même rayon, pied d'aube, congé de cylindres croisés).
+
+10. **Corrections apportées pendant la rédaction.** Quatre comparaisons à OCCT des limites du
+    thème C sont mal sourcées : le cône à deux nappes relève du lecteur STEP de gbs
+    (brep4_pr03 § 11.7), pas d'OCCT ; l'hélice de pas 0,2 « valide chez OCCT » est gbs avant
+    correction (brep4_pr02 § 9.1) ; `GeomAbs_Arc` et « `MakePipeShell` gère les coins » ne sont
+    pas dans les notes. La limite « `signed_volume` faux de 0,4 % sur une face percée »
+    (brep4_pr04 § 8) n'est plus reproduite depuis `brep_volume_faces_with_holes.md`. La
+    documentation publiée (`docs/sources/brep/limits.md`) ne reprend pas ces lignes.
 
 ---
 
