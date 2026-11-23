@@ -35,60 +35,6 @@ Docs
 .. doxygenfile:: bscurve.h
    :project: GBS
 
-Native BREP core (gbs-brep)
-===========================
-
-Design: ``docs/sources/design/brep_core.md`` and the architecture notes
-``docs/sources/design/brep_pr01_model.md`` to ``brep_pr10_python.md``.
-
-.. doxygenfile:: model.h
-   :project: GBS
-
-.. doxygenfile:: explore.h
-   :project: GBS
-
-.. doxygenfile:: builders.h
-   :project: GBS
-
-.. doxygenfile:: pcurve.h
-   :project: GBS
-
-.. doxygenfile:: closure.h
-   :project: GBS
-
-.. doxygenfile:: sew.h
-   :project: GBS
-
-.. doxygenfile:: check.h
-   :project: GBS
-
-.. doxygenfile:: edit.h
-   :project: GBS
-
-.. doxygenfile:: placement.h
-   :project: GBS
-
-.. doxygenfile:: classify.h
-   :project: GBS
-
-.. doxygenfile:: section.h
-   :project: GBS
-
-.. doxygenfile:: split.h
-   :project: GBS
-
-.. doxygenfile:: boolean.h
-   :project: GBS
-
-.. doxygenfile:: sweep.h
-   :project: GBS
-
-.. doxygenfile:: offset.h
-   :project: GBS
-
-.. doxygenfile:: coincident.h
-   :project: GBS
-
 Exact elementary geometry
 =========================
 
@@ -108,7 +54,7 @@ architecture notes ``docs/sources/design/brep2b_pr01_contacts.md`` and following
 Closest points by Newton's method (extrema, removal of NLopt): ``docs/sources/design/nlopt_removal.md``
 and the architecture notes ``docs/sources/design/nlopt_pr01_extrema.md`` and following.
 
-.. doxygenfile:: intersect/projection.h
+.. doxygenfile:: projection.h
    :project: GBS
 
 Minimization without derivatives in a box (Nelder-Mead): ``docs/sources/design/nelder_mead.md``.
@@ -124,60 +70,32 @@ Knot cleanup at export (STEP, IGES): ``docs/sources/design/export_knot_cleanup.m
 .. doxygenfile:: bssanalysis.h
    :project: GBS
 
-.. doxygenfile:: intersect/curves.h
+.. doxygenfile:: curves.h
    :project: GBS
 
-.. doxygenfile:: intersect/surface_surface.h
+.. doxygenfile:: surface_surface.h
    :project: GBS
 
-.. doxygenfile:: intersect/analytic_surfaces.h
+.. doxygenfile:: analytic_surfaces.h
    :project: GBS
 
-.. doxygenfile:: intersect/marching.h
+.. doxygenfile:: marching.h
    :project: GBS
 
-.. doxygenfile:: intersect/intersection_curve.h
+.. doxygenfile:: intersection_curve.h
    :project: GBS
 
-.. doxygenfile:: intersect/curve_surface.h
+.. doxygenfile:: curve_surface.h
    :project: GBS
 
-.. doxygenfile:: intersect/curve_pieces.h
+.. doxygenfile:: curve_pieces.h
    :project: GBS
 
-.. doxygenfile:: intersect/surface_pieces.h
+.. doxygenfile:: surface_pieces.h
    :project: GBS
 
-.. doxygenfile:: intersect/polynomial.h
+.. doxygenfile:: polynomial.h
    :project: GBS
 
-.. doxygenfile:: intersect/box.h
-   :project: GBS
-
-STEP reader (gbs-io/step)
-=========================
-
-Design: ``docs/sources/design/step_reader.md`` and the architecture notes
-``docs/sources/design/step_pr01_p21.md`` to ``step_pr10_python.md``.
-Python: ``gbs.brep.read_step(model, path)`` returns ``(root, report)``.
-
-.. doxygenfile:: reader.h
-   :project: GBS
-
-.. doxygenfile:: geometry.h
-   :project: GBS
-
-.. doxygenfile:: units.h
-   :project: GBS
-
-.. doxygenfile:: p21.h
-   :project: GBS
-
-.. doxygenfile:: p21_writer.h
-   :project: GBS
-
-.. doxygenfile:: geometry_writer.h
-   :project: GBS
-
-.. doxygenfile:: writer.h
+.. doxygenfile:: box.h
    :project: GBS

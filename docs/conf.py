@@ -57,6 +57,8 @@ breathe_projects = {
     "GBS":"../docs/xml/",
     }
 breathe_default_project = 'GBS'
+# every doxygenfile declares its namespaces (gbs, gbs::brep...) again: a duplicate by design
+suppress_warnings = ["duplicate_declaration.cpp"]
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ['_templates']
 

@@ -16,3 +16,13 @@ import render_all  # noqa: E402
 @pytest.mark.parametrize("name", render_all.CHAPTERS)
 def test_chapter_examples(name):
     importlib.import_module(name).verify()
+
+
+def test_python_reference_is_current():
+    """docs/sources/brep/reference/python.md lists every public name of gbs.brep, by theme
+    (python_themes.py), and is the page make_python_reference.py writes: a binding added, renamed
+    or removed shows here."""
+    sys.path.insert(0, str(EXAMPLES.parent / "reference"))
+    import make_python_reference
+
+    assert (EXAMPLES.parent / "reference" / "python.md").read_text() == make_python_reference.page()
