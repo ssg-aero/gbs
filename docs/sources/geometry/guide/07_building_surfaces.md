@@ -1,0 +1,187 @@
+# Building surfaces
+
+A surface is seldom given by its poles. This chapter builds surfaces from curves: through a row of
+sections (a loft), and through a network of crossing curves (a Gordon surface).
+
+```{image} ../images/lo_blade.png
+:alt: A twisted, tapered blade as a smooth surface through four profile sections drawn in red
+```
+
+Every line of code below comes from the script
+[`lofting.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/geometry/examples/lofting.py),
+which the tests run.
+
+Other ways of building a surface are in other chapters: through a grid of points
+([Interpolation](05_interpolation.md)), near scattered points
+([Approximation](06_approximation.md)), by turning or pushing a curve
+([Conics and primitives](04_conics_and_primitives.md)), and over a hole bounded by n curves
+([N-sided filling](../../brep/guide/09_n_sided_filling.md), in the guide of the BREP kernel since
+the fillets use it).
+
+## Lofting through sections
+
+```{literalinclude} ../examples/lofting.py
+:pyobject: section
+```
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [loft]"
+:end-before: "# [/loft]"
+:dedent: 4
+```
+
+`gbs.loft(sections)` returns the B-spline surface that holds every section, in their order. u
+runs along the sections and v across them, from 0 at the first to 1 at the last. The surface has
+one row of poles per section.
+
+- The sections need not have the same degree, knots or number of poles: they are first brought to
+  a common degree and common knots, without changing their shape. They may also have different
+  bounds; the surface runs from 0 to 1 along u.
+- The degree across the sections is 3 by default (the second argument), and never more than the
+  number of sections less one: two sections give a ruled surface.
+- The sections must run the same way, and their starting points should be aligned: nothing is
+  detected nor corrected, and sections that run opposite ways give a twisted surface.
+
+### The parameters of the sections
+
+Each section is a curve of constant v. By default gbs computes these values from the distances
+between the sections (the chord lengths between their poles, averaged): the five sections above,
+closer together at the bottom, are at v = 0, 0.137, 0.333, 0.670 and 1. They can also be imposed:
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [imposed]"
+:end-before: "# [/imposed]"
+:dedent: 4
+```
+
+```{image} ../images/lo_loft.png
+:alt: Twice the same five sections and the surface through them; on the left the lines of constant v are evenly spaced in height, on the right they are denser at the bottom where the sections are closer
+```
+
+Both surfaces hold the five sections. They differ between them, and in how the parameter v runs:
+with the computed values (left) v follows the distance, with even values (right) the surface runs
+faster where the sections are far apart. Impose the values when they mean something, a spanwise
+position for instance, or when two lofts must share them.
+
+### Sections that are not B-splines
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [converted]"
+:end-before: "# [/converted]"
+:dedent: 4
+```
+
+`loft` takes any curves. Those that are not polynomial B-splines (rational curves, offsets,
+curves on a surface...) are first approximated by one, of degree 5, within the deviation given by
+the third argument, 0.01 by default; the result is always a polynomial `BSSurface3d`. The surface
+then holds the approximations, not the sections. Here it stays within 3e-6 of the first arc.
+
+```{warning}
+The conversion can stop short of the end of a section. With the default deviation, the surface
+above runs along u from 0 to 3.14146, not to π: the last 1.3e-4 radian of the arcs is missing.
+With a deviation of 1e-5 the end is reached to 1e-10. This is a known defect; give a small
+deviation, or convert the sections yourself ([Approximation](06_approximation.md)) and check their
+bounds.
+```
+
+`gbs.loftbs` is the same for polynomial B-spline curves only, with no conversion; it refuses the
+others. In C++, `gbs::loft` keeps rational sections rational and returns a rational surface.
+
+### A blade
+
+Closed sections make a closed surface. Here a profile is scaled, twisted and stacked at four
+heights by moving its poles, which moves the curve the same way:
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [blade]"
+:end-before: "# [/blade]"
+:dedent: 4
+```
+
+The four sections have the same knots, being copies of one curve: the loft adds nothing along u.
+The surface closes on itself along the trailing edge, where its two sides u = u1 and u = u2 are
+the same curve.
+
+## A Gordon surface through a network
+
+A loft holds curves in one direction only. When curves are known in both, a Gordon surface holds
+them all.
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [network]"
+:end-before: "# [/network]"
+:dedent: 4
+```
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [gordon]"
+:end-before: "# [/gordon]"
+:dedent: 4
+```
+
+```{image} ../images/lo_gordon.png
+:alt: A surface through a network of four red curves one way and four blue curves the other way, which bulge between their sixteen crossing points
+```
+
+`gbs.gordonbs(u_curves, v_curves, tol)` takes the curves that run along u, in the order of
+increasing v, then the curves that run along v, in the order of increasing u. Each curve along u
+is a curve of constant v of the surface, and each curve along v a curve of constant u.
+
+### What the network must satisfy
+
+- Every curve of one family crosses every curve of the other, within `tol` (1e-6 by default).
+- **The crossings must be at the same parameters on all the curves of a family**: the curve along
+  y number i must cross every curve along x at the same parameter of those curves, here `u[i]`.
+  This is what interpolating each family with the same list of parameters ensures above. Curves
+  interpolated with `CHORD_LENGTH`, each with its own parameters, cross at different parameters
+  and are refused.
+
+gbs raises a `ValueError` otherwise, with the distance found. It does not reparametrize the
+curves to make them agree; do it before, with `CurveReparametrized` and an approximation, or build
+the curves with common parameters.
+
+The curves must be polynomial `BSCurve`; rational ones are not accepted.
+
+### How it is made
+
+A Gordon surface is a sum of three surfaces: the loft through the curves of the first family,
+plus the loft through those of the second, less the surface through the crossing points alone.
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [parts]"
+:end-before: "# [/parts]"
+:dedent: 4
+```
+
+```{image} ../images/lo_gordon_parts.png
+:alt: Three surfaces side by side: the loft through the red curves, smooth the other way; the loft through the blue curves, bulging like them; the smooth surface through the sixteen crossing points
+```
+
+The first surface misses the bulges of the blue curves, the second has them but misses the red
+curves between the crossings, the third knows the crossings only. Their sum less the third holds
+both families, and the script checks that it is the surface `gordonbs` returns.
+
+## In C++ only
+
+| Function | What it does |
+|---|---|
+| `gbs::loft(curves, spine, ...)` | a loft guided by a spine curve: at each section, the position and the tangent of the spine set the surface across |
+| `gbs::loft_approx(curves, spine, ...)` | a loft that approaches many sections in the least-squares sense, with fewer rows of poles than sections |
+| `gbs::loft` on rational curves | a rational loft, with no conversion |
+| `gbs::MovingFrame` | frames along a path, for sweeping a profile |
+
+The chapter on the C++ API shows them.
+
+## Limits
+
+- No surface swept along a path, no Coons patch and no ruled surface between two curves by name
+  (a loft of two sections is one). The BREP kernel sweeps a profile along a path into faces
+  ([Sweeps](../../brep/guide/05_sweeps.md)).
+- A loft imposes no tangent across its first and last sections, and no continuity with a
+  neighbouring surface.
+- Sections that are far from similar, or far from evenly placed for their number, make the
+  surface swing between them, as any interpolation does: add sections where the shape changes
+  fast.
+- In Python the loft of rational sections is polynomial, by approximation.
+- The loft guided by a spine has a test that draws its result without checking it, marked to be
+  fixed in the sources: take it as experimental.

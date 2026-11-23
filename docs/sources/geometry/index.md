@@ -37,6 +37,9 @@ guide/01_getting_started
 guide/02_curves
 guide/03_surfaces
 guide/04_conics_and_primitives
+guide/05_interpolation
+guide/06_approximation
+guide/07_building_surfaces
 ```
 
 ## Concepts
@@ -58,6 +61,8 @@ concepts/errors_and_execution
 :maxdepth: 1
 
 algorithms/evaluation_and_knots
+algorithms/interpolation_and_approximation
+algorithms/lofting_and_gordon
 ```
 
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
