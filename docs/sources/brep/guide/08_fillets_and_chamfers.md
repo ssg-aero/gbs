@@ -465,13 +465,139 @@ crossed by the seam of one of the two faces; a pocket bounded by the two ends of
 An overflow is refused, where SolidWorks keeps the edge or the surface (*overflow type*) and CATIA
 lets the user pick the edges to keep: below the target.
 
+## Conic sections and constant chord
+
+:::{note}
+**Merged after this version** (pull request #242, *Stage 7, PR 2: conic sections, fillets of
+constant chord*, merged into master on 23 November 2026). The script
+[`conics.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/conics.py)
+checks the results of this section; the tests skip it while the module does not have the
+behaviour.
+:::
+
+`FilletOptions.section` takes the section of the fillets, a `BlendSection`:
+
+| `BlendSection` | Section |
+|---|---|
+| `circular()` | the arc of circle (the default) |
+| `conic(rho)` | the conic of parameter `rho`, within ]0, 1[, tangent to the faces at the contacts of the arc |
+| `conic(law)` | `rho` following a `BlendLaw` along the edges |
+| `g2()` | the quartic of continuous curvature ([below](#fillets-of-continuous-curvature-g2)) |
+
+A conic section keeps the contacts of the fillet of radius r and its corner S, where the
+tangents to the faces meet. It changes the weight of S: the arc is the rational quadratic of
+poles P₁, S, P₂, the conic gives S the weight ρ / (1 − ρ) (*The NURBS Book* § 7.5). ρ = 0.5 is a
+parabola; ρ below that of the arc (0.4142 at a right angle) an ellipse, hollower; above it a
+hyperbola, fuller, closer to the sharp edge. CATIA and SolidWorks call it the *conic parameter*
+or *Conic Rho*.
+
+```{literalinclude} ../examples/conics.py
+:start-after: "# [conic]"
+:end-before: "# [/conic]"
+:dedent: 4
+```
+
+The material taken off is the area between the conic and the edge times the length of the edge,
+within 1e-9 (the area computed in the script by the formula of Green on the rational form).
+ρ = 0.4142 gives the volume of the arc. The sections below, the faces of the box in black: ρ = 0.3,
+the arc, 0.5 and 0.7, all between the same contacts.
+
+```{image} ../images/cn_sections.png
+:alt: The sections of four fillets of radius 0.3 across a right-angled edge, all from the same contacts - rho 0.3 the hollowest, the arc of circle, the parabola rho 0.5, and rho 0.7 the closest to the sharp corner
+```
+
+```{image} ../images/cn_box.png
+:alt: A box seen from the front, its two top edges filleted at r = 0.3 with conic sections, rho 0.3 on the left (hollow), rho 0.7 on the right (full)
+```
+
+The surface is an exact extrusion of degree (2, 1) along a straight centre line, with ρ
+constant; elsewhere, the B-spline through the exact conics at stations, as for the arcs:
+
+```{literalinclude} ../examples/conics.py
+:start-after: "# [conic_geometry]"
+:end-before: "# [/conic_geometry]"
+:dedent: 4
+```
+
+`circular` is false. At a corner, conic fillets meet in a vertex blend, never a sphere; along a
+chain of tangent edges they join.
+
+ρ can follow a `BlendLaw` along the edges (`BlendPoint(edge, at, value)`, `at` the fraction of the
+length of the edge), smooth or linear. Where a linear law of ρ kinks, the surface folds: the
+sections are the same on both sides, but sweep differently past it. A fillet of constant radius
+is then cut there into pieces that share their section, one face each:
+
+```{literalinclude} ../examples/conics.py
+:start-after: "# [rho_law]"
+:end-before: "# [/rho_law]"
+:dedent: 4
+```
+
+```{image} ../images/cn_ridge.png
+:alt: The end of a box whose top edge is filleted at r = 0.3 with rho rising from 0.3 at the ends to 0.7 in the middle, in two faces that meet at the middle of the edge
+```
+
+This fillet takes off the volume of the linear law from 0.3 to 0.7 within 1e-5: both laws take
+the same values of ρ as often. With a radius law (or a constant chord), a kinked law of ρ is
+refused.
+
+`fillet_chordal(model, solid, edges, chord)` keeps the contacts `chord` apart along the whole
+edge; the radius follows the angle of the faces, c / (2 sin(φ/2)) between planes whose normals
+make the angle φ. CATIA calls it a *chordal fillet*. On a prism whose vertical edges have angles of
+90° and 135°, the fillets all have the same width:
+
+```{literalinclude} ../examples/conics.py
+:start-after: "# [chordal]"
+:end-before: "# [/chordal]"
+:dedent: 4
+```
+
+```{image} ../images/cn_chordal.png
+:alt: A prism on a pentagon seen from above, its five vertical edges filleted at a chord of 0.3, the fillets of the right angles narrower in radius, those of the 135 degree angles wider in radius, all of the same width
+```
+
+Along a curved edge the radius varies. On the rim of the cylinder cut by a tilted plane (the
+cylinder of height 3 of [Pockets swallowed by a fillet](#pockets-swallowed-by-a-fillet)), the
+faces meet at angles that change along the ellipse: at a chord of 0.2 the radius goes from 0.1155
+to 0.2, the chord held within 1e-6.
+
+```{literalinclude} ../examples/conics.py
+:start-after: "# [chordal_rim]"
+:end-before: "# [/chordal_rim]"
+:dedent: 4
+```
+
+```{image} ../images/cn_rim.png
+:alt: Left, a cylinder cut by a plane tilted by 30 degrees; right, the same cylinder with the elliptic rim of its cut face filleted at a constant chord of 0.2
+```
+
+`fillet_chordal_geometry(model, solid, edge, chord)` returns its `EdgeBlend`. The radius is
+found station by station: a secant on r, the ball placed on both faces by Gauss-Newton, the
+balls marched from the middle of the edge; the fillet is then that of the radius law r(t), with
+the section of the options (a conic too). Between two planes the radius is constant, yet the
+surface is a rational B-spline, not a `CylindricalSurface`: it lies on the cylinder of radius
+c/√2 within 4e-13, but `exact` is false and `variable` true.
+
+Refused: ρ out of ]0, 1[ (`invalid_bounds`); a conic section on a radius law that kinks, in an
+edge or at a vertex of a chain, and a kinked law of ρ with a radius law
+(`non_generic_configuration`):
+
+```{literalinclude} ../examples/conics.py
+:start-after: "# [conic_refused]"
+:end-before: "# [/conic_refused]"
+:dedent: 4
+```
+
+Also refused: an arc of more than 170° (faces nearly tangent), and a ball of the chord that does
+not rest on both faces. OpenCascade has neither conic sections nor a constant chord.
+
 ## Fillets of continuous curvature (G2)
 
 :::{note}
 **Merged after this version** (pull request #245, *Stage 7, PR 3: G2 sections of fillets*, merged
 into master on 23 November 2026). `FilletOptions.section` and `BlendSection` come from pull
-request #242 (conic sections, constant chord), merged too and not described in these pages yet.
-The script [`g2.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/g2.py)
+request #242: see [Conic sections and constant chord](#conic-sections-and-constant-chord). The
+script [`g2.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/g2.py)
 checks the results of this section; the tests skip it while the module does not have the
 behaviour.
 :::
@@ -555,7 +681,7 @@ A law that kinks is refused, before any surface is built:
 ```
 
 Also refused (`non_generic_configuration`): a constant chord with a G2 section
-(`fillet_chordal`, pull request #242); at a vertex of a chain where the radius law changes its
+(`fillet_chordal`); at a vertex of a chain where the radius law changes its
 slope, G2 fillets that do not join; an arc of more than 170° (faces nearly tangent).
 
 On a B-spline face, the curvature of the face kinks where a contact crosses a knot below C3, or
@@ -629,8 +755,11 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
 ## Limits
 
 - In this version the sections of the fillets are arcs of circle only. Conic sections and a
-  constant chord (pull request #242) and G2 sections (pull request #245, see
-  [above](#fillets-of-continuous-curvature-g2)) were merged after it.
+  constant chord (pull request #242, see [above](#conic-sections-and-constant-chord)) and G2
+  sections (pull request #245, see [above](#fillets-of-continuous-curvature-g2)) were merged after
+  it.
+- A fillet of constant chord between two planes is a rational B-spline lying on the cylinder,
+  not a cylinder: below the target.
 - The distances of a chamfer are constant in this version (see the box below for pull request
   #241, merged after it).
 - There is no face blend (a fillet between two faces that share no edge).

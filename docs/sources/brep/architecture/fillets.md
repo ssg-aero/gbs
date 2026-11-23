@@ -386,6 +386,69 @@ of the box (2.6e-9) or setbacks at a corner (1e-8); the bump in the corner of an
 filleted L within 1e-9; a chip across the rim of a dome gives the filleted dome within 1e-8,
 also where the bridge crosses the origin of the circle (§ 6).
 
+## Conic sections and constant chord
+
+**Merged after this version** (pull request #242, merged into master on 23 November 2026). The
+decisions are in
+[`brep_palier7_blend_sections.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier7_blend_sections.md)
+(§ 4.1 to § 4.3), the work in
+[`brep7_pr02_conic_chordal.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep7_pr02_conic_chordal.md)
+(both in French). `BlendSection` (`SectionKind::Circular`, `Conic`, and `G2` since pull request
+#245) is carried by `FilletOptions::section` and turned into the section of each edge by
+`sections_on_edges` (`blend.h`) or `section_of_edge` (`fillet_geometry`).
+
+**The conic.** At each station the circular fillet of the radius gives the centre, the two
+contacts and the rational arc P₁, S, P₂, S the corner of the tangents to the faces. The conic
+keeps these poles and replaces the weight cos(φ/2) of S by w = ρ / (1 − ρ): no new geometry, the
+contacts, the centre line and the topology are those of the circular fillet. `conic_section`
+refuses an arc of more than 170°, where S goes too far.
+
+**The surface.**
+
+- **An exact extrusion** of degree (2, 1) when ρ is constant and the centre line straight: all
+  the sections are the same conic, translated. At ρ = 0.414 and a right angle, it is within 1e-12
+  of the cylinder of the circular fillet.
+- **Elsewhere** the Hermite skin of stage 4 (`skinned`) through the conics, its normal checked
+  against that of the exact sections next to it, not against the radius of the ball.
+- **A law of ρ** is given on the parameter of the edge. For a fillet of constant radius the
+  surface runs on the parameter of the centre line; the law is mapped onto it linearly between
+  the vertices, where both match. Without that, ρ was read at the wrong place: the volume test
+  found 0.071 taken off instead of 0.047.
+- **Kinks of a law of ρ.** The true surface folds there (up to 6.5° for ρ = 0.3, 0.7, 0.3 at
+  r = 0.3), which a smooth skin cannot follow. A fillet of constant radius is cut there into
+  pieces, one skin each, sharing the section at the kink (an arc common in the solid); the centre
+  line and the contacts are joined C0 across them. With a radius law (the chord included) a
+  kinked law of ρ is refused.
+
+**The constant chord.** At each parameter t of the edge, its continuations included, r(t) is the
+radius of the ball that touches the two faces, in the plane normal to the edge, at two points c
+apart:
+
+- a secant on r, started from c / (2 sin(φ/2)), the value between planes;
+- for each r, the ball placed by Gauss-Newton on the four parameters of the contacts, its centre
+  common to both faces and in the normal plane;
+- the balls **marched** from the middle of the edge in steps of 1/64. Starting from the nearest
+  point made r jump to another solution in the continuation (0.178 instead of 0.117), and the
+  surface could not be approximated;
+- r known as far as `fillet_law` continues the fillet: max(`extension`, 1.5) times the larger of
+  c and the radius, a quarter more for a growing radius; held constant beyond. With `extension`
+  times max(c, r) only, every chain of edges failed (code review, § 10 of the note).
+
+r(t) is then the law of a variable fillet of stage 5 (`fillet_law`, the envelope of the balls),
+with the section of the options.
+
+**Corners.** `EdgeBlend::circular` is false for a conic section. A sphere is tried at a corner
+only when all the fillets are arcs of circle; otherwise the corner is a vertex blend of stage 6,
+its ribbons the sections at the setbacks, whatever their shape.
+
+Measured (`tests_brep_blend_sections`, 11 cases, `conics.py`): ρ = 0.3, 0.5 and 0.7 on a box edge
+against the area of the conic (Green) within 1e-9; a law of ρ within 1e-5; the rim of a cylinder
+with a conic of 0.6 against Pappus within 1e-5; the chord at right angles and at 120° within
+1e-7, on the rim of a cylinder within 1e-6, around a stadium slab (a chain) within 3e-8 of the
+fillet of radius c/√2, along the elliptic rim of a tilted cut within 1e-6. Each radius of the
+chord costs a secant of a few Gauss-Newton steps with a numerical Jacobian, cached: a few tenths
+of a second per edge.
+
 ## G2 sections
 
 **Merged after this version** (pull request #245, merged into master on 23 November 2026): the
@@ -467,6 +530,8 @@ that target.
 | Limit | Status | Source |
 |---|---|---|
 | Sections of circle only in this version; conic sections and constant chord (pull request #242) and G2 sections (pull request #245) merged after it | Was below the target: options of CATIA and SolidWorks | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier7_blend_sections.md` § 9 |
+| Conic sections: refused on a radius law that kinks (in an edge or at a chain vertex); a kinked law of ρ in pieces for a constant radius, refused with a radius law; the law of ρ mapped linearly onto the centre line between the vertices, approximate on a curved edge | Below the target | `brep7_pr02_conic_chordal.md` § 8 |
+| Constant chord: between planes, a rational B-spline on the cylinder (4e-13), not a cylinder (`exact` false); no G2 section | Below the target; OpenCascade has neither conic nor chord | measured by `conics.py`; `brep7_pr02_conic_chordal.md` § 4.3 |
 | G2 sections: vertex blends between G2 fillets G1 only; no constant chord with a G2 section; at a chain vertex where the radius law changes slope, G2 fillets that do not join are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face; contacts defined by projection on the tangent of the arc, not compared with CATIA and SolidWorks on curved faces | Below the target (G2 vertex blends in CATIA); OpenCascade has no G2 fillet | `brep7_pr03_g2_sections.md` § 8, `brep_palier7_blend_sections.md` § 9 |
 | Chamfers at constant distances only in this version | Below the target; variable chamfers and distance-angle merged after it (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
 | An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, merged after it) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |

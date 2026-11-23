@@ -74,6 +74,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Limit | Status | Source |
 |---|---|---|
 | Circular sections only in this version; conic sections, constant chord (pull request #242) and G2 sections (pull request #245) merged after it. | Below target | `brep_palier5_variable_fillets.md` § 1.2; `brep_palier7_blend_sections.md` § 9 |
+| Conic sections (pull request #242): refused on a radius law that kinks; a kinked law of ρ in pieces for a constant radius, refused with a radius law. Constant chord: a B-spline, not the cylinder, between planes. | Below target | `brep7_pr02_conic_chordal.md` § 8; `conics.py` |
 | G2 sections (pull request #245): vertex blends between them G1 only; no constant chord; G2 fillets that do not join at a chain vertex where the radius law changes slope are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face. | Below target | `brep7_pr03_g2_sections.md` § 8 |
 | Chamfers at constant distances only (laws and distance-angle merged after this version, pull request #241). | Below target | `brep_palier6_vertex_blends.md` § 1.2 |
 | An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version. Pull request #244, merged after this version, swallows such pockets, not yet under a chamfer, across the seam of a face, or between the two ends of one edge. | Below target | `brep_swallowed_faces.md` § 0, § 5; `brep_swallowed_faces_pr01.md` § 5 |
@@ -142,6 +143,7 @@ reported to be fixed.
 | The STEP writer skips a co-edge without pcurve silently, where its design note announces an error. | `writer.h`; `step_writer.md` § 7 |
 | `read_step` with `target_unit_mm` into a non-empty model of another unit raises `invalid_file`, a misleading code. | `reader.h` |
 | A fillet refused for its `angular_tol` reports that the surface cannot be approximated within `approx_tol`. | `fillet.h` |
+| A fillet of constant chord between two planes is a B-spline (`exact` false), where its design note (§ 4.3) and the gallery announce a cylinder. | `fillet.h`; `brep7_pr02_conic_chordal.md` § 4.3 |
 | The default deflection, 1e-3 of the diagonal, is taken on the sampled bounding box: 2.5 % smaller than announced on a sphere. | `mesh.h`, [Meshing](guide/10_meshing.md) |
 | A face stopped at `max_points` is listed both in `incomplete` and in `folded`. | `mesh.h` |
 | In Python, `shell.faces[0] = ...` changes a copy and does nothing; the `repr` of a `CheckEntry` does not say the type of its entity; `IgesExportReport` has no `repr` and `IgesWriter.model()` is not bound (IGES files are always in millimetres). | `gbsBindBrep.cpp`, `gbsbind.cpp` |
