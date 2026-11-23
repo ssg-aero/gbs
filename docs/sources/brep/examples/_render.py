@@ -13,7 +13,41 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "examples")
 
 import gbs_examples as ex  # noqa: E402
 
-edge_lines = ex.edge_lines
+
+
+def seam_edges(m, shape):
+    """The seams of `shape`: the edges that one face runs twice, once in each sense, where its
+    periodic surface closes on itself. (The gallery also hides the edges between two faces on the
+    same surface; the guide draws them, since a split or a boolean without unification makes them
+    real edges of the BREP.)"""
+    seams = set()
+    for f in ex.brep.explore_faces(m, shape):
+        seen = set()
+        for w in m.face(f).wires:
+            for ce in m.wire(w).coedges:
+                (seams if ce.edge.index in seen else seen).add(ce.edge.index)
+    return seams
+
+
+def edge_lines(m, shape, samples=48, seams=False):
+    """The edges of `shape` as a PyVista polyline set, without the degenerate edges of the poles and
+    apexes, and without the seams unless `seams`."""
+    import numpy as np
+    import pyvista as pv
+
+    hidden = set() if seams else seam_edges(m, shape)
+    points, lines = [], []
+    for e in ex.brep.explore_edges(m, shape):
+        ed = m.edge(e)
+        if ed.degenerate or ed.curve is None or e.index in hidden:
+            continue
+        start = len(points)
+        for k in range(samples + 1):
+            points.append(np.asarray(ed.curve.value(ed.u1 + (ed.u2 - ed.u1) * k / samples)))
+        lines.append([samples + 1, *range(start, start + samples + 1)])
+    if not points:
+        return None
+    return pv.PolyData(np.array(points), lines=np.hstack(lines))
 face_polydata = ex.face_polydata
 PALETTE = ex.PALETTE
 
@@ -63,6 +97,12 @@ def plotter(size=SIZE):
     """An off-screen plotter on a white background."""
     import pyvista as pv
 
+    from vtkmodules.vtkRenderingCore import vtkMapper
+
+    # the edges lie on the faces: without an offset of the polygons, VTK hides them where the faces
+    # meet tangentially (a fillet and its faces, the zones of a revolution)
+    vtkMapper.SetResolveCoincidentTopologyToPolygonOffset()
+    vtkMapper.SetResolveCoincidentTopologyPolygonOffsetParameters(2.0, 8.0)
     p = pv.Plotter(off_screen=True, window_size=size)
     p.set_background("white")
     p.enable_anti_aliasing("ssaa")
