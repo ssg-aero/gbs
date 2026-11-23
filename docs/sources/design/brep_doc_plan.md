@@ -37,7 +37,7 @@ pages y renvoient par lien GitHub. Ce choix revient à Sébastien (question 2).
 docs/
   index.rst                      toctree : guide BREP, concepts, architecture, limites, référence, exemples existants
   conf.py                        + myst_parser ; exclude_patterns pour sources/design (notes françaises, dont ce plan)
-  requirements.txt               sphinx, breathe, myst-parser, sphinx_rtd_theme
+  requirements.txt               sphinx, breathe, myst-parser, piccolo_theme
   sources/brep/
     index.md                     page d'accueil du noyau : ce qu'il fait, cible de qualité, état, organisation
     guide/                       guide d'utilisation (Python d'abord, C++ au chapitre 12)
@@ -122,7 +122,9 @@ matplotlib, déjà dépendance de pyvista.
 1. **Outils de construction.** Installer dans `dev-3.13` : sphinx 8.2.3, breathe 5.1.0,
    myst-parser 5.2.0, sphinx_rtd_theme 3.1.0, doxygen 1.18.0. Le dry-run du 23 nov. ajoute 19
    paquets et n'en modifie aucun. `docs/requirements.txt` reçoit les quatre paquets Python. Ce
-   sont des dépendances de construction de la doc seulement.
+   sont des dépendances de construction de la doc seulement. Relecture du chapitre 1 (23 nov.) :
+   thème Piccolo (`piccolo-theme` 0.24.0 sur conda-forge, seul paquet ajouté) à la place de
+   sphinx_rtd_theme, colonne de contenu portée de 45rem à 64rem par `_static/custom.css`.
 2. **Bindings à jour.** Le `pygbs` installé date du 19 nov. et n'a ni `fill_n_sided` ni les
    raccords de sommet. Je compile les bindings de master dans un dossier `build-doc` et les
    charge par `PYTHONPATH`, sans réinstaller le `pygbs` de l'environnement.
@@ -132,8 +134,8 @@ matplotlib, déjà dépendance de pyvista.
 4. **`Doxyfile`.** Ajouter `gbs-io/iges.h`, `iges_brep.h`, `mesh_writer.h`, `obj.h`, `files.h` à
    `INPUT` ; exclure les espaces `*_detail` et `detail` de la référence.
 5. **Figures.** `render_all.py` exécute les scripts d'exemple et écrit les PNG dans
-   `sources/brep/images`, 800 × 600, quantifiées en 256 couleurs avec Pillow (environ 40 Ko par
-   image, une cinquantaine d'images, 2 à 3 Mo en tout).
+   `sources/brep/images`, 1200 × 800 (largeur de la colonne), quantifiées en 256 couleurs avec
+   Pillow (20 à 80 Ko par image, une cinquantaine d'images, 2 à 3 Mo en tout).
 6. **Tests des exemples.** `python/tests/test_doc_examples.py` exécute chaque script d'exemple
    sans rendu et vérifie ses assertions (validité, volumes), comme `test_examples.py` le fait
    pour la galerie. Les exemples C++ sont une cible doctest de `tests/`, lancée par ctest.
