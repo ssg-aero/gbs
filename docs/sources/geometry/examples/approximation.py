@@ -77,7 +77,8 @@ def curve_to_bspline():
                          [0.0, 0.0, 0.0, 0.0, 1 / 3, 2 / 3, 1.0, 1.0, 1.0, 1.0], 3)
     offset = gbs.CurveOffset2d_func(base, lambda u, d: 0.3 if d == 0 else 0.0)
 
-    # sampled where its chords deviate by 1e-2, fitted to 1e-4 on average (1e-3 at most), degree 3
+    # sampled until it turns by less than 1e-2 between samples; fitted to 1e-4 on average (1e-3 at
+    # most); degree 3
     spline = gbs.approx(offset, 1e-2, 1e-4, 3)
     spline.bounds()             # [0.0, 1.0]: the parameters of the offset are kept
     # [/curve]

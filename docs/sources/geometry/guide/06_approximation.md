@@ -93,8 +93,9 @@ edit them, join them or write them to a file, they are approximated by a B-splin
 
 `approx(curve, deviation, tol, degree)` works in two steps:
 
-1. the curve is sampled: 30 points to begin with, then more wherever a chord between two
-   consecutive points is farther than `deviation` from the curve;
+1. the curve is sampled: 30 points to begin with, then more wherever the curve turns between two
+   consecutive points by more than `deviation`. That argument is an angle (its sine), not a
+   distance: it does not depend on the size of the curve;
 2. the samples are fitted as above, to a mean deviation of `tol` and a largest one of 10 `tol`.
 
 The B-spline keeps the parameters of the curve: its point at u is near the point of the curve at

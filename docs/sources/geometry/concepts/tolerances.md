@@ -25,7 +25,8 @@ asked at an end does nothing.
 `knot_eps` is absolute, not relative to the length of the interval of the parameter. With knots
 of a few hundreds, the rounding of one operation is already larger than it: keep the parameters
 of the order of 1, or compare them yourself. (`changeBounds` brings a curve to the interval
-wanted.)
+wanted.) This is not a remote case: sections whose parameters run over thousands give a wrong
+lofted surface ([Building surfaces](../guide/07_building_surfaces.md)).
 
 ## Distances
 
@@ -34,12 +35,15 @@ wanted.)
 | `extrema_tol` | 1e-6 | the closest points (`extrema_*`), and the distance under which two points are the same for the intersections (`tol`) |
 | `approx_dev_max` | 1e-3 | the largest deviation accepted by an approximation |
 | `approx_dev_avg` | 1e-4 | its mean deviation |
-| `bs_conversion_dev` | 0.01 | the deviation of a curve converted to a B-spline, as `loft` does with sections that are not B-splines |
 | `delaunay_tol` | 1e-10 | the constrained Delaunay triangulation |
 
 These are lengths, in the unit of the model, which gbs does not know: with a part in millimetres
 and one in metres, the same default does not mean the same precision. Give the tolerance when the
 size of the geometry is far from 1.
+
+One default is an angle, not a length: `bs_conversion_dev`, 0.01, the sine of the largest turn of
+a curve between two samples when it is sampled to be converted to a B-spline, as `loft` does with
+sections that are not B-splines.
 
 The intersections take two more numbers: `angular_tol`, 1e-3, the sine of the angle under which
 two curves or two surfaces that cross are said tangent, and `max_pairs`, 200 000, a cap on the

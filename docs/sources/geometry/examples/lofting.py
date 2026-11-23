@@ -50,8 +50,8 @@ def other_sections():
     # [converted]
     low = gbs.build_circle_arc(1.0, 0.0, math.pi)       # a rational arc
     high = gbs.build_circle_arc(0.5, 0.0, math.pi, [[0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
-    cone = gbs.loft([low, high])        # each arc approximated by a B-spline, within 0.01 by default
-    closer = gbs.loft([low, high], 3, 1e-5)     # within 1e-5
+    cone = gbs.loft([low, high])        # each arc converted to a polynomial B-spline
+    closer = gbs.loft([low, high], 3, 1e-5)     # more samples of each arc: a finer conversion
     # [/converted]
     return low, high, cone, closer
 

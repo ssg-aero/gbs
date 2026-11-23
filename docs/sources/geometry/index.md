@@ -41,6 +41,8 @@ guide/05_interpolation
 guide/06_approximation
 guide/07_building_surfaces
 guide/08_editing_and_joining
+guide/09_analysis
+guide/10_closest_points
 ```
 
 ## Concepts
@@ -65,6 +67,7 @@ algorithms/evaluation_and_knots
 algorithms/interpolation_and_approximation
 algorithms/lofting_and_gordon
 algorithms/offsets
+algorithms/closest_points
 ```
 
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the

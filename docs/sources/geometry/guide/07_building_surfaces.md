@@ -72,16 +72,27 @@ position for instance, or when two lofts must share them.
 ```
 
 `loft` takes any curves. Those that are not polynomial B-splines (rational curves, offsets,
-curves on a surface...) are first approximated by one, of degree 5, within the deviation given by
-the third argument, 0.01 by default; the result is always a polynomial `BSSurface3d`. The surface
-then holds the approximations, not the sections. Here it stays within 3e-6 of the first arc.
+curves on a surface...) are first converted to one, of degree 5; the result is always a polynomial
+`BSSurface3d`. The surface then holds the conversions, not the sections. Here it stays within
+3e-6 of the first arc.
+
+The conversion samples the section, then fits the samples
+([Approximation](06_approximation.md)):
+
+- the third argument, 0.01 by default, sets the sampling: an angle between consecutive samples,
+  not a distance. A smaller value gives more samples;
+- the fit is always to 1e-3 at most and 1e-4 on average, in the unit of the model. These two
+  tolerances cannot be given;
+- the converted section is parametrized by the length along its samples, not by the parameter of
+  the section: the surface above runs along u from 0 to 3.1415, the length of the arc of radius 1.
 
 ```{warning}
-The conversion can stop short of the end of a section. With the default deviation, the surface
-above runs along u from 0 to 3.14146, not to π: the last 1.3e-4 radian of the arcs is missing.
-With a deviation of 1e-5 the end is reached to 1e-10. This is a known defect; give a small
-deviation, or convert the sections yourself ([Approximation](06_approximation.md)) and check their
-bounds.
+On a large model this goes wrong. The same two arcs with radii of 1000 give a surface that is
+off by 521 from the first arc, without an error: the converted sections are parametrized from 0 to
+3141, and gbs compares knots with an absolute tolerance that such large parameters defeat
+([Tolerances](../concepts/tolerances.md)). This is a known defect. Convert the sections yourself,
+bring them to [0, 1] with `changeBounds`, and loft them with `loftbs`: the surface is then within
+1.2e-4 of the arc.
 ```
 
 `gbs.loftbs` is the same for polynomial B-spline curves only, with no conversion; it refuses the
