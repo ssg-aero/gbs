@@ -4,8 +4,8 @@
 |---|---|
 | Objet | Plan de la documentation publique de gbs hors noyau BREP : documentation technique et guide d'utilisation illustré |
 | Base | `geometry_doc_inventory.md` (même dossier), établi sur `origin/master` au commit 3eaf9ae |
-| Branche | `docs/geometry-guide`, créée depuis `origin/master`, non poussée |
-| Statut | À valider |
+| Branche | `docs/geometry-guide`, empilée sur `docs/brep-guide`, non poussée |
+| Statut | Validé le 2026-11-23 : recommandations du § 7 retenues. Question 1 : branche recréée depuis la tête de `docs/brep-guide` (e1d1bdc). Question 5 : les bancs parallèles seront rejoués sur les deux machines Linux à 64 fils de Sébastien (192.168.0.109, EPYC 7773X ; 192.168.0.23, EPYC 7702) |
 | Pendant | `brep_doc_plan.md` (branche `docs/brep-guide`), validé et rédigé le 2026-11-23 : ses choix sont repris ici |
 
 ## 1. Périmètre

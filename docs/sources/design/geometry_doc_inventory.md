@@ -4,7 +4,7 @@
 |---|---|
 | Objet | Inventaire des fonctions de gbs hors noyau BREP (fonctions de base, courbes, surfaces, construction, interpolation, approximation, analyse, extrema, intersections, maillage, entrées-sorties, rendu, pont OCCT) et de leurs bindings Python, préalable à la documentation publique |
 | État | `origin/master` au commit 3eaf9ae (après la PR #244), le 2026-11-23 |
-| Statut | À valider, avec le plan (`geometry_doc_plan.md`) |
+| Statut | Validé le 2026-11-23 avec le plan (`geometry_doc_plan.md`) |
 | Sources | En-têtes lus en entier ; tests C++ et Python lus par cas (noms, commentaires, assertions, extraits) ; bindings ; notes de `docs/sources/design/` ; `News.md`, `ReadMe.md`, `bench/` ; notebooks de `docs/sources/theory/` |
 | Pendant | `brep_doc_inventory.md` et `brep_doc_plan.md` (branche `docs/brep-guide`) pour le noyau BREP |
 
