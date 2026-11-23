@@ -16,3 +16,4 @@ limites.
 | `moved_to_constraints` (courbe) passe `constraints` au lieu de `constraints_delta` | `gbs/bscshaping.h:155` | lecture | — |
 | `BSCurve2d_f` précédé d'une ligne `template` orpheline | `gbs/bscurve.h:827` | lecture | — |
 | `gbs.tangential_direction` lié à `gbs::normal_direction` | `python/gbsbind.cpp:659-664` | lecture | — |
+| `increaseDegree` vers un degré ≥ 13 rend une courbe fausse sans erreur : `increase_bezier_degree` appelle `binomial_law<T, int>`, dont le `factorial` en `int` déborde au-delà de 12!. La cubique de `curves.py` élevée au degré 12 est exacte à 2e-15 ; au degré 13 l'écart est 13,7, au degré 14 il est 397 | `gbs/knotsfunctions.ixx:839`, `gbs/math.ixx:44-67` | exécution Python, 2026-11-23 | `algorithms/evaluation_and_knots.md`, limites |

@@ -52,6 +52,14 @@ concepts/tolerances
 concepts/errors_and_execution
 ```
 
+## How it works
+
+```{toctree}
+:maxdepth: 1
+
+algorithms/evaluation_and_knots
+```
+
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
 Python tests, which check every result the chapters state, and they render the figures of the
 guide:
