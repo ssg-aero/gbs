@@ -79,6 +79,14 @@ algorithms/meshing
 algorithms/export
 ```
 
+## Performance, limits and reference
+
+```{toctree}
+:maxdepth: 1
+
+performance
+```
+
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
 Python tests, which check every result the chapters state, and they render the figures of the
 guide:

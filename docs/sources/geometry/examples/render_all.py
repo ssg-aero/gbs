@@ -17,7 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 # the example scripts, in the order of the chapters of the guide
-CHAPTERS = ["getting_started", "concepts", "curves", "surfaces", "conics", "interpolation", "approximation", "lofting", "joining", "analysis", "closest", "intersections", "transformations", "grids", "files", "plotting"]
+CHAPTERS = ["getting_started", "concepts", "curves", "surfaces", "conics", "interpolation", "approximation", "lofting", "joining", "analysis", "closest", "intersections", "transformations", "grids", "files", "plotting", "performance"]
 
 
 def main():

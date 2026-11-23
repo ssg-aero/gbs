@@ -1,0 +1,28 @@
+CURVE interpolation, degree=3, vs #points (total interpolate() ms)
+n_points        time ms       x prev
+-----------------------------------------
+50                0.006            -
+100               0.012    1.860000x
+200               0.022    1.921118x
+400               0.046    2.078404x
+800               0.111    2.395846x
+
+CURVE interpolation, n_points=200, vs degree (total ms)
+degree          time ms
+--------------------------
+1                 0.016
+2                 0.018
+3                 0.022
+5                 0.028
+7                 0.035
+9                 0.037
+
+SURFACE interpolation, bidegree=(3,3), vs grid side N (NxN) (total ms)
+N                 poles      time ms       x prev
+-------------------------------------------------------
+8                    64        0.011            -
+12                  144        0.014    1.338656x
+16                  256        0.023    1.644102x
+24                  576        0.047    2.037567x
+32                 1024        0.084    1.768179x
+[sink=57]
