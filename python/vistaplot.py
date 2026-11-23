@@ -110,13 +110,10 @@ def plot_curves(crv_lst: list, col_lst: list = [], def_col="Tomato", jupyter_bac
         crv_lst (list): Curves to plot.
         col_lst (list, optional): List of collors, if missing, filled with default. Defaults to [].
         def_col (str, optional): Default curve colors. Defaults to "Tomato".
-        jupyter_backend (str, optional): Jupyter notebook plotting backend to use.  One of the
-            following:
-            * ``'none'`` : Do not display in the notebook.
-            * ``'pythreejs'`` : Show a ``pythreejs`` widget
-            * ``'static'`` : Display a static figure.
-            * ``'ipygany'`` : Show a ``ipygany`` widget
-            * ``'panel'`` : Show a ``panel`` widget.
+        jupyter_backend (str, optional): Jupyter notebook plotting backend to use. One of
+        ``'none'`` (do not display in the notebook), ``'pythreejs'`` (a ``pythreejs`` widget),
+        ``'static'`` (a static figure), ``'ipygany'`` (an ``ipygany`` widget),
+        ``'panel'`` (a ``panel`` widget).
     Returns:
         pv.Plotter: [description]
     """    

@@ -189,16 +189,16 @@ namespace gbs
         return length<T,dim,N>(crv,u1,u2,d, adaptive);
     }
 /**
- * Calculate the absolute curvature of a curve.
+ * Calculate the curvilinear abscissa of a curve: the parameter u as a function of the arc length s.
  * @tparam T The floating-point type.
  * @tparam dim The dimension of the curve.
  * @tparam N The number of divisions for length calculation.
  * @param crv The curve object.
  * @param u1 The starting parameter value.
  * @param u2 The ending parameter value.
- * @param n The number of divisions to calculate the curvature (default: 30).
+ * @param n The number of points of the approximation (default: 30).
  * @param p The degree of the B-spline curve (default: 3).
- * @return A BSCfunction object representing the absolute curvature.
+ * @return A BSCfunction giving the parameter u for an arc length s.
  */
     template <typename T, size_t dim, size_t N = N_gauss_pt>
     auto abs_curv(const Curve<T, dim> &crv, T u1, T u2, size_t n = 30, size_t p = 3) -> BSCfunction<T>
