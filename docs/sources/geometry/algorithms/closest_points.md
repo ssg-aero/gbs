@@ -51,7 +51,7 @@ cover every minimum. A grid of samples misses a minimum that lies between two sa
 best-first branch and bound instead.
 
 1. **Pieces.** The curve is cut into its Bézier pieces, and a surface into patches
-   (the page on intersections describes these pieces, which the intersections share).
+   ([Intersections](intersections.md) describes these pieces, which the intersections share).
 2. **Lower bounds.** For each piece, a distance that no point of the piece can beat: the distance
    to the box of its poles, tightened by a slab around its chord (or around the plane of a patch).
 3. **Best first.** The pieces wait in a queue ordered by their lower bound. The one with the
