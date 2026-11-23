@@ -45,7 +45,6 @@ extensions = [
     "sphinx.ext.autodoc",
     "sphinx.ext.mathjax",
     "sphinx.ext.viewcode",
-    "sphinx_rtd_theme",
     "myst_parser",
 ]
 
@@ -76,8 +75,10 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store', 'html', 'xml',
 # a list of builtin themes.
 #
 # html_theme = 'alabaster'
-import sphinx_rtd_theme
-html_theme = "sphinx_rtd_theme"
+html_theme = "piccolo_theme"
+html_theme_options = {
+    "source_url": "https://github.com/ssg-aero/gbs",
+}
 
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,

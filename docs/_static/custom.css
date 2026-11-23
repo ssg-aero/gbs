@@ -1,2 +1,12 @@
-/* Images of the BREP guide: never wider than the text */
-.rst-content img { max-width: 100%; height: auto; }
+/* Piccolo theme: a content column wider than its 45rem, so that figures can be shown larger;
+   the two sidebars (15rem each) are kept, and the column stays centred between them. */
+div.document div.documentwrapper,
+div.button_nav_wrapper div.button_nav {
+  max-width: 64rem;
+}
+
+/* Figures: the width of the column at most, never wider than their pixels. */
+div.document img {
+  max-width: 100%;
+  height: auto;
+}

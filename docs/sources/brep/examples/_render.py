@@ -18,7 +18,7 @@ face_polydata = ex.face_polydata
 PALETTE = ex.PALETTE
 
 IMAGES = pathlib.Path(__file__).resolve().parent.parent / "images"
-SIZE = (800, 600)
+SIZE = (1200, 800)
 
 
 # lighter than the defaults of PyVista, so that the faces turned away from the light keep their color

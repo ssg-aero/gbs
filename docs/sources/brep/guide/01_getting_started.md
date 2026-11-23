@@ -5,7 +5,6 @@ rounded. The part is then checked, measured, meshed, and written to STEP and STL
 
 ```{image} ../images/gs_part.png
 :alt: A rectangular plate with a hole through it and four rounded corners
-:width: 480px
 ```
 
 Every line of code below comes from the script
@@ -64,7 +63,6 @@ turned outwards.
 
 ```{image} ../images/gs_plate.png
 :alt: The plate, one color per face
-:width: 480px
 ```
 
 ## Drilling a hole
@@ -80,7 +78,6 @@ The cylinder is made longer than the plate is thick, so that it goes through bot
 
 ```{image} ../images/gs_tool.png
 :alt: The plate in transparency and the cylinder through it
-:width: 480px
 ```
 
 `cut` subtracts the second solid from the first. The operands are not modified: the result is
@@ -98,7 +95,6 @@ bottom with the hole through them, and the wall of the hole, a cylinder.
 
 ```{image} ../images/gs_drilled.png
 :alt: The drilled plate; its four vertical corner edges in red
-:width: 480px
 ```
 
 ## Rounding the corners
@@ -127,7 +123,6 @@ the integration (64 by default).
 
 ```{image} ../images/gs_part.png
 :alt: The finished part, one color per face
-:width: 480px
 ```
 
 An operation that cannot be done raises `brep.BRepError`, and leaves the model as it was. Above
@@ -160,7 +155,6 @@ one by 4e-5 of it.
 
 ```{image} ../images/gs_mesh.png
 :alt: The triangles of the mesh of the part
-:width: 480px
 ```
 
 ## Writing and reading files
