@@ -32,3 +32,14 @@ def test_chapter_examples(name):
         pytest.importorskip("pyvista")
         pytest.importorskip("plotly")
     load(name).verify()
+
+
+def test_python_reference_is_current():
+    """docs/sources/geometry/reference/python.md lists every public name of pygbs.gbs and of
+    pygbs.gbs.intersect, by theme (geometry_themes.py), and is the page make_geometry_reference.py
+    writes: a binding added, renamed or removed shows here."""
+    reference = EXAMPLES.parent / "reference"
+    sys.path.insert(0, str(reference))
+    import make_geometry_reference
+
+    assert (reference / "python.md").read_text() == make_geometry_reference.page()

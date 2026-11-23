@@ -844,7 +844,7 @@ WARN_LOGFILE           =
 # spaces. See also FILE_PATTERNS and EXTENSION_MAPPING
 # Note: If this tag is empty the current directory is searched.
 
-INPUT                  = ../gbs ../gbs-brep ../gbs-io/step ../gbs-io/iges.h ../gbs-io/iges_brep.h ../gbs-io/mesh_writer.h ../gbs-io/obj.h ../gbs-io/files.h
+INPUT                  = ../gbs ../gbs-brep ../gbs-io ../gbs-mesh/tfi.h ../gbs-mesh/smoothing.h ../gbs-mesh/cdt.h ../gbs-mesh/mshedge.h ../inc/topology
 
 # This tag can be used to specify the character encoding of the source files
 # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
@@ -959,7 +959,7 @@ EXCLUDE_PATTERNS       =  */doc/* \ */recipe/* */tests/* \ */build/* \ */.*/*
 # Note that the wildcards are matched against the file with absolute path, so to
 # exclude all test directories use the pattern */test/*
 
-EXCLUDE_SYMBOLS        = *_detail detail
+EXCLUDE_SYMBOLS        = *_detail detail newton_solve
 
 # The EXAMPLE_PATH tag can be used to specify one or more files or directories
 # that contain example code fragments that are included (see the \include

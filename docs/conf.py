@@ -91,3 +91,16 @@ html_theme_options = {
 html_static_path = ['_static']
 
 html_css_files = ["custom.css"]
+
+
+def _escape_pybind11_docstrings(app, what, name, obj, options, lines):
+    """pybind11 writes the signatures of an overloaded function in its docstring: the `*` that
+    marks its keyword-only arguments would open an emphasis in reStructuredText. So would a norm
+    written between bars, `|x|`, open a substitution."""
+    for i, line in enumerate(lines):
+        line = line.replace(", *, ", ", \\*, ")
+        lines[i] = re.sub(r"\|(\S[^|\s]*)\|", r"\\|\1\\|", line)
+
+
+def setup(app):
+    app.connect("autodoc-process-docstring", _escape_pybind11_docstrings)

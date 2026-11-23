@@ -87,6 +87,8 @@ algorithms/export
 performance
 limits
 bibliography
+reference/cpp
+reference/python
 ```
 
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
