@@ -1,3 +1,476 @@
 # Fillets and chamfers
 
-This page is being written.
+A fillet replaces a sharp edge of a solid by a rounded face: the surface swept by a ball that
+rolls along the edge, touching its two faces. A chamfer replaces the edge by a ruled face between
+two curves drawn on the faces. `fillet` and `chamfer` take a solid and some of its edges and
+return a new solid; the solid given is left as it was. `fillet_geometry` and `chamfer_geometry`
+compute the blend of one edge and leave the model as it was, to inspect it.
+
+```{image} ../images/fi_vertex_blend.png
+:alt: The corner of a cube whose three edges are filleted at three radii, a vertex blend between them
+```
+
+Every line of code below comes from the script
+[`fillets.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/fillets.py),
+which the tests run. The shapes are prisms built as in [Getting started](01_getting_started.md):
+a polygon of the plane z = 0 extruded along z (`prism`, `box` and `l_block` in the script). Three
+short helpers of the script count the faces of a shape (`faces`), integrate the volume of a solid
+(`volume`: `signed_volume` of its outer shell) and list the types of the surfaces of its faces
+(`surfaces`).
+
+## Picking edges
+
+An operation takes edge identifiers. The script picks an edge by a point near it, and a face by
+the height of its vertices:
+
+```{literalinclude} ../examples/fillets.py
+:pyobject: edge_near
+```
+
+```{literalinclude} ../examples/fillets.py
+:pyobject: face_at
+```
+
+Each operation copies the solid before changing it: the edges of the result have new
+identifiers. An edge of the solid given passed to an operation on the result is refused
+(`BuildErrc.invalid_id`); pick the edges again on the result.
+
+## Fillets of constant radius
+
+The L-shaped block has convex edges outside and one concave edge in its inner corner. Along a
+convex edge the ball rolls inside the material and the fillet takes material off; along a concave
+edge it rolls outside and the fillet adds material.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [l_block]"
+:end-before: "# [/l_block]"
+:dedent: 4
+```
+
+The two outer edges are filleted in one call, then the inner edge, picked again on the first
+result, in a second call. Each fillet is a quarter cylinder. At the ends of a convex fillet the
+end faces lose a quarter disk; at the ends of the concave one they gain it. The volume is that of
+the prism, minus two corners of $(1 - \pi/4)\,0.3^2$, plus one of $(1 - \pi/4)\,0.25^2$, each
+along an edge of length 1; `signed_volume` gives it within 1e-9.
+
+```{image} ../images/fi_l_block.png
+:alt: The L-shaped block, its two outer top edges and its inner vertical edge rounded
+```
+
+## A rounded box
+
+Every edge of a box, filleted at one radius, rounds the whole box. Three fillets of the same
+radius meet at each corner, on an eighth of a sphere of that radius.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [rounded_box]"
+:end-before: "# [/rounded_box]"
+:dedent: 4
+```
+
+The result has 26 faces: 6 planes, 12 quarter cylinders, 8 spheres. Its volume matches the
+closed form (core, slabs, quarter cylinders, eight eighths of a ball) within 1e-8.
+
+```{image} ../images/fi_rounded_box.png
+:alt: A box 2 x 1.5 x 1 with its twelve edges rounded at 0.2
+```
+
+## Chamfers
+
+`chamfer` has two forms. `chamfer(model, solid, edges, distance)` puts the same distance on both
+faces of each edge. `chamfer(model, solid, edges, face, d1, d2)` puts `d1` on `face`, the
+reference face, and `d2` on the other face of each edge; the reference face must be a face of
+every edge given.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [chamfers]"
+:end-before: "# [/chamfers]"
+:dedent: 4
+```
+
+The distances are measured from the edge, in the plane normal to the edge: the contact on the top
+face is 0.2 from the edge, the contact on the side 0.3. This is the definition of CATIA
+(*Length1/Length2*) and SolidWorks (*Distance-distance*), and OpenCascade's too. The box loses a
+prism of section $0.2 \times 0.3 / 2$ along 1.5: its volume is 2.955.
+
+Three chamfers at a corner meet at one point, $(1 - d/2, 1 - d/2, 1 - d/2)$, with no facet: the
+cube keeps 9 faces and its volume is $1 - 3d^2/2 + 3d^3/4 = 0.946$. OpenCascade cuts that corner
+with one more triangular face, the tetrahedron of $d^3/12$ less; what CATIA and SolidWorks do
+there has not been checked (design note `brep6_pr01_mitres.md` § 7).
+
+```{image} ../images/fi_chamfers.png
+:alt: Left, a cube with its three edges at a corner chamfered, meeting at a point; right, a box with one top edge chamfered at 0.2 and 0.3
+```
+
+The surface of a chamfer is a plane between two straight contacts in a plane, a plane, a cylinder
+or a cone between two coaxial circles, and a ruled B-spline otherwise.
+
+## Inspecting a blend
+
+`fillet_geometry(model, solid, edge, radius)` computes the fillet of one edge and returns an
+`EdgeBlend`; `chamfer_geometry(model, solid, edge, face, d1, d2)` does the same for a chamfer.
+Neither changes the model.
+
+| Field of `EdgeBlend` | Meaning |
+|---|---|
+| `surface` | the surface of the blend: cylinder, torus, plane, cone or B-spline; `None` for a fillet in pieces |
+| `exact` | the surface is a primitive and the contacts lie on it within `tol` |
+| `deviation` | otherwise, the largest distance of the surface from the exact blend |
+| `spine` | the centre line of a fillet (the path of the centre of the ball); the edge, continued, of a chamfer |
+| `a`, `b` | the parameters of the ends of the blend, continued past the vertices of the edge |
+| `t1`, `t2` | the parameters at the vertices `v1` and `v2` of the edge; `t1 > t2` when the spine runs the other way |
+| `convex`, `closed` | the blend takes material off (adds it along a concave edge); the edge is closed and the blend runs its whole loop |
+| `variable` | a fillet whose radius follows a law |
+| `contacts` | the two `BlendContact`: `face`, `support` (its surface, continued), `pcurve`, `curve` (in space), `on_blend` (on the surface of the blend), `deviation`; for a chamfer, the reference face first |
+| `pieces`, `lunes`, `creases` | the parts of a fillet whose radius law has kinks (see below) |
+
+Every curve of an `EdgeBlend` has the same parameter, on `[a, b]`.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [geometry]"
+:end-before: "# [/geometry]"
+:dedent: 4
+```
+
+The centre of the ball runs along the intersection of the two faces offset by the radius toward
+the ball. The contacts are the feet of the centre on the faces, at the radius from it. The blend
+goes past each vertex of the edge by `extension` times the radius (1 by default): here from −0.8
+to 0.8 for an edge from 0.5 to −0.5, 0.3 past each end. The faces at the ends cut it there when
+`fillet` builds the solid.
+
+```{image} ../images/fi_geometry.png
+:alt: The L-shaped block in transparency; the convex and concave fillets and the chamfer, continued past the ends of their edges, their contacts in red, their spines in black
+```
+
+The surface is decided by the centre line, whatever the faces: a straight centre line gives a
+cylinder, a circular one a torus. Along any other centre line, the surface is a rational B-spline
+through exact arcs of circle between the contacts, within `approx_tol` of the exact blend and with
+its normal within `angular_tol` of the exact one. Where a cylinder stands on a lying one, the
+centre line is a closed curve:
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [crossed]"
+:end-before: "# [/crossed]"
+:dedent: 4
+```
+
+(`gbs_examples.cylinder` is the cylinder of the gallery of examples.) The fillet is a closed
+rational B-spline, 5.4e-8 at most from the rolling ball.
+
+## Radius laws
+
+The radius of a fillet can vary along its edges. A `RadiusLaw` is a list of `RadiusPoint`: an
+edge, a fraction `at` of its length from its first vertex `v1` (0 and 1 are its vertices), and a
+radius. Between the points the radius varies along the arc length:
+
+- `RadiusVariation.Smooth` (the default): a monotone cubic (Fritsch and Carlson), C1, never beyond
+  the radii on either side, flat at the ends of an open law;
+- `RadiusVariation.Linear`: straight between the points, its slope jumping at them.
+
+Before the first point and after the last, the law goes on with its slope: constant for a smooth
+law, straight on for a linear one. A law of one point is a constant radius: it gives the same
+exact cylinder as `fillet` with a number. `RadiusLaw.linear(edge, r1, r2)` goes from `r1` at the
+first vertex to `r2` at the second.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [linear]"
+:end-before: "# [/linear]"
+:dedent: 4
+```
+
+At each point of the edge, the ball of radius $r(s)$ is centred in the plane normal to the edge
+and touches both faces. The fillet is the envelope of these balls: each of its sections is an arc
+of the circle where the ball touches the envelope, and the surface is a rational B-spline within
+`approx_tol` of it.
+
+Where a linear law kinks, the fillet comes in pieces (`EdgeBlend.pieces`, its `surface` is `None`).
+Where the radius peaks, the two pieces meet along a crease (`creases`). Where it is hollow, the
+ball itself fills the gap between them: a lune of a sphere (`lunes`).
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [law]"
+:end-before: "# [/law]"
+:dedent: 4
+```
+
+The box keeps its 6 planes and gets 4 B-spline pieces and one face of sphere: 11 faces.
+
+```{image} ../images/fi_variable.png
+:alt: A box whose two top edges along x are filleted with linear radius laws; on the near edge, two pieces meet along a crease
+```
+
+The tests compare the volume taken off by such a fillet with an independent integration of the
+union of the balls, within 2e-7 (design note `brep5_pr02_variable_topology.md` § 6). OpenCascade's
+linear law takes off 2 to 3 % more on the same edge: it is neither the rolling ball nor arcs in
+the planes normal to the edge (`brep_palier5_variable_fillets.md` § 9).
+
+## Chains of tangent edges
+
+Filleted edges that meet tangentially at a vertex form a chain: their fillets end on the same
+arc there and join without a gap. The rim of a stadium slab is a closed chain of four edges, two
+segments and two half circles:
+
+```{literalinclude} ../examples/fillets.py
+:pyobject: stadium_slab
+```
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [chain]"
+:end-before: "# [/chain]"
+:dedent: 4
+```
+
+The fillets are two cylinders along the segments and two tori along the half circles. The volume
+matches the closed form (Pappus along the half circles) within 1e-6.
+
+A chain must be filleted whole: two of its four edges alone are refused with *a chain of tangent
+edges blended in part (blend the whole chain)*. gbs does not add the rest of the chain itself, as
+CATIA and SolidWorks do.
+
+A radius law runs along the arc length of the whole chain. Here a smooth law goes from 0.08 at the
+middle of one segment to 0.3 at the middle of the other:
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [chain_law]"
+:end-before: "# [/chain_law]"
+:dedent: 4
+```
+
+Two lunes of the ball appear at joins of the chain where the radius is still varying. The volume
+lies between those of the constant radii 0.3 and 0.08.
+
+```{image} ../images/fi_chain.png
+:alt: A stadium slab whose top rim is filleted with a radius growing from 0.08 to 0.3 along the chain
+```
+
+## Where blends meet at a vertex
+
+What `fillet` and `chamfer` do at a vertex depends on the edges blended there:
+
+| Edges at the vertex | Result |
+|---|---|
+| one blended | a free end: the other faces at the vertex cut the blend |
+| two blended, tangent | a chain (above) |
+| two blended out of three, the third sharp | a mitre |
+| all, fillets whose centre lines meet at one point | a sphere |
+| all, three chamfers | a point where the three meet |
+| all, fillets with no exact sphere, or setbacks asked | a vertex blend |
+
+Other cases are refused (design note `brep6_pr01_mitres.md` § 4.1, § 5).
+
+### A sphere
+
+The three edges at a corner of the cube, filleted at one radius:
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [corner]"
+:end-before: "# [/corner]"
+:dedent: 4
+```
+
+The three centre lines meet at the centre of a sphere of the radius; each fillet ends on a great
+circle of it, and one spherical face fills the corner. The volume matches the closed form within
+1e-9. A concave corner (the inner corner of a pocket) gets the same sphere, the solid outside it;
+the top of a pyramid, where four edges meet, a sphere of four arcs.
+
+### A mitre
+
+Two blends at a vertex of three edges, the third edge left sharp, meet in a mitre. The radii can
+differ: a law with constant radii on each edge gives them.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [mitre]"
+:end-before: "# [/mitre]"
+:dedent: 4
+```
+
+Their contacts cross on the common face. The narrower fillet ends on the curve where the two
+fillets meet; the wider goes on past it, cut by the face beyond the sharp edge. The volume
+matches an independent integration within 1e-9. Two chamfers meet the same way; a convex and a
+concave edge are refused.
+
+```{image} ../images/fi_mitre.png
+:alt: A box whose top edge is filleted at 0.15 and vertical edge at 0.3; the narrower fillet ends on the wider one
+```
+
+### Vertex blends
+
+When all the edges at a vertex are filleted but no sphere fits (radii that differ, a radius that
+drops toward the corner, convex and concave edges together), the corner becomes a vertex blend:
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [vertex_blend]"
+:end-before: "# [/vertex_blend]"
+:dedent: 4
+```
+
+Each fillet stops on a section where the contacts of its neighbours cross its own. Where two
+contacts on a face end at different points, a joining curve links them, tangent to both. The hole
+left, of n to 2n sides, is filled by one B-spline face, tangent to the fillets and to the faces
+round it ([N-sided filling](09_n_sided_filling.md)). Here the face has 5 sides: three ends of
+fillets and two joining curves. On a corner of radii 0.5, 0.7 and 0.9 the tests measure the face
+within 7.6e-7 of its sides and its normal within 1.7e-6 (sine of the angle) of theirs
+(design note `brep6_pr03_vertex_blends.md` § 6). The figure at the top of this page shows it.
+
+The same construction blends the four edges at the top of a pyramid at four radii, the concave
+edge and the two convex edges at the inner top corner of the L-shaped block, and three radii that
+drop from 0.25 to 0.08 toward a corner. A vertex blend costs more than the other cases: up to
+128 × 128 spans, about 400 MB and 5 s for a suitcase corner (design note
+`brep6_pr03_vertex_blends.md` § 8).
+
+### Setbacks
+
+A setback makes a fillet stop farther from the vertex than its automatic end, for a softer
+corner. `Setback(vertex, edge, distance)` gives the distance from the vertex along the edge (arc
+length). `FilletOptions.setbacks` is set by assigning a list; it reads back as a tuple, so that
+appending to it fails instead of changing a copy.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [setbacks]"
+:end-before: "# [/setbacks]"
+:dedent: 4
+```
+
+The three fillets end 0.4 from the corner. Joining curves link their contacts on the three faces,
+and the vertex blend has 6 sides: a suitcase corner. It takes more material off than the sphere
+of radius 0.15.
+
+```{image} ../images/fi_suitcase.png
+:alt: The corner of a cube with fillets of 0.15 set back 0.4 from the corner, a six-sided vertex blend between them
+```
+
+A setback is refused when it is shorter than the automatic setback, longer than its edge, so
+close to the automatic setback that its joining curves would be too short, at a vertex that has
+no vertex blend, or on a chamfer.
+
+## A blade on its hub
+
+A blade fused to a cylindrical hub has one closed edge round its root. The blade is a B-spline
+surface skinned through closed sections: it closes on itself without being periodic. The fillet
+runs round the root across that seam. `blade_on_hub` is the construction of the gallery of
+examples.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [blade]"
+:end-before: "# [/blade]"
+:dedent: 4
+```
+
+The fillet is a rational B-spline, refined where its contact sweeps round the small leading
+edge. OpenCascade's fillet of the same root, on the same solid, is not a valid solid (design note
+`brep4_pr07_fillet_corners.md` § 7).
+
+```{image} ../images/fi_blade_root.png
+:alt: Close view of the leading edge of a blade on its hub, the fillet of radius 0.03 round its root
+```
+
+## Options
+
+`FilletOptions` holds the options of `fillet`, `chamfer`, `fillet_geometry` and
+`chamfer_geometry`:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `tol` | 1e-6 | tolerance of the result; the contacts of a chamfer are within `tol` / 10 |
+| `approx_tol` | 1e-5 | largest distance of an approximated surface from the exact blend |
+| `angular_tol` | 1e-5 | largest sine of the angle of the normal of an approximated fillet to the exact one |
+| `extension` | 1 | length of the blend past each end of an open edge, in radius (fillet) or largest distance (chamfer) |
+| `setbacks` | `()` | the setbacks of fillets at vertex blends (`fillet` only) |
+
+The options of the intersection of the offset faces (`intersect` in C++) are not in Python.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [options]"
+:end-before: "# [/options]"
+:dedent: 4
+```
+
+With `extension` 0 the blend stops at the vertices: `a` and `b` are `t1` and `t2`. When a contact
+does not reach the face at an end, `fillet` and `chamfer` try again with the blend continued 2, 4
+and 8 times further. Looser tolerances give a lighter surface: the fillet of the crossed
+cylinders, 5.4e-8 from the rolling ball with the default tolerances (258 poles along it), is
+1.4e-4 from it with 1e-3 (34 poles).
+An `angular_tol` of 1e-6 is not reached on that fillet: it is refused, with a message that names
+`approx_tol`.
+
+## Errors
+
+An operation that cannot be done raises `brep.BRepError` and leaves the model as it was. Its
+`code` is a `BuildErrc`; its message says why.
+
+| `BuildErrc` | Cases |
+|---|---|
+| `non_generic_configuration` | a radius beyond a radius of curvature of a face on the side of the ball; a contact off its face (a blend wider than the face); faces tangent along the edge; a chain blended in part; blends wider than a face at an end of their edge; a mitre or a corner that cannot be built; a setback too short, too long, or at a vertex with no vertex blend; a radius law not positive at an end of the continued blend; a result that is not a valid solid |
+| `invalid_id` | an edge not of the solid, given twice, used by one face only or twice by one face (a seam), or degenerate; the reference face of a chamfer not a face of the edge |
+| `invalid_bounds` | a radius or a distance not beyond `tol`; tolerances not positive; a negative extension; a point of a law off its edge, on an edge not filleted, or two radii at one point; a setback on a chamfer |
+| `empty_input` | no edge given |
+
+Two fillets on the vertical edges at x = 0 of a box 3 × 2 × 1, at a radius of 1.1:
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [error]"
+:end-before: "# [/error]"
+:dedent: 4
+```
+
+Each fillet alone can be built. Together, each is wider than half the face x = 0 between them:
+their contacts on that face cross (in red below). The message names where this is found: at the
+ends of the fillets, on the top and bottom faces. At a radius of 0.99 the two fillets are built.
+
+```{image} ../images/fi_refusal.png
+:alt: Seen from above, a box in transparency and the two fillets of radius 1.1 on its vertical edges at x = 0; their contacts on the face x = 0 overlap
+```
+
+A steep linear law, continued with its slope past a vertex, can fall to zero within the
+`extension`: it is refused (*not positive at an end of the blend*). The same law with `extension`
+0 is accepted.
+
+## Limits
+
+- The sections of the fillets are arcs of circle only: no conic sections, no constant chord, no
+  curvature-continuous (G2) fillets, which CATIA and SolidWorks offer.
+- The distances of a chamfer are constant (see the box below for what is under review).
+- There is no face blend (a fillet between two faces that share no edge).
+- A chain of tangent edges is not completed automatically.
+- Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
+  jumps in a narrow band along their sides.
+- A mitre joins two blends at a vertex of three edges only; one operation does not mix fillets
+  and chamfers.
+- The reference face of an unequal chamfer is the same for all its edges.
+- An edge that meets the face at its end at a grazing angle (19° in the case measured) can need
+  the blend continued further than a B-spline face allows: it is refused.
+
+The architecture page lists every limit with its status against CATIA, SolidWorks and
+OpenCascade: [Fillets: known limits](../architecture/fillets.md#known-limits).
+
+:::{note}
+**In review: variable chamfers** (pull request #241, *Stage 7, PR 1: variable chamfers*, branch
+`feat/brep-variable-chamfers`; not merged, not in this version).
+
+The pull request announces:
+
+- `BlendLaw`, `BlendPoint(edge, at, value)` and `BlendVariation`, a law for any size of a blend
+  (a radius, a distance), with `BlendLaw.linear(edge, v1, v2)` and `BlendLaw.constant(edge,
+  value)`. `RadiusLaw`, `RadiusPoint` and `RadiusVariation` remain, as the same classes, and the
+  keywords `radius`, `r1` and `r2` stay accepted.
+- `chamfer(model, solid, edges, face, d1, d2)` with two laws, and `chamfer(model, solid, edges,
+  law)` with one law on both faces; `chamfer_geometry` with two laws. Where a linear law kinks,
+  the chamfer comes in pieces with a crease between them.
+- `chamfer_angle(model, solid, edges, face, d1, angle)`: the distance `d1` (a number or a law) on
+  `face`, and a constant angle in radians, within ]0, π/2[, from the tangent plane of that face at
+  the contact; `chamfer_angle_geometry` with a constant `d1`.
+- A ruled surface built exactly on the poles of its contacts when both are B-splines on planes
+  (a hyperbolic paraboloid for a linear law along a straight edge), marked `exact`.
+
+Source: design note `brep7_pr01_variable_chamfers.md` of the branch, § 3 to § 5.
+:::
+
+## See also
+
+- [Fillets: architecture](../architecture/fillets.md): the algorithms, the decisions and their
+  reasons, the known limits.
+- [N-sided filling](09_n_sided_filling.md): the surface of the vertex blends.
+- [Invariants and errors](../concepts/invariants_and_errors.md): `check`, `BRepError` and
+  `BuildErrc`.
+- [Tolerances](../concepts/tolerances.md): `tol`, `approx_tol` and the tolerances of the edges.
+- [Python reference](../reference/python.md) and [C++ reference](../reference/cpp.md).

@@ -1,3 +1,388 @@
 # Fillets and chamfers
 
-This page is being written.
+This page describes how gbs builds fillets and chamfers: the geometry of a blend along one edge,
+the topology that cuts it into a solid, the corners where blends meet, the radius laws and the
+n-sided surface of the vertex blends. It gives the decisions taken and their reasons, from the
+design notes, and the known limits. The use of the functions is in the guide:
+[Fillets and chamfers](../guide/08_fillets_and_chamfers.md) and
+[N-sided filling](../guide/09_n_sided_filling.md).
+
+| File | Content |
+|---|---|
+| `gbs-brep/fillet.h` | `fillet_geometry`, `chamfer_geometry`, `FilletOptions`, `Setback`, `EdgeBlend` and its parts: the geometry only, the model not modified |
+| `gbs-brep/radius_law.h` | `RadiusPoint`, `RadiusVariation`, `RadiusLaw`: the radius along the edges |
+| `gbs-brep/blend.h` | `fillet`, `chamfer`: the topology, a new solid |
+| `gbs/nsided.h` | `fill_n_sided`: the surface of an n-sided hole (core of gbs, no model) |
+
+The design notes, in French, in the order of the work:
+[stage 4](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier4.md) (§ 4),
+[geometry](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep4_pr05_fillet_geometry.md),
+[topology](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep4_pr06_fillet_topology.md),
+[corners and blade root](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep4_pr07_fillet_corners.md);
+[stage 5, radius laws](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier5_variable_fillets.md),
+[their geometry](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep5_pr01_variable_geometry.md),
+[their topology](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep5_pr02_variable_topology.md);
+[stage 6, vertex blends](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier6_vertex_blends.md),
+[mitres](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep6_pr01_mitres.md),
+[n-sided surface](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep6_pr02_nsided.md),
+[vertex blends](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep6_pr03_vertex_blends.md).
+The stage documents were written before the work; where the work departed from them, the notes of
+the pull requests say so, and this page follows the notes and the code.
+
+## Geometry of a fillet
+
+A fillet of radius r is the surface swept by a ball of radius r rolling between the two faces of
+the edge, touching both (Rossignac and Requicha; Choi and Ju; see the sources at the head of
+`fillet.h`). `fillet_geometry` builds it in four steps:
+
+1. **Side of the ball.** At 9 points of the edge, with $n_1, n_2$ the outward normals of the faces
+   and $b_1, b_2$ the directions of the faces away from the edge, the edge is convex where
+   $b_1 \cdot n_2 < 0$: the ball rolls inside the material. Along a concave edge it rolls outside.
+   Faces tangent along the edge ($|b_1 \cdot n_2| \le 10^{-6}$) and an edge convex in places and
+   concave elsewhere are refused.
+2. **Centre line.** The surfaces of the two faces, extended, are offset by r toward the ball
+   (`offset_surface`, exact for the primitives, refused where the offset folds); their
+   intersection (closed forms between primitives, marching otherwise) is the line of the centres
+   of the ball. The branch nearest the edge is kept, continued past each vertex by `extension`
+   times r.
+3. **Contacts.** The ball touches each face at the foot of its centre, $c - r\,n$. The pcurve of
+   a contact is that of the centre line on the offset surface. A contact must be inside its face
+   at the middle of the edge, and may leave it toward a vertex only across an edge that touches
+   that vertex: elsewhere the fillet is wider than the face.
+4. **Surface.** Around a straight centre line the fillet is a cylinder of radius r; around a
+   circular one, a torus of minor radius r, whatever the faces. Along any other centre line it is
+   a rational B-spline: at stations of the centre line, the exact arc of circle between the
+   contacts (quadratic, in one segment, or two beyond 120°), the homogeneous poles of the arcs
+   interpolated along the line by cubic Hermite (C1, local). Each span between two stations is
+   halved until, at its middle and at $1/2 \mp 1/(2\sqrt{3})$, the surface is within
+   `approx_tol` / 2 of the exact arcs and its normal within `angular_tol` / 2 of theirs. A
+   station is put where a contact crosses a knot of its face where the face is less than C3.
+
+Decisions and their reasons:
+
+- **The geometry is public, without the topology.** `fillet_geometry` and `chamfer_geometry` do
+  not modify the model; `fillet` and `chamfer` are built on them (design note
+  `brep4_pr05_fillet_geometry.md` § 9, point 1).
+- **The centre line decides the exact surface.** The stage document had a table of surfaces by
+  pair of faces; the rule "straight line, cylinder; circle, torus" covers it and the cases it
+  missed (plane and sphere, parallel cylinders) (`brep4_pr05_fillet_geometry.md` § 4.4, § 9
+  point 3).
+- **Two tolerances, position and normal.** With a tolerance on position alone the refinement
+  stopped with the normal 1e-4 off; `angular_tol` guarantees the tangency. Hermite interpolation
+  of the arcs divides both gaps by about 5 at the same number of stations
+  (`brep4_pr05_fillet_geometry.md` § 4.4, § 9 point 4). The default of 1e-5 (0.0006°) is set
+  above the plateau of about 1e-6 that the normal reaches beyond 256 stations.
+- **Stations put back on the rolling ball by Gauss-Newton.** The marched centre line is accurate
+  only to its tolerance divided by the sine of the angle between the offsets. On a tee of
+  cylinders of radii 0.99 and 1 its contacts were 3e-7 off near the points where the faces become
+  tangent, the normal could not reach 1e-5 and the fillet was refused; after Gauss-Newton the gap
+  is 5e-16 (`brep4_pr05_fillet_geometry.md` § 4.4, § 9 point 9).
+- **Local Hermite, local refinement.** A global C2 cubic through the stations oscillated near the
+  C2 knots of a blade section and stopped converging (3e-5 at 512 stations as at 2048); a local
+  Hermite span depends on its two stations only, so only the spans out of tolerance are halved.
+  The checks at half the tolerances keep a margin between the check points: two tangency tests
+  passed slightly above `angular_tol` without it (`brep4_pr07_fillet_corners.md` § 4.3, § 4.4, § 9).
+- **A fillet that vanishes.** Where the faces become tangent at a vertex (a tee of two cylinders
+  of the same radius), the contacts meet there and the fillet ends in a point, not continued
+  (`brep4_pr05_fillet_geometry.md` § 9 point 10).
+- **Closed faces that are not periodic.** A closed B-spline (the skinned sections of a blade)
+  cannot be evaluated past its seam: it is seen through a view that brings its parameters back
+  by the width of its domain (`SeamlessSurface`), and the loop of a fillet round it starts where
+  its contact crosses the seam (`brep4_pr07_fillet_corners.md` § 4.2, § 9 point 4).
+
+## Geometry of a chamfer
+
+The distances $d_1$ (on the reference face) and $d_2$ (on the other) are measured from the edge
+in the plane normal to it: the contact on a face is the point of the face at the distance d from
+the point of the edge, in that plane (Gauss-Newton from station to station, the pcurve
+interpolated until within `tol` / 10 of the exact feet). The surface is ruled between the two
+contacts: a plane between two lines in a plane; a plane, a cylinder or a cone between two coaxial
+circles; a ruled B-spline otherwise.
+
+- **Measured from the edge.** The stage document took the contact on one face where it meets the
+  other face offset by $d_2$: that measures the distance to the other face, not to the edge, and
+  the two agree only at right angles. CATIA (*Length1/Length2*), SolidWorks
+  (*Distance-distance*) and OpenCascade measure from the edge
+  (`brep4_pr05_fillet_geometry.md` § 5, § 9 point 6).
+- **Contacts within `tol` / 10.** A primitive is kept only if the contacts lie on it within
+  `tol`: recognised on the stations alone, a cone was called exact 1.18e-6 from its contacts
+  (`brep4_pr05_fillet_geometry.md` § 9 point 11, § 10 point 2).
+- **Cones of positive angle.** A cone is built from its smaller circle, its semi-angle positive
+  as STEP has it: OpenCascade read back a cone of negative angle with a wrong volume (6.091 for
+  6.216), and the STEP writer also writes any cone of negative angle as the same cone of positive
+  angle (`brep4_pr06_fillet_topology.md` § 4.7).
+
+## Topology
+
+`fillet` and `chamfer` (`blend.h`) build a new solid:
+
+1. **Copy.** The solid is copied; the blend of each edge is computed on the copy, continued past
+   the vertices of its edge.
+2. **Ends.** At each vertex of an open edge the blend ends free (the other faces at the vertex cut
+   it, along an end curve marched across the blend), joined to the next blend of a chain of
+   tangent edges (both end on the same arc), in a point (a vanishing fillet), on a sphere, in a
+   mitre, or at a vertex blend. A closed edge has no end.
+3. **Faces.** In the wire of each face of a blended edge, the run of co-edges between the ends of
+   the contacts that holds the edge is replaced by the contacts; in the wire of a face at an end,
+   the run through the vertex is replaced by the end curve.
+4. **Blend faces.** The face of each blend lies on its surface, bounded by contact 0, its end at
+   b, contact 1 reversed and its end at a, and is oriented as the faces of its edge. The edges
+   left out are erased, every edge is made at least as loose as the faces it bounds, and the
+   solid is checked. On any failure the model is put back as it was.
+
+Decisions and their reasons:
+
+- **Local topology rather than a boolean** with a tool solid: contacts tangent along their whole
+  length are the most fragile configuration of the booleans (`brep_palier4.md` § 8, question 5).
+- **Runs of co-edges replaced, faces not split.** The stage document split the faces along the
+  contacts and removed the band. Along a concave edge the face at an end does not lose its corner,
+  it gains it: replacing the run of co-edges handles convex and concave edges by one operation,
+  with no pieces of faces to recognise afterwards (`brep4_pr06_fillet_topology.md` § 4.2, § 9
+  point 2).
+- **The blend continued further on demand.** A contact that does not meet the face at an end is
+  tried again with the blend continued 2, 4 and 8 times further
+  (`brep4_pr06_fillet_topology.md` § 9 point 5).
+- **End curves interpolated** within `tol` / 10, without recognising the exact arcs
+  (`brep4_pr06_fillet_topology.md` § 9 point 6).
+- **Chains of tangent edges only, whole.** Blended edges meet along chains of tangent edges; a
+  chain blended in part is refused, not completed as CATIA and SolidWorks do. Completing it was
+  left as a possible option (`brep4_pr06_fillet_topology.md` § 9 point 3).
+- **Edge tolerances raised to those of the faces.** After a boolean, a face can be looser than
+  `tol`; contacts created at `tol` broke the order edge ≥ face that `check` demands
+  (`brep4_pr07_fillet_corners.md` § 4.5).
+
+## Corners
+
+At a vertex where several edges are blended, the case is classified (design note
+`brep6_pr01_mitres.md` § 4.1; n edges at the vertex, k of them blended):
+
+| Case | Treatment |
+|---|---|
+| k = 1, n = 3 | free end, cut by the third face |
+| k = 1, n > 3 | free end, cut by the n − 2 faces round the vertex, in turn |
+| k = 2, tangent at the vertex | chain |
+| k = 2, not tangent, n = 3 | mitre |
+| k = n, fillets whose centre lines meet | sphere of n arcs |
+| k = 3 = n, chamfers | mitre of the three, at their common point |
+| k = n, fillets, no exact sphere or setbacks asked | vertex blend |
+| other | refused |
+
+**Sphere.** The n centre lines meet at the point at r from the n faces (Gauss-Newton on their
+parameters). Each fillet ends on its arc through that point, a great circle of the sphere, and
+the face of the sphere bounded by the arcs fills the corner, convex or concave alike. The pole of
+the sphere is the one of 2048 directions farthest from the arcs, its seam in the largest gap of
+longitudes they leave (`brep4_pr07_fillet_corners.md` § 4.1, `brep6_pr01_mitres.md` § 4.5).
+The faces at the corner need not be orthogonal: the meeting of the centre lines and of the
+contacts serves as the check (`brep4_pr07_fillet_corners.md` § 9 point 2).
+
+**Mitre.** The contacts of the two blends cross on their common face at X. The narrower blend,
+found by where its contact meets the other blend beyond the sharp edge, ends at P on the curve
+where the two blends meet; the wider goes on, cut by the face beyond the sharp edge. The mitre
+curve is marched from P: at X the two fillets are tangent to the face and to each other, and the
+curve has a double point there, given rather than solved (`brep6_pr01_mitres.md` § 4.2, § 9). At
+a convex corner the result is the intersection of the solids blended each alone, locally; at a
+concave one their union, computed without a boolean (`brep_palier6_vertex_blends.md` § 3.1).
+
+**Three chamfers** meet at the common point of their three surfaces, with no facet: it is the
+intersection of the chamfered solids (`brep_palier6_vertex_blends.md` § 3.2). OpenCascade cuts
+the corner by the plane of the three crossings of the contacts instead: one more face, a volume
+smaller by exactly $d^3/12$. The two are choices; what CATIA and SolidWorks do there is still to
+be checked (`brep6_pr01_mitres.md` § 7, § 9 point 1).
+
+**Vertex blends** (design note `brep6_pr03_vertex_blends.md` § 4):
+
+1. Without a setback asked, the sphere is tried first; where it is refused (centre lines that do
+   not meet, a radius dropping toward the corner, convex and concave edges), the model is put back
+   and the corner becomes a vertex blend. With a setback asked at the vertex, it is always a vertex
+   blend.
+2. Round the vertex, fillets and faces alternate. On each face, the contacts of the two fillets
+   next to it cross at $X_i$. Each fillet stops on its section at the station farthest from the
+   vertex among those where one of its contacts passes a crossing: the automatic setback. A
+   setback asked moves that station back, along the edge.
+3. Where two contacts on a face do not end at one point, a joining curve, a cubic Hermite in the
+   parameters of the face tangent to both contacts, links them. The hole has n to 2n sides.
+4. Where two contacts would end less than 7e-3 of the size of the hole apart: with nearly equal
+   radii or contacts at right angles, both end at their crossing; with oblique contacts and
+   different radii, both fillets move back a quarter of their mean radius and a joining curve
+   rounds the corner of the face.
+5. Each side carries a ribbon and the hole is filled by `fill_n_sided` (up to 128 spans, with a
+   guide sphere where the sides nearly lie on one), trimmed by the polygon of its domain. The
+   edges keep their exact curves; the gap to the B-spline goes into their tolerance.
+
+Decisions and their reasons (`brep6_pr03_vertex_blends.md` § 4.3, § 4.4, § 9):
+
+- **Ends at the crossings for nearly equal radii.** With sections alone, the joining curves
+  measure about $\varepsilon r$ for radii $(r, r, r(1 + \varepsilon))$, yet each takes a whole
+  side of the regular domain: the parametrisation pinches and the vertex blend was refused for
+  $\varepsilon \le 10^{-3}$.
+- **A quarter of the radius back for oblique contacts.** A section of a fillet is a line of
+  curvature. Two sections meeting at a point impose two principal directions on the surface there,
+  which must be orthogonal unless the curvatures are equal; otherwise no C2 surface is tangent
+  along both. At the top of a pyramid (contacts at 58°) the angle was refused at 7.6e-5 with 64
+  spans.
+- **The guide sphere.** The surface of least bending energy lies 4 to 8 % of the radius off the
+  sphere. A guide sphere, weighted by how well the sides agree with a sphere, makes the vertex
+  blend tend to the sphere of the corner: within 4e-5 for $\varepsilon = 10^{-4}$. The volume
+  jumps by about 1e-4 where the construction switches from ends at the crossings to sections.
+- **Setbacks in arc length along the edge**, refused when shorter than the automatic setback.
+  A setback is never brought back to the crossing; it is refused when it leaves joining curves too
+  short to fill (under 7e-3 of the hole, or under 5 % on both faces of its fillet).
+- Constructions tried and dropped: a domain with sides proportional to their lengths (the uniform
+  grid does not fold on a side shorter than a span: refused for every ε); oblique ends everywhere
+  (continuous toward the sphere, but not lines of curvature: refused from ε = 0.03).
+
+## Radius laws
+
+A law is a B-spline function of the arc length along an edge or a chain of tangent edges
+(`radius_law.h`; design note `brep5_pr01_variable_geometry.md` § 4.1): degree 1 through the
+points (`Linear`), or the cubic Hermite with the slopes of Fritsch and Carlson, written with double
+knots (`Smooth`: C1, monotone between two points, flat at the ends of an open law). Past its first
+and last points it goes on with its slope.
+
+1. **Stations.** At each station the ball of radius $r(s)$ is centred in the plane normal to the
+   edge and touches both faces: Gauss-Newton on the parameters of the two offset surfaces at
+   $\pm r(s)$, the centre in the plane. The stations of each law are first marched from end to
+   end in 512 steps, the step reduced where Gauss-Newton fails or a contact jumps.
+2. **Envelope.** The section of the envelope of the balls is an arc of the characteristic circle,
+   in the plane normal to $c'$ at $-r\,r'/\|c'\|$ from the centre; its centre is taken from the
+   contacts, without $r'$. Where a ball would contain the next one, the radius varies faster than
+   the centre moves: refused.
+3. **Kinks.** Where the law, the edge or a join of the chain has a kink, two stations are
+   computed, one on each side. If their arcs differ, a geometric test decides: the middle of the
+   lune between the two arcs, on the ball there, is inside a neighbouring ball (a peak: the pieces
+   meet along a crease) or not (a hollow: a lune of the sphere fills the gap).
+4. **Chains.** The law runs along the arc length of the whole chain; at a vertex where the chain
+   goes on, each fillet is continued at least 1.5 radii for the next one.
+
+Decisions and their reasons:
+
+- **Continued with its slope.** The stage document kept the radius constant past the extreme
+  points; a linear law now goes on straight, and the smooth law, flat at its ends, joins a
+  constant radius in C1. At validation, C1 laws were preferred: the smooth law is the default
+  (`brep5_pr01_variable_geometry.md` § 9 point 3).
+- **Lune at a hollow, crease at a peak, by a geometric test.** The first version always put a
+  lune; at a peak that lune was sunk up to 3.5e-3 inside the neighbouring balls
+  (`brep5_pr02_variable_topology.md` § 4.2, § 9 point 1).
+- **Creases marched on Chebyshev points**, accepted at `tol` / 100: with 1024 even points the
+  gap stayed at 5e-5 on the slab of the gallery, with these settings it falls to 2e-8
+  (`brep5_pr02_variable_topology.md` § 4.2).
+- **Stations marched first.** At the trailing edge of the blade root (radius of curvature 0.012
+  for a fillet of 0.02 to 0.04) a station started far off jumped to the other side of the blade,
+  and its neighbours followed (`brep5_pr02_variable_topology.md` § 4.3).
+- **Validation.** On an edge of a box, the volume taken off is compared with an independent
+  integration of the union of the balls, within 2e-7; outside the tests, the points of the lunes
+  and creases were found on the boundary of that union within 1e-9
+  (`brep5_pr02_variable_topology.md` § 6).
+
+## The n-sided surface
+
+`fill_n_sided` (`gbs/nsided.h`; design note `brep6_pr02_nsided.md` § 4) fills a hole bounded by
+ribbons (a curve and a cross direction per side):
+
+1. **Domain.** The regular polygon of n sides inscribed in the unit circle; side i is the image
+   of ribbon i.
+2. **Cross derivatives.** Along each side, $a(s)\,P'(s) + b(s)\,X(s)$, a and b linear, fixed at
+   the corners by the tangents of the two curves meeting there.
+3. **B-spline.** A bicubic B-spline of N × N uniform spans on $[-1, 1]^2$, of least bending
+   energy over the polygon (a 6-point Dunavant rule on small triangles), by weighted least
+   squares: points and normals on the sides (weight 1e5), cross derivatives near those of step 2
+   (weight 1e3, none at the corners).
+4. **Refinement.** N doubled from 4 until the sides are within `approx_tol` and `angular_tol` and
+   the shape inside settles within `shape_tol`, up to `max_spans`.
+5. **Guide sphere** (optional): each point pulled toward its foot on a sphere, the weight fading
+   as the square of the distance to the sides.
+
+Decisions and their reasons:
+
+- **Least bending energy rather than a Kato surface.** Measured on holes cut in known surfaces, a
+  Kato surface on linear ribbons sagged by 0.19 to 0.33 for a depth of 0.5; on quadratic ribbons
+  it was 2.5 to 13 % off; energy with normals alone did not converge (the parameters slid along
+  the sides). Energy with normals and compatible cross derivatives finds the quadrics within
+  1e-5 (`brep6_pr02_nsided.md` § 4.1, § 9 point 1).
+- **Cross derivatives held at the middle of the sides, released at the corners.** The twists that
+  two sides ask for at their common corner seldom agree; imposed everywhere, they kept the sides
+  4e-3 off the octant at 64 spans (`brep6_pr02_nsided.md` § 4.3).
+- **The length of X counts by its variation.** Normalising X, tried at review, lost the quadrics
+  (paraboloid beyond 1e-4, octant beyond 8.5 %) (`brep6_pr02_nsided.md` § 4.3).
+- **Normal equations summed in a band.** Keeping the rows took 2.5 GB at 64 spans for three
+  sides; summing them takes about 100 MB whatever the number of sides
+  (`brep6_pr02_nsided.md` § 4.4).
+- **Scale invariance, a shape criterion that extrapolates, a guide sphere.** Rows weighted
+  differently with the size of the hole refused an octant of radius 0.1; all are now relative to
+  the size. The guide pulls each coordinate on its own: a row along the radius alone coupled the
+  three coordinates (up to 860 MB and 26 s instead of 340 MB and 7 s)
+  (`brep6_pr03_vertex_blends.md` § 4.6).
+
+## Known limits
+
+The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
+that target.
+
+| Limit | Status | Source |
+|---|---|---|
+| Sections of circle only: no conic section, no constant chord, no curvature-continuous (G2) fillet | Below the target: options of CATIA and SolidWorks | `brep_palier5_variable_fillets.md` § 1.2 |
+| Chamfers at constant distances only | Below the target; variable chamfers and distance-angle in review (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
+| No face blend (between faces that share no edge) | Below the target | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
+| A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
+| Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
+| No corner mode chosen by the user (a mitre where a vertex blend is possible, or the reverse) | Below the target | `brep_palier6_vertex_blends.md` § 1.2 |
+| Empirical thresholds in the vertex blends (7e-3 of the hole, a quarter radius, 10 % and 5 % of the hole, guide weight 1e4); a volume jump of about 1e-4 at the switch between ends at crossings and sections | Not compared: OpenCascade's corner surface differs (4 % of the volume of the corner on the box 0.5, 0.7, 0.9) | `brep6_pr03_vertex_blends.md` § 7, § 8 |
+| Cost of the vertex blends: up to 128 spans, about 400 MB and 5 s (suitcase corner); the top of the pyramid at 64 spans barely within (9e-6 for 1e-5) | Not compared | `brep6_pr03_vertex_blends.md` § 8 |
+| A mitre joins two blends at a vertex of three edges only; at more edges, two blends not tangent are refused | Not compared | `brep6_pr01_mitres.md` § 8 |
+| One operation does not mix fillets and chamfers at a corner | Not compared | `brep6_pr01_mitres.md` § 8 |
+| Corners of convex and concave edges refused as mitre and as sphere (a vertex blend if all are fillets) | Not compared | `brep6_pr01_mitres.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
+| Three chamfers at a corner meet at a point; OpenCascade adds a triangular face ($d^3/12$ less) | A choice; CATIA and SolidWorks not checked | `brep6_pr01_mitres.md` § 7, § 9 point 1 |
+| A free end at a vertex of more than three edges must meet the edges round it in turn | Not compared | `brep6_pr01_mitres.md` § 8 |
+| An edge nearly grazing the face at its end (19° in the case measured) needs the blend continued about 3 r; past 2 r a B-spline support cannot be approximated: refused | Not compared | `brep4_pr06_fillet_topology.md` § 8 |
+| End curves always B-splines within `tol` / 10, even where an exact arc exists; the pcurves of the arcs of a corner on its sphere interpolated | Not compared | `brep4_pr06_fillet_topology.md` § 8, `brep4_pr07_fillet_corners.md` § 8 |
+| On a closed face that is not periodic, only a contact that loops crosses the seam; round two such faces, their seams must meet in one section of the fillet | Not compared | `brep4_pr07_fillet_corners.md` § 8 |
+| Fillets that vanish (faces tangent at a vertex) not handled with a radius law | Not compared | `brep5_pr01_variable_geometry.md` § 7 |
+| An edge with a kink (G0, the closure of the blade root) gives a thin lune (3.4e-5 wide) rather than a blend at the scale of the tolerance | Not compared | `brep5_pr02_variable_topology.md` § 7 |
+| A linear law continued with its slope can fall to zero past a vertex: refused; a smaller `extension` avoids it | Not compared | `brep5_pr01_variable_geometry.md` § 5 |
+| A setback assumes the parameter of the fillet follows that of the edge (true of the fillets of stages 4 and 5) | Not compared | `brep6_pr03_vertex_blends.md` § 8 |
+| The reference face of an unequal chamfer is the same for every edge | Below OpenCascade, which takes one face per edge | `brep4_pr06_fillet_topology.md` § 9 point 1 |
+| `angular_tol` cannot go much below 1e-6: the normal of the approximated fillets reaches a plateau there; the refusal names `approx_tol` | Not compared | `brep4_pr05_fillet_geometry.md` § 4.4; measured by `fillets.py` |
+| `fill_n_sided`: the least bending energy is not the sphere (4 to 8 % on an octant without a guide sphere); precision limited to a few 1e-6 by the weight of the sides; regular domain, slow near corners whose angles differ from it; a hole not convex at a corner refused | Not compared | `brep6_pr02_nsided.md` § 8, `gbs/nsided.h` |
+| Python: `FilletOptions.intersect` and `BlendLune.deviation` are not exposed | Python only | `python/gbsBindBrepOps.cpp` |
+
+### Comparisons with OpenCascade
+
+The tests compare gbs with `BRepFilletAPI_MakeFillet` and `BRepFilletAPI_MakeChamfer` on the same
+solids (those of gbs, read by OpenCascade). On the L-shaped block, the edges of a cylinder, the
+boss, the stadium slab, the corners, the rounded box, the mitres and the pyramid, the results of
+gbs read back by OpenCascade are valid, with the same faces and the same volume within 1e-6
+(`brep4_pr06_fillet_topology.md` § 7, `brep4_pr07_fillet_corners.md` § 7,
+`brep6_pr01_mitres.md` § 6). Where they differ:
+
+| Case | gbs | OpenCascade | Source |
+|---|---|---|---|
+| Tee of two cylinders of the same radius (the fillet vanishes) | valid, 16.19 | not a valid solid, 16.98 | `brep4_pr06_fillet_topology.md` § 7 |
+| Blade fused to its hub, fillet of its root | valid, 6 faces, 6.34191 | not a valid solid, 7 faces, 6.3560, for a fused solid of 6.3415 to which the fillet adds 3.8e-4 | `brep4_pr07_fillet_corners.md` § 7 |
+| Crossed cylinders | contacts at r from the centre line within 1e-6 | its face 8e-5 off the rolling ball (approximation tolerance 1e-4 by default) | `brep4_pr05_fillet_geometry.md` § 8 |
+| Linear radius law, 0.1 to 0.3 on a box edge | 0.01854 taken off, the rolling ball | 0.01895: neither the rolling ball nor arcs in the normal planes (0.01860) | `brep5_pr02_variable_topology.md` § 6 |
+| Corner of radii 0.5, 0.7, 0.9 | 26.0370 | 26.0513, another corner surface | `brep6_pr03_vertex_blends.md` § 7 |
+| Three chamfers at a corner | 9 faces | 10 faces, $d^3/12$ less | `brep6_pr01_mitres.md` § 7 |
+
+On the first three cases gbs does better than OpenCascade; on the last three the definitions
+differ.
+
+:::{note}
+**In review** (pull request #241, branch `feat/brep-variable-chamfers`, not merged): chamfers
+whose distances follow laws (`BlendLaw`, which `RadiusLaw` becomes, kept as an alias), and
+distance-angle chamfers (`chamfer_angle`). The contacts are computed piece by piece between the
+kinks of the laws and joined C0, with a crease along the ruling at each kink; the angle is
+measured in the plane normal to the edge from the tangent plane of the reference face at its
+contact, and the second contact is where that line meets the other face; between two B-spline
+contacts on planes, the ruled surface is built exactly on their poles. See the
+[design note of the branch](https://github.com/ssg-aero/gbs/blob/feat/brep-variable-chamfers/docs/sources/design/brep7_pr01_variable_chamfers.md),
+§ 4 and § 9.
+:::
+
+## See also
+
+- [Fillets and chamfers](../guide/08_fillets_and_chamfers.md) and
+  [N-sided filling](../guide/09_n_sided_filling.md), in the guide.
+- [Sweeps and offsets](sweeps_and_offsets.md): the offset surfaces the centre lines come from.
+- [Booleans](booleans.md): the intersections of surfaces.
+- [Tolerances](../concepts/tolerances.md) and [Invariants and errors](../concepts/invariants_and_errors.md).
+- [Limits](../limits.md): every limit of the kernel.
