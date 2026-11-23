@@ -2,11 +2,16 @@
 their chapters state: each script checks them in its `verify()`. The figures are not rendered here
 (render_all.py does it, off screen)."""
 import importlib.util
+import os
 import pathlib
+import sys
 
 import pytest
 
 EXAMPLES = pathlib.Path(__file__).parents[2] / "docs" / "sources" / "geometry" / "examples"
+
+# the chapters whose examples themselves draw: they need PyVista and Plotly, and an OpenGL context
+DRAWING = {"plotting"}
 
 
 def load(name):
@@ -20,4 +25,10 @@ def load(name):
 
 @pytest.mark.parametrize("name", load("render_all").CHAPTERS)
 def test_chapter_examples(name):
+    if name in DRAWING:
+        # the Windows runners of the CI have no OpenGL context (see test_notebooks.py)
+        if sys.platform == "win32" and os.environ.get("CI"):
+            pytest.skip("no OpenGL context on the Windows runners of the CI")
+        pytest.importorskip("pyvista")
+        pytest.importorskip("plotly")
     load(name).verify()

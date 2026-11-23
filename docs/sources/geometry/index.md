@@ -44,6 +44,10 @@ guide/08_editing_and_joining
 guide/09_analysis
 guide/10_closest_points
 guide/11_intersections
+guide/12_transformations
+guide/13_meshing
+guide/14_files
+guide/15_plotting
 ```
 
 ## Concepts
@@ -70,6 +74,8 @@ algorithms/lofting_and_gordon
 algorithms/offsets
 algorithms/closest_points
 algorithms/intersections
+algorithms/meshing
+algorithms/export
 ```
 
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
