@@ -1,3 +1,542 @@
 # Using the C++ API
 
-This page is being written.
+The kernel is a set of C++23 headers: the Python module `gbs.brep` binds them. This chapter
+shows how to use them from a C++ project: the CMake target, the headers, the model and its typed
+identifiers, the results of the functions and their errors. It then gives in C++ the examples of
+the chapters on getting started, booleans and sections, fillets and chamfers, meshes, and STEP
+files.
+
+Every example of this chapter comes from the files of
+[`docs/sources/brep/examples/cpp`](https://github.com/ssg-aero/gbs/tree/master/docs/sources/brep/examples/cpp),
+which the test target `tests_doc_examples` compiles and runs. Each example is a
+[doctest](https://github.com/doctest/doctest) test case: a `CHECK` states a result, and the test
+fails if it does not hold.
+
+## Requirements
+
+- A C++23 compiler. The continuous integration builds with clang 19 or later, MSVC 2022 and
+  AppleClang 17 or later.
+- CMake 3.28 or later.
+- The headers of Eigen and Boost, and TBB on Linux and macOS: the target of gbs links them.
+
+The conda-forge package `gbs` holds the headers (see [Getting started](01_getting_started.md)).
+Built from its sources (see the README), gbs installs its headers and its CMake package under
+the prefix given to CMake:
+
+```bash
+conda install -c conda-forge gbs
+# or, from the sources
+cmake -B build -S . -G Ninja -DCMAKE_INSTALL_PREFIX=<prefix>
+cmake --build build
+cmake --install build
+```
+
+As in Python, the fillets and chamfers come after version 0.7.1 (see the
+[versions](../index.md)).
+
+## A CMake project
+
+The CMake package is named `GBS`; its target `GBS::gbs` carries the include folders and the
+dependencies. The library is header-only: there is nothing to link but the dependencies.
+
+```cmake
+cmake_minimum_required(VERSION 3.28)
+project(my_app LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(GBS REQUIRED)   # GBSConfig.cmake, installed with gbs
+
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE GBS::gbs)
+```
+
+CMake finds the package under the prefix where gbs is installed, for instance the conda
+environment:
+
+```bash
+cmake -B build -S . -G Ninja -DCMAKE_PREFIX_PATH=$CONDA_PREFIX
+cmake --build build
+```
+
+The headers are installed under `include/gbs/`, in one folder per part of the library, among
+which `gbs/` (curves, surfaces, intersections), `gbs-brep/` (the kernel), `gbs-io/` (files) and
+`gbs-mesh/` (triangulation). `GBS::gbs` adds `include/gbs` to the include path, so that the headers are named
+as in the repository.
+
+## Headers and namespaces
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [includes]"
+:end-before: "// [/includes]"
+```
+
+| Header | Namespace | Contents |
+|---|---|---|
+| `<gbs-brep/brep>` | `gbs::brep` | the whole kernel: the model, the builders, `check`, sewing, booleans, sections, splits, sweeps, offsets, fillets and chamfers, meshes |
+| `<gbs-brep/model.h>`, `<gbs-brep/boolean.h>`... | `gbs::brep` | one part of the kernel each; `<gbs-brep/brep>` includes them all |
+| `<gbs-io/step/reader.h>`, `<gbs-io/step/writer.h>` | `gbs::step` | STEP files, read and written |
+| `<gbs-io/mesh_writer.h>` | `gbs::io` | STL and OBJ files of a mesh |
+| `<gbs-io/iges_brep.h>` | `gbs` | IGES files, written (with the library libIGES) |
+
+The curves and surfaces (`Plane`, `EllipseCurve`, the B-splines...) and the points
+(`point<T, 3>`, a `std::array`) are in the namespace `gbs`. The examples of this page use both
+namespaces:
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [aliases]"
+:end-before: "// [/aliases]"
+:dedent: 4
+```
+
+## The model and its identifiers
+
+`gbs::brep::Model<T>` holds the entities of the shapes, one table per kind: vertices, edges,
+wires, faces, shells, solids, compounds. `T` is the floating-point type (`double` in the
+examples; the Python module and the STEP files use `double` only). An entity is named by a typed
+identifier: `VertexId`, `EdgeId`, `WireId`, `FaceId`, `ShellId`, `SolidId`, `CompoundId`. An
+identifier is an index into the table of its kind. It owns nothing and is valid as long as its
+entity is not erased and the model not compacted.
+
+```{literalinclude} ../examples/cpp/model_and_errors.cpp
+:language: cpp
+:start-after: "// [model]"
+:end-before: "// [/model]"
+:dedent: 4
+```
+
+`m.vertex(v)`, `m.edge(e)`, `m.face(f)`... give a reference to the entity, constant when the
+model is: in C++ the entities are read and written in place, where Python returns copies. The
+entities are plain structures: `Vertex` (`pnt`, `tol`), `Edge` (`curve`, `u1`, `u2`, `v1`, `v2`,
+`tol`, `degenerate`, `same_parameter`), `Wire` (`coedges`, `closed`), `Face` (`surface`, `wires`,
+`tol`, `natural_bounds`), `Shell` (`faces`, `closed`), `Solid` (`outer`, `voids`), `Compound`
+(`shapes`). The [data model](../concepts/data_model.md)
+describes them.
+
+`ShapeId` is a `std::variant` of the seven identifiers: the functions that accept any shape
+(`explore`, `check`, `mesh`, the booleans...) take a `ShapeId`, and any identifier converts to
+it. The kinds do not mix otherwise:
+
+```{literalinclude} ../examples/cpp/model_and_errors.cpp
+:language: cpp
+:start-after: "// [ids]"
+:end-before: "// [/ids]"
+:dedent: 4
+```
+
+The functions are templates on `T`, which they deduce from the `Model<T>&` only (design note
+`brep_pr03_builders_wire.md` § 3.3). Their other arguments are not deduced: a function that takes
+a `std::shared_ptr<Curve<T, 3>>` accepts a pointer to any curve derived from it, a point accepts
+a braced list `{0., 0., 0.}`, a bound accepts any number convertible to `T`.
+
+`explore<Sub>(m, shape)` lists the sub-entities of one kind of a shape, without duplicates: it is
+the C++ form of `explore_edges`, `explore_faces`... (see [Exploring a shape](03_exploring.md)).
+
+## Results and errors
+
+### Results: `std::expected`
+
+A function that can fail on valid input returns a `BuildResult<V>`, that is
+`std::expected<V, BuildError>`. A `BuildError` holds a `code` (`BuildErrc`), a `message`, and the
+`shapes` involved when there are some. `to_string(code)` gives the name of a code.
+
+```{literalinclude} ../examples/cpp/model_and_errors.cpp
+:language: cpp
+:start-after: "// [result]"
+:end-before: "// [/result]"
+:dedent: 4
+```
+
+The builders, the booleans, the fillets and chamfers, and the STEP reader leave the model as it
+was when they fail: they check everything before writing, or erase what they added (design note
+`brep_pr03_builders_wire.md` § 3.2; the comments of `boolean`, `fillet` and `read_step`). The
+examples check it by counting the entities before and after.
+
+The monadic operations of `std::expected` chain the builders. The first error stops the chain
+and is its result:
+
+```{literalinclude} ../examples/cpp/model_and_errors.cpp
+:language: cpp
+:start-after: "// [and_then]"
+:end-before: "// [/and_then]"
+:dedent: 4
+```
+
+The [invariants and errors](../concepts/invariants_and_errors.md) page lists the codes of
+`BuildErrc`.
+
+### Exceptions: `BuildFailure`
+
+`unwrap(result)` gives the value of a result, or throws a `BuildFailure` that carries the
+`BuildError`. `BuildFailure` derives from `gbs::BRepError`, which derives from
+`std::runtime_error`; its `what()` reads `brep: <code>: <message>`.
+
+```{literalinclude} ../examples/cpp/model_and_errors.cpp
+:language: cpp
+:start-after: "// [unwrap]"
+:end-before: "// [/unwrap]"
+:dedent: 4
+```
+
+Exceptions are kept for errors of the program (design note `brep_pr03_builders_wire.md` § 3.1).
+These functions throw `BuildFailure` (design note `brep_pr10_python.md` § 8, point 4):
+
+| Function | Code | When |
+|---|---|---|
+| `unwrap` | the code of the error | the result is an error |
+| `Model::vertex`, `edge`, `wire`, `face`, `shell`, `solid`, `compound` | `InvalidId` | the identifier is invalid or its entity erased |
+| `copy_shape` | `InvalidId` | the shape is invalid or erased |
+| `coedge_uv` | `MissingPCurve` | the co-edge has no pcurve |
+| `classify` (a point against a face or a solid) | `NonGeneric` | the intersection of every ray cast from the point was capped |
+| `add_brep` (IGES export) | `MissingPCurve` | a co-edge of a face has no pcurve |
+
+```{literalinclude} ../examples/cpp/model_and_errors.cpp
+:language: cpp
+:start-after: "// [dead_id]"
+:end-before: "// [/dead_id]"
+:dedent: 4
+```
+
+`classify` returns a `Location` (`In`, `Out`, `On`) rather than a `BuildResult`:
+
+```{literalinclude} ../examples/cpp/model_and_errors.cpp
+:language: cpp
+:start-after: "// [classify]"
+:end-before: "// [/classify]"
+:dedent: 4
+```
+
+The booleans, the fillets and chamfers, and the STEP reader and writer catch the exceptions
+thrown inside them and return them as their error. A boolean keeps the code and the shapes of a
+`BuildFailure` and prefixes its message with `boolean:`; another `BRepError` becomes `NonGeneric`
+(`gbs-brep/boolean.h`, function `boolean`).
+
+## Getting started, in C++
+
+This section gives the example of [Getting started](01_getting_started.md) in C++: a plate,
+drilled, its four corners rounded, then checked, measured, meshed, written to STEP and STL, and
+read back. That chapter explains each step; the figures are its own.
+
+```{image} ../images/gs_part.png
+:alt: A rectangular plate with a hole through it and four rounded corners
+```
+
+The plate is a rectangle extruded. `make_vertex`, `make_edge`, `make_wire`, `make_face` and
+`make_prism` each return a `BuildResult`, here unwrapped: the input is known to be valid.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [plate]"
+:end-before: "// [/plate]"
+:dedent: 4
+```
+
+`make_prism` returns a `SweepResult` whose `shape` is the solid, a `ShapeId`.
+`explore<SolidId>` takes the `SolidId` out of it.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [model]"
+:end-before: "// [/model]"
+:dedent: 4
+```
+
+The cylinder is a disk extruded; its boundary is one closed edge on a circle, starting and ending
+at the same vertex.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [cylinder]"
+:end-before: "// [/cylinder]"
+:dedent: 4
+```
+
+`cut` returns a `BuildResult<BooleanResult<T>>`. `solids` lists the solids of the result, `shape`
+is that solid or a compound of them, `faces` pairs each face of the result with the operand it
+comes from.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [cut]"
+:end-before: "// [/cut]"
+:dedent: 4
+```
+
+```{image} ../images/gs_drilled.png
+:alt: The drilled plate; its four vertical corner edges in red
+```
+
+The four vertical edges at the corners are found by the points of their vertices:
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [corner_edges]"
+:end-before: "// [/corner_edges]"
+:dedent: 4
+```
+
+`fillet` returns a new solid and leaves the one given as it was. The volume of the part is
+within 1e-8 of the exact one, $(12 - 0.36\pi - 0.64(1 - \pi/4)) \times 0.5$.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [fillet]"
+:end-before: "// [/fillet]"
+:dedent: 4
+```
+
+A radius of 1.6 is refused: the fillets of two neighbouring corners would overlap. Where Python
+raises `BRepError`, C++ returns the error. Its message is *fillet: a blend wider than a face at an
+end of its edge*.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [error]"
+:end-before: "// [/error]"
+:dedent: 4
+```
+
+`open_sides` and `volume` are free functions of `gbs::brep` taking the `Mesh`, where Python has
+methods. The volume of the mesh is within 1e-4 of the exact one.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [mesh]"
+:end-before: "// [/mesh]"
+:dedent: 4
+```
+
+The files are written by `gbs::step::write_step_file` and `gbs::io::write_stl_file`, both
+returning a `BuildResult`. `write_step_file` returns the report of what it wrote.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [export]"
+:end-before: "// [/export]"
+:dedent: 4
+```
+
+`read_step_file` returns a `StepReadResult`: the `root` shape read and the `report`. The part read
+back has the same 11 faces and the same volume, within 1e-8.
+
+```{literalinclude} ../examples/cpp/getting_started.cpp
+:language: cpp
+:start-after: "// [read]"
+:end-before: "// [/read]"
+:dedent: 4
+```
+
+## Booleans and sections
+
+The examples of this section and the next use a box and a cylinder, built as in the previous
+section:
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [box]"
+:end-before: "// [/box]"
+:dedent: 4
+```
+
+A peg of radius 0.5 stands in a block of 2 × 2 × 1, from z = 0.5 to z = 2. `fuse`, `cut` and
+`common` call `boolean(m, op, a, b, options)` with `BooleanOp::Fuse`, `Cut` or `Common`. The
+fused solid has 8 faces: the six faces of the block, the top one with a hole where the peg comes
+out, then the side and the top of the peg. The volumes are within 1e-7 of the exact ones.
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [boolean]"
+:end-before: "// [/boolean]"
+:dedent: 4
+```
+
+`BooleanOptions` has three fields: `tol`, the tolerance of the operation; `intersect`, the options
+of the intersections of the surfaces; `unify` (true by default), which merges the neighbouring
+faces of the result that lie on one surface. A boolean returns `InvalidId` for an operand that is
+dead or holds no solid, and `NonGeneric` for a configuration it does not handle (see
+[Booleans and sections](06_booleans_sections.md)).
+
+`section` cuts a shape by another shape, or by a surface on its box of parameters. Its result
+lists the new edges (`edges`, with their pcurves on both faces), chained into `wires`, and
+gathered in a `compound`. `complete` is false when an intersection was capped.
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [section]"
+:end-before: "// [/section]"
+:dedent: 4
+```
+
+The section above is one closed edge, a circle of radius 0.5 around the axis of the peg: the test
+checks nine of its points.
+
+## Fillets and chamfers
+
+`fillet(m, solid, edges, radius, options)` rounds the edges and returns a new solid; the solid
+given is left as it was. A vertical edge of the block is filleted at 0.3: the volume lost is
+$(1 - \pi/4) r^2$ times the height, within 1e-8.
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [fillet]"
+:end-before: "// [/fillet]"
+:dedent: 4
+```
+
+`chamfer(m, solid, edges, d)` cuts the edges at the distance `d` on both faces;
+`chamfer(m, solid, edges, f, d1, d2)` at `d1` on the face `f` and `d2` on the other face of each
+edge. The example checks the corners of the second chamfer: at 0.1 from the edge on the top face,
+at 0.3 on the side face.
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [chamfer]"
+:end-before: "// [/chamfer]"
+:dedent: 4
+```
+
+The edges are given as a `std::vector<EdgeId>` or a `std::span<const EdgeId>`. `FilletOptions`
+holds the tolerances (`tol`, `approx_tol`, `angular_tol`), the options of the intersections, the
+length of the blend past the open ends of an edge (`extension`) and the setbacks of the vertex
+blends. A radius that varies along the edges is given by a `RadiusLaw` in place of the radius (see
+[Fillets and chamfers](08_fillets_and_chamfers.md)).
+
+## Meshes and STL files
+
+`mesh(m, shape, options)` triangulates the faces of a shape. The fields of `MeshOptions`:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `deflection` | 0: 1e-3 of the diagonal of the shape | largest distance between the mesh and the surfaces |
+| `angle` | 0.5 rad | largest turn of the tangent along a segment, of the normal across a triangle |
+| `max_edge` | 0: none | longest segment along an edge, longest side of a triangle |
+| `max_points` | 200 000 | most points of a face; a face that needs more is left as it is |
+| `min_angle` | 20° | triangles with a smaller angle are refined (0: none) |
+
+The example reads the cylinder of radius 5 and height 10 mm of the test files (see the next
+section) and meshes it.
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [mesh]"
+:end-before: "// [/mesh]"
+:dedent: 4
+```
+
+A `Mesh` holds the `vertices`, the `triangles` (counter-clockwise seen from outside), the range of
+triangles of each face (`faces`), the parameters (u, v) and the normal of the surface at each
+corner (`uv`, `normals`), and the line of points of each edge (`edges`). `incomplete` lists the
+faces left at `max_points`, `folded` the faces with a triangle turned against the surface. A
+deflection or a `max_edge` that is negative or not finite gives `InvalidTolerance`; an angle out of
+its range gives `InvalidOptions`. See [Meshing](10_meshing.md).
+
+The writers are in `gbs::io`. `write_stl_file` and `write_obj_file` write files and return a
+`BuildResult<void>` (`InvalidFile` when the file cannot be written); `write_stl` and `write_obj`
+return the text.
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [stl]"
+:end-before: "// [/stl]"
+:dedent: 4
+```
+
+## STEP files
+
+The STEP functions are in `gbs::step` and take a `Model<double>`. `read_step_file(m, path)`
+reads a file, `read_step(m, text)` the text of a file; `write_step_file(m, shapes, path)` writes a
+file, `write_step(m, shapes)` returns the text with the report. In Python the names are the other
+way round: `read_step` takes a path, `read_step_text` a text.
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [read]"
+:end-before: "// [/read]"
+:dedent: 4
+```
+
+`StepReadOptions` has the fields `target_unit_mm` (the unit of the model, the millimetre for a new
+model), `strict`, `face` (the options of the faces built), `max_tolerance` and `edge_samples`. The
+report gives the units of the file, the counts read, the entities not supported or not built, the
+largest tolerance of the result, and the result of `check`.
+
+`StepWriteOptions` has the fields `schema` (`"AP214"` by default, or `"AP242"`), `approx_tol`,
+`pcurves`, `flatten`, `uncertainty`, `knot_tol`, `product_name`, `author` and `organization`. Here
+the cylinder is written again in AP242 and read back from the text:
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [write]"
+:end-before: "// [/write]"
+:dedent: 4
+```
+
+The reading is partial by default: a face that cannot be built is left out and reported, and its
+shell is returned in place of the solid. In strict mode the first failure fails the reading, and
+the model is left as it was.
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [partial]"
+:end-before: "// [/partial]"
+:dedent: 4
+```
+
+A file that cannot be opened gives `InvalidFile`:
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [missing]"
+:end-before: "// [/missing]"
+:dedent: 4
+```
+
+See [Data exchange](11_data_exchange.md) for the entities read and written.
+
+## Python and C++ names
+
+The C++ functions have the names of the Python ones, in the namespace `gbs::brep`, with these
+differences:
+
+| Python (`gbs.brep`) | C++ |
+|---|---|
+| `brep.Model()` | `gbs::brep::Model<double>` |
+| `explore_edges(m, s)`, `explore_faces`, `explore_solids`... | `explore<EdgeId>(m, s)`, `explore<FaceId>`, `explore<SolidId>`... |
+| raises `BRepError` with `code` and `shapes` | returns a `BuildResult`; `unwrap` throws `BuildFailure` |
+| `BuildErrc.non_generic_configuration` | `BuildErrc::NonGeneric` |
+| `m.edge(e)` returns a copy; `m.set_edge(e, edge)` writes | `m.edge(e)` returns a reference |
+| `MeshOptions(deflection=0.005)` | `MeshOptions<double>{.deflection = 0.005}` |
+| `mesh.volume()`, `mesh.open_sides()` | `volume(mesh)`, `open_sides(mesh)` |
+| `write_stl(mesh, path)`, `write_obj(mesh, path)` | `gbs::io::write_stl_file(mesh, path)`, `write_obj_file` |
+| `read_step(m, path)`, `read_step_text(m, text)` | `gbs::step::read_step_file(m, path)`, `read_step(m, text)` |
+| `write_step(m, shapes, path)`, `write_step_text(m, shapes)` | `gbs::step::write_step_file(m, shapes, path)`, `write_step(m, shapes)` |
+| `read_step` returns `(root, report)` | `read_step_file` returns a `StepReadResult` (`root`, `report`) |
+
+C++ has functions and fields that Python does not bind: the inventory of the kernel lists them,
+and the [C++ reference](../reference/cpp.md) documents them.
+
+## Limits
+
+| Limit | Source |
+|---|---|
+| The STEP reader and writer take a `Model<double>` only; the Python module binds `double` only. | `gbs-io/step/reader.h`, `writer.h` (signatures); design note `brep_pr10_python.md` § 3.1 |
+| `find_package(GBS)` looks for libIGES, also for a project that writes no IGES file. | `cmake/GbsConfig.cmake.in` |
+| Header-only: every translation unit that calls the kernel compiles the templates it uses. The examples of this page take 14 to 43 s each to compile in Release (clang, Apple M5 Max); the one with the booleans, the fillets and the sections takes the longest. | measured on the target `tests_doc_examples` |
+| Not every function reports its failures by a `BuildResult`: the accessors of the model, `unwrap`, `copy_shape`, `coedge_uv` and `classify` throw. | design note `brep_pr10_python.md` § 8, point 4 |
+
+## See also
+
+- [Getting started](01_getting_started.md): the same example in Python, with its figures.
+- [Data model](../concepts/data_model.md): the entities and their relations.
+- [Invariants and errors](../concepts/invariants_and_errors.md): the codes of `BuildErrc`, what
+  `check` verifies.
+- [Tolerances](../concepts/tolerances.md).
+- [C++ reference](../reference/cpp.md).
+- Design notes:
+  [`brep_pr03_builders_wire.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_pr03_builders_wire.md)
+  (results and errors, deduction of `T`),
+  [`brep_pr10_python.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_pr10_python.md)
+  (the Python bindings, `BuildFailure`).
