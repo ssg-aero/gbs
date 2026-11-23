@@ -18,12 +18,12 @@ def test_chapter_examples(name):
     importlib.import_module(name).verify()
 
 
-@pytest.mark.parametrize("name", render_all.IN_REVIEW)
-def test_examples_in_review(name):
-    """The sections of pull requests in review: skipped while the module lacks their behaviour."""
+@pytest.mark.parametrize("name", render_all.NEWER)
+def test_examples_newer(name):
+    """The sections of pull requests merged after the version the pages describe: skipped while the module lacks their behaviour."""
     module = importlib.import_module(name)
     if not module.available():
-        pytest.skip(f"{name}: the module loaded lacks the pull request in review")
+        pytest.skip(f"{name}: the module loaded lacks its pull request")
     module.verify()
 
 

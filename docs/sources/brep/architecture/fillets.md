@@ -313,12 +313,15 @@ Decisions and their reasons:
   three coordinates (up to 860 MB and 26 s instead of 340 MB and 7 s)
   (`brep6_pr03_vertex_blends.md` § 4.6).
 
-## Pockets (in review)
+## Pockets
 
-**In review** (pull request #244, branch `feat/brep-swallowed-faces`, not merged): a fillet that
-passes under small faces next to its edge swallows them, as CATIA and SolidWorks do. The design
-note is [`brep_swallowed_faces.md`](https://github.com/ssg-aero/gbs/blob/feat/brep-swallowed-faces/docs/sources/design/brep_swallowed_faces.md), the note of the pull request
-[`brep_swallowed_faces_pr01.md`](https://github.com/ssg-aero/gbs/blob/feat/brep-swallowed-faces/docs/sources/design/brep_swallowed_faces_pr01.md) (both in French).
+**Merged after this version** (pull request #244, merged into master on 23 November 2026): a
+fillet that passes under small faces next to its edge swallows them, as CATIA and SolidWorks do.
+The design note is
+[`brep_swallowed_faces.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_swallowed_faces.md),
+the note of the pull request
+[`brep_swallowed_faces_pr01.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_swallowed_faces_pr01.md)
+(both in French).
 
 A **pocket** lies between two ends v and w of filleted edges bounded by the same two faces F₁
 and F₂: the boundaries of F₁ and of F₂ both run from v to w through edges that are not filleted
@@ -383,6 +386,79 @@ of the box (2.6e-9) or setbacks at a corner (1e-8); the bump in the corner of an
 filleted L within 1e-9; a chip across the rim of a dome gives the filleted dome within 1e-8,
 also where the bridge crosses the origin of the circle (§ 6).
 
+## G2 sections
+
+**Merged after this version** (pull request #245, merged into master on 23 November 2026): the
+section of a fillet can be a quartic of continuous curvature with the faces
+(`BlendSection::g2()`, `SectionKind::G2`). The decisions of stage 7 are in
+[`brep_palier7_blend_sections.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier7_blend_sections.md)
+(§ 4.4 for rule C, § 9 for the summary of the stage), the work in
+[`brep7_pr03_g2_sections.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep7_pr03_g2_sections.md)
+(both in French).
+
+At each station, the ball of radius r gives the plane of the arc, the corner S_b where the
+tangents of the arc at its contacts meet, and their distance L to S_b. The G2 section is built in
+that plane (`g2_station`, § 4.1 of the note):
+
+1. **Contacts.** On each face, the point of the plane whose projection on the tangent of the arc
+   lies at m L from S_b: two equations, Newton on (u, v). Between two planes, the point at m L from
+   the edge along the face.
+2. **Tangents and curvatures.** At each contact, the tangent of the face in the plane, and the
+   curvature of its section by the plane: the normal curvature along the tangent divided by the
+   cosine of the angle between the normal of the face and the plane (Meusnier).
+3. **Poles.** P₁, Q₁, Q₂, Q₃, P₂. Q₁ and Q₃ lie on the tangents, at λ of the way to their corner
+   S; Q₂ at the height h = 4/3 κ a² above each tangent, a = |P Q₁|, which gives the quartic the
+   curvature κ of the face at its end (*The NURBS Book* § 2.3). Between two planes, Q₂ = S.
+4. **λ** minimises the integral of κ′(s)² (Gauss-Legendre, 8 points on 16 intervals): Brent to
+   √ε, then Newton on a 5-point derivative of that energy to 1e-13. The skin differentiates the
+   sections along the edge by finite differences: a λ stopped at the tolerance of Brent would add
+   noise to them.
+5. **m** by the secant, so that the middle of the quartic lies as far from S_b as that of the arc,
+   r / cos(ψ/2) − r for an arc of angle ψ. A secant that does not reach that sag within 1e-10 is
+   refused.
+
+Across a right angle: λ = 0.3525, contacts at 1.3053 r, a peak of curvature of 1.234/r in the
+middle. The test recomputes these without gbs.
+
+The surface:
+
+- **An exact extrusion** of degree (4, 1) when the centre line is straight and the contacts run
+  straight in (u, v): between two planes, between a plane and a cylinder whose axis is along the
+  edge. The middle of the edge is checked within tol / 10; otherwise the skin.
+- **Elsewhere the skin** of the exact sections (`skinned`, Hermite), of degree 4 across, its normal
+  checked against the sections next to it, as for the conic sections. The G2 contacts are wider
+  than those of the ball: they are checked on the faces in turn.
+- **Creases on B-spline faces.** Where a contact crosses a knot of a face below C3, or the seam of
+  a face closed without being periodic, the curvature of the face kinks, and the section with it.
+  These stations are looked for on the contacts of the section itself (64 stations, then
+  bisection), since those of the ball cross the knots elsewhere; the skin is C0 there, its pieces
+  interpolated apart with one-sided derivatives. On such a closed face the loop starts where the G2
+  contact crosses the seam.
+
+Decisions and their reasons:
+
+- **Rule C, the sag of the arc.** The G2 fillet takes off as much material in its middle as the arc
+  of the same radius; the radius keeps its meaning for the user, and the fillet is wider
+  (§ 8 of the stage, validated).
+- **Contacts by projection on the tangent of the arc.** Exact between planes and natural
+  elsewhere, but no standard: CATIA and SolidWorks do not publish theirs (§ 8 of the note).
+- **Radius laws on each ball; a kinked law refused.** The lunes of the ball between the pieces of a
+  kinked law join arcs of circle only. The refusal comes before the skins (0.01 s instead of 23 s
+  at the blade root).
+- **Constant chord refused.** The contacts of the G2 section are not those of the ball: the chord
+  would not be c.
+- **Corners.** `EdgeBlend::circular` is false: a corner of G2 fillets is a vertex blend of stage 6,
+  G1 on its sides; the sphere stays for arcs of circle.
+- **Through the sections of each edge** (`sections_on_edges`, `section_of_edge`), as the conic: the
+  bridge of a pocket takes the G2 section like the other edges.
+
+Measured (`tests_brep_g2_sections`, 12 cases, `g2.py`): rule C to 1e-4 against the values of the
+note and the curvature at the contact to 1e-12; box edge, acute and obtuse edges and concave edge
+against the area of the quartic (Green) to 1e-9; plane and cylinder, curvature 1/R at the contact
+to 1e-7; rim of a cylinder (Pappus) to 1e-5; blade root and a law along a B-spline prism, against
+the circular fillet within 0.5 % (0.07 % and 0.02 % measured). Cost: 3 to 7 s at the blade root
+against 0.1 s for the arc; 6 s for the 12 cases of the test.
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -390,9 +466,10 @@ that target.
 
 | Limit | Status | Source |
 |---|---|---|
-| Sections of circle only: no conic section, no constant chord, no curvature-continuous (G2) fillet | Below the target: options of CATIA and SolidWorks | `brep_palier5_variable_fillets.md` § 1.2 |
-| Chamfers at constant distances only | Below the target; variable chamfers and distance-angle in review (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
-| An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, in review) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
+| Sections of circle only in this version; conic sections and constant chord (pull request #242) and G2 sections (pull request #245) merged after it | Was below the target: options of CATIA and SolidWorks | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier7_blend_sections.md` § 9 |
+| G2 sections: vertex blends between G2 fillets G1 only; no constant chord with a G2 section; at a chain vertex where the radius law changes slope, G2 fillets that do not join are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face; contacts defined by projection on the tangent of the arc, not compared with CATIA and SolidWorks on curved faces | Below the target (G2 vertex blends in CATIA); OpenCascade has no G2 fillet | `brep7_pr03_g2_sections.md` § 8, `brep_palier7_blend_sections.md` § 9 |
+| Chamfers at constant distances only in this version | Below the target; variable chamfers and distance-angle merged after it (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
+| An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, merged after it) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
 | Pull request #244: no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | No face blend (between faces that share no edge) | Below the target | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
@@ -439,14 +516,14 @@ On the first three cases gbs does better than OpenCascade; on the last three the
 differ.
 
 :::{note}
-**In review** (pull request #241, branch `feat/brep-variable-chamfers`, not merged): chamfers
+**Merged after this version** (pull request #241, merged into master): chamfers
 whose distances follow laws (`BlendLaw`, which `RadiusLaw` becomes, kept as an alias), and
 distance-angle chamfers (`chamfer_angle`). The contacts are computed piece by piece between the
 kinks of the laws and joined C0, with a crease along the ruling at each kink; the angle is
 measured in the plane normal to the edge from the tangent plane of the reference face at its
 contact, and the second contact is where that line meets the other face; between two B-spline
 contacts on planes, the ruled surface is built exactly on their poles. See the
-[design note of the branch](https://github.com/ssg-aero/gbs/blob/feat/brep-variable-chamfers/docs/sources/design/brep7_pr01_variable_chamfers.md),
+[design note](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep7_pr01_variable_chamfers.md),
 § 4 and § 9.
 :::
 

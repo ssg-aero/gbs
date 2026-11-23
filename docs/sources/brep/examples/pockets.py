@@ -4,8 +4,8 @@
     python pockets.py            # runs the examples and checks their results
     python pockets.py --render   # also renders the figures of the section
 
-The behaviour is the one of pull request #244 (branch `feat/brep-swallowed-faces`, not merged):
-`available()` tells whether the module loaded has it. The rim of a cylinder cut by a tilted plane
+The behaviour is the one of pull request #244, merged into master after the version these pages
+describe: `available()` tells whether the module loaded has it. The rim of a cylinder cut by a tilted plane
 (a sliver of the top between the arcs of the rim), a shallow flat across the edge of a box, a bump
 in the inner corner of an L.
 """

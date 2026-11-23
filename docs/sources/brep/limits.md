@@ -73,9 +73,10 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 
 | Limit | Status | Source |
 |---|---|---|
-| Circular sections only: no conic, constant chord or curvature-continuous (G2) section. | Below target | `brep_palier5_variable_fillets.md` § 1.2 |
-| Chamfers at constant distances only (laws and distance-angle are in review, pull request 241). | Below target | `brep_palier6_vertex_blends.md` § 1.2 |
-| An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version. Pull request #244, in review, swallows such pockets, not yet under a chamfer, across the seam of a face, or between the two ends of one edge. | Below target | `brep_swallowed_faces.md` § 0, § 5; `brep_swallowed_faces_pr01.md` § 5 |
+| Circular sections only in this version; conic sections, constant chord (pull request #242) and G2 sections (pull request #245) merged after it. | Below target | `brep_palier5_variable_fillets.md` § 1.2; `brep_palier7_blend_sections.md` § 9 |
+| G2 sections (pull request #245): vertex blends between them G1 only; no constant chord; G2 fillets that do not join at a chain vertex where the radius law changes slope are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face. | Below target | `brep7_pr03_g2_sections.md` § 8 |
+| Chamfers at constant distances only (laws and distance-angle merged after this version, pull request #241). | Below target | `brep_palier6_vertex_blends.md` § 1.2 |
+| An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version. Pull request #244, merged after this version, swallows such pockets, not yet under a chamfer, across the seam of a face, or between the two ends of one edge. | Below target | `brep_swallowed_faces.md` § 0, § 5; `brep_swallowed_faces_pr01.md` § 5 |
 | No face blend. | Below target | `brep_palier4.md` § 9 |
 | A tangent chain taken in part is refused, not propagated. | Below target | `brep4_pr06_fillet_topology.md` § 9.3 |
 | Vertex blends are G1 only (curvature 14.3 at the side against 3.75 inside); no corner mode chosen by the user. | Below target | `brep6_pr03_vertex_blends.md` § 8; `brep_palier6_vertex_blends.md` § 1.2 |

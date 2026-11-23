@@ -367,9 +367,9 @@ edge. OpenCascade's fillet of the same root, on the same solid, is not a valid s
 ## Pockets swallowed by a fillet
 
 :::{note}
-**In review** (pull request #244, *Fillets that swallow a pocket (PR 1)*, branch
-`feat/brep-swallowed-faces`; not merged, not in this version). The results and the figures of
-this section come from that branch. The script
+**Merged after this version** (pull request #244, *Fillets that swallow a pocket (PR 1)*, merged
+into master on 23 November 2026). The results and the figures of this section come from master.
+The script
 [`pockets.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/pockets.py)
 checks them; the tests skip it while the module does not have the behaviour.
 :::
@@ -457,13 +457,112 @@ the bump within 1e-9.
 `fillet` fills the pocket on a copy of the solid, fillets the chain through the edge that fills
 it, and keeps the result only if nothing of the pocket is left outside the material taken off
 (or inside the material added). Otherwise it fillets the solid as it is; if that is refused too,
-the refusal is the overflow. [Pockets](../architecture/fillets.md#pockets-in-review) gives the
+the refusal is the overflow. [Pockets](../architecture/fillets.md#pockets) gives the
 steps.
 
 Not swallowed yet: a pocket under a chamfer (the second pull request of the design); a pocket
 crossed by the seam of one of the two faces; a pocket bounded by the two ends of a single edge.
 An overflow is refused, where SolidWorks keeps the edge or the surface (*overflow type*) and CATIA
 lets the user pick the edges to keep: below the target.
+
+## Fillets of continuous curvature (G2)
+
+:::{note}
+**Merged after this version** (pull request #245, *Stage 7, PR 3: G2 sections of fillets*, merged
+into master on 23 November 2026). `FilletOptions.section` and `BlendSection` come from pull
+request #242 (conic sections, constant chord), merged too and not described in these pages yet.
+The script [`g2.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/g2.py)
+checks the results of this section; the tests skip it while the module does not have the
+behaviour.
+:::
+
+The section of a fillet of radius r is an arc of circle. Its curvature jumps from that of the
+faces to 1/r at the contacts, and the reflections on the part break there. A **G2** section is
+tangent to the faces and has their curvature across at its contacts: the curvature runs on
+without a jump. SolidWorks calls it *curvature continuous*, CATIA a G2 section.
+
+The G2 section of gbs is a quartic Bézier curve in the plane of the arc. Of the quartics that
+meet the faces with their tangent and their curvature, it takes the smoothest, the one whose
+curvature varies least along it. Its contacts are spread so that its middle lies as far from the
+edge as that of the arc: the fillet keeps the *sag* of the radius r and is wider. This is rule C
+of the design note of stage 7 (`brep_palier7_blend_sections.md` § 4.4). Across a right angle the
+contacts lie at 1.305 r from the edge, and the curvature rises from 0 to 1.234/r in the middle.
+
+`FilletOptions.section` takes `BlendSection.g2()`. The other arguments of `fillet` are the same:
+
+```{literalinclude} ../examples/g2.py
+:start-after: "# [g2]"
+:end-before: "# [/g2]"
+:dedent: 4
+```
+
+The G2 fillet takes off 0.232084 r² per unit of length, against 1 − π/4 = 0.2146 r² for the arc:
+the volumes agree within 1e-9. On the right below, the G2 fillet of the same box; on the left, the
+arc.
+
+```{image} ../images/g2_box.png
+:alt: A box seen from the front, its two top edges filleted at r = 0.3, the arc of circle on the left, the G2 quartic on the right, wider and flatter at its contacts
+```
+
+`fillet_geometry` returns the surface. Along a straight edge between two planes, it is an exact
+extrusion of degree 4 across and 1 along:
+
+```{literalinclude} ../examples/g2.py
+:start-after: "# [g2_geometry]"
+:end-before: "# [/g2_geometry]"
+:dedent: 4
+```
+
+(`curvature` in the script evaluates the curvature of the iso-v curve of the surface from its
+derivatives.) `circular` is false: a G2 fillet is never a cylinder or a torus. The curvature combs
+of the two sections show the difference. Each tooth lies along the normal, with a length that
+follows the curvature. The comb of the arc (left) jumps from 0 to 1/r at the contacts; that of the
+G2 section (right) starts from 0 and peaks in the middle.
+
+```{image} ../images/g2_combs.png
+:alt: The sections of the two fillets across the edge, the faces of the box in black; left, the arc with a comb of constant height that starts abruptly at the contacts; right, the G2 quartic, wider, with a comb that grows from zero at the contacts to a peak in the middle
+```
+
+Elsewhere the surface is a B-spline of degree 4 across, through the exact G2 sections at stations
+along the edge, as for the arcs (see [Inspecting a blend](#inspecting-a-blend)). A G2 section
+works with everything a fillet of circle does: a radius law, chains of tangent edges, pockets, a
+blade on its hub. At a corner, the three G2 fillets meet in a vertex blend, never in a sphere:
+
+```{literalinclude} ../examples/g2.py
+:start-after: "# [g2_corner]"
+:end-before: "# [/g2_corner]"
+:dedent: 4
+```
+
+```{image} ../images/g2_corner.png
+:alt: The corner of a cube with its three edges filleted with G2 sections at r = 0.2, and a vertex blend at the corner
+```
+
+A smooth radius law, or a linear one along an edge, takes the G2 section at each ball:
+
+```{literalinclude} ../examples/g2.py
+:start-after: "# [g2_law]"
+:end-before: "# [/g2_law]"
+:dedent: 4
+```
+
+A law that kinks is refused, before any surface is built:
+
+```{literalinclude} ../examples/g2.py
+:start-after: "# [g2_refused]"
+:end-before: "# [/g2_refused]"
+:dedent: 4
+```
+
+Also refused (`non_generic_configuration`): a constant chord with a G2 section
+(`fillet_chordal`, pull request #242); at a vertex of a chain where the radius law changes its
+slope, G2 fillets that do not join; an arc of more than 170° (faces nearly tangent).
+
+On a B-spline face, the curvature of the face kinks where a contact crosses a knot below C3, or
+the seam of a face closed without being periodic. The G2 section follows the face: the fillet
+has a crease there, of 4e-5 rad at the root of the blade of the gallery. The vertex blends between
+G2 fillets are tangent (G1) only, as all vertex blends: below the target, CATIA offers curvature
+continuity there.
 
 ## Options
 
@@ -477,6 +576,7 @@ lets the user pick the edges to keep: below the target.
 | `angular_tol` | 1e-5 | largest sine of the angle of the normal of an approximated fillet to the exact one |
 | `extension` | 1 | length of the blend past each end of an open edge, in radius (fillet) or largest distance (chamfer) |
 | `setbacks` | `()` | the setbacks of fillets at vertex blends (`fillet` only) |
+| `section` | circular | the section of the fillets: `BlendSection.circular()`, `conic(rho)`, `g2()` (pull requests #242 and #245, merged after this version) |
 
 The options of the intersection of the offset faces (`intersect` in C++) are not in Python.
 
@@ -528,9 +628,11 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
 
 ## Limits
 
-- The sections of the fillets are arcs of circle only: no conic sections, no constant chord, no
-  curvature-continuous (G2) fillets, which CATIA and SolidWorks offer.
-- The distances of a chamfer are constant (see the box below for what is under review).
+- In this version the sections of the fillets are arcs of circle only. Conic sections and a
+  constant chord (pull request #242) and G2 sections (pull request #245, see
+  [above](#fillets-of-continuous-curvature-g2)) were merged after it.
+- The distances of a chamfer are constant in this version (see the box below for pull request
+  #241, merged after it).
 - There is no face blend (a fillet between two faces that share no edge).
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
@@ -539,8 +641,8 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   and chamfers.
 - The reference face of an unequal chamfer is the same for all its edges.
 - A fillet that rolls over a sharp edge next to it (an overflow) is refused. A fillet that passes
-  under a small face is refused in this version; pull request #244, in review, swallows it (see
-  [above](#pockets-swallowed-by-a-fillet)).
+  under a small face is refused in this version; pull request #244, merged after it, swallows it
+  (see [above](#pockets-swallowed-by-a-fillet)).
 - An edge that meets the face at its end at a grazing angle (19° in the case measured) can need
   the blend continued further than a B-spline face allows: it is refused.
 
@@ -548,10 +650,10 @@ The architecture page lists every limit with its status against CATIA, SolidWork
 OpenCascade: [Fillets: known limits](../architecture/fillets.md#known-limits).
 
 :::{note}
-**In review: variable chamfers** (pull request #241, *Stage 7, PR 1: variable chamfers*, branch
-`feat/brep-variable-chamfers`; not merged, not in this version).
+**Merged after this version: variable chamfers** (pull request #241, *Stage 7, PR 1: variable
+chamfers*, merged into master).
 
-The pull request announces:
+The pull request adds:
 
 - `BlendLaw`, `BlendPoint(edge, at, value)` and `BlendVariation`, a law for any size of a blend
   (a radius, a distance), with `BlendLaw.linear(edge, v1, v2)` and `BlendLaw.constant(edge,
@@ -566,7 +668,7 @@ The pull request announces:
 - A ruled surface built exactly on the poles of its contacts when both are B-splines on planes
   (a hyperbolic paraboloid for a linear law along a straight edge), marked `exact`.
 
-Source: design note `brep7_pr01_variable_chamfers.md` of the branch, § 3 to § 5.
+Source: design note `brep7_pr01_variable_chamfers.md`, § 3 to § 5.
 :::
 
 ## See also
