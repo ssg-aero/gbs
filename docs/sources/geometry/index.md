@@ -40,6 +40,7 @@ guide/04_conics_and_primitives
 guide/05_interpolation
 guide/06_approximation
 guide/07_building_surfaces
+guide/08_editing_and_joining
 ```
 
 ## Concepts
@@ -63,6 +64,7 @@ concepts/errors_and_execution
 algorithms/evaluation_and_knots
 algorithms/interpolation_and_approximation
 algorithms/lofting_and_gordon
+algorithms/offsets
 ```
 
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
