@@ -27,5 +27,6 @@ Visual examples of the native BREP (``gbs.brep``), in ``docs/sources/examples``:
    ``sphere``, ``torus``, exact or NURBS), the boolean cases, the meshes and their PyVista
    rendering. ``python/tests/test_examples.py`` checks that every case stays valid.
 
-The notebooks need ``pygbs`` and ``pyvista`` (with ``trame`` for interactive views); they are
-not run by the CI, the gallery is.
+The notebooks need ``pygbs`` and ``pyvista`` (with ``trame`` for interactive views).
+``python/tests/test_notebooks.py`` runs them, images only (not on the Windows runners of the CI,
+which have no OpenGL context); the CI renders the gallery on Linux.

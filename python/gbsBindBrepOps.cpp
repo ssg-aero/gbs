@@ -246,7 +246,8 @@ void gbs_bind_brep_ops(py::module &parent)
     };
     m.def("boolean", [options](M &mdl, BooleanOp op, const ShapeId &a, const ShapeId &b, T tol, bool unify) { return value_or_raise(boolean(mdl, op, a, b, options(tol, unify))); },
           py::arg("model"), py::arg("op"), py::arg("a"), py::arg("b"), py::arg("tol") = brep_default_tolerance<T>, py::arg("unify") = true,
-          "Boolean operation on solids; raises BRepError (code BuildErrc.non_generic_configuration) on tangencies and singular intersections. "
+          "Boolean operation on solids; raises BRepError (code BuildErrc.non_generic_configuration) on singular intersections (a tangency "
+          "along a curve that ends where the surfaces cross) and incomplete ones; tangent contacts are accepted. "
           "With unify, adjacent faces of the result on one surface are merged into one face",
           release_gil());
     m.def("fuse", bool_op(BooleanOp::Fuse), py::arg("model"), py::arg("a"), py::arg("b"), py::arg("tol") = brep_default_tolerance<T>, py::arg("unify") = true,
