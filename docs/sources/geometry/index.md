@@ -34,6 +34,9 @@ project: the pages on algorithms name its algorithms by their numbers.
 :maxdepth: 2
 
 guide/01_getting_started
+guide/02_curves
+guide/03_surfaces
+guide/04_conics_and_primitives
 ```
 
 ## Concepts

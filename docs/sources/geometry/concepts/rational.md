@@ -26,7 +26,7 @@ polynomial curve of the same poles is a parabola: its middle point is (0.75, 0.7
 the origin.
 
 The parameter of the arc is not its angle: at u = 0.25 the point is at 21.6 degrees, not 22.5.
-The parameter and the angle agree at the knots only. The chapter on conics and primitives shows the circles
+The parameter and the angle agree at the knots only. [Conics and primitives](../guide/04_conics_and_primitives.md) shows the circles
 and arcs that gbs builds, and the analytic curves whose parameter is the angle.
 
 ## Homogeneous poles
