@@ -89,7 +89,7 @@ inner points and 16 times at a million, on 64 cores.
 Two tests decide everything: on which side of a line a point lies (`orient2d`), and whether a
 point is inside the circle through three others (`incircle`). Computed in floating point, they
 give contradictory answers on nearly aligned or nearly cocircular points, and a triangulation
-that loops or breaks. gbs uses J. R. Shewchuk's adaptive predicates: a fast floating-point
+that loops or breaks. gbs uses Shewchuk's adaptive predicates: a fast floating-point
 evaluation with an error bound, and an exact evaluation in expansions when the bound does not
 settle the sign. The sign returned is always the true one, and the same on every platform.
 

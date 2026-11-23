@@ -25,8 +25,8 @@ The quality aimed at is that of the kernels of CATIA and SolidWorks. OpenCascade
 of comparison, not as the reference: where gbs does no better than OpenCascade, the documentation
 says so and counts it below the target.
 
-*The NURBS Book* (L. Piegl and W. Tiller, 2nd edition, Springer, 1997) is the reference of the
-project: the pages on algorithms name its algorithms by their numbers.
+*The NURBS Book* (L. Piegl and W. Tiller, 2nd edition) is the reference of the project: the
+pages on algorithms name its algorithms by their numbers ([Bibliography](bibliography.md)).
 
 ## User guide
 
@@ -85,6 +85,8 @@ algorithms/export
 :maxdepth: 1
 
 performance
+limits
+bibliography
 ```
 
 The examples of every chapter are scripts in `docs/sources/geometry/examples`. They are run by the
