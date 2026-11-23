@@ -1,4 +1,4 @@
-# Fillets and chamfers
+# How fillets and chamfers work
 
 This page describes how gbs builds fillets and chamfers: the geometry of a blend along one edge,
 the topology that cuts it into a solid, the corners where blends meet, the radius laws and the

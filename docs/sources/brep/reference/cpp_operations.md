@@ -1,4 +1,4 @@
-# Operations
+# C++ reference: Operations
 
 Classification, sections, splits, booleans and the imprint of coincident faces, extrusions, revolutions and sweeps along a path, offsets of faces and solids, unification of faces. See [the chapter of the guide](../guide/06_booleans_sections.md).
 

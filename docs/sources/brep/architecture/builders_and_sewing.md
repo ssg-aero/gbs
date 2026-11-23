@@ -1,4 +1,4 @@
-# Builders and sewing
+# How builders and sewing work
 
 This page explains how the builders of `gbs-brep/builders.h` and the sewing of `gbs-brep/sew.h`
 work: the steps of each algorithm, the decisions taken and their reasons. The decisions come from

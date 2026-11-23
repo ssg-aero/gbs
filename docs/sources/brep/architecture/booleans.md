@@ -1,4 +1,4 @@
-# Booleans
+# How booleans work
 
 The booleans of gbs are built in layers, each usable on its own:
 

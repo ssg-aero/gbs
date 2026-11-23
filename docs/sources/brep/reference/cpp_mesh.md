@@ -1,4 +1,4 @@
-# Meshing
+# C++ reference: Meshing
 
 Meshes of shapes, and their STL and OBJ files; OBJ files of polygon meshes. See [the chapter of the guide](../guide/10_meshing.md).
 

@@ -52,6 +52,9 @@ extensions = [
 source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 myst_enable_extensions = ["colon_fence", "deflist", "dollarmath"]
 myst_heading_anchors = 3
+# the Python reference: types and functions named without their module (pygbs.gbs.brep)
+add_module_names = False
+python_use_unqualified_type_names = True
 # Breathe Configuration
 breathe_projects = {
     "GBS":"../docs/xml/",
