@@ -72,7 +72,8 @@ Every class and function is a template on the floating-point type `T`, and most 
 
 Aliases name the common cases: `BSCurve3d_d` is `BSCurve<double, 3>`, `BSSurface3d_f` is
 `BSSurface<float, 3>`, and so on ([Classes and types](../concepts/classes_and_types.md)). The
-alias `BSCurve2d_f` is broken in the current version; write `BSCurve<float, 2>`.
+alias `BSCurve2d_f` is broken in the current version (fixed after this version); write
+`BSCurve<float, 2>`.
 
 The tests of the library run in `float` and in `double`. Tolerances are templates too, with
 values that follow the precision: `knot_eps<float>` is 1.2e-5.

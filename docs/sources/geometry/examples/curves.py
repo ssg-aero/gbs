@@ -18,6 +18,10 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
+# True when the pygbs module loaded has the corrections made after the documented version (the
+# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
+FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
+
 POLES = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.5], [4.0, 0.5], [6.0, 0.0], [7.0, 2.0]]
 KNOTS = [0.0, 0.0, 0.0, 0.0, 1 / 3, 2 / 3, 1.0, 1.0, 1.0, 1.0]
 
@@ -183,6 +187,27 @@ def curve_on_surface():
     return surface, uv, on_surface, point
 
 
+def check_curve_on_surface():
+    """The derivatives of the curve on a surface, against finite differences."""
+    _, _, on_surface, _ = curve_on_surface()
+    h = 1e-6
+    first = [(a - b) / (2 * h) for a, b in zip(on_surface.value(0.5 + h), on_surface.value(0.5 - h))]
+    second = [(a - b) / (2 * h) for a, b in zip(on_surface.value(0.5 + h, 1), on_surface.value(0.5 - h, 1))]
+    assert math.dist(on_surface.value(0.5, 1), first) < 1e-8
+    assert np.allclose(second, [-1.186, 1.122, -13.606], atol=1e-3)
+    if FIXED:
+        assert math.dist(on_surface.value(0.5, 2), second) < 1e-7
+    else:
+        # the second derivative of the documented version is wrong
+        assert np.allclose(on_surface.value(0.5, 2), [-1.186, -1.186, -13.815], atol=1e-3)
+    try:
+        on_surface.value(0.5, 3)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("a curve on a surface gives two derivatives only")
+
+
 def verify():
     """Runs the chapter and checks every result it states."""
     curve = reading()
@@ -206,6 +231,16 @@ def verify():
     def gap(a, b, n=101):
         u1, u2 = b.bounds()
         return max(math.dist(a.value(u), b.value(u)) for u in np.linspace(u1, u2, n))
+
+    # raising the degree: exact up to 12; beyond, only with the corrections
+    for degree, wrong in ((12, None), (13, 13.667), (14, 397.03)):
+        high = base_curve()
+        high.increaseDegree(degree - 3)
+        assert high.degree() == degree
+        if FIXED or wrong is None:
+            assert gap(high, curve) < 1e-13
+        else:
+            assert abs(gap(high, curve) - wrong) < 0.01
 
     curve, with_knot, raised = refining()
     assert len(with_knot.poles()) == 9 and with_knot.mults() == [4, 1, 1, 1, 2, 4] and gap(curve, with_knot) < 1e-14
@@ -263,6 +298,7 @@ def verify():
 
     surface, uv, on_surface, point = curve_on_surface()
     assert on_surface.bounds() == uv.bounds()
+    check_curve_on_surface()
     for u in np.linspace(0.0, 1.0, 21):
         assert on_surface.value(u) == surface.value(*uv.value(u))
     fd = (np.array(on_surface.value(0.5 + h)) - np.array(on_surface.value(0.5 - h))) / (2 * h)

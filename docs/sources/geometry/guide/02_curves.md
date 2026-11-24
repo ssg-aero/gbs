@@ -202,10 +202,11 @@ surface: its point at t is the point of the surface at (u, v) = `uv.value(t)`.
 The curve lies on the surface exactly, whatever the surface. This is how the BREP kernel keeps
 the edges of a face on its surface ([Pcurves](../../brep/concepts/pcurves.md)).
 
-```{warning}
-Use the points and the first derivative of a `CurveOnSurface`. Its second derivative is wrong in
-the current version (a known defect), and the orders above raise a `RuntimeError`.
-```
+:::{note} Fixed after this version
+In this version, use the points and the first derivative of a `CurveOnSurface`: its second
+derivative is wrong. With the correction, the second derivative is right; the orders above raise a
+`RuntimeError` in both.
+:::
 
 ## Lines and circles
 

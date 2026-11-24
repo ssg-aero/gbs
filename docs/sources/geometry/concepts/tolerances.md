@@ -26,7 +26,7 @@ asked at an end does nothing.
 of a few hundreds, the rounding of one operation is already larger than it: keep the parameters
 of the order of 1, or compare them yourself. (`changeBounds` brings a curve to the interval
 wanted.) This is not a remote case: sections whose parameters run over thousands give a wrong
-lofted surface ([Building surfaces](../guide/07_building_surfaces.md)).
+lofted surface in this version ([Building surfaces](../guide/07_building_surfaces.md)).
 
 ## Distances
 

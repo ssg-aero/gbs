@@ -17,6 +17,10 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
+# True when the pygbs module loaded has the corrections made after the documented version (the
+# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
+FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
+
 CHORD = gbs.KnotsCalcMode.CHORD_LENGTH
 N_ACROSS, N_ALONG = 13, 31
 
@@ -154,6 +158,16 @@ def verify():
         return max(gbs.extrema_surf_pnt(surface, p, 1e-9)[2] for p in pts)
 
     assert 1e-4 < gap(points) < 2e-3 and gap(on_surface) < 1e-9
+    # project_points: the list is copied on its way to C++, and stays as it was. The documented
+    # version returns nothing; with the corrections, the points on the surface
+    before = [list(p) for p in points]
+    projected = gbs.project_points(surface, before, 1e-9)
+    assert before == [list(p) for p in points]
+    if FIXED:
+        assert len(projected) == len(points) and gap(projected) < 1e-9
+        assert max(math.dist(p, q) for p, q in zip(projected, on_surface)) < 1e-9
+    else:
+        assert projected is None
     # with the four sides only, the mesh is much farther from the surface
     rough = gbs.tfi_mesh(surface, [0.0, 1.0], [0.0, 1.0], 21, 11)[0]
     assert gap(rough) > 5e-2

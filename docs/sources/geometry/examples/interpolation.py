@@ -17,6 +17,10 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
+# True when the pygbs module loaded has the corrections made after the documented version (the
+# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
+FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
+
 CHORD = gbs.KnotsCalcMode.CHORD_LENGTH
 POINTS = [[0.0, 0.0], [1.0, 1.5], [2.5, 1.0], [3.5, -0.5], [5.0, 0.5], [6.0, 2.0]]
 
@@ -168,13 +172,17 @@ def verify():
     assert at_points(curve, u) < 1e-14
     for k, t in zip(u, tangents):
         assert math.dist(curve.value(k, 1), t) < 1e-13
-    # interpolate_c1 given points only estimates the same tangents inside, and takes zero tangents
-    # at the two ends
+    # interpolate_c1 given points only estimates the same tangents inside. At the two ends the
+    # documented version takes zero tangents; with the corrections, Bessel's tangents there too
     natural = gbs.interpolate_c1(POINTS, CHORD)
     assert at_points(natural, u) < 1e-14
     for k, t in list(zip(u, tangents))[1:-1]:
         assert math.dist(natural.value(k, 1), t) < 1e-13
-    assert natural.value(u[0], 1) == [0.0, 0.0] and math.hypot(*natural.value(u[-1], 1)) < 1e-13
+    if FIXED:
+        for k, t in ((u[0], tangents[0]), (u[-1], tangents[-1])):
+            assert math.hypot(*t) > 1.0 and math.dist(natural.value(k, 1), t) < 1e-13
+    else:
+        assert natural.value(u[0], 1) == [0.0, 0.0] and math.hypot(*natural.value(u[-1], 1)) < 1e-13
 
     curve = with_constraints()
     assert curve.degree() == 3 and len(curve.poles()) == 5 and curve.bounds() == [0.0, 1.0]

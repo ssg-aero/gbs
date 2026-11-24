@@ -154,7 +154,7 @@ the curve (`CurveTrimmed`) or the surface first.
   axis of a cylinder), one of them comes back, and nothing says that there are others.
 - The global search can stop on its budget of pieces without saying so (above).
 - No function returns all the local minima, nor the farthest point.
-- `gbs.max_coordinate` and `gbs.min_coordinate` are not reliable in the current version
-  ([Analysis](09_analysis.md)).
+- `gbs.max_coordinate` and `gbs.min_coordinate` are not reliable in the current version; fixed
+  after this version ([Analysis](09_analysis.md)).
 - The closest points of two surfaces are not provided; their intersection is, in the next
   chapter.

@@ -41,6 +41,10 @@ returns a meaningless number with the fixed rule and infinity with the adaptive 
 curve first (`CurveTrimmed`). The functions below, which sample the curve, raise on infinite
 bounds.
 
+:::{note} Fixed after this version
+`gbs.length` of a curve with infinite bounds raises a `ValueError`, with both rules.
+:::
+
 ## Spreading points along a curve
 
 Points evenly spaced in the parameter are not evenly spaced on the curve: on the curve above,
@@ -176,3 +180,10 @@ It is for curves of the plane.
 - `gbs.max_coordinate` and `gbs.min_coordinate` do not do what their names say in the current
   version and are not documented here; `gbs.solve_coordinate(curve, i, x)` does return the
   parameter where the coordinate i of the curve is x.
+
+:::{note} Fixed after this version
+`gbs.max_coordinate(curve, i, u0)` and `gbs.min_coordinate(curve, i, u0)` return the parameter
+and the value of the largest and of the smallest coordinate i over the whole curve. On the curve
+of [Curves](02_curves.md), the largest ordinate is 2.102 at u = 0.273, where this version returns
+(1.0, 0.25).
+:::

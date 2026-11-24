@@ -95,11 +95,13 @@ the curve is straight where it passes them.
 `build_3pt_tg_vec` estimates a tangent at each point from the point and its two neighbours
 (Bessel's method, *The NURBS Book*, p. 386), for the parameters given.
 
-```{warning}
-`interpolate_c1` given points alone, without derivatives, estimates the tangents the same way at
-the inner points, but takes **zero** tangents at the two ends: the curve starts and ends at zero
-speed, and its unit tangent is not defined there. Give the tangents as above to avoid it.
-```
+:::{note} Fixed after this version
+In this version, `interpolate_c1` given points alone, without derivatives, estimates the tangents
+the same way at the inner points, but takes **zero** tangents at the two ends: the curve starts and
+ends at zero speed, and its unit tangent is not defined there. Give the tangents as above to avoid
+it. With the correction, the tangents of the two ends are estimated by Bessel's method too, and the
+curve is the one above.
+:::
 
 ## With any constraints
 

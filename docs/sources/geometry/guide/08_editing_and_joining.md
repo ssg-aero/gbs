@@ -32,11 +32,15 @@ has a knot of multiplicity the degree, where it is only continuous.
 The two curves must be of the same kind, both polynomial or both rational; curves of different
 degrees are brought to the higher one.
 
-```{warning}
 `join` does not check that the second curve starts where the first ends. If it does not, the
 common pole is set at the middle of the two ends, and both curves are bent to it, without an
 error. `join_curves` below checks.
-```
+
+:::{note} Fixed after this version
+`join` takes an optional tolerance: `gbs.join(first, second, tol=1e-6)` raises a `ValueError`
+when the two ends are farther apart than `tol`. Without `tol` it joins at the middle of the two
+ends, as in this version.
+:::
 
 ### Joining and smoothing
 
@@ -163,11 +167,12 @@ and raises a `RuntimeError`.
   surface is unchanged between its old bounds. This is the extension to use when the surface must
   simply go on, as before intersecting it with something.
 
-```{warning}
-`gbs.extended(surface, length, location, natural_end)` does not return the extended surface, as
-its name and the same function for curves suggest, but the added strip alone. Join it to the
-surface with `gbs.join`, or use `extended_to_curve`.
-```
+:::{note} Fixed after this version
+In this version, `gbs.extended(surface, length, location, natural_end)` does not return the
+extended surface, as its name and the same function for curves suggest, but the added strip alone.
+Join it to the surface with `gbs.join`, or use `extended_to_curve`. With the correction, it
+returns the surface with its strip, unchanged between its old bounds.
+:::
 
 ## Pulling to a point
 
@@ -192,11 +197,11 @@ that the change stays local and as small as possible.
   on derivatives, each a tuple (u, v, value, order along u, order along v).
 - `move_to_point` and `move_to_constraints` do the same in place.
 
-```{warning}
-For a curve, use `moved_to_point`. `moved_to_constraints` of a curve is wrong in the current
-version: it moves the curve by the value given instead of to it (a known defect). The function for
-surfaces is right.
-```
+:::{note} Fixed after this version
+In this version, use `moved_to_point` for a curve: `moved_to_constraints` of a curve moves the
+curve by the value given instead of to it. The function for surfaces is right. With the
+correction, `moved_to_constraints(curve, [(u, value, order)])` moves the curve to the values given.
+:::
 
 ## In C++ only
 

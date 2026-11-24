@@ -44,10 +44,12 @@ back; or map the poles, as below.
 
 For points, use the functions that return the result: `translated`, `rotated`, `scaled`.
 
-```{warning}
-`gbs.rotate(point, ...)` and `gbs.scale(point, ...)`, the in-place forms on a point, do nothing in
-Python: the list is copied on its way to C++, and the copy is what changes. They raise no error.
-```
+:::{note} Fixed after this version
+In this version, `gbs.rotate(point, ...)` and `gbs.scale(point, ...)`, the in-place forms on a
+point, do nothing in Python: the list is copied on its way to C++, and the copy is what changes.
+They raise no error and return nothing. With the correction, they return the point moved, like
+`rotated` and `scaled`; the list given still does not change.
+:::
 
 ## By the poles
 

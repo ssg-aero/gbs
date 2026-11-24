@@ -137,8 +137,9 @@ serves instead). None is needed by the rest of the library.
 - **Raising the degree to 13 or more gives a wrong curve.** `increase_bezier_degree` computes its
   binomial coefficients through a factorial held in an `int`, which overflows above 12!. The cubic
   curve of [Curves](../guide/02_curves.md) raised to the degree 12 is exact to 2e-15; raised to
-  the degree 13 it is off by 13.7. This is a known defect; no error is raised.
+  the degree 13 it is off by 13.7. This is a known defect; no error is raised. Fixed after this
+  version: the curve raised to the degrees 13 and 14 is exact to 4e-15.
 - Three functions are named `remove_knot`, with close argument lists; and `multiplicity` has two
   forms with the arguments in opposite orders, one within `knot_eps` and one by exact equality.
-- `Surface.pole(i, j)` takes its indices in the order (v, u)
+- `Surface.pole(i, j)` takes its indices in the order (v, u); fixed after this version
   ([Parametrization](../concepts/parametrization.md)).

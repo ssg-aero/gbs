@@ -24,20 +24,24 @@ script, and the design notes of `docs/sources/design/` (in French, on
 These are wrong results. Each was reproduced by running the library; the documentation avoids the
 function concerned or warns where it shows it.
 
+All of them are fixed after this version, on a branch that is not merged yet: each line starts
+with what the correction gives, then what this version does. The example scripts check the one or
+the other, according to the module they run on.
+
 | Defect | Where | Shown in |
 |---|---|---|
-| Raising the degree of a curve to 13 or more gives a wrong curve, without an error (a factorial held in an `int` overflows). Degree 12 is exact to 2e-15; degree 13 is off by 13.7 on the curve of the guide. | `gbs/knotsfunctions.ixx` (`increase_bezier_degree`), `gbs/math.ixx` (`factorial`) | [Evaluation and knots](algorithms/evaluation_and_knots.md) |
-| A loft whose sections have parameters running over thousands is wrong: off by 521 on arcs of radius 1000. Any section that `loft` converts on a large model is parametrized that way. | `gbs/bsctools.h` (`unify_knots`), `gbs/gbsconstants.h` (`knot_eps`, absolute) | [Building surfaces](guide/07_building_surfaces.md) |
-| `moved_to_constraints` of a curve moves the curve by the value given instead of to it. | `gbs/bscshaping.h` | [Editing and joining](guide/08_editing_and_joining.md) |
-| The second derivative of a `CurveOnSurface` is wrong. | `gbs/curveonsurface.h` | [Curves](guide/02_curves.md) |
-| `BSSurface::pole(i, j)` takes its indices in the order (v, u), against its documentation. | `gbs/bssurf.h` | [Parametrization](concepts/parametrization.md) |
-| `gbs.join(c1, c2)` joins curves that do not touch by averaging their ends, without an error. | `gbs/bsctools.h` | [Editing and joining](guide/08_editing_and_joining.md) |
-| `gbs.length` of a curve with infinite bounds returns a meaningless number, or infinity, instead of raising. | `gbs/bscanalysis.h` | [Analysis](guide/09_analysis.md) |
-| `gbs.max_coordinate` and `gbs.min_coordinate` do not return the extreme of the coordinate. | `gbs/extrema.h` | [Analysis](guide/09_analysis.md) |
-| `gbs.extended(surface, ...)` returns the added strip, not the extended surface. | `python/gbsBindSurfaceTools.h` | [Editing and joining](guide/08_editing_and_joining.md) |
-| `gbs.project_points`, `gbs.rotate(point, ...)` and `gbs.scale(point, ...)` do nothing in Python: they change a copy. | `python/gbsbindmesh.cpp`, `python/gbsbind.cpp` | [Meshing](guide/13_meshing.md), [Transformations](guide/12_transformations.md) |
-| `interpolate_c1` given points alone takes zero tangents at the two ends. | `gbs/bscinterp.h` | [Interpolation](guide/05_interpolation.md) |
-| The alias `BSCurve2d_f` does not name a type. | `gbs/bscurve.h` | [Using the C++ API](guide/16_cpp.md) |
+| Fixed after this version: the degrees 13 and 14 are exact to 4e-15. In this version: raising the degree of a curve to 13 or more gives a wrong curve, without an error (a factorial held in an `int` overflows). Degree 12 is exact to 2e-15; degree 13 is off by 13.7 on the curve of the guide. | `gbs/knotsfunctions.ixx` (`increase_bezier_degree`), `gbs/math.ixx` (`factorial`) | [Evaluation and knots](algorithms/evaluation_and_knots.md) |
+| Fixed after this version: the loft of the arcs of radius 1000 is within 1.2e-4. In this version: a loft whose sections have parameters running over thousands is wrong: off by 521 on arcs of radius 1000. Any section that `loft` converts on a large model is parametrized that way. | `gbs/bsctools.h` (`unify_knots`), `gbs/gbsconstants.h` (`knot_eps`, absolute) | [Building surfaces](guide/07_building_surfaces.md) |
+| Fixed after this version: the curve is moved to the values given. In this version: `moved_to_constraints` of a curve moves the curve by the value given instead of to it. | `gbs/bscshaping.h` | [Editing and joining](guide/08_editing_and_joining.md) |
+| Fixed after this version: the second derivative is right. In this version: the second derivative of a `CurveOnSurface` is wrong. | `gbs/curveonsurface.h` | [Curves](guide/02_curves.md) |
+| Fixed after this version: `pole(i, j)` is the pole i along u, j along v. In this version: `BSSurface::pole(i, j)` takes its indices in the order (v, u), against its documentation. | `gbs/bssurf.h` | [Parametrization](concepts/parametrization.md) |
+| Fixed after this version: `join(c1, c2, tol=...)` raises a `ValueError` when the ends are farther apart than `tol`; without `tol`, as before. In this version: `gbs.join(c1, c2)` joins curves that do not touch by averaging their ends, without an error. | `gbs/bsctools.h` | [Editing and joining](guide/08_editing_and_joining.md) |
+| Fixed after this version: it raises a `ValueError`. In this version: `gbs.length` of a curve with infinite bounds returns a meaningless number, or infinity, instead of raising. | `gbs/bscanalysis.h` | [Analysis](guide/09_analysis.md) |
+| Fixed after this version: they return the extreme over the whole curve. In this version: `gbs.max_coordinate` and `gbs.min_coordinate` do not return the extreme of the coordinate. | `gbs/extrema.h` | [Analysis](guide/09_analysis.md) |
+| Fixed after this version: it returns the surface with its strip. In this version: `gbs.extended(surface, ...)` returns the added strip, not the extended surface. | `python/gbsBindSurfaceTools.h` | [Editing and joining](guide/08_editing_and_joining.md) |
+| Fixed after this version: they return the result; the list given still does not change. In this version: `gbs.project_points`, `gbs.rotate(point, ...)` and `gbs.scale(point, ...)` do nothing in Python: they change a copy. | `python/gbsbindmesh.cpp`, `python/gbsbind.cpp` | [Meshing](guide/13_meshing.md), [Transformations](guide/12_transformations.md) |
+| Fixed after this version: Bessel's tangents at the two ends. In this version: `interpolate_c1` given points alone takes zero tangents at the two ends. | `gbs/bscinterp.h` | [Interpolation](guide/05_interpolation.md) |
+| Fixed after this version: the alias names `BSCurve<float, 2>`. In this version: the alias `BSCurve2d_f` does not name a type. | `gbs/bscurve.h` | [Using the C++ API](guide/16_cpp.md) |
 
 The list is kept, with the measures, in the note
 [`geometry_doc_defects.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/geometry_doc_defects.md).

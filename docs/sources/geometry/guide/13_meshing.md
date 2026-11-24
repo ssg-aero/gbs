@@ -115,10 +115,12 @@ surface, not on it. With the four sides only they are up to 0.065 away on this s
 stations each way, 1.3e-3. The example puts each point back on the surface by a closest-point
 search ([Closest points](10_closest_points.md)).
 
-```{warning}
-`gbs.project_points(surface, points)`, meant for this, does nothing in Python: the list of points
-is copied on its way to C++, and the copy is what is projected.
-```
+:::{note} Fixed after this version
+In this version, `gbs.project_points(surface, points)`, meant for this, does nothing in Python:
+the list of points is copied on its way to C++, the copy is what is projected, and nothing is
+returned. With the correction, it returns the points projected, `on_surface =
+gbs.project_points(surface, points, 1e-9)`; the list given still does not change.
+:::
 
 ## Drawing and exporting a grid
 
@@ -141,7 +143,7 @@ C++ API shows it, and [How the meshing works](../algorithms/meshing.md) describe
 | `gbs::msh_edge<T, dim>` | points spread along a curve by a law of sizes: first cell and growth ratio at each end |
 | `gbs::tfi_mesh_2d` with `P`, `Q` above 1 | a transfinite interpolation that also holds derivatives across the curves |
 | `gbs::elliptic_structured_smoothing` | the same smoothing in place, returning the number of sweeps and the last move |
-| `gbs::project_points_on_surface` | the projection that does not work from Python |
+| `gbs::project_points_on_surface` | the projection that does not work from Python in this version |
 
 ## Limits
 
