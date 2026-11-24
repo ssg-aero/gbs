@@ -621,6 +621,62 @@ position on the chamfered box, that of the (edge, fraction) law on the box withi
 the sharp edge (within 1e-11 for the chord); the foot of a boss chamfered over half a turn, on
 either side of its seam, the torus of the foot without the chamfer within 1e-8.
 
+## Full round fillets
+
+**In review, after this version** (stage 8, PR 3; branch `feat/brep-full-round`, design note
+`brep8_pr03_full_round.md`, in French). `fillet_full_round` (`gbs-brep/full_round.h`) replaces a
+face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida, Martin and Várady,
+1994, § 5, for blends of three surfaces).
+
+1. **The station.** The guide is the edge g = M ∩ F₁; a station lies in the plane normal to g
+   at g(t). Ten unknowns: the parameters of the three contacts, the centre c and the radius r.
+   Ten equations: c on the offset of each surface by r, and (c − g(t)) · g′(t) = 0. Solved by
+   Gauss-Newton from the station next to it; the first one, and any one that jumps to another
+   root, starts from the circle inscribed in the tangents of the three faces. The stations march
+   from the middle of the guide to its ends and beyond them, by `extension` r plus the length by
+   which the other edge M ∩ F₂ passes the ends of the guide (an oblique end), as long as a ball
+   exists.
+2. **The side of the ball.** Inside the matter where M is convex along both its edges with the
+   sides (a rib), outside where it is concave along both (a groove); one of each is refused.
+3. **The section** is the arc of the **characteristic circle**, the circle through the three
+   contacts, from the contact on F₁ to that on F₂ through that on M. At constant radius it is a
+   great circle of the ball; at variable radius a ball touches its envelope along a circle that
+   is not a great circle. The arc reaches 180° between parallel flanks and passes it where they
+   close in: `arc_through(c, p1, p2, via)` of `fillet.h` builds the rational quadratic arc in
+   two segments through a point, up to 300°, and `Station::via` makes `skinned` use it. The
+   fillets of edges do not set `via` and are unchanged.
+4. **The surface.** A `CylindricalSurface` where the guide is straight, the radius constant
+   and the centres and contacts on lines (the faces need not be planes); a `ConicalSurface`
+   between three planes meeting at a point; the Hermite skin of the sections otherwise, within
+   `approx_tol` and `angular_tol`, which is also the case of the torus of a curved rib (its edges
+   are curves on surfaces whose parameter is not the angle). Between two stations, |Δr| ≥ |Δc|
+   means a ball inside the other, no envelope: refused.
+5. **The topology.** On a copy, M is collapsed onto its guide: taken off its shell, the edge
+   M ∩ F₂ replaced by the guide in F₂, the edges of M with its end faces reduced to the vertices
+   of the guide. The copy then has the topology of a sharp edge between F₁ and F₂, and the
+   machinery of the fillets of edges does the rest with the geometry computed on the solid
+   given: the sides cut along the contacts, a free end on each end face, the check. Nothing
+   reads the geometry of the copy between F₂ and the guide.
+6. **The same face on both sides** (a blade of one patch): reducing M would put the guide twice
+   in that face, a seam. On the copy the face is first cut (`split_face`) along the
+   isoparametric line halfway between its two edges with M, from one crossing of its contour to
+   the other; after the fillet the two pieces are merged (`merge_faces`) and the edges of the
+   end faces joined again at the ends of the cut only (`join_edges`).
+7. **The orientation of the face of a blend** (`blend.h`, all blends) is now read at each
+   contact, where the normal of the blend is that of the face it touches. The sum of the normals
+   of the two faces, used before, vanishes between parallel flanks and points the wrong way
+   beyond 180°; under 180° both rules agree.
+
+**Measured** (note § 6, 20 cases in 0.3 s): the straight and the drafted rib, the radius within
+1e-12 and the volume within 1e-9 of the closed form at `tol` = 1e-7 (the gap follows `tol`:
+3e-9 at the default 1e-6, 1e-12 at 1e-9; it comes from the curves where the end faces cut the
+fillet); the groove, oblique ends up to 88°, the same solid whichever side comes first within
+1e-10; the narrowing rib on its cone within 2e-16; the curved rib within 4e-8 of the volume of
+Pappus, the skin 1.4e-6 from the torus; the trailing edge of a blade, deviation 1.5e-7, the
+blade of one patch within 4e-9 of the volume of that of three. OpenCascade has no full round
+fillet: the rib lowered to the contacts and fused with the tangent cylinder gives the same
+faces and the same volume within 1e-9.
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -637,6 +693,7 @@ that target.
 | Pull request #244: no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | No face blend (between faces that share no edge) in this version; `fillet_faces` merged after it (pull request #246) | Was below the target: the face-face fillet of CATIA, the face fillet of SolidWorks | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
 | Fillets between two faces (pull request #246): constant radius only in this version, laws, sections and partial strips merged after it (pull request #249); strips on both sides of a common edge refused; over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8, `brep8_pr02_partial_strips_laws.md` § 10 |
+| Full round fillets (stage 8, PR 3, in review): one face on each side and one in the middle; the rounded end of a rib refused (a quarter of a sphere in CATIA and SolidWorks); no middle face closed on itself (the rim of a disc, the leading edge of a closed blade), ending in a point or a prow, or with a hole; the arc of circle only; the torus of a curved rib approximated (1.4e-6), not exact | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 11, 12 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
 | No corner mode chosen by the user (a mitre where a vertex blend is possible, or the reverse) | Below the target | `brep_palier6_vertex_blends.md` § 1.2 |

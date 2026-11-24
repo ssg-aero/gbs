@@ -774,8 +774,8 @@ Refused, the model left as it was:
 
 - `non_generic_configuration`:
   - a fillet that spills over the strip;
-  - faces that do not meet once continued, such as parallel faces (a full round fillet, not
-    handled) or two ribs on a plate that no strip joins;
+  - faces that do not meet once continued, such as parallel faces (a
+    [full round fillet](#full-round-fillets), another function, after this version) or two ribs on a plate that no strip joins;
   - a strip that runs round the rest of the solid, as when a chamfer ends on another chamfer: no
     end face touches both sides;
   - faces that share edges in places only, with a strip between them elsewhere (an edge
@@ -908,6 +908,154 @@ the cylinder of radius 0.3, the solid of `fillet_faces` at 0.3.
 :end-before: "# [/chordal]"
 :dedent: 4
 ```
+
+## Full round fillets
+
+:::{note}
+**In review, after this version** (stage 8, PR 3: full round fillets; branch
+`feat/brep-full-round`, not merged yet). The script `full_round.py` of the examples checks the
+results of this section; the tests skip it while the module does not have the behaviour.
+:::
+
+`fillet_full_round(model, solid, faces1, middle, faces2, options)` replaces the face `middle` by
+the fillet tangent to it and to the faces on both sides of it, as the tritangent fillet of CATIA
+and the full round fillet of SolidWorks. **No radius is given**: it is that of the ball that
+touches the three faces, and it follows them along the middle face. The middle face disappears,
+the sides are cut along the contacts of the ball, and the faces at the ends of the middle face
+are cut by the fillet. The solid given is left as it is.
+
+The top of a rib 0.4 wide, between its flanks: a cylinder of radius 0.2, half the width, on an
+arc of 180°. `full_round_geometry(model, solid, face1, middle, face2, options)` returns the
+geometry alone, an `EdgeBlend` as [`fillet_geometry`](#inspecting-a-blend), on the parameter of
+the edge between `middle` and `face1`; the radius at t is the distance from the centre line
+(`spine`) to a contact.
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [rib]"
+:end-before: "# [/rib]"
+:dedent: 4
+```
+
+```{image} ../images/fr_rib.png
+:alt: Left, a rib with a flat top standing on a plate; right, the same rib with its top replaced by a half cylinder tangent to both flanks
+```
+
+With a draft α (the flanks leaning, the foot of the rib wider than its top for α > 0), the
+radius is (w/2) cos α / (1 − sin α) and the arc covers 180° − 2α: more than half the width for
+a positive draft, less, on more than a half turn, for a negative one. The surface stays a
+cylinder.
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [draft]"
+:end-before: "# [/draft]"
+:dedent: 4
+```
+
+```{image} ../images/fr_section.png
+:alt: Three sections of a rib 0.4 wide at its top, with drafts of minus 10, 0 and 10 degrees; in each, the circle tangent to the top and to both flanks, its arc between the contacts on the flanks drawn in orange, of radius 0.1678, 0.2 and 0.2384
+```
+
+The middle face may be **concave** with its sides: the floor of a groove, where the fillet adds
+matter. A middle face convex along one side and concave along the other is refused.
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [groove]"
+:end-before: "# [/groove]"
+:dedent: 4
+```
+
+```{image} ../images/fr_groove.png
+:alt: Left, a U channel with a flat floor; right, the same channel with its floor replaced by a half cylinder tangent to both walls
+```
+
+Where the middle face narrows, the radius varies. Between three planes that meet at a point,
+the fillet is an exact cone with its apex there, the radius in proportion to the distance to the
+apex. A rib whose top goes from 0.6 to 0.2 over a length of 2:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [narrowing]"
+:end-before: "# [/narrowing]"
+:dedent: 4
+```
+
+```{image} ../images/fr_narrowing.png
+:alt: Left, a block narrowing along its length, with a flat top; right, the same block with its top replaced by a cone tangent to both sides, wide at the near end and narrow at the far end
+```
+
+Otherwise the surface is a rational B-spline through the sections, within `approx_tol` and
+`angular_tol` as a [variable fillet](#radius-laws): the blunt trailing edge of a blade between
+its B-spline sides, or the torus of a curved rib (approximated, not exact). The face of the
+trailing edge of this blade is 0.08 wide at the root and 0.044 at the tip; the radius goes from
+0.044 to 0.024, a little more than half the width since the sides close in toward the trailing
+edge.
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [blade]"
+:end-before: "# [/blade]"
+:dedent: 4
+```
+
+```{image} ../images/fr_blade.png
+:alt: Left, a blade seen from behind its trailing edge and below its root, the trailing edge a flat narrow face; right, the same blade with the trailing edge rounded between its two sides
+```
+
+```{image} ../images/fr_blade_radius.png
+:alt: Plot against the height along the blade, from 0 to 1.5: the radius of the full round falling smoothly from 0.044 to 0.024, and under it half the width of the face of the trailing edge, from 0.04 to 0.022
+```
+
+**The same face on both sides.** A blade lofted through open sections has one face for both
+sides, which meets the face of the trailing edge along two edges. Give it twice: it is cut
+between those two edges on a copy, filleted, and merged again, so the result has the faces of
+the solid given.
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [one_face]"
+:end-before: "# [/one_face]"
+:dedent: 4
+```
+
+**Ends.** The face at each end of the middle face cuts the fillet, square or oblique (up to 88°
+from the square end in the tests), and the result does not depend on which side is given first:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [oblique]"
+:end-before: "# [/oblique]"
+:dedent: 4
+```
+
+```{image} ../images/fr_oblique.png
+:alt: Left, a block whose near end is cut at 60 degrees, with a flat top; right, the same block with its top replaced by a half cylinder, the oblique end face cutting it along an arc of ellipse
+```
+
+Refused, the model left as it was:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [refused]"
+:end-before: "# [/refused]"
+:dedent: 4
+```
+
+- `non_generic_configuration`:
+  - no ball touches the three faces, or the balls nest (a middle face that narrows faster than
+    the ball moves): the message says to fillet the two edges of the middle face instead;
+  - a contact off its face: a rib lower than the radius, as above;
+  - the **rounded end** of a rib, its end face tangent to the flanks: CATIA and SolidWorks end
+    the fillet there in a quarter of a sphere, gbs does not build it yet;
+  - a middle face too narrow at an end for the fillet to meet the end face, narrowing to a point
+    (`fillet_faces` takes such a face), ending on several faces (a prow), with a hole, closed on
+    itself (the rim of a disc), or meeting a side along several edges;
+  - several faces on a side or in the middle;
+  - the same face on both sides whose edges with the middle face are not isoparametric in one
+    direction, whose cut would cross its contour more than twice, or that closes across a
+    seam: the message says to split it (`split_face`) and to give each piece as a side.
+- `invalid_bounds`: a conic or G2 section (the section is the arc of circle through the three
+  contacts), setbacks.
+- `invalid_id`: a side or the middle without a face, a face given both as a side and as the
+  middle, a middle face without an edge with a side.
+
+The volumes follow `FilletOptions.tol`: for the straight rib, 7e-10 from the closed form at the
+default 1e-6, 5e-11 at 1e-7. The station of three faces, the section and the topology are in
+[the architecture](../architecture/fillets.md#full-round-fillets).
 
 ## Options
 
