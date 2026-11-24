@@ -74,7 +74,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Limit | Status | Source |
 |---|---|---|
 | Circular sections only in this version; conic sections, constant chord (pull request #242) and G2 sections (pull request #245) merged after it. | Below target | `brep_palier5_variable_fillets.md` § 1.2; `brep_palier7_blend_sections.md` § 9 |
-| Conic sections (pull request #242): refused on a radius law that kinks; a kinked law of ρ in pieces for a constant radius, refused with a radius law. Constant chord: a B-spline, not the cylinder, between planes. | Below target | `brep7_pr02_conic_chordal.md` § 8; `conics.py` |
+| Conic sections (pull request #242): refused on a radius law that kinks; a kinked law of ρ in pieces for a constant radius, refused with a radius law. Constant chord: a B-spline, not the cylinder, between planes (fixed after this version). | Below target | `brep7_pr02_conic_chordal.md` § 8; `conics.py` |
 | G2 sections (pull request #245): vertex blends between them G1 only; no constant chord; G2 fillets that do not join at a chain vertex where the radius law changes slope are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face. | Below target | `brep7_pr03_g2_sections.md` § 8 |
 | Chamfers at constant distances only (laws and distance-angle merged after this version, pull request #241). | Below target | `brep_palier6_vertex_blends.md` § 1.2 |
 | An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version. Pull request #244, merged after this version, swallows such pockets, not yet under a chamfer, across the seam of a face, or between the two ends of one edge. | Below target | `brep_swallowed_faces.md` § 0, § 5; `brep_swallowed_faces_pr01.md` § 5 |
@@ -132,18 +132,19 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 
 ## Defects found while writing this guide
 
-Behaviours that are not limits by choice but defects, found while running the examples; they are
-reported to be fixed.
+Behaviours that are not limits by choice but defects, found while running the examples. They are
+fixed after this version, except the default deflection, now documented as computed: the right
+column says what changes. The examples check both behaviours.
 
-| Defect | Where |
-|---|---|
-| After a failure, `BRepError.shapes` can name entities of the attempt that the rollback erased (`m.alive` is false for them), instead of the entities given. | fillet of the drilled plate, [Invariants and errors](concepts/invariants_and_errors.md) |
-| IGES: on a natural face of a surface of revolution (seam, circle, seam reversed, circle), libIGES drops the last segment of each boundary, and `IgesExportReport` does not say so. | `iges_brep.h`, [Data exchange](guide/11_data_exchange.md) |
-| `IgesWriter.add_brep` on a dead shape returns a report of 0 faces instead of raising. | `gbsbind.cpp` |
-| The STEP writer skips a co-edge without pcurve silently, where its design note announces an error. | `writer.h`; `step_writer.md` § 7 |
-| `read_step` with `target_unit_mm` into a non-empty model of another unit raises `invalid_file`, a misleading code. | `reader.h` |
-| A fillet refused for its `angular_tol` reports that the surface cannot be approximated within `approx_tol`. | `fillet.h` |
-| A fillet of constant chord between two planes is a B-spline (`exact` false), where its design note (§ 4.3) and the gallery announce a cylinder. | `fillet.h`; `brep7_pr02_conic_chordal.md` § 4.3 |
-| The default deflection, 1e-3 of the diagonal, is taken on the sampled bounding box: 2.5 % smaller than announced on a sphere. | `mesh.h`, [Meshing](guide/10_meshing.md) |
-| A face stopped at `max_points` is listed both in `incomplete` and in `folded`. | `mesh.h` |
-| In Python, `shell.faces[0] = ...` changes a copy and does nothing; the `repr` of a `CheckEntry` does not say the type of its entity; `IgesExportReport` has no `repr` and `IgesWriter.model()` is not bound (IGES files are always in millimetres). | `gbsBindBrep.cpp`, `gbsbind.cpp` |
+| Defect | Where | After this version |
+|---|---|---|
+| After a failure, `BRepError.shapes` can name entities of the attempt that the rollback erased (`m.alive` is false for them), instead of the entities given. | fillet of the drilled plate, [Invariants and errors](concepts/invariants_and_errors.md) | fixed: entities of the model as it was, alive (fillets, chamfers, booleans, thickening) |
+| IGES: on a natural face of a surface of revolution (seam, circle, seam reversed, circle), libIGES drops the last segment of each boundary, and `IgesExportReport` does not say so. | `iges_brep.h`, [Data exchange](guide/11_data_exchange.md) | fixed: the wire starts in the middle of a co-edge; `lost_segments` counts what libIGES still refuses |
+| `IgesWriter.add_brep` on a dead shape returns a report of 0 faces instead of raising. | `gbsbind.cpp` | fixed: raises `invalid_id` |
+| The STEP writer skips a co-edge without pcurve silently, where its design note announces an error. | `writer.h`; `step_writer.md` § 7 | fixed: `missing_pcurve` when the pcurves are written |
+| `read_step` with `target_unit_mm` into a non-empty model of another unit raises `invalid_file`, a misleading code. | `reader.h` | fixed: `invalid_options` |
+| A fillet refused for its `angular_tol` reports that the surface cannot be approximated within `approx_tol`. | `fillet.h` | fixed: the message names the tolerance missed |
+| A fillet of constant chord between two planes is a B-spline (`exact` false), where its design note (§ 4.3) and the gallery announce a cylinder. | `fillet.h`; `brep7_pr02_conic_chordal.md` § 4.3 | fixed: an exact `CylindricalSurface` |
+| The default deflection, 1e-3 of the diagonal, is taken on the sampled bounding box: 2.5 % smaller than announced on a sphere. | `mesh.h`, [Meshing](guide/10_meshing.md) | documented: the option says *sampled box* |
+| A face stopped at `max_points` is listed both in `incomplete` and in `folded`. | `mesh.h` | fixed: in `incomplete` only |
+| In Python, `shell.faces[0] = ...` changes a copy and does nothing; the `repr` of a `CheckEntry` does not say the type of its entity; `IgesExportReport` has no `repr` and `IgesWriter.model()` is not bound (IGES files are always in millimetres). | `gbsBindBrep.cpp`, `gbsbind.cpp` | fixed: tuples (assign a sequence), both `repr`, `IgesWriter.model()` bound |

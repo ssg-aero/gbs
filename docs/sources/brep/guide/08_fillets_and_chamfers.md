@@ -579,6 +579,12 @@ the section of the options (a conic too). Between two planes the radius is const
 surface is a rational B-spline, not a `CylindricalSurface`: it lies on the cylinder of radius
 c/√2 within 4e-13, but `exact` is false and `variable` true.
 
+:::{note}
+**Fixed after this version.** Between two planes, the fillet of constant chord is the
+`CylindricalSurface` of radius c/(2 sin(φ/2)), exact (`exact` true, `variable` false), its contact
+curves parametrized as those of the fillet of constant radius.
+:::
+
 Refused: ρ out of ]0, 1[ (`invalid_bounds`); a conic section on a radius law that kinks, in an
 edge or at a vertex of a chain, and a kinked law of ρ with a radius law
 (`non_generic_configuration`):
@@ -719,7 +725,8 @@ and 8 times further. Looser tolerances give a lighter surface: the fillet of the
 cylinders, 5.4e-8 from the rolling ball with the default tolerances (258 poles along it), is
 1.4e-4 from it with 1e-3 (34 poles).
 An `angular_tol` of 1e-6 is not reached on that fillet: it is refused, with a message that names
-`approx_tol`.
+`approx_tol` (fixed after this version: the message names the tolerance missed, here
+`angular_tol`).
 
 ## Errors
 
@@ -760,7 +767,7 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   sections (pull request #245, see [above](#fillets-of-continuous-curvature-g2)) were merged after
   it.
 - A fillet of constant chord between two planes is a rational B-spline lying on the cylinder,
-  not a cylinder: below the target.
+  not a cylinder: below the target. Fixed after this version (an exact cylinder).
 - The distances of a chamfer are constant in this version (see the box below for pull request
   #241, merged after it).
 - There is no face blend (a fillet between two faces that share no edge).

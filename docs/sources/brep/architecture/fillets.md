@@ -436,7 +436,10 @@ apart:
   times max(c, r) only, every chain of edges failed (code review, § 10 of the note).
 
 r(t) is then the law of a variable fillet of stage 5 (`fillet_law`, the envelope of the balls),
-with the section of the options.
+with the section of the options. Between two planes that law is constant, yet the surface is
+skinned: a rational B-spline on the cylinder, not a cylinder. Fixed after this version: a constant
+chord between planes gives the exact `CylindricalSurface` of the fillet of constant radius, its
+contacts parametrized the same way.
 
 **Corners.** `EdgeBlend::circular` is false for a conic section. A sphere is tried at a corner
 only when all the fillets are arcs of circle; otherwise the corner is a vertex blend of stage 6,
@@ -532,7 +535,7 @@ that target.
 |---|---|---|
 | Sections of circle only in this version; conic sections and constant chord (pull request #242) and G2 sections (pull request #245) merged after it | Was below the target: options of CATIA and SolidWorks | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier7_blend_sections.md` § 9 |
 | Conic sections: refused on a radius law that kinks (in an edge or at a chain vertex); a kinked law of ρ in pieces for a constant radius, refused with a radius law; the law of ρ mapped linearly onto the centre line between the vertices, approximate on a curved edge | Below the target | `brep7_pr02_conic_chordal.md` § 8 |
-| Constant chord: between planes, a rational B-spline on the cylinder (4e-13), not a cylinder (`exact` false); no G2 section | Below the target; OpenCascade has neither conic nor chord | measured by `conics.py`; `brep7_pr02_conic_chordal.md` § 4.3 |
+| Constant chord: between planes, a rational B-spline on the cylinder (4e-13), not a cylinder (`exact` false; fixed after this version: an exact `CylindricalSurface`); no G2 section | Below the target; OpenCascade has neither conic nor chord | measured by `conics.py`; `brep7_pr02_conic_chordal.md` § 4.3 |
 | G2 sections: vertex blends between G2 fillets G1 only; no constant chord with a G2 section; at a chain vertex where the radius law changes slope, G2 fillets that do not join are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face; contacts defined by projection on the tangent of the arc, not compared with CATIA and SolidWorks on curved faces | Below the target (G2 vertex blends in CATIA); OpenCascade has no G2 fillet | `brep7_pr03_g2_sections.md` § 8, `brep_palier7_blend_sections.md` § 9 |
 | Chamfers at constant distances only in this version | Below the target; variable chamfers and distance-angle merged after it (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
 | An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, merged after it) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |

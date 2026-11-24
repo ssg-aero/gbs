@@ -176,9 +176,11 @@ def verify():
     # the chord of the box edge: the fillet of radius c / sqrt(2)
     box_chord = brep.fillet_chordal(m, s, [edge], 0.4)
     assert abs(volume(m, box_chord) - volume(m, brep.fillet(m, s, [edge], 0.4 / math.sqrt(2.0)))) < 1e-7
-    # its surface: a rational B-spline on the cylinder of that radius, not a cylinder
+    # its surface: in this version a rational B-spline on the cylinder of that radius; once fixed,
+    # the cylinder itself, exact
     g = brep.fillet_chordal_geometry(m, s, edge, 0.4)
-    assert type(g.surface).__name__ == "BSSurfaceRational3d" and not g.exact and g.variable
+    assert (type(g.surface).__name__ == "BSSurfaceRational3d" and not g.exact and g.variable) or (
+        type(g.surface).__name__ == "CylindricalSurface" and g.exact and not g.variable)
     u1, u2, v1, v2 = g.surface.bounds()
     rc = 0.4 / math.sqrt(2.0)
     for i in range(11):

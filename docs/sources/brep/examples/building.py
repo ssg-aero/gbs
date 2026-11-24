@@ -504,7 +504,7 @@ def verify():
     m = r["m"]
     plate = m.face(r["plate"])
     assert [brep.uv_signed_area(m, w) > 0 for w in plate.wires] == [True, False, False]
-    assert not plate.natural_bounds and plate.wires == [r["outer"], r["disk"], r["triangle"]]
+    assert not plate.natural_bounds and list(plate.wires) == [r["outer"], r["disk"], r["triangle"]]
     assert brep.check(m, r["plate"]).ok()
     # straight edges on a gbs.Plane: exact pcurves; the circle: projected
     for w in (r["outer"], r["triangle"]):
@@ -554,7 +554,7 @@ def verify():
     assert all(s < a for s, a in rep.merged)  # the survivor is the smaller id
     assert math.isclose(brep.signed_volume(m, r["outer"]), 27.0, rel_tol=1e-12)
     assert math.isclose(brep.signed_volume(m, r["inner"]), -1.0, rel_tol=1e-12)
-    assert brep.check(m, r["hollow"]).ok() and m.solid(r["hollow"]).voids == [r["inner"]]
+    assert brep.check(m, r["hollow"]).ok() and list(m.solid(r["hollow"]).voids) == [r["inner"]]
     assert len(r["sewn"].merged) == 1
     assert 4e-4 <= m.edge(r["survivor"]).tol < 4.1e-4
     for v in (m.edge(r["survivor"]).v1, m.edge(r["survivor"]).v2):
@@ -581,7 +581,7 @@ def verify():
     m4 = brep.Model()
     shell = brep.sew(m4, cube_faces(m4, [0.0, 0.0, 0.0], 1.0)).shells[0]
     sh = m4.shell(shell)
-    sh.faces = [brep.FaceUse(sh.faces[0].face, brep.reverse(sh.faces[0].orient))] + sh.faces[1:]
+    sh.faces = [brep.FaceUse(sh.faces[0].face, brep.reverse(sh.faces[0].orient))] + list(sh.faces[1:])
     m4.set_shell(shell, sh)
     assert not brep.is_orientable(m4, shell)
     raises(BE.shell_not_orientable, brep.make_solid, m4, shell)
@@ -594,7 +594,7 @@ def verify():
     # make_compound: nested, empty, members kept as given
     c1 = brep.make_compound(m5, [])
     c2 = brep.make_compound(m5, [s5, s5, c1])
-    assert m5.compound(c2).shapes == [s5, s5, c1] and len(brep.explore_solids(m5, c2)) == 1
+    assert list(m5.compound(c2).shapes) == [s5, s5, c1] and len(brep.explore_solids(m5, c2)) == 1
     dead = brep.make_compound(m5, [s5])
     m5.erase(dead)
     raises(BE.invalid_id, brep.make_compound, m5, [dead])

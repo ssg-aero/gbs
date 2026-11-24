@@ -129,7 +129,7 @@ def open_shell():
 
     # [orientable]
     turned = m.shell(shell)              # a copy of the shell
-    uses = turned.faces                  # a copy of its list of face uses
+    uses = list(turned.faces)            # its face uses, as a list
     uses[0] = brep.FaceUse(uses[0].face, brep.reverse(uses[0].orient))
     turned.faces = uses
     m.set_shell(shell, turned)           # written back
@@ -256,7 +256,8 @@ def verify():
         brep.read_step(other, str(STEP / "plate_inch.stp"), target_unit_mm=25.4)
         raise AssertionError("a different unit is refused")
     except brep.BRepError as error:
-        assert error.code == brep.BuildErrc.invalid_file
+        # invalid_file in this version, invalid_options once fixed
+        assert error.code in (brep.BuildErrc.invalid_file, brep.BuildErrc.invalid_options)
     try:
         m.unit_scale = 0.0
         raise AssertionError("a unit of 0 is refused")

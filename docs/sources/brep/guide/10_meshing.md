@@ -71,7 +71,8 @@ bounds the work spent on one face:
 
 With `max_points` at 300 and a deflection of 1e-4, the face of the sphere stops early: it is listed
 in `incomplete`, and the mesh is still closed. It is not within the deflection, and it may hold
-triangles against the surface (here it is also listed in `folded`).
+triangles against the surface (here it is also listed in `folded`; fixed after this version, a
+face stopped at `max_points` is listed in `incomplete` only).
 
 `min_angle` keeps the triangles from getting too thin. It costs triangles on the faces that need
 few: a cone at a deflection of 1e-2 has 932 triangles with the default 20°, and 64 without it,

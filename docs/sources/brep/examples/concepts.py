@@ -466,7 +466,7 @@ def errors():
     wide.tol = 1e-4                  # wider than its vertices
     m.set_edge(e, wide)
     shell = m.shell(m.solid(s).outer)
-    uses = shell.faces
+    uses = list(shell.faces)
     uses[2] = brep.FaceUse(uses[2].face, brep.reverse(uses[2].orient))
     shell.faces = uses               # one face turned over
     m.set_shell(m.solid(s).outer, shell)
@@ -523,7 +523,7 @@ def verify():
     # ---- data model
     r = data_model()
     m, s = r["m"], r["s"]
-    assert r["solid"].outer == brep.ShellId(0) and r["solid"].voids == []
+    assert r["solid"].outer == brep.ShellId(0) and list(r["solid"].voids) == []
     assert r["use"].face == brep.FaceId(1) and r["use"].orient == O.Forward
     assert len(r["wire"].coedges) == 4 and r["wire"].closed
     assert (r["edge"].u1, r["edge"].u2) == (0.0, 3.0) and r["vertex"].pnt == [0.0, 0.0, 0.0]
@@ -641,7 +641,7 @@ def verify():
     m3 = brep.Model()
     s3 = box(m3, [0.0, 0.0, 0.0], [3.0, 2.0, 1.0])
     sh = m3.shell(m3.solid(s3).outer)
-    uses = sh.faces
+    uses = list(sh.faces)
     uses[2] = brep.FaceUse(uses[2].face, brep.reverse(uses[2].orient))
     sh.faces = uses
     m3.set_shell(m3.solid(s3).outer, sh)
@@ -762,9 +762,14 @@ def verify():
     assert [x.issue for x in rep.entries] == [I.vertex_off_curve, I.vertex_off_curve, I.tolerance_order_violated,
                                               I.tolerance_order_violated, I.vertex_off_curve, I.shell_not_orientable,
                                               I.shell_not_orientable, I.shell_not_orientable, I.shell_not_orientable]
-    assert [repr(x) for x in rep.entries][:3] == ["vertex off curve on #4 (v1 at 0.001000)",
-                                                  "vertex off curve on #5 (v1 at 0.001000)",
-                                                  "tolerance order violated on #12 (vertex tolerance below edge tolerance)"]
+    # the repr names the entity by its index in this version, by its id once fixed (EdgeId(4))
+    shown = [repr(x) for x in rep.entries][:3]
+    assert shown in (["vertex off curve on #4 (v1 at 0.001000)",
+                      "vertex off curve on #5 (v1 at 0.001000)",
+                      "tolerance order violated on #12 (vertex tolerance below edge tolerance)"],
+                     ["vertex off curve on EdgeId(4) (v1 at 0.001000)",
+                      "vertex off curve on EdgeId(5) (v1 at 0.001000)",
+                      "tolerance order violated on EdgeId(12) (vertex tolerance below edge tolerance)"])
     assert rep.count(I.vertex_off_curve) == 3 and rep.has(I.tolerance_order_violated, r["e"]) and not rep
     # topology only: the moved vertex is not seen
     topo = brep.check(m, r["s"], geometry=False)
@@ -776,7 +781,10 @@ def verify():
     assert [(x.issue, x.detail) for x in dead.entries] == [(I.dead_reference, "root")]
     fe = r["fillet_error"]
     assert fe.code == brep.BuildErrc.non_generic_configuration and isinstance(fe, RuntimeError)
-    assert fe.shapes == [brep.EdgeId(62), brep.EdgeId(61)] and not any(r["m2"].alive(x) for x in fe.shapes)
+    # this version names two edges of the attempt, erased by the rollback; once fixed, edges of the
+    # model as it was, alive: a given edge and its neighbour where the blend is too wide
+    assert (fe.shapes == [brep.EdgeId(62), brep.EdgeId(61)] and not any(r["m2"].alive(x) for x in fe.shapes)) or (
+        fe.shapes[0] in r["edges"] and all(r["m2"].alive(x) for x in fe.shapes))
     assert "a blend wider than a face at an end of its edge" in str(fe)
     assert r["unit_error"].code is None and r["unit_error"].shapes == ()
     sec = r["section"]
