@@ -572,6 +572,41 @@ edge (a strip of 2 faces) and a V groove with a flat floor within 1e-9. On the c
 OpenCascade's `BRepFilletAPI_MakeFillet` on the edge before the chamfer gives the same faces and
 volume within 1e-9; OpenCascade has no face blend of its own.
 
+### Partial strips, laws by position
+
+**After this version** (stage 8, PR 2; design note `brep8_pr02_partial_strips_laws.md`, in
+French). Where the sides already share an edge e and a strip runs on from it, the strip is
+swallowed instead of refused:
+
+1. **The rule.** A face G is in the strip when it belongs to neither side, touches both, and its
+   edges with them end on a vertex of e. The partial strip is the connected set of such faces
+   and of the faces joining them, without crossing the sides or e. End faces stay those of PR 1:
+   they touch both sides away from e. Without a strip next to e, the common edges are filleted
+   as before.
+2. **The merged edge.** On the copy, the virtual edge runs from the vertex of e where the strip
+   ends to the end face; it is the intersection of the same two surfaces as e, so it continues e
+   exactly. e and the virtual edge become one edge (e₁, the virtual edge and e₂ for a strip in
+   the middle), its curve the intersection computed again over the union: a line or a circle
+   where the surfaces allow it, a B-spline within `tol` otherwise. The fillet of that edge is in
+   one piece.
+3. **The check** is that of PR 1, on the partial strip alone: the contacts on the sides, no face
+   of the strip cut, its points on the side taken off or filled.
+4. **`fillet` of an edge** does not cross a strip: its refusal at the end of the edge, where a
+   partial strip runs on, ends with "faces between its faces there, fillet_faces swallows them".
+5. **Laws by position.** A point (p, v) is resolved into (edge, fraction) before the law is used:
+   for an edge fillet, on the given edge nearest to p; for a face fillet, on the virtual edge of
+   the copy, after the closing over the strip. The (edge, fraction) points of a face fillet are
+   first turned into positions on the given solid, since a fraction of a common edge has no
+   meaning on the merged edge. Refused (`InvalidBounds`): a point farther than max(10 r, the size
+   of the edge) from every edge, two points at the same foot with different values.
+
+**Measured** (note § 6): the U with a tapered face, a stopped chamfer or a chamfer in the middle,
+at r = 0.3 and 0.5, gives the faces and the volume of the fillet of the sharp edge (difference
+0), against OpenCascade's `BRepFilletAPI_MakeFillet` on the sharp edge within 1e-9; a law by
+position on the chamfered box, that of the (edge, fraction) law on the box within 7e-14
+(linear) and 1e-11 (smooth); conic, chord and G2 sections within 2e-13 of the same sections on
+the sharp edge.
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -587,7 +622,7 @@ that target.
 | An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, merged after it) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
 | Pull request #244: no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | No face blend (between faces that share no edge) in this version; `fillet_faces` merged after it (pull request #246) | Was below the target: the face-face fillet of CATIA, the face fillet of SolidWorks | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
-| Fillets between two faces (pull request #246): constant radius only, laws and sections untested (stage 8, PR 2); over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8 |
+| Fillets between two faces (pull request #246): constant radius only in this version, laws, sections and partial strips after it (stage 8, PR 2); over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
 | No corner mode chosen by the user (a mitre where a vertex blend is possible, or the reverse) | Below the target | `brep_palier6_vertex_blends.md` § 1.2 |

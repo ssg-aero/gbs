@@ -779,12 +779,117 @@ Refused, the model left as it was:
   - a strip that runs round the rest of the solid, as when a chamfer ends on another chamfer: no
     end face touches both sides;
   - faces that share edges in places only, with a strip between them elsewhere (an edge
-    chamfered along part of its length).
+    chamfered along part of its length). After this version (stage 8, PR 2), a strip next to
+    the common edges is swallowed (see [below](#which-faces-a-face-fillet-swallows)); a strip
+    elsewhere, not next to those edges, stays refused.
 - `invalid_id`: a side without faces, a dead face, a face of another solid, a face on both sides,
   the faces of a side not joined tangentially (within `angular_tol`).
 
 The search of the strip, the copy closed over it and the check are in
 [the architecture](../architecture/fillets.md#fillets-between-two-faces).
+
+## Which faces a face fillet swallows
+
+:::{note}
+**After this version** (stage 8, PR 2: partial strips, laws by position and sections of face
+fillets). The script
+[`partial_strips.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/partial_strips.py)
+checks the results of this section; the tests skip it while the module does not have the
+behaviour.
+:::
+
+`fillet_faces` swallows the **strip**: the faces between the two sides, crossed from one side
+to the other without going through either. Two kinds of faces touch both sides:
+
+- an **end face** touches both sides away from any edge they share, as the end of a box (the
+  chamfered box [above](#fillets-between-two-faces)): it is kept, continued to meet the fillet,
+  and cuts it;
+- a face **under the common edge**: where the sides already meet along an edge e, a face G is
+  swallowed when (1) G belongs to neither side, (2) G touches both sides, and (3) its edges with
+  them end on a vertex of e. A face tapering to a point on e, the triangle closing a chamfer
+  stopped on e, a chamfer in the middle of e.
+
+The common edge and its continuation under the strip become one edge, so the fillet is in one
+piece: one cylinder or one torus, the same as the fillet of the sharp edge. A U channel whose
+corner between its wall (y = −0.6) and its floor (z = 0) holds a face 0.12 wide at x = 0,
+tapering to a point on the corner at x = 1 (`with_tapered_face` in the script):
+
+```{literalinclude} ../examples/partial_strips.py
+:start-after: "# [tapered]"
+:end-before: "# [/tapered]"
+:dedent: 4
+```
+
+```{image} ../images/ps_tapered.png
+:alt: Left, a U channel with a triangular face in the corner between the far wall and the floor, wide at the front and tapering to a point half way; right, the same channel filleted between the wall and the floor, one quarter cylinder along the whole corner
+```
+
+A chamfer stopped half way, closed by a triangular end, and a chamfer in the middle of the
+corner, between two common edges, give the same solid:
+
+```{literalinclude} ../examples/partial_strips.py
+:start-after: "# [stopped]"
+:end-before: "# [/stopped]"
+:dedent: 4
+```
+
+```{image} ../images/ps_stopped.png
+:alt: Left, the U channel with a chamfer in its corner from the front to half way, closed by a triangle; right, the channel filleted along the whole corner
+```
+
+```{image} ../images/ps_middle.png
+:alt: Left, the U channel with a short chamfer in the middle of its corner; right, the channel filleted along the whole corner
+```
+
+The strip must fit under the fillet, or the fillet spills over it and is refused, the model
+left as it was. In the corner of the U, a right angle, the arc of radius r passes r (√2 − 1)
+from the corner; the face 0.12 wide is 0.12 / √2 from it, so r must reach
+0.12 / (√2 (√2 − 1)) ≈ 1.707 × 0.12 = 0.205. At 0.2 it is refused, at 0.21 accepted:
+
+```{literalinclude} ../examples/partial_strips.py
+:start-after: "# [spills]"
+:end-before: "# [/spills]"
+:dedent: 4
+```
+
+The figure shows the end of the U in section, on the left, and the framed window enlarged, on
+the right: the arcs of 0.2 (blue), of the limit (orange) and of 0.3 (green), the face in grey.
+So close to the limit, the arc of 0.2 cuts into the face by 0.002 only, over 0.057 of its width;
+the arc of the limit touches it.
+
+```{image} ../images/ps_section.png
+:alt: Left, the corner of the U in section at its open end, the wall and the floor in black, the face in the corner in grey, three arcs tangent to the wall and the floor, of radius 0.2, of the limit 0.205 and of 0.3, a window framed round the face; right, that window enlarged, where the arc of 0.2 crosses the face twice, the arc of the limit touches it and the arc of 0.3 passes beyond it
+```
+
+`fillet` of an edge does not cross a strip. The sharp part of the corner of the U, filleted as
+an edge, is refused at the end of that edge, and the message says what to use:
+
+```{literalinclude} ../examples/partial_strips.py
+:start-after: "# [edge_refused]"
+:end-before: "# [/edge_refused]"
+:dedent: 4
+```
+
+The radius can follow a law, `fillet_faces(model, solid, faces1, faces2, law, options)`. A point
+of a law can be given by position: `BlendPoint.at_point(point, value)`, the point placed on the
+nearest point of the fillet's edge, here the merged edge of the U, where an (edge, fraction)
+would have no meaning. A smooth law from 0.3 at the open end to 0.5 at the far end, the same
+solid as that law on the sharp edge:
+
+```{literalinclude} ../examples/partial_strips.py
+:start-after: "# [law_by_position]"
+:end-before: "# [/law_by_position]"
+:dedent: 4
+```
+
+```{image} ../images/ps_law.png
+:alt: Left, the U channel with the tapered face; right, the channel filleted along its corner with a radius growing from 0.3 at the front to 0.5 at the back
+```
+
+A point farther than max(10 r, the size of the edge) from every edge, or two points with
+different values at the same place, are refused (`invalid_bounds`). The sections of stage 7 pass
+through the options (`FilletOptions.section`), and `fillet_faces_chordal(model, solid, faces1,
+faces2, chord, options)` keeps a constant chord.
 
 ## Options
 
