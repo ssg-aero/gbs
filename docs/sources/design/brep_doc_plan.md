@@ -4,7 +4,7 @@
 |---|---|
 | Objet | Plan de la documentation publique du noyau BREP : documentation technique et guide d'utilisation illustré |
 | Base | `brep_doc_inventory.md` (même dossier), établi sur `origin/master` au commit c88445f |
-| Branche | `docs/brep-guide`, créée depuis `origin/master`, non poussée |
+| Branche | `docs/brep-guide`, créée depuis `origin/master`, non poussée ; réunie le 2026-11-24 avec la géométrie dans `docs/guide`, la branche unique de la documentation |
 | Statut | Validé le 2026-11-23 : recommandations du § 7 retenues ; question 13 sans réponse (« non vérifié »). Rédigé le 2026-11-23 : toutes les pages du § 3, exemples testés (`python/tests/test_doc_examples.py`, cible C++ `tests_doc_examples`), construction Sphinx à 3 avertissements, tous de la géométrie (`index.rst`, clauses `requires` de `bssurf.h` et `bscurve.h`) |
 
 ## 1. Périmètre

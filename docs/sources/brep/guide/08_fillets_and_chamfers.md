@@ -486,7 +486,8 @@ behaviour.
 
 A conic section keeps the contacts of the fillet of radius r and its corner S, where the
 tangents to the faces meet. It changes the weight of S: the arc is the rational quadratic of
-poles P₁, S, P₂, the conic gives S the weight ρ / (1 − ρ) (*The NURBS Book* § 7.5). ρ = 0.5 is a
+poles P₁, S, P₂ ([Rational curves](../../geometry/concepts/rational.md)), the conic gives S the
+weight ρ / (1 − ρ) (*The NURBS Book* § 7.5). ρ = 0.5 is a
 parabola; ρ below that of the arc (0.4142 at a right angle) an ellipse, hollower; above it a
 hyperbola, fuller, closer to the sharp edge. CATIA and SolidWorks call it the *conic parameter*
 or *Conic Rho*.
@@ -640,7 +641,7 @@ extrusion of degree 4 across and 1 along:
 ```
 
 (`curvature` in the script evaluates the curvature of the iso-v curve of the surface from its
-derivatives.) `circular` is false: a G2 fillet is never a cylinder or a torus. The curvature combs
+derivatives; for a curve, see [Tangent, normal, curvature](../../geometry/guide/09_analysis.md#tangent-normal-curvature).) `circular` is false: a G2 fillet is never a cylinder or a torus. The curvature combs
 of the two sections show the difference. Each tooth lies along the normal, with a length that
 follows the curvature. The comb of the arc (left) jumps from 0 to 1/r at the contacts; that of the
 G2 section (right) starts from 0 and peaks in the middle.

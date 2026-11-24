@@ -398,7 +398,8 @@ decisions are in
 `sections_on_edges` (`blend.h`) or `section_of_edge` (`fillet_geometry`).
 
 **The conic.** At each station the circular fillet of the radius gives the centre, the two
-contacts and the rational arc P₁, S, P₂, S the corner of the tangents to the faces. The conic
+contacts and the rational arc P₁, S, P₂ ([Arcs as NURBS](../../geometry/guide/04_conics_and_primitives.md#arcs-as-nurbs)),
+S the corner of the tangents to the faces. The conic
 keeps these poles and replaces the weight cos(φ/2) of S by w = ρ / (1 − ρ): no new geometry, the
 contacts, the centre line and the topology are those of the circular fillet. `conic_section`
 refuses an arc of more than 170°, where S goes too far.
