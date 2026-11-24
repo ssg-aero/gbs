@@ -78,7 +78,8 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | G2 sections (pull request #245): vertex blends between them G1 only; no constant chord; G2 fillets that do not join at a chain vertex where the radius law changes slope are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face. | Below target | `brep7_pr03_g2_sections.md` § 8 |
 | Chamfers at constant distances only (laws and distance-angle merged after this version, pull request #241). | Below target | `brep_palier6_vertex_blends.md` § 1.2 |
 | An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version. Pull request #244, merged after this version, swallows such pockets, not yet under a chamfer, across the seam of a face, or between the two ends of one edge. | Below target | `brep_swallowed_faces.md` § 0, § 5; `brep_swallowed_faces_pr01.md` § 5 |
-| No face blend. | Below target | `brep_palier4.md` § 9 |
+| No face blend in this version; `fillet_faces` (pull request #246) merged after it. | Below target | `brep_palier4.md` § 9 |
+| Fillets between two faces (pull request #246): constant radius only; over two strips the smaller one, without a refusal; a chamfer ending on another chamfer refused. | Below target | `brep8_pr01_face_blends.md` § 8 |
 | A tangent chain taken in part is refused, not propagated. | Below target | `brep4_pr06_fillet_topology.md` § 9.3 |
 | Vertex blends are G1 only (curvature 14.3 at the side against 3.75 inside); no corner mode chosen by the user. | Below target | `brep6_pr03_vertex_blends.md` § 8; `brep_palier6_vertex_blends.md` § 1.2 |
 | Mitres only for two blends at a vertex of three edges; fillets and chamfers are not mixed in one operation; mixed convex and concave mitres or spheres refused. | Below target | `brep6_pr01_mitres.md` § 8 |

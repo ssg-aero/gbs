@@ -697,6 +697,95 @@ has a crease there, of 4e-5 rad at the root of the blade of the gallery. The ver
 G2 fillets are tangent (G1) only, as all vertex blends: below the target, CATIA offers curvature
 continuity there.
 
+## Fillets between two faces
+
+:::{note}
+**Merged after this version** (pull request #246, *Fillets between two faces over the faces
+between them (stage 8, PR 1)*, merged into master on 24 November 2026). The script
+[`face_blends.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/face_blends.py)
+checks the results of this section; the tests skip it while the module does not have the
+behaviour.
+:::
+
+`fillet_faces(model, solid, faces1, faces2, radius, options)` rounds two faces that share no
+edge, as the face-face fillet of CATIA and the face fillet of SolidWorks. The faces between them,
+the **strip**, are swallowed: a chamfer, a step, the flat floor of a groove. Each side is a face,
+or faces joined tangentially (the flank of a stadium-shaped boss). The fillet is the one of the
+edge where the two sides would meet if they were continued over the strip. It takes matter off
+where that edge is convex, and adds matter where it is concave (it fills a groove or the chamfer
+at the foot of a boss). The solid given is left as it was.
+
+A box edge is chamfered at 0.1, then the top and the side are filleted at 0.3 over the chamfer:
+the result is the box with that edge filleted, as if the chamfer had never been there.
+
+```{literalinclude} ../examples/face_blends.py
+:start-after: "# [face_fillet]"
+:end-before: "# [/face_fillet]"
+:dedent: 4
+```
+
+`face_where` is a helper of the script: the face whose vertices all pass a test. Here the top
+face is the one at z = 1, and the side is the one at x = 2.
+
+```{image} ../images/fb_box.png
+:alt: Left, a box whose top edge at the right is chamfered; right, the same box after the fillet between its top and its right side over the chamfer, a quarter cylinder in place of the chamfer
+```
+
+At the foot of a boss the edge is concave: the fillet between the plate and the wall of the
+cylinder fills the chamfer, and is a torus, the same as the fillet of the foot before the chamfer
+(within 1e-8 in volume, at 0.12, 0.15 and 0.2).
+
+```{literalinclude} ../examples/face_blends.py
+:start-after: "# [face_fillet_boss]"
+:end-before: "# [/face_fillet_boss]"
+:dedent: 4
+```
+
+```{image} ../images/fb_boss.png
+:alt: Left, a cylindrical boss on a plate, its foot chamfered; right, the same boss filleted between the plate and its wall, a torus round the foot in place of the chamfer
+```
+
+The arc of the fillet must cover the strip: a fillet that would cross a face of the strip spills
+over it, and is refused. Over a chamfer of width d on a right angle the arc of radius r passes
+r (√2 − 1) from the corner and the chamfer d / √2, so r must reach d / (2 − √2) ≈ 1.707 d: 0.17071
+here. At 0.17 it is refused, at 0.171 accepted. The figure shows the arcs of 0.13 (blue, across
+the chamfer, in grey), of that limit (orange, touching it) and of 0.3 (green).
+
+```{image} ../images/fb_sections.png
+:alt: The corner of the box in section, its chamfer in grey; three arcs tangent to the top and the side, of radius 0.13 crossing the chamfer, of radius 0.1707 touching it, of radius 0.3 inside
+```
+
+Two faces that already share edges get the fillet of those edges, if every face of both sides
+shares an edge with the other side and no strip separates them elsewhere:
+
+```{literalinclude} ../examples/face_blends.py
+:start-after: "# [face_fillet_neighbours]"
+:end-before: "# [/face_fillet_neighbours]"
+:dedent: 4
+```
+
+Refused, the model left as it was:
+
+```{literalinclude} ../examples/face_blends.py
+:start-after: "# [face_fillet_refused]"
+:end-before: "# [/face_fillet_refused]"
+:dedent: 4
+```
+
+- `non_generic_configuration`:
+  - a fillet that spills over the strip;
+  - faces that do not meet once continued, such as parallel faces (a full round fillet, not
+    handled) or two ribs on a plate that no strip joins;
+  - a strip that runs round the rest of the solid, as when a chamfer ends on another chamfer: no
+    end face touches both sides;
+  - faces that share edges in places only, with a strip between them elsewhere (an edge
+    chamfered along part of its length).
+- `invalid_id`: a side without faces, a dead face, a face of another solid, a face on both sides,
+  the faces of a side not joined tangentially (within `angular_tol`).
+
+The search of the strip, the copy closed over it and the check are in
+[the architecture](../architecture/fillets.md#fillets-between-two-faces).
+
 ## Options
 
 `FilletOptions` holds the options of `fillet`, `chamfer`, `fillet_geometry` and
@@ -770,7 +859,10 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   not a cylinder: below the target. Fixed after this version (an exact cylinder).
 - The distances of a chamfer are constant in this version (see the box below for pull request
   #241, merged after it).
-- There is no face blend (a fillet between two faces that share no edge).
+- There is no face blend (a fillet between two faces that share no edge) in this version. Pull
+  request #246, merged after it, adds `fillet_faces` (see [above](#fillets-between-two-faces)),
+  at a constant radius; when the sides face each other over two strips, the smaller one that
+  passes the check is filleted, without a refusal.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.

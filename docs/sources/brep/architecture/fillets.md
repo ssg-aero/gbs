@@ -526,6 +526,52 @@ to 1e-7; rim of a cylinder (Pappus) to 1e-5; blade root and a law along a B-spli
 the circular fillet within 0.5 % (0.07 % and 0.02 % measured). Cost: 3 to 7 s at the blade root
 against 0.1 s for the arc; 6 s for the 12 cases of the test.
 
+## Fillets between two faces
+
+**Merged after this version** (pull request #246, merged into master on 24 November 2026):
+`fillet_faces` (`gbs-brep/face_blend.h`) rounds two faces F₁ and F₂ that share no edge, over the
+faces between them. The design notes are
+[`brep_palier8_face_blends.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier8_face_blends.md)
+for stage 8 and
+[`brep8_pr01_face_blends.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr01_face_blends.md)
+for the pull request (both in French). The steps follow those of the pockets: a copy, an edge in
+place of what is swallowed, the fillet of that edge, a check (Choi and Ju, 1989, for blends of
+faces by offset surfaces).
+
+1. **Sides** (`sides`), before anything else: the faces belong to the solid, none is on both
+   sides, and the faces of each side are joined by edges along which their normals stay within
+   `angular_tol`. Otherwise `InvalidId`. Without this check first, a face given on both sides,
+   next to itself along its edges, had all its edges filleted (code review, § 10 of the note).
+2. **Faces that share edges**: if every face of each side shares an edge with the other side and
+   no bounded strip joins them elsewhere, the result is the `fillet` of those edges; if they meet
+   in places only, refused.
+3. **Strips** (`strips`): from each face next to F₁, faces are walked without crossing F₁ or F₂.
+   A face that touches both sides is an **end face**; the others join the strip. A second pass
+   also puts in the strip the faces that touch both sides, for a strip going round a closed side
+   (the conical chamfers round a stadium). The candidates are tried smallest first, and the first
+   that passes the check gives the fillet.
+4. **The copy closed over the strip** (`close_over`): the sides and the end faces are continued
+   by twice the size of the strip. The edges that end on the strip between two kept faces (side
+   and end face, two faces of one side, a seam) are continued and cut by the face across
+   (Gauss-Newton, the nearest point); these points, merged where they coincide, are the vertices
+   of a **virtual edge**, made of the arcs of the intersection of the sides between them. In each
+   kept face the co-edges along the strip are replaced by the continued edges and the arcs; the
+   strip and its edges are erased, and the copy must pass `check`.
+5. **The fillet** of the virtual edge on the copy, by `fillet`: its free ends on the end faces,
+   its chains, its sections. Its convexity gives the side: convex, it takes matter off; concave,
+   it adds matter.
+6. **The check**, as for pockets: every point of the strip must lie on the side the fillet takes
+   off or adds, and no face of the strip may cut the result (`section`). A filled groove touches
+   the result along its edges with the end faces: those contacts are admitted. Otherwise refused
+   as an overflow; the copy is erased in every case.
+
+**Measured** (design note § 6, § 7): a chamfered box edge at r = 0.2, 0.3 and 0.5 gives the volume
+of the box with the edge filleted within 1e-9; the chamfered foot of a boss, the torus of the foot
+filleted within 1e-8; the foot of a stadium, a closed chain of 4 fillets within 1e-7; a stepped
+edge (a strip of 2 faces) and a V groove with a flat floor within 1e-9. On the chamfered box,
+OpenCascade's `BRepFilletAPI_MakeFillet` on the edge before the chamfer gives the same faces and
+volume within 1e-9; OpenCascade has no face blend of its own.
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -540,7 +586,8 @@ that target.
 | Chamfers at constant distances only in this version | Below the target; variable chamfers and distance-angle merged after it (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
 | An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, merged after it) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
 | Pull request #244: no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
-| No face blend (between faces that share no edge) | Below the target | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
+| No face blend (between faces that share no edge) in this version; `fillet_faces` merged after it (pull request #246) | Was below the target: the face-face fillet of CATIA, the face fillet of SolidWorks | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
+| Fillets between two faces (pull request #246): constant radius only, laws and sections untested (stage 8, PR 2); over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
 | No corner mode chosen by the user (a mitre where a vertex blend is possible, or the reverse) | Below the target | `brep_palier6_vertex_blends.md` § 1.2 |
