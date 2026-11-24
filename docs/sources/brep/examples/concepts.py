@@ -562,7 +562,7 @@ def verify():
         m.vertex(brep.VertexId(10_000))
         assert False
     except brep.BRepError as error:
-        assert error.code == brep.BuildErrc.invalid_id and error.shapes == [brep.VertexId(10_000)]
+        assert error.code == brep.BuildErrc.invalid_id and list(error.shapes) == [brep.VertexId(10_000)]
         assert str(error) == "brep: invalid id: invalid vertex id 10000"
     try:  # the attributes too
         m.name(brep.VertexId(10_000))
@@ -783,7 +783,7 @@ def verify():
     assert fe.code == brep.BuildErrc.non_generic_configuration and isinstance(fe, RuntimeError)
     # this version names two edges of the attempt, erased by the rollback; once fixed, edges of the
     # model as it was, alive: a given edge and its neighbour where the blend is too wide
-    assert (fe.shapes == [brep.EdgeId(62), brep.EdgeId(61)] and not any(r["m2"].alive(x) for x in fe.shapes)) or (
+    assert (list(fe.shapes) == [brep.EdgeId(62), brep.EdgeId(61)] and not any(r["m2"].alive(x) for x in fe.shapes)) or (
         fe.shapes[0] in r["edges"] and all(r["m2"].alive(x) for x in fe.shapes))
     assert "a blend wider than a face at an end of its edge" in str(fe)
     assert r["unit_error"].code is None and r["unit_error"].shapes == ()
@@ -799,7 +799,7 @@ def verify():
         brep.make_wire(m7, [e1, e2])
         assert False
     except brep.BRepError as error:
-        assert error.code == brep.BuildErrc.disconnected and error.shapes == []
+        assert error.code == brep.BuildErrc.disconnected and list(error.shapes) == []
     assert counts(m7) == before
     # sew and split_edge leave the model unchanged when they fail; copy_shape raises on a dead id
     f1 = square(m7, 0.0, 1.0)

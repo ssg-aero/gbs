@@ -307,7 +307,7 @@ def trimmed_faces():
     try:
         brep.make_face(m, plane, rim, [far])
     except brep.BRepError as error:
-        print(error.code, error.shapes == [far])  # ...hole_outside_outer True
+        print(error.code, list(error.shapes) == [far])  # ...hole_outside_outer True
     print(m.count(brep.ShapeType.Face) == faces)  # True: nothing was made
     # [/face_error]
 
