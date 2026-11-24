@@ -775,7 +775,11 @@ Refused, the model left as it was:
 - `non_generic_configuration`:
   - a fillet that spills over the strip;
   - faces that do not meet once continued, such as parallel faces (a
-    [full round fillet](#full-round-fillets), another function, after this version) or two ribs on a plate that no strip joins;
+    [full round fillet](#full-round-fillets), pull request #251) or two ribs on a plate that no
+    strip joins;
+  - faces that meet, once continued, on the far side of the strip: the flanks of a rib in
+    undercut, which meet below the rib and not above its top (see the note below); a strip
+    that lies in part beyond the sides continued to their sharp edge (a bump past them);
   - a strip that runs round the rest of the solid, as when a chamfer ends on another chamfer: no
     end face touches both sides;
   - faces that share edges in places only, with a strip between them elsewhere (an edge
@@ -785,6 +789,29 @@ Refused, the model left as it was:
     edge.
 - `invalid_id`: a side without faces, a dead face, a face of another solid, a face on both sides,
   the faces of a side not joined tangentially (within `angular_tol`).
+
+The flanks of a rib show which strip can be swallowed. With a draft of 10°, the flanks
+continued meet above the top: `fillet_faces` swallows the top, for a radius larger than that of
+the [full round fillet](#full-round-fillets), which is the limit where the arc touches the top.
+In undercut (the rib wider at its top), they meet below the rib, inside the plate, on the far
+side of the top: there is no fillet between them over the top.
+
+```{literalinclude} ../examples/face_blends.py
+:start-after: "# [face_fillet_far_side]"
+:end-before: "# [/face_fillet_far_side]"
+:dedent: 4
+```
+
+:::{note}
+**Fixed after this version** (pull request #253, merged into master on 24 November 2026). Until
+then, `fillet_faces` between the flanks of the rib in undercut took the plate for the strip and
+returned a wrong solid, 6 faces of 10 and the plate gone, which passed `check`. It is now
+refused (`non_generic_configuration`), with a message that names the full round fillet; a
+strip must lie under the sharp edge of the sides continued, in the volume the fillet takes off
+or adds. Of several candidate strips, the refusal returned is that of the one that went
+furthest. Without the fix, check the number of faces and the volume of the result of
+`fillet_faces` between faces that lean away from each other.
+:::
 
 The search of the strip, the copy closed over it and the check are in
 [the architecture](../architecture/fillets.md#fillets-between-two-faces).
@@ -912,9 +939,11 @@ the cylinder of radius 0.3, the solid of `fillet_faces` at 0.3.
 ## Full round fillets
 
 :::{note}
-**In review, after this version** (stage 8, PR 3: full round fillets; branch
-`feat/brep-full-round`, not merged yet). The script `full_round.py` of the examples checks the
-results of this section; the tests skip it while the module does not have the behaviour.
+**Merged after this version** (pull request #251, *Stage 8, PR 3: full round fillets and summary
+of stage 8*, merged into master on 24 November 2026). The script
+[`full_round.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/full_round.py)
+checks the results of this section; the tests skip it while the module does not have the
+behaviour.
 :::
 
 `fillet_full_round(model, solid, faces1, middle, faces2, options)` replaces the face `middle` by
@@ -1041,13 +1070,16 @@ Refused, the model left as it was:
   - a contact off its face: a rib lower than the radius, as above;
   - the **rounded end** of a rib, its end face tangent to the flanks: CATIA and SolidWorks end
     the fillet there in a quarter of a sphere, gbs does not build it yet;
-  - a middle face too narrow at an end for the fillet to meet the end face, narrowing to a point
-    (`fillet_faces` takes such a face), ending on several faces (a prow), with a hole, closed on
-    itself (the rim of a disc), or meeting a side along several edges;
-  - several faces on a side or in the middle;
+  - a middle face too narrow at an end for the fillet to meet the end face;
+  - shapes of the middle face not handled, in three ranks (see [Limits](#limits)): several
+    faces on a side or in the middle, a middle face closed on itself (the rim of a disc) and
+    the rounded end, to come; a middle face narrowing to a point (`fillet_faces` takes such a
+    face) or ending on several faces (a prow), refused by nature; a middle face with a hole or
+    meeting a side along several edges, refused for now, to be split first;
   - the same face on both sides whose edges with the middle face are not isoparametric in one
-    direction, whose cut would cross its contour more than twice, or that closes across a
-    seam: the message says to split it (`split_face`) and to give each piece as a side.
+    direction (within `tol` in space), whose cut would not cross its contour exactly twice, or
+    that closes across a seam: the message says to split it (`split_face`) and to give each
+    piece as a side.
 - `invalid_bounds`: a conic or G2 section (the section is the arc of circle through the three
   contacts), setbacks.
 - `invalid_id`: a side or the middle without a face, a face given both as a side and as the
@@ -1132,8 +1164,22 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   #241, merged after it).
 - There is no face blend (a fillet between two faces that share no edge) in this version. Pull
   request #246, merged after it, adds `fillet_faces` (see [above](#fillets-between-two-faces)),
-  at a constant radius; when the sides face each other over two strips, the smaller one that
-  passes the check is filleted, without a refusal.
+  and pull request #249 its laws, its sections and the partial strips; when the sides face each
+  other over two strips, the smaller one that passes the check is filleted, without a refusal.
+  Between faces that meet on the far side of the strip (the flanks of a rib in undercut), the
+  versions before pull request #253 return a wrong solid; it is refused since.
+- Full round fillets (pull request #251, merged after this version) leave three ranks of
+  shapes refused, each with a message that names the case:
+  - to come: several faces on a side or in the middle, joined tangentially; a middle face
+    closed on itself (the rim of a disc or of a flange, the leading edge of a blade); the
+    rounded end of a rib, which CATIA and SolidWorks end in a quarter of a sphere;
+  - refused by nature: a middle face ending in a point or in a prow, where the radius tends
+    to zero;
+  - refused for now, worked round by splitting the face first: a middle face with a hole, or
+    meeting a side along several edges.
+
+  The section is the arc of circle only, and the torus of a curved rib is approximated, not
+  exact.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.

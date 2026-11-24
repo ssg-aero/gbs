@@ -178,6 +178,7 @@ The message starts with `brep: `, then the code and the reason, as in
 | `missing_pcurve` | a co-edge of a face has no pcurve | `mesh`, fillets, the IGES writer |
 | `not_same_parameter` | an edge is not parametrized like its pcurves | `mesh` |
 | `invalid_options` | an option out of its range: a degree, a number of samples, an angle of a mesh | `make_face` (`pcurve_degree`), `mesh` |
+| `unsupported_version` | added after this version (pull request #252): a file written in a newer version of its format than the reader knows | `read_brep` |
 
 The meanings come from `BuildErrc` in `gbs-brep/model.h`; the last column lists where the code is
 raised in the sources (`gbs-brep/`, `gbs-io/`).

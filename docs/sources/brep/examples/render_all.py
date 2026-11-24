@@ -21,7 +21,7 @@ CHAPTERS = ["getting_started", "concepts", "building", "exploring", "editing", "
 
 # the scripts of sections on pull requests merged after the version the pages describe: each has
 # `available()`, false while the module loaded lacks the behaviour of its pull request (pockets:
-# pull request #244; conics: #242; g2: #245; face_blends: #246; partial_strips: #249; full_round: stage 8, PR 3, in review)
+# pull request #244; conics: #242; g2: #245; face_blends: #246; partial_strips: #249; full_round: #251)
 NEWER = ["pockets", "conics", "g2", "face_blends", "partial_strips", "full_round"]
 
 

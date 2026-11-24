@@ -572,6 +572,29 @@ edge (a strip of 2 faces) and a V groove with a flat floor within 1e-9. On the c
 OpenCascade's `BRepFilletAPI_MakeFillet` on the edge before the chamfer gives the same faces and
 volume within 1e-9; OpenCascade has no face blend of its own.
 
+### A strip on the far side
+
+**Fixed after this version** (pull request #253, merged into master on 24 November 2026; design
+note [`brep_face_blend_far_side.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_face_blend_far_side.md),
+in French). The check of the strip asked that every point of it be on the same side of the
+result as the virtual edge. That is half of what is needed: a strip far from the fillet and
+outside the solid passes it too. Between the flanks of a rib in undercut, the top is rightly
+refused (the flanks part above it), but the plate is a candidate as well: the flanks meet below
+the rib, inside the plate, the copy closed over the plate is the rib alone down to a sharp V,
+its fillet can be built, and nothing of the plate is in the result. The solid returned had 6
+faces of 10 and passed `check`.
+
+Since the fix, once the copy is closed over the strip and before the fillet, every point of the
+strip must be **inside the copy** where the virtual edge is convex (the fillet takes matter
+off), **outside it** where it is concave: the volume between the strip and the virtual edge,
+which the fillet must cross. No point of the strip there: refused, "on the far side". A part of
+it only (a bump past the sides continued): refused, "in part beyond". The copy is checked
+first and its refusal kept for after this one. Of the strips tried, the refusal returned is
+that of the one that went furthest: its fillet refused, else its copy closed (invalid, or the
+strip not under the virtual edge), the first of those. The pockets (`through_pockets` of
+`blend.h`) get the same complement; no wrong pocket was built. A concave strip on the far side
+(a dovetail groove) was already refused, with the message of an invalid copy.
+
 ### Partial strips, laws by position
 
 **Merged after this version** (pull request #249, merged into master on 24 November 2026; design
@@ -594,7 +617,8 @@ swallowed instead of refused:
    chamfered over half a turn, where the chamfer covers the seam of the boss) lies under the
    virtual edge from end to end, which then closes on itself, as round a foot chamfered all the
    way (code review, § 10 of the note).
-3. **The check** is that of PR 1, on the partial strip alone: the contacts on the sides, no face
+3. **The check** is that of PR 1 (completed by pull request #253, see below), on the partial
+   strip alone: the contacts on the sides, no face
    of the strip cut, its points on the side taken off or filled. Of several candidate strips,
    the refusal returned is that of the first one closed over its copy, not that of the first
    one tried: a smaller candidate, as the triangle closing a stopped chamfer, fails before it
@@ -623,8 +647,12 @@ either side of its seam, the torus of the foot without the chamfer within 1e-8.
 
 ## Full round fillets
 
-**In review, after this version** (stage 8, PR 3; branch `feat/brep-full-round`, design note
-`brep8_pr03_full_round.md`, in French). `fillet_full_round` (`gbs-brep/full_round.h`) replaces a
+**Merged after this version** (pull request #251, merged into master on 24 November 2026; design
+note
+[`brep8_pr03_full_round.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr03_full_round.md),
+in French, and the summary of stage 8 in
+[`brep_palier8_face_blends.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier8_face_blends.md)
+§ 9). `fillet_full_round` (`gbs-brep/full_round.h`) replaces a
 face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida, Martin and Várady,
 1994, § 5, for blends of three surfaces).
 
@@ -659,21 +687,23 @@ face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida,
    reads the geometry of the copy between F₂ and the guide.
 6. **The same face on both sides** (a blade of one patch): reducing M would put the guide twice
    in that face, a seam. On the copy the face is first cut (`split_face`) along the
-   isoparametric line halfway between its two edges with M, from one crossing of its contour to
-   the other; after the fillet the two pieces are merged (`merge_faces`) and the edges of the
+   isoparametric line halfway between its two edges with M (judged isoparametric within `tol`
+   in space, at 17 points), from one crossing of its contour to the other; after the fillet the two pieces are merged (`merge_faces`) and the edges of the
    end faces joined again at the ends of the cut only (`join_edges`).
 7. **The orientation of the face of a blend** (`blend.h`, all blends) is now read at each
    contact, where the normal of the blend is that of the face it touches. The sum of the normals
    of the two faces, used before, vanishes between parallel flanks and points the wrong way
    beyond 180°; under 180° both rules agree.
 
-**Measured** (note § 6, 20 cases in 0.3 s): the straight and the drafted rib, the radius within
+**Measured** (note § 6, 22 cases in 0.4 s): the straight and the drafted rib, the radius within
 1e-12 and the volume within 1e-9 of the closed form at `tol` = 1e-7 (the gap follows `tol`:
 3e-9 at the default 1e-6, 1e-12 at 1e-9; it comes from the curves where the end faces cut the
 fillet); the groove, oblique ends up to 88°, the same solid whichever side comes first within
 1e-10; the narrowing rib on its cone within 2e-16; the curved rib within 4e-8 of the volume of
 Pappus, the skin 1.4e-6 from the torus; the trailing edge of a blade, deviation 1.5e-7, the
-blade of one patch within 4e-9 of the volume of that of three. OpenCascade has no full round
+blade of one patch within 4e-9 of the volume of that of three. Against `fillet_faces` between
+the flanks of the rib drafted by 10°: refused (overflow) at the radius of the full round and
+under it, and beyond it a volume that tends to that of the full round, linearly. OpenCascade has no full round
 fillet: the rib lowered to the contacts and fused with the tangent cylinder gives the same
 faces and the same volume within 1e-9.
 
@@ -693,7 +723,11 @@ that target.
 | Pull request #244: no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | No face blend (between faces that share no edge) in this version; `fillet_faces` merged after it (pull request #246) | Was below the target: the face-face fillet of CATIA, the face fillet of SolidWorks | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
 | Fillets between two faces (pull request #246): constant radius only in this version, laws, sections and partial strips merged after it (pull request #249); strips on both sides of a common edge refused; over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8, `brep8_pr02_partial_strips_laws.md` § 10 |
-| Full round fillets (stage 8, PR 3, in review): one face on each side and one in the middle; the rounded end of a rib refused (a quarter of a sphere in CATIA and SolidWorks); no middle face closed on itself (the rim of a disc, the leading edge of a closed blade), ending in a point or a prow, or with a hole; the arc of circle only; the torus of a curved rib approximated (1.4e-6), not exact | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 11, 12 |
+| Full round fillets (pull request #251, merged after this version), to come: several faces on a side or in the middle (a chain of guides); a middle face closed on itself (the rim of a disc or of a flange, the leading edge of a blade: a loop without end faces); the rounded end of a rib, its end face tangent to the flanks | Below the target: CATIA and SolidWorks take sets of faces and closed faces, and end a rounded rib in a quarter of a sphere | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
+| Full round fillets, refused by nature: a middle face ending in a point or in a prow (several faces at an end), where the radius tends to zero | `fillet_faces` takes a face ending in a point | `brep8_pr03_full_round.md` § 9 point 4 |
+| Full round fillets, refused for now and worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides whose edges with the middle face are not isoparametric in one direction, whose cut does not cross its contour exactly twice, or that closes across a seam | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 10 |
+| Full round fillets: the arc of circle only (no conic or G2 section); the torus of a curved rib approximated (1.4e-6), not exact | Below the target | `brep8_pr03_full_round.md` § 9 point 12 |
+| `fillet_faces` between faces that meet on the far side of the strip (the flanks of a rib in undercut) returns a wrong solid in the versions with pull requests #246 and #249; refused since pull request #253. A dovetail groove is refused with the message of an invalid copy, which does not name the cause | A defect, fixed; the message below the target | `brep_face_blend_far_side.md` § 1, § 5 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
 | No corner mode chosen by the user (a mitre where a vertex blend is possible, or the reverse) | Below the target | `brep_palier6_vertex_blends.md` § 1.2 |

@@ -814,8 +814,10 @@ def verify():
             assert code is None or error.code == code
         assert counts(m7) == before
     assert m7.name(f1) == ""
-    # the codes and issues of the tables
-    assert len(brep.BuildErrc.__members__) == 32 and len(brep.Issue.__members__) == 25
+    # the codes and issues of the tables; unsupported_version came after this version, with the
+    # exact files of a BREP model (pull request #252)
+    codes = set(brep.BuildErrc.__members__) - {"unsupported_version"}
+    assert len(codes) == 32 and len(brep.Issue.__members__) == 25
     # classify: a Location, never a BuildResult; classify_face gives None for a face without inside
     m8 = brep.Model()
     d8 = brep.cut(m8, plate(m8, 4.0, 3.0, 0.5), cylinder(m8, [2.0, 1.5, -0.5], 0.6, 1.5)).solids[0]
