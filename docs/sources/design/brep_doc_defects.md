@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Objet | Défauts du noyau BREP, des échanges et des bindings trouvés en rédigeant la documentation, à corriger dans une PR de code, hors de la branche de documentation |
-| Statut | Liste ouverte, transmise le 2026-11-24 à la session « Implémenteur » |
+| Statut | Transmise le 2026-11-24 à la session « Implémenteur » ; corrigée sur la branche locale `fix/brep-doc-defects`, commit 8e7c7c6 (partie de master 3a55b49), non poussée, non fusionnée : voir « Corrections » |
 | Source | `docs/sources/brep/limits.md`, « Defects found while writing this guide » ; constatés en exécutant les exemples de `docs/sources/brep/examples/` le 2026-11-23 |
 | Base | bindings de master 3a55b49 (après les PR 241 à 245) pour la corde constante ; base c88445f pour les autres |
 
@@ -22,3 +22,22 @@ ses limites. Une fois un défaut corrigé, retirer sa ligne de `limits.md` et ad
 | La flèche par défaut, 1e-3 de la diagonale, est prise sur la boîte englobante échantillonnée : 2,5 % plus petite qu'annoncé sur une sphère | `gbs-brep/mesh.h` | `guide/10_meshing.md` | prendre la boîte exacte, ou dire « boîte échantillonnée » dans la doc du paramètre |
 | Une face arrêtée à `max_points` est listée à la fois dans `incomplete` et dans `folded` | `gbs-brep/mesh.h` | `guide/10_meshing.md` | ne la mettre que dans `incomplete` (elle n'est pas repliée) |
 | Python : `shell.faces[0] = ...` modifie une copie et ne fait rien ; le `repr` d'un `CheckEntry` ne dit pas le type de son entité ; `IgesExportReport` n'a pas de `repr` ; `IgesWriter.model()` n'est pas lié (les fichiers IGES sont toujours en millimètres) | `python/gbsBindBrep.cpp`, `python/gbsbind.cpp` | `guide/`, référence Python | liste en lecture seule (ou propriété qui lève à l'affectation), `repr` complets, lier `model()` |
+
+## Corrections
+
+Commit 8e7c7c6 de `fix/brep-doc-defects` (911 tests C++, 166 tests Python selon l'Implémenteur).
+Les exemples de la doc ont été lancés le 2026-11-24 sur ses bindings : la colonne de droite dit ce
+qui casse. La doc décrit encore le comportement d'avant tant que la correction n'est pas fusionnée.
+
+| # | Défaut | Correction | Effet sur la doc |
+|---|---|---|---|
+| 1 | `BRepError.shapes` après retour arrière | les entités données, vivantes (congés, chanfreins, booléens, épaississement) | `concepts.py` (`errors`, `[False, False]`) et `concepts/invariants_and_errors.md` |
+| 2 | IGES, bords des faces de révolution | un fil qui repasse par son premier sommet commence au milieu d'un co-edge ; `IgesExportReport.lost_segments` compte ce qui est encore refusé ; révolution, sphère, cylindre relus complets | `exchange.py` (rapport IGES), `guide/11_data_exchange.md` |
+| 3 | `add_brep` sur une forme morte | lève `invalid_id` | `guide/11_data_exchange.md` |
+| 4 | STEP, co-edge sans pcurve | `MissingPCurve` quand les pcurves sont écrites ; `step_writer.md` § 7 précisé | `guide/11_data_exchange.md` |
+| 5 | `read_step`, conflit d'unités | `invalid_options` au lieu de `invalid_file` | `exchange.py:290` échoue |
+| 6 | congé refusé pour `angular_tol` | le message nomme la tolérance violée | `guide/08_fillets_and_chamfers.md`, Options |
+| 7 | corde constante entre plans | `CylindricalSurface` exacte de rayon c/(2 sin(φ/2)), `exact` vrai, `variable` faux ; contacts au paramétrage du congé à rayon constant | `conics.py:181` échoue ; `guide/08`, `architecture/fillets.md`, `limits.md` |
+| 8 | flèche par défaut | doc du paramètre seulement (« boîte échantillonnée ») ; boîte exacte laissée à Sébastien | `guide/10_meshing.md` à garder |
+| 9 | `max_points` : `incomplete` et `folded` | seulement `incomplete` | `meshing.py:318` échoue |
+| 10 | listes Python, `repr`, `IgesWriter.model()` | `Shell.faces`, `Wire.coedges`, `Face.wires`, `Solid.voids`, `Compound.shapes` rendent des tuples (remplacés en assignant une séquence) ; `repr` de `CheckEntry` et `IgesExportReport` ; `IgesWriter.model()` lié (`IgesModel`, `IgesUnit`) | rupture d'API : `concepts.py:526` (`voids == []`), `building.py:507` (`wires == [...]`), `exploring.py:133` (`uses[0] = ...`) échouent ; les références Python BREP et géométrie (`IgesModel`, `IgesUnit`) à régénérer |

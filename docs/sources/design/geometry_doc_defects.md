@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Objet | Défauts du code de géométrie trouvés en rédigeant la documentation, à corriger dans une PR de code, hors de la branche de documentation |
-| Statut | Liste ouverte, tenue à jour au fil des chapitres |
+| Statut | Corrigée sur la branche locale `fix/geometry-defects` (d946b39, b03e687 ; partie de master 3a55b49), non poussée, non fusionnée : voir « Corrections » |
 | Source | `geometry_doc_inventory.md` § 2.2 ; chaque ligne dit si le défaut est confirmé par une exécution |
 
 La documentation ne montre pas une fonction tant qu'elle est fausse ; elle la nomme dans ses
@@ -27,3 +27,17 @@ limites.
 | `bench/CMakeLists.txt` : `bench_arc_length_derivatives`, `bench_eval_compare`, `bench_interp`, `bench_loft` et `bench_approx` ne lient pas `TBB::tbb` : sous Linux (libstdc++) leur édition de liens échoue, les en-têtes appelant les politiques parallèles. Corrigé le 2026-11-24 (les cinq cibles lient `TBB::tbb`) | `bench/CMakeLists.txt:18-38` | construction sur Ubuntu 20.04, clang 22.1.7, 2026-11-24 | — |
 | `gbs.rotate(pt, angle, center)` et `gbs.scale(pt, s, center)` (formes en place sur un point) ne font rien en Python : la liste Python est convertie en `std::array` par copie, la copie est modifiée et jetée. Les formes `rotated` et `scaled` rendent le point attendu | `python/gbsbind.cpp:581-584`, `611-616` | exécution Python, 2026-11-23 (`transformations.py`) | `guide/12_transformations.md` : avertissement |
 | `gbs.project_points(srf, pts, …)` ne fait rien en Python pour la même raison : la liste de points est copiée, la fonction C++ modifie la copie et ne rend rien | `python/gbsbindmesh.cpp` (`project_points`) | exécution Python, 2026-11-23 (`grids.py`) | `guide/13_meshing.md` : avertissement |
+
+## Corrections
+
+Commits d946b39 et b03e687 de `fix/geometry-defects` (918 tests C++, 170 tests Python selon
+l'Implémenteur). Les exemples de la doc ont été lancés le 2026-11-24 sur ses bindings. La doc décrit
+encore le comportement d'avant tant que la correction n'est pas fusionnée.
+
+| Défaut | Correction | Effet sur la doc |
+|---|---|---|
+| `pole(i, j)`, `CurveOnSurface::value(u, 2)`, `moved_to_constraints`, `extended`, `BSCurve2d_f`, `tangential_direction`, `increaseDegree` ≥ 13, loft à grands paramètres, `length` non borné, `max/min_coordinate`, `rotate`/`scale` d'un point, `project_points` | corrigés (d946b39), avec `approx(crv, u1, u2, …)` qui échantillonne entre u1 et u2 | avertissements des pages citées à retirer après fusion |
+| `interpolate_c1(points)` sans dérivées | tangentes d'extrémité estimées (Bessel) au lieu de nulles (d946b39) | `interpolation.py:177` échoue (affirme la tangente nulle) |
+| `gbs.join` sans contrôle de contact | tolérance optionnelle : `join(c1, c2, tol=…)` lève `ValueError` au-delà ; sans `tol`, moyenne des extrémités comme avant (b03e687, décision de Sébastien) | `guide/08_editing_and_joining.md` : l'avertissement devient la description de `tol` |
+| `to_bs_curve`, tolérance d'ajustement fixe | commentaire corrigé seulement : comportement gardé (décision de Sébastien) | la doc reste juste |
+| lien TBB des bancs | 4a13665, sur la branche de doc (`docs/guide`) | — |
