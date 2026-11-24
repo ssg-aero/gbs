@@ -226,6 +226,12 @@ def verify():
     assert abs(strip.bounds()[1] - 1.1547) < 1e-4
     if FIXED:
         assert strip.bounds()[0] == 0.0 and gap(strip, surface, surface.bounds()) < 1e-13
+        # at a start, the strip comes before the bounds of the surface, which keeps its parameters
+        for location, k, first in ((gbs.SurfaceBound.U_START, 0, -0.1366), (gbs.SurfaceBound.V_START, 2, -0.2167)):
+            at_start = gbs.extended(surface, 0.5, location, True)
+            bounds = at_start.bounds()
+            assert abs(bounds[k] - first) < 1e-4 and all(bounds[i] == surface.bounds()[i] for i in range(4) if i != k)
+            assert gap(at_start, surface, surface.bounds()) < 1e-13
     else:
         assert strip.bounds()[0] == 1.0
         whole_again = gbs.join(surface, strip)

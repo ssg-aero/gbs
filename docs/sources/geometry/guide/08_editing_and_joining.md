@@ -171,7 +171,8 @@ and raises a `RuntimeError`.
 In this version, `gbs.extended(surface, length, location, natural_end)` does not return the
 extended surface, as its name and the same function for curves suggest, but the added strip alone.
 Join it to the surface with `gbs.join`, or use `extended_to_curve`. With the correction, it
-returns the surface with its strip, unchanged between its old bounds.
+returns the surface with its strip, unchanged between its old bounds: a strip added at an end
+comes after them, a strip added at a start before them (u from -0.137 to 1 on this surface).
 :::
 
 ## Pulling to a point
