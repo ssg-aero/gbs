@@ -44,7 +44,7 @@ platform or compiler may give a few triangles more or fewer.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `deflection` | 0 | largest distance between the mesh and the geometry; 0 is 1e-3 of the diagonal of the box of the shape |
+| `deflection` | 0 | largest distance between the mesh and the geometry; 0 is 1e-3 of the diagonal of the box of the shape (sampled in this version, exact after it) |
 | `angle` | 0.5 | largest turn, in radians, of the tangent between two consecutive segments of an edge, and of the normals of the surface between the corners of a triangle |
 | `max_edge` | 0 | longest segment of an edge or side of a triangle; 0 is none |
 | `max_points` | 200000 | most points of a face; beyond, the refinement of the face stops and the face is listed in `Mesh.incomplete` |
@@ -52,13 +52,20 @@ platform or compiler may give a few triangles more or fewer.
 
 The default deflection is relative to the whole shape: 1e-3 of the diagonal of
 `bounding_box(model, shape)`. That box is sampled (10 points per edge, a 10 × 10 grid per face),
-so it may be a little smaller than the exact box:
+so it may be a little smaller than the exact box (2.5 % on the diagonal of a sphere):
 
 ```{literalinclude} ../examples/meshing.py
 :start-after: "# [default]"
 :end-before: "# [/default]"
 :dedent: 4
 ```
+
+:::{note}
+**Fixed after this version.** The default deflection is 1e-3 of the diagonal of the exact box,
+`exact_bounding_box(model, shape, tol=1e-6)`: the extrema of each coordinate along the edges and
+inside the faces, sampled then refined by Brent's method ([-1, 1]³ for the unit sphere).
+`bounding_box` is unchanged: sampled, and faster.
+:::
 
 `max_edge` bounds the length of every side, the segments along the edges included. `max_points`
 bounds the work spent on one face:

@@ -38,6 +38,6 @@ qui casse. La doc décrit encore le comportement d'avant tant que la correction 
 | 5 | `read_step`, conflit d'unités | `invalid_options` au lieu de `invalid_file` | `exchange.py:290` échoue |
 | 6 | congé refusé pour `angular_tol` | le message nomme la tolérance violée | `guide/08_fillets_and_chamfers.md`, Options |
 | 7 | corde constante entre plans | `CylindricalSurface` exacte de rayon c/(2 sin(φ/2)), `exact` vrai, `variable` faux ; contacts au paramétrage du congé à rayon constant | `conics.py:181` échoue ; `guide/08`, `architecture/fillets.md`, `limits.md` |
-| 8 | flèche par défaut | doc du paramètre seulement (« boîte échantillonnée ») ; boîte exacte laissée à Sébastien | `guide/10_meshing.md` à garder |
+| 8 | flèche par défaut | 1e-3 de la diagonale de la boîte exacte, `exact_bounding_box` (5152f9b, demandé par Sébastien) ; `bounding_box` inchangée | `meshing.py` (`verify`) et `guide/10_meshing.md` : note « Fixed after this version » |
 | 9 | `max_points` : `incomplete` et `folded` | seulement `incomplete` | `meshing.py:318` échoue |
 | 10 | listes Python, `repr`, `IgesWriter.model()` | `Shell.faces`, `Wire.coedges`, `Face.wires`, `Solid.voids`, `Compound.shapes` rendent des tuples (remplacés en assignant une séquence) ; `repr` de `CheckEntry` et `IgesExportReport` ; `IgesWriter.model()` lié (`IgesModel`, `IgesUnit`) | rupture d'API : `concepts.py:526` (`voids == []`), `building.py:507` (`wires == [...]`), `exploring.py:133` (`uses[0] = ...`) échouent ; les références Python BREP et géométrie (`IgesModel`, `IgesUnit`) à régénérer |

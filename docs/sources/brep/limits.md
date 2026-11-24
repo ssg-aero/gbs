@@ -134,8 +134,8 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 ## Defects found while writing this guide
 
 Behaviours that are not limits by choice but defects, found while running the examples. They are
-fixed after this version, except the default deflection, now documented as computed: the right
-column says what changes. The examples check both behaviours.
+fixed after this version: the right column says what changes. The examples check both
+behaviours.
 
 | Defect | Where | After this version |
 |---|---|---|
@@ -146,6 +146,6 @@ column says what changes. The examples check both behaviours.
 | `read_step` with `target_unit_mm` into a non-empty model of another unit raises `invalid_file`, a misleading code. | `reader.h` | fixed: `invalid_options` |
 | A fillet refused for its `angular_tol` reports that the surface cannot be approximated within `approx_tol`. | `fillet.h` | fixed: the message names the tolerance missed |
 | A fillet of constant chord between two planes is a B-spline (`exact` false), where its design note (§ 4.3) and the gallery announce a cylinder. | `fillet.h`; `brep7_pr02_conic_chordal.md` § 4.3 | fixed: an exact `CylindricalSurface` |
-| The default deflection, 1e-3 of the diagonal, is taken on the sampled bounding box: 2.5 % smaller than announced on a sphere. | `mesh.h`, [Meshing](guide/10_meshing.md) | documented: the option says *sampled box* |
+| The default deflection, 1e-3 of the diagonal, is taken on the sampled bounding box: 2.5 % smaller than announced on a sphere. | `mesh.h`, [Meshing](guide/10_meshing.md) | fixed: the diagonal of the exact box (`exact_bounding_box`); `bounding_box` stays sampled |
 | A face stopped at `max_points` is listed both in `incomplete` and in `folded`. | `mesh.h` | fixed: in `incomplete` only |
 | In Python, `shell.faces[0] = ...` changes a copy and does nothing; the `repr` of a `CheckEntry` does not say the type of its entity; `IgesExportReport` has no `repr` and `IgesWriter.model()` is not bound (IGES files are always in millimetres). | `gbsBindBrep.cpp`, `gbsbind.cpp` | fixed: tuples (assign a sequence), both `repr`, `IgesWriter.model()` bound |

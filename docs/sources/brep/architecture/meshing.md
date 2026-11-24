@@ -21,7 +21,10 @@ The mesher depends on nothing but gbs: the triangulation is written in the repos
    `invalid_tolerance`; an angle not above 0 or not finite, a `min_angle` negative or not finite
    gives `invalid_options`.
 2. **Resolve the deflection.** A deflection of 0 becomes 1e-3 of the diagonal of
-   `bounding_box(m, s)` (a sampled box: 10 points per edge, a 10 × 10 grid per face).
+   `bounding_box(m, s)` (a sampled box: 10 points per edge, a 10 × 10 grid per face). Fixed after
+   this version: the diagonal of `exact_bounding_box(m, s)` (`classify.h`), the extrema of each
+   coordinate on the edges (sampled, then Brent) and inside the faces (the local extrema of a
+   24 × 24 grid refined by Brent in u and v, kept when in the face).
 3. **List the faces with their orientation.** The faces of the shells of the shape, each with its
    orientation in the first shell that uses it; then the faces in no shell, `Forward`.
 4. **Mesh each face** (`MeshBuilder::face`, below). The first face that fails gives its error.

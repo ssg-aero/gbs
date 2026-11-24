@@ -268,14 +268,23 @@ def verify():
     assert math.isclose(np.einsum("ij,ij->i", v[t[:, 0]], np.cross(v[t[:, 1]], v[t[:, 2]])).sum() / 6, sm.volume(),
                         rel_tol=1e-12)
 
-    # the default options: the deflection 1e-3 of the diagonal of the box
+    # the default options: the deflection 1e-3 of the diagonal of the box, sampled in this version
+    # (bounding_box), exact once fixed after it (exact_bounding_box: [-1, 1]^3 on the unit sphere)
     o = brep.MeshOptions()
     assert (o.deflection, o.angle, o.max_edge, o.max_points) == (0.0, 0.5, 0.0, 200000)
     assert math.isclose(o.min_angle, math.radians(20.0))
     default = brep.mesh(m, s)
-    same = brep.mesh(m, s, brep.MeshOptions(deflection=r["d0"]))
-    assert len(default.triangles) == len(same.triangles) and near(len(same.triangles), 3792)
+    d0 = r["d0"]
+    if hasattr(brep, "exact_bounding_box"):
+        lo, hi = brep.exact_bounding_box(m, s)
+        assert np.allclose(lo, [-1.0] * 3, atol=1e-9) and np.allclose(hi, [1.0] * 3, atol=1e-9)
+        exact = 1e-3 * np.linalg.norm(np.subtract(hi, lo))
+        assert 0.97 < d0 / exact < 0.98          # the sampled box: 2.5 % smaller
+        d0 = exact
+    same = brep.mesh(m, s, brep.MeshOptions(deflection=d0))
+    assert len(default.triangles) == len(same.triangles)
     assert np.array_equal(default.triangles, same.triangles)
+    assert near(len(same.triangles), 3792) or hasattr(brep, "exact_bounding_box")
 
     # the arrays of the cylinder
     cm = r["cyl_mesh"]
