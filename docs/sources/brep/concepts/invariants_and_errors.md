@@ -255,9 +255,11 @@ and `EdgeId(61)`, that are dead once the exception reaches the caller: `m.alive`
 both. Test `m.alive(shape)` before using the identifiers of `shapes`.
 
 :::{note}
-**Fixed after this version.** `shapes` names entities of the model as it was before the operation, alive
-after the rollback: here a given edge and its neighbour where the blend is too wide. This holds for
-fillets and chamfers, booleans and thickening. `shapes` is a tuple, empty or not (a list after a
+**Fixed after this version.** `shapes` names entities of the model as it was before the
+operation that the failure concerns, alive after the rollback: here a given edge and its neighbour
+where the blend is too wide. A fillet or a chamfer names entities of the solid, a boolean those of
+its operands, a thickening the faces of the solid whose offsets intersect or make an invalid solid;
+a sweep drops the entities of its attempt. `shapes` is a tuple, empty or not (a list after a
 failure in this version): compare `list(error.shapes)` to a list.
 :::
 

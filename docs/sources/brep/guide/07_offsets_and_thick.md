@@ -276,7 +276,8 @@ that meet at a kink stay two faces: merged, they would make a face with a sharp 
 ## Errors
 
 Each function raises `brep.BRepError`; its `code` is a `BuildErrc`. On every error the model is
-left as it was.
+left as it was. Fixed after this version, the `shapes` of a failed thickening are the faces of the
+solid whose offsets intersect or make an invalid solid, not the offsets erased with the attempt.
 
 | Code | Raised by | When |
 |---|---|---|

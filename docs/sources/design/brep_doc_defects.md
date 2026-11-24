@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Objet | Défauts du noyau BREP, des échanges et des bindings trouvés en rédigeant la documentation, à corriger dans une PR de code, hors de la branche de documentation |
-| Statut | Transmise le 2026-11-24 à la session « Implémenteur » ; corrigée sur `fix/brep-doc-defects`, commit 8e7c7c6 (partie de master 3a55b49), en revue : PR #248, non fusionnée : voir « Corrections » |
+| Statut | Transmise le 2026-11-24 à la session « Implémenteur » ; corrigée sur `fix/brep-doc-defects`, commit 8e7c7c6 (partie de master 3a55b49), puis 13a1c0b (revue) et 9766cdb (`BRepError.shapes` en tuple) ; en revue : PR #248, non fusionnée : voir « Corrections » |
 | Source | `docs/sources/brep/limits.md`, « Defects found while writing this guide » ; constatés en exécutant les exemples de `docs/sources/brep/examples/` le 2026-11-23 |
 | Base | bindings de master 3a55b49 (après les PR 241 à 245) pour la corde constante ; base c88445f pour les autres |
 

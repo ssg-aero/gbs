@@ -138,7 +138,7 @@ column says what changes. The examples check both behaviours.
 
 | Defect | Where | After this version |
 |---|---|---|
-| After a failure, `BRepError.shapes` can name entities of the attempt that the rollback erased (`m.alive` is false for them), instead of the entities given. | fillet of the drilled plate, [Invariants and errors](concepts/invariants_and_errors.md) | fixed: entities of the model as it was, alive (fillets, chamfers, booleans, thickening) |
+| After a failure, `BRepError.shapes` can name entities of the attempt that the rollback erased (`m.alive` is false for them), instead of the entities given. | fillet of the drilled plate, [Invariants and errors](concepts/invariants_and_errors.md) | fixed: entities of the model as it was, alive (fillets and chamfers: the solid; booleans: the operands; thickening: the faces of the solid), as a tuple |
 | IGES: on a natural face of a surface of revolution (seam, circle, seam reversed, circle), libIGES drops the last segment of each boundary, and `IgesExportReport` does not say so. | `iges_brep.h`, [Data exchange](guide/11_data_exchange.md) | fixed: the wire starts in the middle of a co-edge; `lost_segments` counts what libIGES still refuses |
 | `IgesWriter.add_brep` on a dead shape returns a report of 0 faces instead of raising. | `gbsbind.cpp` | fixed: raises `invalid_id` |
 | The STEP writer skips a co-edge without pcurve silently, where its design note announces an error. | `writer.h`; `step_writer.md` § 7 | fixed: `missing_pcurve` when the pcurves are written |

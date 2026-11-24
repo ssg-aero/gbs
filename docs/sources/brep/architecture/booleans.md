@@ -302,7 +302,9 @@ B's coincident pieces are never kept: A's piece stands for both (design note
 The tables of the model only grow. The operation records their sizes at the start; on any failure
 everything added since is erased, also when a step throws `BRepError`. A `BuildFailure` keeps its
 code and its entities; any other error becomes `NonGeneric`. The operands are never touched, since
-the operation works on their copies (design note `brep2_pr09_boolean.md` § 7, comment 2).
+the operation works on their copies (design note `brep2_pr09_boolean.md` § 7, comment 2). Fixed
+after this version, the entities of a failure on the copies are brought back to the operands before
+those of the attempt are dropped, so that the error names entities alive after the rollback.
 
 ### Decisions
 
