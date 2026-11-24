@@ -8,20 +8,39 @@ import sys
 import pytest
 
 EXAMPLES = pathlib.Path(__file__).parents[2] / "docs" / "sources" / "brep" / "examples"
-sys.path.insert(0, str(EXAMPLES))
 
-import render_all  # noqa: E402
+
+def load(name):
+    """The example script `name` of this folder. The geometry guide has scripts of the same names
+    (getting_started, concepts, conics, render_all), and its render_all puts its folder first on
+    sys.path: this folder is put back first, and a module of one of these names loaded from
+    elsewhere is forgotten, so that the scripts and their imports of one another (`from
+    getting_started import ...`) are those of the BREP guide."""
+    folder = str(EXAMPLES)
+    if folder in sys.path:
+        sys.path.remove(folder)
+    sys.path.insert(0, folder)
+    for script in EXAMPLES.glob("*.py"):
+        module = sys.modules.get(script.stem)
+        if module is not None and pathlib.Path(getattr(module, "__file__", None) or "").parent != EXAMPLES:
+            del sys.modules[script.stem]
+    module = importlib.import_module(name)
+    assert pathlib.Path(module.__file__).parent == EXAMPLES
+    return module
+
+
+render_all = load("render_all")
 
 
 @pytest.mark.parametrize("name", render_all.CHAPTERS)
 def test_chapter_examples(name):
-    importlib.import_module(name).verify()
+    load(name).verify()
 
 
 @pytest.mark.parametrize("name", render_all.NEWER)
 def test_examples_newer(name):
     """The sections of pull requests merged after the version the pages describe: skipped while the module lacks their behaviour."""
-    module = importlib.import_module(name)
+    module = load(name)
     if not module.available():
         pytest.skip(f"{name}: the module loaded lacks its pull request")
     module.verify()
