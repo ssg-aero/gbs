@@ -779,9 +779,10 @@ Refused, the model left as it was:
   - a strip that runs round the rest of the solid, as when a chamfer ends on another chamfer: no
     end face touches both sides;
   - faces that share edges in places only, with a strip between them elsewhere (an edge
-    chamfered along part of its length). After this version (stage 8, PR 2), a strip next to
-    the common edges is swallowed (see [below](#which-faces-a-face-fillet-swallows)); a strip
-    elsewhere, not next to those edges, stays refused.
+    chamfered along part of its length). Pull request #249, merged after this one, swallows a
+    strip next to the common edges (see [below](#which-faces-a-face-fillet-swallows)); a strip
+    elsewhere, not next to those edges, stays refused, as strips on both sides of a common
+    edge.
 - `invalid_id`: a side without faces, a dead face, a face of another solid, a face on both sides,
   the faces of a side not joined tangentially (within `angular_tol`).
 
@@ -791,8 +792,8 @@ The search of the strip, the copy closed over it and the check are in
 ## Which faces a face fillet swallows
 
 :::{note}
-**After this version** (stage 8, PR 2: partial strips, laws by position and sections of face
-fillets). The script
+**Merged after this version** (pull request #249, *Stage 8, PR 2: partial strips, laws by
+position and sections of face fillets*, merged into master on 24 November 2026). The script
 [`partial_strips.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/partial_strips.py)
 checks the results of this section; the tests skip it while the module does not have the
 behaviour.
@@ -841,6 +842,11 @@ corner, between two common edges, give the same solid:
 :alt: Left, the U channel with a short chamfer in the middle of its corner; right, the channel filleted along the whole corner
 ```
 
+A strip can also leave the common edge and come back to it. The foot of a boss chamfered over
+half a turn only, filleted between the plate and the wall of the boss, gives one torus round
+the foot, the fillet of the foot without the chamfer, whether the chamfer covers the seam of the
+cylinder or not (checked by the script, without a figure).
+
 The strip must fit under the fillet, or the fillet spills over it and is refused, the model
 left as it was. In the corner of the U, a right angle, the arc of radius r passes r (√2 − 1)
 from the corner; the face 0.12 wide is 0.12 / √2 from it, so r must reach
@@ -886,10 +892,22 @@ solid as that law on the sharp edge:
 :alt: Left, the U channel with the tapered face; right, the channel filleted along its corner with a radius growing from 0.3 at the front to 0.5 at the back
 ```
 
-A point farther than max(10 r, the size of the edge) from every edge, or two points with
-different values at the same place, are refused (`invalid_bounds`). The sections of stage 7 pass
-through the options (`FilletOptions.section`), and `fillet_faces_chordal(model, solid, faces1,
-faces2, chord, options)` keeps a constant chord.
+A law of a single point given by position is the constant law of its value, for `fillet` and
+`fillet_geometry` of an edge as for `fillet_faces`. A point farther than max(10 r, the size of
+the edge) from every edge, or two points with different values at the same place, are refused
+(`invalid_bounds`).
+
+The sections of stage 7 pass through the options (`FilletOptions.section`), and
+`fillet_faces_chordal(model, solid, faces1, faces2, chord, options)` keeps a constant chord. Its
+geometry is that of [`fillet_chordal`](#conic-sections-and-constant-chord) on the merged edge:
+between the wall and the floor of the U, two planes at a right angle, a chord of 0.3 √2 gives
+the cylinder of radius 0.3, the solid of `fillet_faces` at 0.3.
+
+```{literalinclude} ../examples/partial_strips.py
+:start-after: "# [chordal]"
+:end-before: "# [/chordal]"
+:dedent: 4
+```
 
 ## Options
 

@@ -4,9 +4,9 @@ section "Which faces a face fillet swallows" of `docs/sources/brep/guide/08_fill
     python partial_strips.py            # runs the examples and checks their results
     python partial_strips.py --render   # also renders the figures of the section
 
-The behaviour is the one of stage 8, PR 2 (partial strips, laws by position and sections of face
-fillets), after the version these pages describe: `available()` tells whether the module loaded
-has it. A U channel whose concave edge between its wall and its floor carries a face tapering to a
+The behaviour is the one of pull request #249 (stage 8, PR 2: partial strips, laws by position and
+sections of face fillets), merged into master after the version these pages describe:
+`available()` tells whether the module loaded has it. A U channel whose concave edge between its wall and its floor carries a face tapering to a
 point on the edge, a chamfer stopped half way, or a chamfer in the middle of the edge; each is
 filleted between the wall and the floor and compared with the fillet of the sharp edge.
 """
@@ -19,7 +19,7 @@ import pathlib
 import numpy as np
 import pygbs.gbs as gbs
 
-from face_blends import face_where
+from face_blends import boss, face_where
 from fillets import box, edge_near, faces, volume
 
 brep = gbs.brep
@@ -31,7 +31,7 @@ CORNER = [(-Y - 0.05, -0.05), (-Y + C + 0.05, -0.05), (-Y - 0.05, C + 0.05)]
 
 
 def available():
-    """Whether the module loaded has the partial strips of stage 8, PR 2."""
+    """Whether the module loaded has the partial strips of pull request #249."""
     return hasattr(brep, "fillet_faces_chordal")
 
 
@@ -73,6 +73,16 @@ def with_chamfer(m, x0, length):
     """The U with its corner filled by a triangle C wide, from x0 along `length`."""
     filler = prism_x(m, CORNER, x0, length)
     return brep.explore_solids(m, brep.fuse(m, channel(m), filler).shape)[0]
+
+
+def boss_half_chamfered(m, over_seam):
+    """The boss of face_blends.py, its foot chamfered over half a turn: a half ring of triangular
+    section fused there, on the side of the seam of the cylinder (x > 0) or away from it."""
+    section = planar_face(m, [(0.0, 0.48, -0.02), (0.0, 0.57, -0.02), (0.0, 0.48, 0.07)])
+    axis = [0.0, 0.0, -1.0 if over_seam else 1.0]
+    ring = brep.make_revolution(m, section, [0.0, 0.0, 0.0], axis, math.pi)
+    ring = brep.explore_solids(m, ring.shape)[0]
+    return brep.explore_solids(m, brep.fuse(m, boss(m), ring).shape)[0]
 
 
 def wall(m, s):
@@ -127,8 +137,13 @@ def chapter():
     grown = brep.fillet_faces(m, s, [wall(m, s)], [floor(m, s)], law)
     # [/law_by_position]
 
+    # [chordal]
+    chord = brep.fillet_faces_chordal(m, s, [wall(m, s)], [floor(m, s)], 0.3 * math.sqrt(2.0))
+    print(abs(volume(m, chord) - volume(m, f)) < 1e-11)     # True: the cylinder of radius 0.3
+    # [/chordal]
+
     return dict(m=m, s=s, f=f, u=u, plain=plain, stopped=stopped, middle=middle, law=law,
-                grown=grown)
+                grown=grown, chord=chord)
 
 
 def verify():
@@ -184,10 +199,40 @@ def verify():
                              brep.BlendVariation.Smooth)
     ref = brep.fillet(m, u, [edge], by_edge)
     assert abs(volume(m, r["grown"]) - volume(m, ref)) < 1e-8
-    # the constant chord between the two faces: the fillet of the sharp edge at the same chord
-    chord = brep.fillet_faces_chordal(m, s, [wall_s], [floor_s], 0.3 * math.sqrt(2.0))
+    # a law of one value given by position: the constant law of that value (code review of the
+    # pull request), for the fillet of an edge, its geometry alone and the fillet of two faces
+    one = brep.RadiusLaw([brep.BlendPoint.at_point([1.0, -Y, 0.0], 0.3)])
+    assert abs(volume(m, brep.fillet(m, u, [edge], one)) - volume(m, r["plain"])) < 1e-11
+    assert abs(volume(m, brep.fillet_faces(m, s, [wall_s], [floor_s], one)) - volume(m, r["f"])) < 1e-11
+    g, g0 = brep.fillet_geometry(m, u, edge, one), brep.fillet_geometry(m, u, edge, 0.3)
+    for k in range(2):
+        for w in (0.1, 0.5, 0.9):
+            t = g.a + (g.b - g.a) * w
+            assert math.dist(g.contacts[k].curve.value(t), g0.contacts[k].curve.value(t)) < 1e-12
+    # the constant chord between the two faces: the geometry of fillet_chordal on the sharp edge;
+    # between two planes, the exact cylinder of the constant radius c / sqrt 2
+    chord = r["chord"]
     ref = brep.fillet_chordal(m, u, [edge], 0.3 * math.sqrt(2.0))
-    assert abs(volume(m, chord) - volume(m, ref)) < 1e-9
+    kinds = [type(m.face(x).surface).__name__ for x in brep.explore_faces(m, chord)]
+    assert faces(m, chord) == 11 and kinds.count("CylindricalSurface") == 1 and brep.check(m, chord).ok()
+    assert abs(volume(m, chord) - volume(m, ref)) < 1e-11
+    assert abs(volume(m, chord) - volume(m, r["f"])) < 1e-11
+    # a strip from the common edge back to it: the foot of a boss chamfered over half a turn, the
+    # chamfer away from the seam of the cylinder or over it (the rest of the foot is then one edge,
+    # both ends on the strip); one torus, the fillet of the foot without the chamfer
+    b0 = boss(m)
+    for radius in (0.12, 0.2):
+        ref = brep.fillet(m, b0, [edge_near(m, b0, (0.5, 0.0, 0.0))], radius)
+        for over_seam in (False, True):
+            b = boss_half_chamfered(m, over_seam)
+            plate = face_where(m, b, lambda p: abs(p[2]) < 1e-12 and math.hypot(p[0], p[1]) > 0.5 - 1e-9)
+            round_wall = [x for x in brep.explore_faces(m, b)
+                          if type(m.face(x).surface).__name__ == "CylindricalSurface"]
+            assert faces(m, b) == 11 and len(round_wall) == 1
+            g = brep.fillet_faces(m, b, [plate], round_wall, radius)
+            kinds = [type(m.face(x).surface).__name__ for x in brep.explore_faces(m, g)]
+            assert faces(m, g) == faces(m, ref) == 9 and kinds.count("ToroidalSurface") == 1
+            assert brep.check(m, g).ok() and abs(volume(m, g) - volume(m, ref)) < 1e-8
     # a point of a law far from every edge: refused
     far = brep.RadiusLaw([brep.BlendPoint.at_point([0.0, -Y, 0.0], 0.3),
                           brep.BlendPoint.at_point([0.0, 50.0, 50.0], 0.5)], brep.BlendVariation.Linear)
