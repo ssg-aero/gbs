@@ -6,7 +6,7 @@
 | Base | `geometry_doc_inventory.md` (même dossier), établi sur `origin/master` au commit 3eaf9ae |
 | Branche | `docs/geometry-guide`, empilée sur `docs/brep-guide`, non poussée |
 | Statut | Validé le 2026-11-23 : recommandations du § 7 retenues. Question 1 : branche recréée depuis la tête de `docs/brep-guide` (e1d1bdc). Question 5 : les bancs parallèles seront rejoués sur les deux machines Linux à 64 fils de Sébastien (192.168.0.109, EPYC 7773X ; 192.168.0.23, EPYC 7702) |
-| État | Rédigé le 2026-11-23 : étapes 0 à 13 faites, un commit par étape ; Sphinx `-W` sans avertissement ; 18 tests Python et 12 cas C++ passent. Reste ouvert : les bancs parallèles Linux n'ont pas été rejoués (`.23` occupée par un calcul, `.109` sans chaîne de compilation C++23), la page Performance le dit et attribue les chiffres de juin 2026 ; les défauts de code trouvés sont dans `geometry_doc_defects.md`, non corrigés ici. Branche non poussée, sans PR |
+| État | Rédigé le 2026-11-23 : étapes 0 à 13 faites, un commit par étape ; Sphinx `-W` sans avertissement ; 18 tests Python et 12 cas C++ passent. Bancs parallèles rejoués le 2026-11-24 sur `.109` (EPYC 7773X, 64 cœurs), dans un environnement micromamba `gbs-bench` créé pour cela (copie de `gbs-occt8` de `.23`, sysroot 2.28 pour la glibc 2.31 d'Ubuntu 20.04) ; sorties dans `docs/sources/geometry/bench/linux`. Non rejoués : la comparaison avec SciPy et le lissage elliptique, attribués à juin 2026 ; les défauts de code trouvés sont dans `geometry_doc_defects.md`, non corrigés ici. Branche non poussée, sans PR |
 | Pendant | `brep_doc_plan.md` (branche `docs/brep-guide`), validé et rédigé le 2026-11-23 : ses choix sont repris ici |
 
 ## 1. Périmètre

@@ -3,14 +3,16 @@
 How fast gbs is, measured, with the machine and the build each number comes from. Two sets of
 measures are given and kept apart:
 
-- **measured for this documentation**, on 23 November 2026, by running the benchmarks of the
-  folder `bench/` of the repository in a release build on one machine, without parallel
-  execution;
-- **reported by the repository**, in June 2026, on a Linux machine of 64 threads: the only
-  numbers there are for the parallel execution.
+- **measured for this documentation**, on 23 and 24 November 2026, by running the benchmarks of
+  the folder `bench/` of the repository in release builds on two machines: one without parallel
+  execution, where most numbers of this page come from, and a Linux machine of 64 cores for the
+  parallel execution;
+- **reported by the repository**, in June 2026, on another Linux machine of 64 threads: given
+  beside the parallel measures, and alone for the comparison with SciPy.
 
 The raw outputs of the first set are in
-[`docs/sources/geometry/bench`](https://github.com/ssg-aero/gbs/tree/master/docs/sources/geometry/bench);
+[`docs/sources/geometry/bench`](https://github.com/ssg-aero/gbs/tree/master/docs/sources/geometry/bench),
+those of the Linux machine in its folder `linux`;
 the script `performance.py` reads them, checks the numbers quoted here against them, and draws
 the figures.
 
@@ -79,9 +81,8 @@ What these numbers say:
 - **Evaluation is faster in gbs**, by 1.2 to 3.6 times on one thread. The bulk evaluation is no
   faster than a loop of calls here: its gain is the parallel execution, which this machine does
   not have.
-- **Interpolation is slower than OpenCascade on this machine**, by 15 to 30 %. The repository
-  reports the opposite on Linux (below); on both, the two libraries are within a third of each
-  other.
+- **Interpolation is slower than OpenCascade on this machine**, by 15 to 30 %. It is faster on
+  the Linux machine, by 5 to 40 % (below): the two libraries are within a third of each other.
 - **Approximation is faster**, but the two functions do not do the same thing: gbs fits a given
   number of poles, OpenCascade fits to a tolerance.
 - **Degree elevation is 2.9 times slower.** gbs cuts the curve into Bézier pieces, raises each
@@ -130,36 +131,71 @@ measured for [Intersections](guide/11_intersections.md) on the same machine: 0.0
 tangent to a cylinder, 1.3 ms for two B-spline surfaces of 12 poles, 3 to 6 ms for the pairs of
 primitives with pcurves to fit or branch points to pass.
 
-## Parallel execution: reported, not measured here
+## Parallel execution
 
-These numbers are those of the repository, not of this documentation: `bench/PARALLEL_AUDIT.md`
-and `bench/COMPARE_AUDIT.md`, dated 19 June 2026, on a Linux machine with 64 threads, with gcc 15
-or clang 22, libstdc++ and TBB, against OpenCascade 8.0.0.
+The machine above has no parallel execution policies. These numbers were measured on
+24 November 2026 on a second one, with the same benchmarks (`bench_parallel`,
+`bench_compare_occt`):
 
-| Operation | In sequence | In parallel | Gain |
-|---|---|---|---|
-| A million points of a curve | 44.5 ms | 4.6 ms | 9.6 |
-| 100 000 points of a surface | 7.65 ms | 0.76 ms | 10.1 |
-| A million points of an offset surface | 364 ms | 17.4 ms | 20.9 |
-| The same on 8 threads | 361 ms | 49.0 ms | 7.4 |
-| 10 000 points of a curve, as the library does it | 0.370 ms | 0.114 ms | 3.3 |
-| 1000 curves interpolated through 80 points each | | | 28 |
+| | |
+|---|---|
+| Machine | AMD EPYC 7773X, 64 cores, one thread per core, 251 GB, Ubuntu 20.04 |
+| Compiler | clang 22.1.7 (conda-forge), `-O3 -DNDEBUG`, C++23 |
+| Standard library | libstdc++ 15.2 with TBB 2023.0 |
+| Compared with | OpenCascade 8.0.0 (conda-forge), same compiler and flags |
 
-- Below 1000 points the parallel machinery costs more than it gains, 9 to 15 µs to start: that is
-  the threshold `parallel_min_size`
-  ([Errors and execution](concepts/errors_and_execution.md)).
-- With the parallel bulk evaluation, the same reports have gbs 12 to 30 times faster than a loop
-  of OpenCascade calls on that machine; and the interpolation 1.1 times faster than OpenCascade,
-  where it is slower on the machine above.
-- The elliptic smoothing of a grid ([Meshing](guide/13_meshing.md)) is reported 5 times faster
-  at 10 000 points and 16 times at a million, on 64 cores.
+The last column is the gain the repository reported on 19 June 2026 (`bench/PARALLEL_AUDIT.md`,
+`bench/COMPARE_AUDIT.md`), on another machine of 64 threads with the same compiler or gcc 15.
 
-They were not measured again for this documentation: on the day of the measures, the Linux
-machine at hand was running other computations.
+| Operation | In sequence | In parallel | Gain | Gain reported in June |
+|---|---|---|---|---|
+| A million points of a curve | 47.8 ms | 3.42 ms | 14.0 | 9.6 |
+| 100 000 points of a surface | 7.12 ms | 0.38 ms | 18.6 | 10.1 |
+| A million points of an offset surface | 310 ms | 7.55 ms | 41.1 | 20.9 |
+| The same on 8 threads | 311 ms | 41.0 ms | 7.6 | 7.4 |
+| 10 000 points of a curve, as the library does it | 0.377 ms | 0.064 ms | 5.9 | 3.3 |
+| 1000 curves interpolated through 80 points each | 9.96 ms | 0.32 ms | 30.8 | 28 |
+
+- **The gain follows the work per point.** The offset of a surface, the heaviest of the four,
+  gains 41 on 64 cores; a point of a curve, the lightest, gains 14 at a million points and 4.4
+  at four million, where the memory limits it.
+- **The cores are well used up to 16.** On the offset surface the gain is 7.6 on 8 threads, 13.6
+  on 16, 25.2 on 32 and 40.2 on 64: 95 %, 85 %, 79 % and 63 % of the ideal.
+- **Below 1000 points the library stays in sequence**: that is the threshold
+  `parallel_min_size` ([Errors and execution](concepts/errors_and_execution.md)). Starting the
+  parallel machinery costs 11 to 15 µs; measured without the threshold, it pays from 500 points
+  of a curve and from 50 points of an offset surface. At 1000 points of a curve the gain is 1.9.
+- **Batches of curves** built in parallel (`build_batch`) pay from 4 curves; the library goes
+  parallel from 8.
+- The results are the same bit for bit in sequence and in parallel, in every case of the
+  benchmark.
+
+Against OpenCascade on this machine:
+
+| Operation | Time of OpenCascade over time of gbs |
+|---|---|
+| A point of a curve, call by call | 2.9 to 3.7 |
+| Points of a curve in one call, 10 000 to a million | 8 to 28 |
+| Points of a surface in one call, 10 000 to a million | 20 to 41 |
+| Interpolation of a curve, 50 to 800 points | 1.05 to 1.4 |
+| Approximation of a curve, 100 to 800 points | 9.0 down to 2.4 |
+| Insertion of a knot | 6.3 |
+| Degree elevation | 0.56 |
+
+OpenCascade evaluates in a loop on one thread here, as the benchmark of the repository does: the
+bulk figures compare a parallel call with a sequential loop. The degree elevation stays slower
+than OpenCascade's, 1.8 times here.
+
+One point of a cubic curve takes 24 ns on this machine, against 7 ns on the first: the times of
+the two machines are not to be compared, only the ratios on each.
+
+The elliptic smoothing of a grid ([Meshing](guide/13_meshing.md)) was not measured again: the
+news of the repository report it 5 times faster in parallel at 10 000 points and 16 times at a
+million, on 64 cores.
 
 ## In Python
 
-The repository compares `pygbs` with SciPy (`bench/COMPARE_AUDIT.md`, June 2026, same Linux
+The repository compares `pygbs` with SciPy (`bench/COMPARE_AUDIT.md`, June 2026, on its Linux
 machine). Not measured again here.
 
 | Operation | pygbs | SciPy |
