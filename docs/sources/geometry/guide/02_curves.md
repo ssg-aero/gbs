@@ -109,7 +109,9 @@ only if the curve does not need it. Both take a tolerance, the largest move of t
 - `changeBounds(u1, u2)` maps the parameter to another interval
   ([Parametrization](../concepts/parametrization.md)).
 - `copyPoles(poles)` replaces the poles by as many others, and raises a `ValueError` for another
-  number. `pole(i)` reads one pole.
+  number. `pole(i)` reads one pole: the list returned is a copy, and changing it leaves the curve
+  as it was. After this version, `set_pole(i, pole)` replaces one pole, and
+  `set_pole(i, j, pole)` one pole of a surface.
 
 ```{image} ../images/cu_trim_extend.png
 :alt: The curve in grey; the part between u = 0.2 and u = 0.7 in red with its own control polygon; dashed straight continuations beyond both ends

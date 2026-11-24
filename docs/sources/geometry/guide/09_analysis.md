@@ -182,8 +182,9 @@ It is for curves of the plane.
   parameter where the coordinate i of the curve is x.
 
 :::{note} Fixed after this version
-`gbs.max_coordinate(curve, i, u0)` and `gbs.min_coordinate(curve, i, u0)` return the parameter
-and the value of the largest and of the smallest coordinate i over the whole curve. On the curve
+`gbs.max_coordinate(curve, i)` and `gbs.min_coordinate(curve, i)` return the parameter and the
+value of the largest and of the smallest coordinate i over the whole curve; their third argument,
+required in this version, is unused and optional. On the curve
 of [Curves](02_curves.md), the largest ordinate is 2.102 at u = 0.273, where this version returns
 (1.0, 0.25).
 :::

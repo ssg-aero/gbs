@@ -21,6 +21,8 @@ import pygbs.gbs as gbs
 # True when the pygbs module loaded has the corrections made after the documented version (the
 # defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
 FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
+# True when the module has the corrections of the review of pull request 247 as well
+REVIEWED = hasattr(gbs.BSCurve2d, "set_pole")
 
 
 def base_curve():
@@ -151,6 +153,9 @@ def verify():
     u_max, y_max = gbs.max_coordinate(wavy, 1, 0.0)
     u_min, y_min = gbs.min_coordinate(wavy, 1, 0.0)
     if FIXED:
+        if REVIEWED:
+            # the third argument is unused and optional
+            assert gbs.max_coordinate(wavy, 1) == (u_max, y_max) and gbs.min_coordinate(wavy, 1) == (u_min, y_min)
         assert abs(u_max - 0.272975) < 1e-6 and abs(y_max - top) < 1e-6 and y_max >= top and (u_min, y_min) == (0.0, 0.0)
     else:
         # the documented version stops elsewhere

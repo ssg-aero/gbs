@@ -150,5 +150,6 @@ below what the points can determine.
   the distances to the curve.
 - The refinement can stop short of the tolerance without saying so (above).
 - `approx(curve, u1, u2, deviation, tol, degree)` ignores `u1` and `u2` and approximates the whole
-  curve; trim the curve first with `CurveTrimmed`.
+  curve; trim the curve first with `CurveTrimmed`. Fixed after this version: the curve is
+  approximated between `u1` and `u2`.
 - Only polynomial B-splines are produced, never rational ones.

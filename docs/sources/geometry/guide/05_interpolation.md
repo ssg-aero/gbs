@@ -96,6 +96,14 @@ the curve is straight where it passes them.
 (Bessel's method, *The NURBS Book*, p. 386), for the parameters given.
 
 :::{note} Fixed after this version
+In this version, `build_3pt_tg_vec` takes the tangents of the two ends from the chords, not
+divided by the parameters: they are right for parameters one apart only. On the points above, with
+their chord lengths as parameters, the first tangent is (1.24, 2.78). With the correction the two
+ends follow Bessel's method like the inner points, and the first tangent is (0.34, 1.44). The
+inner tangents are the same in both.
+:::
+
+:::{note} Fixed after this version
 In this version, `interpolate_c1` given points alone, without derivatives, estimates the tangents
 the same way at the inner points, but takes **zero** tangents at the two ends: the curve starts and
 ends at zero speed, and its unit tangent is not defined there. Give the tangents as above to avoid

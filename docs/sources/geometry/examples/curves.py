@@ -21,6 +21,8 @@ import pygbs.gbs as gbs
 # True when the pygbs module loaded has the corrections made after the documented version (the
 # defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
 FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
+# True when the module has the corrections of the review of pull request 247 as well
+REVIEWED = hasattr(gbs.BSCurve2d, "set_pole")
 
 POLES = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.5], [4.0, 0.5], [6.0, 0.0], [7.0, 2.0]]
 KNOTS = [0.0, 0.0, 0.0, 0.0, 1 / 3, 2 / 3, 1.0, 1.0, 1.0, 1.0]
@@ -213,6 +215,13 @@ def verify():
     curve = reading()
     assert curve.degree() == 3 and curve.bounds() == [0.0, 1.0]
     assert curve.poles() == POLES and curve.pole(1) == [1.0, 2.0]
+    # pole returns a copy; set_pole, added after the documented version, replaces a pole
+    curve.pole(1)[0] = 9.0
+    assert curve.pole(1) == [1.0, 2.0]
+    if REVIEWED:
+        edited = base_curve()
+        edited.set_pole(1, [1.0, 2.5])
+        assert edited.pole(1) == [1.0, 2.5] and edited.poles()[2:] == POLES[2:]
     assert curve.knotsFlats() == KNOTS and curve.knots() == [0.0, 1 / 3, 2 / 3, 1.0] and curve.mults() == [4, 1, 1, 4]
 
     r = evaluating()

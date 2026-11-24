@@ -21,6 +21,8 @@ import pygbs.gbs as gbs
 # True when the pygbs module loaded has the corrections made after the documented version (the
 # defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
 FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
+# True when the module has the corrections of the review of pull request 247 as well
+REVIEWED = hasattr(gbs.BSCurve2d, "set_pole")
 
 # ---------------------------------------------------------------------------------------------
 # basis functions and knots
@@ -256,6 +258,17 @@ def verify():
     if FIXED:
         # pole(i, j): i along u, j along v
         assert surface.pole(2, 1) == pole and surface.pole(2, 0) == poles[2] and surface.pole(0, 1) == poles[3]
+        if REVIEWED:
+            # each index is checked against its own range
+            for i, j in ((3, 0), (0, 2)):
+                try:
+                    surface.pole(i, j)
+                except IndexError:
+                    pass
+                else:
+                    raise AssertionError("pole checks each index against its own range")
+            surface.set_pole(2, 1, [2.0, 1.0, 0.5])
+            assert surface.pole(2, 1) == [2.0, 1.0, 0.5] and surface.poles()[:5] == poles[:5]
     else:
         # the documented version takes the rank along v first
         assert surface.pole(1, 2) == pole and surface.pole(0, 1) == poles[1]

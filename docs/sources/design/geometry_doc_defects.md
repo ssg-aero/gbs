@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Objet | Défauts du code de géométrie trouvés en rédigeant la documentation, à corriger dans une PR de code, hors de la branche de documentation |
-| Statut | Corrigée sur `fix/geometry-defects` (d946b39, b03e687 ; partie de master 3a55b49), en revue : PR #247, non fusionnée : voir « Corrections » |
+| Statut | Corrigée par la PR #247 (`fix/geometry-defects`), fusionnée dans master le 2026-11-24 (ba3892c). La branche de doc `docs/guide` n'a pas reçu master : la doc dit les deux comportements, voir « Corrections » |
 | Source | `geometry_doc_inventory.md` § 2.2 ; chaque ligne dit si le défaut est confirmé par une exécution |
 
 La documentation ne montre pas une fonction tant qu'elle est fausse ; elle la nomme dans ses
@@ -41,3 +41,12 @@ encore le comportement d'avant tant que la correction n'est pas fusionnée.
 | `gbs.join` sans contrôle de contact | tolérance optionnelle : `join(c1, c2, tol=…)` lève `ValueError` au-delà ; sans `tol`, moyenne des extrémités comme avant (b03e687, décision de Sébastien) | fait : `guide/08_editing_and_joining.md` garde la description de la moyenne et ajoute une note sur `tol` ; `joining.py` vérifie `tol` quand il existe (constante `JOIN_TOLERANCE`) |
 | `to_bs_curve`, tolérance d'ajustement fixe | commentaire corrigé seulement : comportement gardé (décision de Sébastien) | la doc reste juste |
 | lien TBB des bancs | 4a13665, sur la branche de doc (`docs/guide`) | — |
+| `build_3pt_tg_vec` : tangentes des deux extrémités prises sur les cordes, non divisées par les paramètres (et le double de la dernière corde à la fin) ; justes pour des paramètres espacés de 1 seulement. Relevé à la revue de la PR, pas pendant la rédaction | d7c4443 (revue de la PR #247) : différences divisées, comme à l'intérieur ; `std::invalid_argument` pour moins de deux points | fait le 2026-11-24 : note dans `guide/05_interpolation.md`, ligne de `limits.md`, `interpolation.py` vérifie les deux formules (constante `REVIEWED`). Sur les points du chapitre, première tangente (1,24 ; 2,78) avant, (0,34 ; 1,44) après ; aucune figure ne change |
+| `approx(crv, u1, u2, …)` ignorait `u1` et `u2` | d946b39 | fait le 2026-11-24 (oublié à la première passe) : `guide/06_approximation.md`, ligne de `limits.md`, `approximation.py` vérifie les bornes rendues |
+| Revue de la PR #247, côté Python : `pole` rend une copie et `set_pole` remplace un pôle ; `pole(i, j)` vérifie chaque indice dans sa plage ; `max_coordinate` et `min_coordinate` ont un `Xi` optionnel ; `move_to_constraints_delta` rend les pôles | d7c4443 | fait le 2026-11-24 : `guide/02_curves.md`, `concepts/parametrization.md`, `guide/09_analysis.md`, `limits.md` ; `curves.py`, `concepts.py` et `analysis.py` les vérifient quand le module les a |
+
+Vérification du 2026-11-24 sur les bindings de master ba3892c (construits pour l'occasion) : les 18
+tests de la doc de géométrie passent, et les 59 figures sont identiques à celles de la base. À faire
+à la fusion de master dans la branche de doc : retirer les notes « Fixed after this version » et les
+lignes de défauts de `limits.md`, décrire directement le nouveau comportement, retirer les constantes
+`FIXED`, `REVIEWED` et `JOIN_TOLERANCE` des scripts, régénérer `reference/python.md`.

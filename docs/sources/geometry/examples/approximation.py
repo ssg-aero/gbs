@@ -18,6 +18,10 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
+# True when the pygbs module loaded has the corrections made after the documented version (the
+# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
+FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
+
 CHORD = gbs.KnotsCalcMode.CHORD_LENGTH
 
 
@@ -146,6 +150,13 @@ def verify():
     worst = max(math.dist(spline.value(u), offset.value(u)) for u in us)
     assert worst < 1e-3, worst
     assert math.dist(spline.begin(), offset.value(0.0)) < 1e-14
+    # between two parameters: the documented version ignores them and fits the whole curve
+    part = gbs.approx(offset, 0.2, 0.7, 1e-2, 1e-4, 3)
+    if FIXED:
+        assert part.bounds() == [0.2, 0.7]
+        assert math.dist(part.begin(), offset.value(0.2)) < 1e-14 and math.dist(part.end(), offset.value(0.7)) < 1e-14
+    else:
+        assert part.bounds() == [0.0, 1.0] and math.dist(part.end(), offset.value(1.0)) < 1e-14
 
     uv, surface = surface_from_scattered_points()
     assert (surface.nPolesU(), surface.nPolesV()) == (8, 8) and surface.bounds() == [0.0, 1.0, 0.0, 1.0]
