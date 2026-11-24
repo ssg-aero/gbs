@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Objet | Défauts du code de géométrie trouvés en rédigeant la documentation, à corriger dans une PR de code, hors de la branche de documentation |
-| Statut | Corrigée sur la branche locale `fix/geometry-defects` (d946b39, b03e687 ; partie de master 3a55b49), non poussée, non fusionnée : voir « Corrections » |
+| Statut | Corrigée sur `fix/geometry-defects` (d946b39, b03e687 ; partie de master 3a55b49), en revue : PR #247, non fusionnée : voir « Corrections » |
 | Source | `geometry_doc_inventory.md` § 2.2 ; chaque ligne dit si le défaut est confirmé par une exécution |
 
 La documentation ne montre pas une fonction tant qu'elle est fausse ; elle la nomme dans ses

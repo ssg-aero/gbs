@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Objet | Défauts du noyau BREP, des échanges et des bindings trouvés en rédigeant la documentation, à corriger dans une PR de code, hors de la branche de documentation |
-| Statut | Transmise le 2026-11-24 à la session « Implémenteur » ; corrigée sur la branche locale `fix/brep-doc-defects`, commit 8e7c7c6 (partie de master 3a55b49), non poussée, non fusionnée : voir « Corrections » |
+| Statut | Transmise le 2026-11-24 à la session « Implémenteur » ; corrigée sur `fix/brep-doc-defects`, commit 8e7c7c6 (partie de master 3a55b49), en revue : PR #248, non fusionnée : voir « Corrections » |
 | Source | `docs/sources/brep/limits.md`, « Defects found while writing this guide » ; constatés en exécutant les exemples de `docs/sources/brep/examples/` le 2026-11-23 |
 | Base | bindings de master 3a55b49 (après les PR 241 à 245) pour la corde constante ; base c88445f pour les autres |
 
@@ -31,7 +31,7 @@ qui casse. La doc décrit encore le comportement d'avant tant que la correction 
 
 | # | Défaut | Correction | Effet sur la doc |
 |---|---|---|---|
-| 1 | `BRepError.shapes` après retour arrière | les entités données, vivantes (congés, chanfreins, booléens, épaississement) | `concepts.py` (`errors`, `[False, False]`) et `concepts/invariants_and_errors.md` |
+| 1 | `BRepError.shapes` après retour arrière | les entités du modèle d'avant l'opération que l'échec concerne, vivantes (une arête donnée, ou sa voisine où la bande est trop large) ; congés, chanfreins, booléens, épaississement | `concepts.py` (`errors`, `[False, False]`) et `concepts/invariants_and_errors.md` |
 | 2 | IGES, bords des faces de révolution | un fil qui repasse par son premier sommet commence au milieu d'un co-edge ; `IgesExportReport.lost_segments` compte ce qui est encore refusé ; révolution, sphère, cylindre relus complets | `exchange.py` (rapport IGES), `guide/11_data_exchange.md` |
 | 3 | `add_brep` sur une forme morte | lève `invalid_id` | `guide/11_data_exchange.md` |
 | 4 | STEP, co-edge sans pcurve | `MissingPCurve` quand les pcurves sont écrites ; `step_writer.md` § 7 précisé | `guide/11_data_exchange.md` |
