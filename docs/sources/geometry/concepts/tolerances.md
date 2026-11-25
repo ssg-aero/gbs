@@ -25,8 +25,8 @@ asked at an end does nothing.
 `knot_eps` is absolute, not relative to the length of the interval of the parameter. With knots
 of a few hundreds, the rounding of one operation is already larger than it: keep the parameters
 of the order of 1, or compare them yourself. (`changeBounds` brings a curve to the interval
-wanted.) This is not a remote case: sections whose parameters run over thousands give a wrong
-lofted surface in this version ([Building surfaces](../guide/07_building_surfaces.md)).
+wanted.) This is not a remote case: the sections that `loft` converts on a large model have
+parameters that run over thousands ([Building surfaces](../guide/07_building_surfaces.md)).
 
 ## Distances
 

@@ -9,7 +9,6 @@ comparison, not the reference. Each limit has one of these statuses:
 
 | Status | Meaning |
 |---|---|
-| **Defect** | The result is wrong, or an error is not reported. Found while writing this documentation, by running the examples; to be fixed in the code. |
 | **Below target** | CATIA or SolidWorks do better, or the limit would not be accepted there. |
 | **Below OCCT** | A case measured where OpenCascade does better. It is below the target too. |
 | **By design** | A choice, with its reason; it may be revisited. |
@@ -19,33 +18,10 @@ The sources are the headers, the pages of this guide where a behaviour was measu
 script, and the design notes of `docs/sources/design/` (in French, on
 [GitHub](https://github.com/ssg-aero/gbs/tree/master/docs/sources/design)).
 
-## Defects
+## Defects fixed
 
-These are wrong results. Each was reproduced by running the library; the documentation avoids the
-function concerned or warns where it shows it.
-
-All of them are fixed after this version, by pull request #247, merged into master on 24 November
-2026: each line starts with what the correction gives, then what this version does. The example
-scripts check the one or the other, according to the module they run on.
-
-| Defect | Where | Shown in |
-|---|---|---|
-| Fixed after this version: the degrees 13 and 14 are exact to 4e-15. In this version: raising the degree of a curve to 13 or more gives a wrong curve, without an error (a factorial held in an `int` overflows). Degree 12 is exact to 2e-15; degree 13 is off by 13.7 on the curve of the guide. | `gbs/knotsfunctions.ixx` (`increase_bezier_degree`), `gbs/math.ixx` (`factorial`) | [Evaluation and knots](algorithms/evaluation_and_knots.md) |
-| Fixed after this version: the loft of the arcs of radius 1000 is within 1.2e-4. In this version: a loft whose sections have parameters running over thousands is wrong: off by 521 on arcs of radius 1000. Any section that `loft` converts on a large model is parametrized that way. | `gbs/bsctools.h` (`unify_knots`), `gbs/gbsconstants.h` (`knot_eps`, absolute) | [Building surfaces](guide/07_building_surfaces.md) |
-| Fixed after this version: the curve is moved to the values given. In this version: `moved_to_constraints` of a curve moves the curve by the value given instead of to it. | `gbs/bscshaping.h` | [Editing and joining](guide/08_editing_and_joining.md) |
-| Fixed after this version: the second derivative is right. In this version: the second derivative of a `CurveOnSurface` is wrong. | `gbs/curveonsurface.h` | [Curves](guide/02_curves.md) |
-| Fixed after this version: `pole(i, j)` is the pole i along u, j along v, each index checked against its own range. In this version: `BSSurface::pole(i, j)` takes its indices in the order (v, u), against its documentation. | `gbs/bssurf.h` | [Parametrization](concepts/parametrization.md) |
-| Fixed after this version: `join(c1, c2, tol=...)` raises a `ValueError` when the ends are farther apart than `tol`; without `tol`, as before. In this version: `gbs.join(c1, c2)` joins curves that do not touch by averaging their ends, without an error. | `gbs/bsctools.h` | [Editing and joining](guide/08_editing_and_joining.md) |
-| Fixed after this version: it raises a `ValueError`. In this version: `gbs.length` of a curve with infinite bounds returns a meaningless number, or infinity, instead of raising. | `gbs/bscanalysis.h` | [Analysis](guide/09_analysis.md) |
-| Fixed after this version: they return the extreme over the whole curve. In this version: `gbs.max_coordinate` and `gbs.min_coordinate` do not return the extreme of the coordinate. | `gbs/extrema.h` | [Analysis](guide/09_analysis.md) |
-| Fixed after this version: it returns the surface with its strip. In this version: `gbs.extended(surface, ...)` returns the added strip, not the extended surface. | `python/gbsBindSurfaceTools.h` | [Editing and joining](guide/08_editing_and_joining.md) |
-| Fixed after this version: they return the result, and so does `gbs.move_to_constraints_delta`; the list given still does not change. In this version: `gbs.project_points`, `gbs.move_to_constraints_delta`, `gbs.rotate(point, ...)` and `gbs.scale(point, ...)` do nothing in Python: they change a copy. | `python/gbsbindmesh.cpp`, `python/gbsbind.cpp` | [Meshing](guide/13_meshing.md), [Transformations](guide/12_transformations.md) |
-| Fixed after this version: Bessel's tangents at the two ends. In this version: `interpolate_c1` given points alone takes zero tangents at the two ends. | `gbs/bscinterp.h` | [Interpolation](guide/05_interpolation.md) |
-| Fixed after this version: the alias names `BSCurve<float, 2>`. In this version: the alias `BSCurve2d_f` does not name a type. | `gbs/bscurve.h` | [Using the C++ API](guide/16_cpp.md) |
-| Fixed after this version: the two ends follow Bessel's method, for any parameters. In this version: `build_3pt_tg_vec` takes the tangents of the two ends from the chords, not divided by the parameters: they are right for parameters one apart only. | `gbs/bscinterp.h` | [Interpolation](guide/05_interpolation.md) |
-| Fixed after this version: the curve is approximated between `u1` and `u2`. In this version: `approx(curve, u1, u2, ...)` ignores `u1` and `u2`. | `gbs/bscapprox.h` | [Approximation](guide/06_approximation.md) |
-
-The list is kept, with the measures, in the note
+The defects found while writing this guide, by running its examples, were fixed by pull request
+#247, merged into master on 24 November 2026. They are listed, with their measures, in the note
 [`geometry_doc_defects.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/geometry_doc_defects.md).
 
 ## Curves and surfaces
@@ -77,6 +53,7 @@ The list is kept, with the measures, in the note
 | A Gordon network must already have matching parameters at its crossings. | Below target | [Building surfaces](guide/07_building_surfaces.md) |
 | No swept surface, no Coons patch, no swung surface among the surfaces of geometry. | Below target | [Lofting and Gordon surfaces](algorithms/lofting_and_gordon.md) |
 | The loft guided by a spine has a test that checks nothing. | Below target | [Building surfaces](guide/07_building_surfaces.md) |
+| `join(c1, c2)` without a tolerance does not check that the two curves meet: it joins them at the middle of their ends, without an error. `join(c1, c2, tol=...)` and `join_curves` check. | By design | [Editing and joining](guide/08_editing_and_joining.md) |
 | Joining and smoothing surfaces is for polynomial surfaces that share a whole side. | Below target | [Editing and joining](guide/08_editing_and_joining.md) |
 | No fairing of curves or surfaces. | Below target | [Editing and joining](guide/08_editing_and_joining.md) |
 | The extensions of a curve reach the length asked approximately (55 % for a half). | Below target | [Editing and joining](guide/08_editing_and_joining.md) |

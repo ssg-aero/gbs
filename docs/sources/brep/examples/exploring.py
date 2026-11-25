@@ -256,8 +256,7 @@ def verify():
         brep.read_step(other, str(STEP / "plate_inch.stp"), target_unit_mm=25.4)
         raise AssertionError("a different unit is refused")
     except brep.BRepError as error:
-        # invalid_file in this version, invalid_options once fixed
-        assert error.code in (brep.BuildErrc.invalid_file, brep.BuildErrc.invalid_options)
+        assert error.code == brep.BuildErrc.invalid_options
     try:
         m.unit_scale = 0.0
         raise AssertionError("a unit of 0 is refused")

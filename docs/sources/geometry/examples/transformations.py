@@ -17,10 +17,6 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
-# True when the pygbs module loaded has the corrections made after the documented version (the
-# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
-FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
-
 
 def base_curve():
     return gbs.BSCurve3d([[1.0, 0.0, 0.0], [2.0, 1.0, 0.0], [3.0, 0.0, 1.0]], [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2)
@@ -105,17 +101,14 @@ def verify():
 
     p, q, r = points()
     assert p == [1.0, 2.0, 0.0] and np.allclose(q, [0.0, 1.0, 0.0]) and r == [1.0, 4.0, 6.0]
-    # the in-place forms do nothing to a Python list: it is copied on its way to C++. The
-    # documented version returns nothing; with the corrections, the point moved
+    # the in-place forms do nothing to a Python list, which is copied on its way to C++: they
+    # return the point moved
     point = [1.0, 0.0]
     turned = gbs.rotate(point, math.pi / 2)
     grown = gbs.scale([1.0, 2.0, 0.0], 2.0, [1.0, 0.0, 0.0])
     assert point == [1.0, 0.0]
-    if FIXED:
-        assert np.allclose(turned, [0.0, 1.0], atol=1e-15) and grown == [1.0, 4.0, 0.0]
-        assert np.allclose(turned, gbs.rotated(point, math.pi / 2), atol=1e-15)
-    else:
-        assert turned is None and grown is None
+    assert np.allclose(turned, [0.0, 1.0], atol=1e-15) and grown == [1.0, 4.0, 0.0]
+    assert np.allclose(turned, gbs.rotated(point, math.pi / 2), atol=1e-15)
 
     curve, image, arc, arc_image, mapped = by_the_poles()
     for t in ts:

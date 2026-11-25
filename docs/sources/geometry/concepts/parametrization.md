@@ -104,12 +104,8 @@ is at the index $i + n_u\, j$.
 
 `isoV(v)` is the curve of constant v, a function of u; `isoU(u)` the curve of constant u.
 
-:::{note} Fixed after this version
-In this version, read a pole of a surface in the list `poles()`: the method `pole(i, j)` takes
-its two indices in the other order, the rank along v first, against what its documentation says.
-With the correction, `pole(i, j)` is the pole i along u, j along v, `poles()[i + n_u * j]`, and
-raises an `IndexError` for an index out of its own range.
-:::
+`pole(i, j)` is the pole i along u, j along v, `poles()[i + n_u * j]`; it raises an `IndexError`
+for an index out of its own range.
 
 ## Angles
 

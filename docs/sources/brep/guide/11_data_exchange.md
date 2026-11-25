@@ -218,9 +218,9 @@ A reading fails as a whole, and leaves the model unchanged, in these cases:
 
 | `BuildErrc` | Cause |
 |---|---|
-| `invalid_file` | a file that cannot be opened; a syntax error (the message gives its line and column); no BREP shape in the file; a model not empty whose unit differs from the target (`invalid_options` once fixed after this version); invalid content outside any face (units, representations) |
+| `invalid_file` | a file that cannot be opened; a syntax error (the message gives its line and column); no BREP shape in the file; invalid content outside any face (units, representations) |
 | `invalid_tolerance` | a `target_unit_mm` that is not positive |
-| `invalid_options` | invalid `face_options` |
+| `invalid_options` | invalid `face_options`; a model not empty whose unit differs from the target |
 | `unsupported_entity` | in strict mode, an entity gbs does not read |
 | the code of the builder | in strict mode, a face that cannot be built (`edge_off_surface`, `pcurve_approximation`...) |
 
@@ -437,16 +437,12 @@ written from Python. The report, an `IgesExportReport`, has `faces`, `wires`, `f
 `knot_cleanup`, with the meanings of the STEP report. A co-edge without pcurve fails with
 `missing_pcurve` before anything is written. gbs has no IGES reader.
 
-:::{note}
-**Fixed after this version.** On a natural face of a surface of revolution, libIGES dropped the last
-segment of each boundary, without a word in the report. A wire that passes through its first
-vertex now starts in the middle of a co-edge, and `IgesExportReport.lost_segments` counts the
-segments libIGES still refuses; on the cylinder above, five pcurves are approximated and nothing is
-lost. `add_brep` on a dead shape raises `invalid_id` instead of returning an empty report.
-`IgesExportReport` has a `repr`, and `IgesWriter.model()` gives the `gbs.IgesModel` of the file
-(`units`, a `gbs.IgesUnit`, and `min_resolution`). The STEP writer, given `pcurves=True`, raises
-`missing_pcurve` on a co-edge without pcurve instead of skipping it.
-:::
+libIGES refuses a boundary that passes through its first vertex, as those of a natural face of a
+surface of revolution (seam, circle, seam reversed, circle): such a wire starts in the middle of
+a co-edge, which costs a pcurve (five on the cylinder above), and
+`IgesExportReport.lost_segments` counts the segments libIGES still refuses, none here.
+`add_brep` on a dead shape raises `invalid_id`. `IgesWriter.model()` gives the `gbs.IgesModel`
+of the file (`units`, a `gbs.IgesUnit`, and `min_resolution`).
 
 ## OBJ files of polygon meshes
 

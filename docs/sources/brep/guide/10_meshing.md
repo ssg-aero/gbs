@@ -44,15 +44,15 @@ platform or compiler may give a few triangles more or fewer.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `deflection` | 0 | largest distance between the mesh and the geometry; 0 is 1e-3 of the diagonal of the box of the shape (sampled in this version, exact after it) |
+| `deflection` | 0 | largest distance between the mesh and the geometry; 0 is 1e-3 of the diagonal of the exact box of the shape |
 | `angle` | 0.5 | largest turn, in radians, of the tangent between two consecutive segments of an edge, and of the normals of the surface between the corners of a triangle |
 | `max_edge` | 0 | longest segment of an edge or side of a triangle; 0 is none |
 | `max_points` | 200000 | most points of a face; beyond, the refinement of the face stops and the face is listed in `Mesh.incomplete` |
 | `min_angle` | 20° (in radians) | triangles whose smallest angle is under it are refined, the angle measured in the scaled parameter space of the face; 0 is none |
 
 The default deflection is relative to the whole shape: 1e-3 of the diagonal of
-`bounding_box(model, shape)`. That box is sampled (10 points per edge, a 10 × 10 grid per face),
-so it may be a little smaller than the exact box (2.5 % on the diagonal of a sphere):
+`exact_bounding_box(model, shape, tol=1e-6)`, the extrema of each coordinate along the edges and
+inside the faces, sampled then refined by Brent's method:
 
 ```{literalinclude} ../examples/meshing.py
 :start-after: "# [default]"
@@ -60,12 +60,8 @@ so it may be a little smaller than the exact box (2.5 % on the diagonal of a sph
 :dedent: 4
 ```
 
-:::{note}
-**Fixed after this version.** The default deflection is 1e-3 of the diagonal of the exact box,
-`exact_bounding_box(model, shape, tol=1e-6)`: the extrema of each coordinate along the edges and
-inside the faces, sampled then refined by Brent's method ([-1, 1]³ for the unit sphere).
-`bounding_box` is unchanged: sampled, and faster.
-:::
+`bounding_box(model, shape)` is sampled (10 points per edge, a 10 × 10 grid per face): faster, and
+a little smaller than the exact box (2.5 % on the diagonal of a sphere).
 
 `max_edge` bounds the length of every side, the segments along the edges included. `max_points`
 bounds the work spent on one face:
@@ -78,8 +74,8 @@ bounds the work spent on one face:
 
 With `max_points` at 300 and a deflection of 1e-4, the face of the sphere stops early: it is listed
 in `incomplete`, and the mesh is still closed. It is not within the deflection, and it may hold
-triangles against the surface (here it is also listed in `folded`; fixed after this version, a
-face stopped at `max_points` is listed in `incomplete` only).
+triangles against the surface; a face stopped at `max_points` is listed in `incomplete` only,
+not in `folded`.
 
 `min_angle` keeps the triangles from getting too thin. It costs triangles on the faces that need
 few: a cone at a deflection of 1e-2 has 932 triangles with the default 20°, and 64 without it,

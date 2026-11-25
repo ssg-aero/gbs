@@ -485,8 +485,8 @@ def errors():
         brep.fillet(m2, drilled, edges, 1.6)   # too large
     except brep.BRepError as error:
         print(error.code)       # BuildErrc.non_generic_configuration
-        print(error.shapes)     # [EdgeId(62), EdgeId(61)]
-        print([m2.alive(x) for x in error.shapes])  # [False, False]
+        print(error.shapes)     # (EdgeId(42), EdgeId(41)): edges of the plate
+        print([m2.alive(x) for x in error.shapes])  # [True, True]
         fillet_error = error
     print(counts(m2) == before)  # True: the model as it was
     # [/failure]
@@ -762,14 +762,11 @@ def verify():
     assert [x.issue for x in rep.entries] == [I.vertex_off_curve, I.vertex_off_curve, I.tolerance_order_violated,
                                               I.tolerance_order_violated, I.vertex_off_curve, I.shell_not_orientable,
                                               I.shell_not_orientable, I.shell_not_orientable, I.shell_not_orientable]
-    # the repr names the entity by its index in this version, by its id once fixed (EdgeId(4))
+    # the repr names the entity by its id
     shown = [repr(x) for x in rep.entries][:3]
-    assert shown in (["vertex off curve on #4 (v1 at 0.001000)",
-                      "vertex off curve on #5 (v1 at 0.001000)",
-                      "tolerance order violated on #12 (vertex tolerance below edge tolerance)"],
-                     ["vertex off curve on EdgeId(4) (v1 at 0.001000)",
-                      "vertex off curve on EdgeId(5) (v1 at 0.001000)",
-                      "tolerance order violated on EdgeId(12) (vertex tolerance below edge tolerance)"])
+    assert shown == ["vertex off curve on EdgeId(4) (v1 at 0.001000)",
+                     "vertex off curve on EdgeId(5) (v1 at 0.001000)",
+                     "tolerance order violated on EdgeId(12) (vertex tolerance below edge tolerance)"]
     assert rep.count(I.vertex_off_curve) == 3 and rep.has(I.tolerance_order_violated, r["e"]) and not rep
     # topology only: the moved vertex is not seen
     topo = brep.check(m, r["s"], geometry=False)
@@ -781,10 +778,10 @@ def verify():
     assert [(x.issue, x.detail) for x in dead.entries] == [(I.dead_reference, "root")]
     fe = r["fillet_error"]
     assert fe.code == brep.BuildErrc.non_generic_configuration and isinstance(fe, RuntimeError)
-    # this version names two edges of the attempt, erased by the rollback; once fixed, edges of the
-    # model as it was, alive: a given edge and its neighbour where the blend is too wide
-    assert (list(fe.shapes) == [brep.EdgeId(62), brep.EdgeId(61)] and not any(r["m2"].alive(x) for x in fe.shapes)) or (
-        fe.shapes[0] in r["edges"] and all(r["m2"].alive(x) for x in fe.shapes))
+    # the shapes of the failure: edges of the model as it was, alive after the rollback, a given
+    # edge and its neighbour where the blend is too wide; a tuple
+    assert fe.shapes == (brep.EdgeId(42), brep.EdgeId(41)) and fe.shapes[0] in r["edges"]
+    assert all(r["m2"].alive(x) for x in fe.shapes)
     assert "a blend wider than a face at an end of its edge" in str(fe)
     assert r["unit_error"].code is None and r["unit_error"].shapes == ()
     sec = r["section"]
@@ -814,10 +811,8 @@ def verify():
             assert code is None or error.code == code
         assert counts(m7) == before
     assert m7.name(f1) == ""
-    # the codes and issues of the tables; unsupported_version came after this version, with the
-    # exact files of a BREP model (pull request #252)
-    codes = set(brep.BuildErrc.__members__) - {"unsupported_version"}
-    assert len(codes) == 32 and len(brep.Issue.__members__) == 25
+    # the codes and issues of the tables
+    assert len(brep.BuildErrc.__members__) == 33 and len(brep.Issue.__members__) == 25
     # classify: a Location, never a BuildResult; classify_face gives None for a face without inside
     m8 = brep.Model()
     d8 = brep.cut(m8, plate(m8, 4.0, 3.0, 0.5), cylinder(m8, [2.0, 1.5, -0.5], 0.6, 1.5)).solids[0]

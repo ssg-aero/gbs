@@ -102,6 +102,9 @@ The B-spline keeps the parameters of the curve: its point at u is near the point
 the same u, and its bounds are the same. Here it has 23 poles and stays within 2.2e-4 of the
 offset, measured at 401 parameters.
 
+With two parameters before the deviation, `approx(curve, u1, u2, deviation, tol, degree)`
+approximates the part of the curve between `u1` and `u2`; the B-spline is defined on [`u1`, `u2`].
+
 The tolerance holds at the samples. Between them the B-spline can be a little farther; a smaller
 `deviation` gives more samples and closes the gap.
 
@@ -149,7 +152,4 @@ below what the points can determine.
   depends on the mode chosen; the distances reported are at equal parameters, an upper bound of
   the distances to the curve.
 - The refinement can stop short of the tolerance without saying so (above).
-- `approx(curve, u1, u2, deviation, tol, degree)` ignores `u1` and `u2` and approximates the whole
-  curve; trim the curve first with `CurveTrimmed`. Fixed after this version: the curve is
-  approximated between `u1` and `u2`.
 - Only polynomial B-splines are produced, never rational ones.

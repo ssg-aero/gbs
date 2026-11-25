@@ -18,12 +18,6 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
-# True when the pygbs module loaded has the corrections made after the documented version (the
-# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
-FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
-# True when the module has the corrections of the review of pull request 247 as well
-REVIEWED = hasattr(gbs.BSCurve2d, "set_pole")
-
 
 def base_curve():
     """The cubic curve of the plane of the chapter on curves."""
@@ -134,16 +128,14 @@ def verify():
     # the lengths of the parts add up
     whole = sum(gbs.length(curve, a, b, 0, True) for a, b in ((0.0, 0.2), (0.2, 0.7), (0.7, 1.0)))
     assert abs(whole - r["exact"]) < 1e-8
-    # a line has no length: the documented version returns a number without meaning, or infinity;
-    # with the corrections, length raises
+    # a line has no length: length raises
     line = gbs.Line2d([0.0, 0.0], [2.0, 2.0])
     for adaptive in (False, True):
         try:
-            found = gbs.length(line, 0, adaptive)
+            gbs.length(line, 0, adaptive)
         except ValueError:
-            assert FIXED
-        else:
-            assert not FIXED and (math.isinf(found) if adaptive else abs(found - 10100.0) < 1e-6)
+            continue
+        raise AssertionError("the length of a curve with infinite bounds must be refused")
     # the largest and smallest ordinates of the curve of the chapter on curves: 2.102 at
     # u = 0.273, and 0 at its start
     wavy = gbs.BSCurve2d([[0.0, 0.0], [1.0, 2.0], [3.0, 2.5], [4.0, 0.5], [6.0, 0.0], [7.0, 2.0]],
@@ -152,14 +144,9 @@ def verify():
     assert abs(top - 2.102086) < 1e-6
     u_max, y_max = gbs.max_coordinate(wavy, 1, 0.0)
     u_min, y_min = gbs.min_coordinate(wavy, 1, 0.0)
-    if FIXED:
-        if REVIEWED:
-            # the third argument is unused and optional
-            assert gbs.max_coordinate(wavy, 1) == (u_max, y_max) and gbs.min_coordinate(wavy, 1) == (u_min, y_min)
-        assert abs(u_max - 0.272975) < 1e-6 and abs(y_max - top) < 1e-6 and y_max >= top and (u_min, y_min) == (0.0, 0.0)
-    else:
-        # the documented version stops elsewhere
-        assert (u_max, y_max) == (1.0, 0.25) and abs(y_min - 0.1506) < 1e-4
+    # the third argument is unused and optional
+    assert gbs.max_coordinate(wavy, 1) == (u_max, y_max) and gbs.min_coordinate(wavy, 1) == (u_min, y_min)
+    assert abs(u_max - 0.272975) < 1e-6 and abs(y_max - top) < 1e-6 and y_max >= top and (u_min, y_min) == (0.0, 0.0)
     # with d = 1, length gives the speed at the upper parameter
     assert abs(gbs.length(curve, 1) - math.hypot(*curve.value(1.0, 1))) < 1e-12
 

@@ -178,7 +178,7 @@ The message starts with `brep: `, then the code and the reason, as in
 | `missing_pcurve` | a co-edge of a face has no pcurve | `mesh`, fillets, the IGES writer |
 | `not_same_parameter` | an edge is not parametrized like its pcurves | `mesh` |
 | `invalid_options` | an option out of its range: a degree, a number of samples, an angle of a mesh | `make_face` (`pcurve_degree`), `mesh` |
-| `unsupported_version` | added after this version (pull request #252): a file written in a newer version of its format than the reader knows | `read_brep` |
+| `unsupported_version` | a file written in a newer version of its format than the reader knows | `read_brep` |
 
 The meanings come from `BuildErrc` in `gbs-brep/model.h`; the last column lists where the code is
 raised in the sources (`gbs-brep/`, `gbs-io/`).
@@ -250,19 +250,12 @@ to the model, while it modifies neither operand:
 
 ### Entities named by a failed operation
 
-After a failure that was rolled back, `BRepError.shapes` can name entities that the operation had
-created and that the rollback erased. In the fillet above, `shapes` names two edges, `EdgeId(62)`
-and `EdgeId(61)`, that are dead once the exception reaches the caller: `m.alive` is false for
-both. Test `m.alive(shape)` before using the identifiers of `shapes`.
-
-:::{note}
-**Fixed after this version.** `shapes` names entities of the model as it was before the
-operation that the failure concerns, alive after the rollback: here a given edge and its neighbour
-where the blend is too wide. A fillet or a chamfer names entities of the solid, a boolean those of
-its operands, a thickening the faces of the solid whose offsets intersect or make an invalid solid;
-a sweep drops the entities of its attempt. `shapes` is a tuple, empty or not (a list after a
-failure in this version): compare `list(error.shapes)` to a list.
-:::
+After a failure that was rolled back, `BRepError.shapes` names entities of the model as it was
+before the operation, alive after the rollback: in the fillet above, `EdgeId(42)` and
+`EdgeId(41)`, a given edge and its neighbour where the blend is too wide. A fillet or a chamfer
+names entities of the solid, a boolean those of its operands, a thickening the faces of the
+solid whose offsets intersect or make an invalid solid; a sweep drops the entities of its
+attempt. `shapes` is a tuple, empty or not: compare `list(error.shapes)` to a list.
 
 ## Limits
 

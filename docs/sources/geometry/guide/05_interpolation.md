@@ -93,23 +93,12 @@ the curve is straight where it passes them.
 ```
 
 `build_3pt_tg_vec` estimates a tangent at each point from the point and its two neighbours
-(Bessel's method, *The NURBS Book*, p. 386), for the parameters given.
+(Bessel's method, *The NURBS Book*, p. 386), for the parameters given. The two ends follow the
+same method as the inner points: on the points above, with their chord lengths as parameters, the
+first tangent is (0.34, 1.44).
 
-:::{note} Fixed after this version
-In this version, `build_3pt_tg_vec` takes the tangents of the two ends from the chords, not
-divided by the parameters: they are right for parameters one apart only. On the points above, with
-their chord lengths as parameters, the first tangent is (1.24, 2.78). With the correction the two
-ends follow Bessel's method like the inner points, and the first tangent is (0.34, 1.44). The
-inner tangents are the same in both.
-:::
-
-:::{note} Fixed after this version
-In this version, `interpolate_c1` given points alone, without derivatives, estimates the tangents
-the same way at the inner points, but takes **zero** tangents at the two ends: the curve starts and
-ends at zero speed, and its unit tangent is not defined there. Give the tangents as above to avoid
-it. With the correction, the tangents of the two ends are estimated by Bessel's method too, and the
-curve is the one above.
-:::
+`interpolate_c1` given points alone, without derivatives, estimates the tangents the same way,
+at the two ends too: `gbs.interpolate_c1(points, mode)` is the curve above.
 
 ## With any constraints
 
@@ -200,7 +189,7 @@ In Python, `gbs.build_poles` gives the poles of an interpolation for knots chose
 - No end conditions by name (natural, not-a-knot): the ends are free, or constrained through
   `gbs.interpolate`.
 - `interpolate_c1` and `interpolate_c2` return a curve on the lengths along the polygon, not on
-  [0, 1], and `interpolate_c1` on points alone has zero end tangents (above).
+  [0, 1].
 - The interpolation solves a banded system without pivoting, in a time proportional to the number
   of points. The page [Interpolation and approximation](../algorithms/interpolation_and_approximation.md) says why it is stable and what happens
   when the parameters and the knots do not agree.

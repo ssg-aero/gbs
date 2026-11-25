@@ -18,11 +18,6 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
-# True when the pygbs module loaded has the corrections made after the documented version (the
-# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
-FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
-# True when the module has the corrections of the review of pull request 247 as well
-REVIEWED = hasattr(gbs.BSCurve2d, "set_pole")
 
 # ---------------------------------------------------------------------------------------------
 # basis functions and knots
@@ -255,29 +250,18 @@ def verify():
     assert (surface.nPolesU(), surface.nPolesV()) == (3, 2) and pole == [2.0, 1.0, 0.0]
     assert surface.value(1.0, 0.0) == poles[2] and surface.value(0.0, 1.0) == poles[3]
     assert surface.isoV(0.0).poles() == poles[:3] and surface.isoU(0.0).poles() == [poles[0], poles[3]]
-    if FIXED:
-        # pole(i, j): i along u, j along v
-        assert surface.pole(2, 1) == pole and surface.pole(2, 0) == poles[2] and surface.pole(0, 1) == poles[3]
-        if REVIEWED:
-            # each index is checked against its own range
-            for i, j in ((3, 0), (0, 2)):
-                try:
-                    surface.pole(i, j)
-                except IndexError:
-                    pass
-                else:
-                    raise AssertionError("pole checks each index against its own range")
-            surface.set_pole(2, 1, [2.0, 1.0, 0.5])
-            assert surface.pole(2, 1) == [2.0, 1.0, 0.5] and surface.poles()[:5] == poles[:5]
-    else:
-        # the documented version takes the rank along v first
-        assert surface.pole(1, 2) == pole and surface.pole(0, 1) == poles[1]
+    # pole(i, j): i along u, j along v
+    assert surface.pole(2, 1) == pole and surface.pole(2, 0) == poles[2] and surface.pole(0, 1) == poles[3]
+    # each index is checked against its own range
+    for i, j in ((3, 0), (0, 2)):
         try:
-            surface.pole(2, 0)
+            surface.pole(i, j)
         except IndexError:
             pass
         else:
-            raise AssertionError("pole(2, 0) is out of range in the documented version")
+            raise AssertionError("pole checks each index against its own range")
+    surface.set_pole(2, 1, [2.0, 1.0, 0.5])
+    assert surface.pole(2, 1) == [2.0, 1.0, 0.5] and surface.poles()[:5] == poles[:5]
 
     # classes
     assert issubclass(gbs.BSCurve3d, gbs.Curve3d) and issubclass(gbs.BSCurveRational3d, gbs.Curve3d)

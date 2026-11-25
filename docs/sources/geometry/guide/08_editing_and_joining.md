@@ -32,15 +32,10 @@ has a knot of multiplicity the degree, where it is only continuous.
 The two curves must be of the same kind, both polynomial or both rational; curves of different
 degrees are brought to the higher one.
 
-`join` does not check that the second curve starts where the first ends. If it does not, the
-common pole is set at the middle of the two ends, and both curves are bent to it, without an
-error. `join_curves` below checks.
-
-:::{note} Fixed after this version
-`join` takes an optional tolerance: `gbs.join(first, second, tol=1e-6)` raises a `ValueError`
-when the two ends are farther apart than `tol`. Without `tol` it joins at the middle of the two
-ends, as in this version.
-:::
+Without a tolerance, `join` does not check that the second curve starts where the first ends.
+If it does not, the common pole is set at the middle of the two ends, and both curves are bent to
+it, without an error. With one, `gbs.join(first, second, tol=1e-6)` raises a `ValueError` when
+the two ends are farther apart than `tol`. `join_curves` below always checks.
 
 ### Joining and smoothing
 
@@ -166,14 +161,11 @@ and raises a `RuntimeError`.
   parameter, with the polynomials it already has at its two sides: no knot is added, and the
   surface is unchanged between its old bounds. This is the extension to use when the surface must
   simply go on, as before intersecting it with something.
-
-:::{note} Fixed after this version
-In this version, `gbs.extended(surface, length, location, natural_end)` does not return the
-extended surface, as its name and the same function for curves suggest, but the added strip alone.
-Join it to the surface with `gbs.join`, or use `extended_to_curve`. With the correction, it
-returns the surface with its strip, unchanged between its old bounds: a strip added at an end
-comes after them, a strip added at a start before them (u from -0.137 to 1 on this surface).
-:::
+- `extended(surface, length, location, natural_end)` continues the surface by a strip of the
+  given length beyond one of its four sides, `location` being `SurfaceBound.U_START`, `U_END`,
+  `V_START` or `V_END`. It returns the surface with its strip, unchanged between its old bounds:
+  a strip added at an end comes after them, a strip added at a start before them (u from -0.137
+  to 1 on this surface, for a length of 0.5 at `U_START`).
 
 ## Pulling to a point
 
@@ -196,13 +188,9 @@ that the change stays local and as small as possible.
 - The same exists for a surface, `moved_to_point(surface, point, u, v)`.
 - `moved_to_constraints(surface, constraints)` applies several constraints at once, on values and
   on derivatives, each a tuple (u, v, value, order along u, order along v).
+- For a curve, `moved_to_constraints(curve, [(u, value, order)])` moves the curve to the values
+  given.
 - `move_to_point` and `move_to_constraints` do the same in place.
-
-:::{note} Fixed after this version
-In this version, use `moved_to_point` for a curve: `moved_to_constraints` of a curve moves the
-curve by the value given instead of to it. The function for surfaces is right. With the
-correction, `moved_to_constraints(curve, [(u, value, order)])` moves the curve to the values given.
-:::
 
 ## In C++ only
 
@@ -212,11 +200,10 @@ correction, `moved_to_constraints(curve, [(u, value, order)])` moves the curve t
 | `gbs::cn_connect(c1, c2, du, p, n)` | a bridge matching the first n derivatives |
 | `gbs::c2_connect(...)` | bridges matching two derivatives, with several ways of shaping their middle |
 | `gbs::unify_curves(curves)` | curves brought to a common degree and common knots, in place |
-| `gbs::extended(surface, ...)` | the extended surface itself |
 
 ## Limits
 
-- `join` trusts its arguments (above).
+- `join` without a tolerance trusts its arguments (above).
 - The extensions reach their length approximately.
 - Joining and smoothing surfaces is for polynomial surfaces of space that share a whole side.
   Rational surfaces, and surfaces that share part of a side, are not joined.

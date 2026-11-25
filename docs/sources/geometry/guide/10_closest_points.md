@@ -112,6 +112,11 @@ curve is x, by Newton's method from `u0` (the middle of the curve if it is not g
 one solution, the one the iteration reaches; on a curve that passes several times at that
 coordinate, the start chooses.
 
+`max_coordinate(curve, i)` and `min_coordinate(curve, i)` return the parameter and the value of
+the largest and of the smallest coordinate of rank i over the whole curve. On the curve of
+[Curves](02_curves.md), the largest ordinate is 2.102 at u = 0.273, and the smallest is 0 at the
+start of the curve. A third argument is accepted and unused.
+
 ## Cost
 
 The design note of these functions
@@ -154,7 +159,5 @@ the curve (`CurveTrimmed`) or the surface first.
   axis of a cylinder), one of them comes back, and nothing says that there are others.
 - The global search can stop on its budget of pieces without saying so (above).
 - No function returns all the local minima, nor the farthest point.
-- `gbs.max_coordinate` and `gbs.min_coordinate` are not reliable in the current version; fixed
-  after this version ([Analysis](09_analysis.md)).
 - The closest points of two surfaces are not provided; their intersection is, in the next
   chapter.

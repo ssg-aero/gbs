@@ -37,15 +37,6 @@ def test_chapter_examples(name):
     load(name).verify()
 
 
-@pytest.mark.parametrize("name", render_all.NEWER)
-def test_examples_newer(name):
-    """The sections of pull requests merged after the version the pages describe: skipped while the module lacks their behaviour."""
-    module = load(name)
-    if not module.available():
-        pytest.skip(f"{name}: the module loaded lacks its pull request")
-    module.verify()
-
-
 def test_python_reference_is_current():
     """docs/sources/brep/reference/python.md lists every public name of gbs.brep, by theme
     (python_themes.py), and is the page make_python_reference.py writes: a binding added, renamed

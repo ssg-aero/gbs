@@ -18,13 +18,6 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
-# True when the pygbs module loaded has the corrections made after the documented version (the
-# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
-FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
-# True when gbs.join takes a tolerance on the distance between the two ends, added after the
-# documented version
-JOIN_TOLERANCE = "tol:" in gbs.join.__doc__
-
 CHORD = gbs.KnotsCalcMode.CHORD_LENGTH
 
 
@@ -166,15 +159,14 @@ def verify():
     far = gbs.interpolate_cn([[3.5, 1.2], [4.0, 1.9], [5.0, 1.0], [6.5, 1.4]], 3, CHORD)
     assert gbs.join_curves(first, far, 1e-6) is None
     assert math.dist(gbs.join(first, far).value(1.0), [3.25, 1.2]) < 1e-14
-    if JOIN_TOLERANCE:
-        # with a tolerance, join refuses curves whose ends are farther apart
-        assert gbs.join(first, second, tol=1e-6).poles() == whole.poles()
-        try:
-            gbs.join(first, far, tol=1e-6)
-        except ValueError as error:
-            assert "do not meet" in str(error)
-        else:
-            raise AssertionError("join with a tolerance refuses curves that do not meet")
+    # with a tolerance, join refuses curves whose ends are farther apart
+    assert gbs.join(first, second, tol=1e-6).poles() == whole.poles()
+    try:
+        gbs.join(first, far, tol=1e-6)
+    except ValueError as error:
+        assert "do not meet" in str(error)
+    else:
+        raise AssertionError("join with a tolerance refuses curves that do not meet")
 
     first, second, bridge, one = connecting()
     assert bridge.degree() == 7 and len(bridge.poles()) == 8
@@ -220,23 +212,16 @@ def verify():
     assert to_curve.bounds()[1] > 1.0 and gap(to_curve, surface, surface.bounds()) < 1e-14
     for t in np.linspace(0.0, 1.0, 11):
         assert math.dist(to_curve.value(to_curve.bounds()[1], t), r["target"].value(t)) < 1e-13
-    # gbs.extended on a surface: the documented version returns the strip added alone, on u from 1;
-    # with the corrections, the surface with its strip
-    strip = gbs.extended(surface, 0.5, gbs.SurfaceBound.U_END, True)
-    assert abs(strip.bounds()[1] - 1.1547) < 1e-4
-    if FIXED:
-        assert strip.bounds()[0] == 0.0 and gap(strip, surface, surface.bounds()) < 1e-13
-        # at a start, the strip comes before the bounds of the surface, which keeps its parameters
-        for location, k, first in ((gbs.SurfaceBound.U_START, 0, -0.1366), (gbs.SurfaceBound.V_START, 2, -0.2167)):
-            at_start = gbs.extended(surface, 0.5, location, True)
-            bounds = at_start.bounds()
-            assert abs(bounds[k] - first) < 1e-4 and all(bounds[i] == surface.bounds()[i] for i in range(4) if i != k)
-            assert gap(at_start, surface, surface.bounds()) < 1e-13
-    else:
-        assert strip.bounds()[0] == 1.0
-        whole_again = gbs.join(surface, strip)
-        assert whole_again.bounds()[:2] == [0.0, strip.bounds()[1]]
-        assert gap(whole_again, surface, surface.bounds()) < 1e-13
+    # gbs.extended on a surface returns the surface with its strip
+    longer = gbs.extended(surface, 0.5, gbs.SurfaceBound.U_END, True)
+    assert abs(longer.bounds()[1] - 1.1547) < 1e-4
+    assert longer.bounds()[0] == 0.0 and gap(longer, surface, surface.bounds()) < 1e-13
+    # at a start, the strip comes before the bounds of the surface, which keeps its parameters
+    for location, k, first in ((gbs.SurfaceBound.U_START, 0, -0.1366), (gbs.SurfaceBound.V_START, 2, -0.2167)):
+        at_start = gbs.extended(surface, 0.5, location, True)
+        bounds = at_start.bounds()
+        assert abs(bounds[k] - first) < 1e-4 and all(bounds[i] == surface.bounds()[i] for i in range(4) if i != k)
+        assert gap(at_start, surface, surface.bounds()) < 1e-13
     wider = r["wider"]
     assert np.allclose(wider.bounds(), [0.0, 1.0, -0.2, 1.3]) and wider.nPolesV() == 3
     assert gap(wider, surface, surface.bounds()) < 1e-14
@@ -249,13 +234,9 @@ def verify():
     assert math.dist(held.value(0.05), [0.5, 0.0]) < 1e-14 and held.begin() == curve.begin()
     # without holding the ends, the first pole moves and the curve leaves its starting point
     assert gbs.moved_to_point(curve, [0.5, 0.0], 0.05).begin() != curve.begin()
-    # moved_to_constraints of a curve: the documented version moves the curve by the value given,
-    # not to it
+    # moved_to_constraints of a curve moves the curve to the values given
     constrained = gbs.moved_to_constraints(curve, [(0.5, [3.0, 2.5], 0)])
-    if FIXED:
-        assert math.dist(constrained.value(0.5), [3.0, 2.5]) < 1e-14
-    else:
-        assert math.dist(constrained.value(0.5), [a + b for a, b in zip(curve.value(0.5), [3.0, 2.5])]) < 1e-14
+    assert math.dist(constrained.value(0.5), [3.0, 2.5]) < 1e-14
     assert math.dist(r["raised"].value(0.5, 0.5), [1.5, 1.0, 1.2]) < 1e-14
     assert math.dist(r["both"].value(0.25, 0.5), [0.75, 1.0, 1.2]) < 1e-13
     assert math.dist(r["both"].value(0.75, 0.5), [2.25, 1.0, 0.2]) < 1e-13

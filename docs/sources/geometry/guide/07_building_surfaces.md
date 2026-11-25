@@ -86,15 +86,8 @@ The conversion samples the section, then fits the samples
 - the converted section is parametrized by the length along its samples, not by the parameter of
   the section: the surface above runs along u from 0 to 3.1415, the length of the arc of radius 1.
 
-:::{note} Fixed after this version
-In this version, this goes wrong on a large model. The same two arcs with radii of 1000 give a
-surface that is off by 521 from the first arc, without an error: the converted sections are
-parametrized from 0 to 3141, and gbs compares knots with an absolute tolerance that such large
-parameters defeat ([Tolerances](../concepts/tolerances.md)). Convert the sections yourself, bring
-them to [0, 1] with `changeBounds`, and loft them with `loftbs`: the surface is then within 1.2e-4
-of the arc. With the correction, `gbs.loft` of the two large arcs is within 1.2e-4 of the first
-arc as it is, with no conversion by hand.
-:::
+On a large model the parameters are large too: the same two arcs with radii of 1000 give
+sections parametrized from 0 to 3141, and a surface within 1.2e-4 of the first arc.
 
 `gbs.loftbs` is the same for polynomial B-spline curves only, with no conversion; it refuses the
 others. In C++, `gbs::loft` keeps rational sections rational and returns a rational surface.

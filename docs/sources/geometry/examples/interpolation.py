@@ -17,11 +17,6 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
-# True when the pygbs module loaded has the corrections made after the documented version (the
-# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
-FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
-# True when the module has the corrections of the review of pull request 247 as well
-REVIEWED = hasattr(gbs.BSCurve2d, "set_pole")
 
 CHORD = gbs.KnotsCalcMode.CHORD_LENGTH
 POINTS = [[0.0, 0.0], [1.0, 1.5], [2.5, 1.0], [3.5, -0.5], [5.0, 0.5], [6.0, 2.0]]
@@ -175,30 +170,19 @@ def verify():
     for k, t in zip(u, tangents):
         assert math.dist(curve.value(k, 1), t) < 1e-13
     # Bessel's tangents at the two ends: 2 d - D, with D the tangent of the neighbour and d the
-    # chord next to the end, divided by its step of parameter. The documented version does not
-    # divide, and takes twice the last chord at the last end
+    # chord next to the end, divided by its step of parameter
     chords = [[b - a for a, b in zip(p, q)] for p, q in zip(POINTS, POINTS[1:])]
     steps = [b - a for a, b in zip(u, u[1:])]
-    if REVIEWED:
-        first = [2 * c / steps[0] - t for c, t in zip(chords[0], tangents[1])]
-        last = [2 * c / steps[-1] - t for c, t in zip(chords[-1], tangents[-2])]
-        assert np.allclose(tangents[0], [0.3448, 1.4438], atol=1e-4)
-    else:
-        first = [2 * c - t for c, t in zip(chords[0], tangents[1])]
-        last = [2 * c for c in chords[-1]]
-        assert np.allclose(tangents[0], [1.2354, 2.7797], atol=1e-4)
+    first = [2 * c / steps[0] - t for c, t in zip(chords[0], tangents[1])]
+    last = [2 * c / steps[-1] - t for c, t in zip(chords[-1], tangents[-2])]
+    assert np.allclose(tangents[0], [0.3448, 1.4438], atol=1e-4)
     assert math.dist(tangents[0], first) < 1e-13 and math.dist(tangents[-1], last) < 1e-13
-    # interpolate_c1 given points only estimates the same tangents inside. At the two ends the
-    # documented version takes zero tangents; with the corrections, Bessel's tangents there too
+    # interpolate_c1 given points only estimates the same tangents, at the two ends too
     natural = gbs.interpolate_c1(POINTS, CHORD)
     assert at_points(natural, u) < 1e-14
-    for k, t in list(zip(u, tangents))[1:-1]:
+    for k, t in zip(u, tangents):
         assert math.dist(natural.value(k, 1), t) < 1e-13
-    if FIXED:
-        for k, t in ((u[0], tangents[0]), (u[-1], tangents[-1])):
-            assert math.hypot(*t) > 1.0 and math.dist(natural.value(k, 1), t) < 1e-13
-    else:
-        assert natural.value(u[0], 1) == [0.0, 0.0] and math.hypot(*natural.value(u[-1], 1)) < 1e-13
+    assert math.hypot(*tangents[0]) > 1.0 and math.hypot(*tangents[-1]) > 1.0
 
     curve = with_constraints()
     assert curve.degree() == 3 and len(curve.poles()) == 5 and curve.bounds() == [0.0, 1.0]

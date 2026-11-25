@@ -4,11 +4,9 @@ fillets" of `docs/sources/brep/guide/08_fillets_and_chamfers.md`.
     python full_round.py            # runs the examples and checks their results
     python full_round.py --render   # also renders the figures of the section
 
-The behaviour is the one of pull request #251 (stage 8, PR 3: full round fillets), merged into
-master after the version these pages describe: `available()` tells whether the module loaded has it. A rib on a plate,
-straight or drafted, a groove, a rib that narrows and a blade with a blunt trailing edge: the
-face in the middle is replaced by the fillet tangent to it and to the faces on both sides, and
-the result is compared with closed forms.
+A rib on a plate, straight or drafted, a groove, a rib that narrows and a blade with a blunt
+trailing edge: the face in the middle is replaced by the fillet tangent to it and to the faces on
+both sides, and the result is compared with closed forms.
 """
 from __future__ import annotations
 
@@ -24,11 +22,6 @@ from fillets import faces, prism, surfaces, volume
 from partial_strips import channel, floor, planar_face, prism_x
 
 brep = gbs.brep
-
-
-def available():
-    """Whether the module loaded has the full round fillets (pull request #251)."""
-    return hasattr(brep, "fillet_full_round")
 
 
 def rib(m, w, h, draft=0.0, length=3.0):

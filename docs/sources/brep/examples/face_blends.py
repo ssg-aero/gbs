@@ -4,12 +4,10 @@ between two faces" of `docs/sources/brep/guide/08_fillets_and_chamfers.md`.
     python face_blends.py            # runs the examples and checks their results
     python face_blends.py --render   # also renders the figures of the section
 
-The behaviour is the one of pull request #246 (stage 8, PR 1), merged into master after the
-version these pages describe: `available()` tells whether the module loaded has it. A box edge
-chamfered, then filleted between its top and its side over the chamfer; a boss chamfered at its
-foot, filleted between the plate and its wall; faces that already share an edge; the refusals;
-the flanks of a rib, which meet above its top with a draft and below it in undercut (wrongly
-accepted before pull request #253: the example checks either behaviour).
+A box edge chamfered, then filleted between its top and its side over the chamfer; a boss chamfered
+at its foot, filleted between the plate and its wall; faces that already share an edge; the
+refusals; the flanks of a rib, which meet above its top with a draft and below it in undercut
+(refused).
 """
 from __future__ import annotations
 
@@ -23,11 +21,6 @@ from fillets import box, edge_near, faces, volume
 from pockets import cylinder, prism
 
 brep = gbs.brep
-
-
-def available():
-    """Whether the module loaded fillets between two faces (pull request #246)."""
-    return hasattr(brep, "fillet_faces")
 
 
 def face_where(m, shape, keep):
@@ -111,14 +104,13 @@ def chapter():
     over_top = brep.fillet_faces(m, drafted, [d1], [d2], 0.3)       # the top swallowed
     undercut, u1, _, u2 = rib(m, 0.4, 1.0, math.radians(-10.0))     # wider at its top
     try:
-        wrong = brep.fillet_faces(m, undercut, [u1], [u2], 0.2)
-        print(len(brep.explore_faces(m, wrong)))        # 6 of 10 faces: a wrong solid
+        brep.fillet_faces(m, undercut, [u1], [u2], 0.2)
     except brep.BRepError as error:
-        wrong = None
-        print(error.code)       # once fixed: BuildErrc.non_generic_configuration
+        print(error.code)       # BuildErrc.non_generic_configuration
+        print("on the far side" in str(error))          # True
     # [/face_fillet_far_side]
 
-    return dict(drafted=drafted, over_top=over_top, undercut=undercut, flanks=(u1, u2), wrong=wrong,
+    return dict(drafted=drafted, over_top=over_top, undercut=undercut, flanks=(u1, u2),
                 m=m, s=s, edge=edge, c=c, top=top, side=side, f=f, edge_fillet=edge_fillet,
                 b=b, foot=foot, cb=cb, plate=plate, wall=wall, fb=fb, s_top=s_top, back=back,
                 fn=fn, bottom=bottom)
@@ -130,20 +122,16 @@ def verify():
     # the flanks of a rib with a draft of 10 degrees meet above its top: the top swallowed
     assert faces(m, r["over_top"]) == faces(m, r["drafted"]) == 10 and brep.check(m, r["over_top"]).ok()
     assert volume(m, r["over_top"]) < volume(m, r["drafted"])
-    # in undercut they meet below the rib, inside the plate, on the far side of the top. Before
-    # pull request #253 the plate was taken for the strip: a solid of 6 faces without the plate,
-    # which passes check. Since then: refused, the model left as it was
+    # in undercut they meet below the rib, inside the plate, on the far side of the top: the plate
+    # is not a strip to swallow (a solid of 6 faces without the plate would pass check); refused,
+    # the model left as it was
     undercut, (u1, u2) = r["undercut"], r["flanks"]
-    if r["wrong"] is not None:
-        assert faces(m, r["wrong"]) == 6 and brep.check(m, r["wrong"]).ok()
-        assert volume(m, r["wrong"]) < 0.02 * volume(m, undercut)
-    else:
-        before = [m.count(t) for t in brep.ShapeType.__members__.values()]
-        for radius in (0.1, 0.2, 0.3):
-            code, message = refusal(brep.fillet_faces, m, undercut, [u1], [u2], radius)
-            assert code == brep.BuildErrc.non_generic_configuration
-            assert "on the far side" in message and "a full round fillet" in message
-        assert [m.count(t) for t in brep.ShapeType.__members__.values()] == before
+    before = [m.count(t) for t in brep.ShapeType.__members__.values()]
+    for radius in (0.1, 0.2, 0.3):
+        code, message = refusal(brep.fillet_faces, m, undercut, [u1], [u2], radius)
+        assert code == brep.BuildErrc.non_generic_configuration
+        assert "on the far side" in message and "a full round fillet" in message
+    assert [m.count(t) for t in brep.ShapeType.__members__.values()] == before
     # the box: the chamfer swallowed, the fillet that of the edge before the chamfer
     assert (faces(m, s), faces(m, c), faces(m, r["f"])) == (6, 7, 7) and brep.check(m, r["f"]).ok()
     assert abs(volume(m, r["f"]) - (2.0 - (1.0 - math.pi / 4.0) * 0.09)) < 1e-9

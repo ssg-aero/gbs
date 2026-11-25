@@ -36,14 +36,9 @@ With two parameters before `d`, `length(curve, u1, u2, 0, True)` is the length b
 The second argument `d` is 0 for a length. With 1 the function returns the speed at the upper
 parameter, the derivative of the length; it serves the solvers below and has little use elsewhere.
 
-A line or a curve extended to infinity has no length, and `gbs.length` does not refuse it: it
-returns a meaningless number with the fixed rule and infinity with the adaptive one. Trim such a
-curve first (`CurveTrimmed`). The functions below, which sample the curve, raise on infinite
-bounds.
-
-:::{note} Fixed after this version
-`gbs.length` of a curve with infinite bounds raises a `ValueError`, with both rules.
-:::
+A line or a curve extended to infinity has no length: `gbs.length` raises a `ValueError` on
+infinite bounds, with both rules. Trim such a curve first (`CurveTrimmed`). The functions below,
+which sample the curve, raise on infinite bounds too.
 
 ## Spreading points along a curve
 
@@ -177,14 +172,3 @@ It is for curves of the plane.
 - The functions on the arc length rest on an interpolated function, precise to about 1e-4 of the
   length with its defaults.
 - No area, no curvature and no geodesic on surfaces.
-- `gbs.max_coordinate` and `gbs.min_coordinate` do not do what their names say in the current
-  version and are not documented here; `gbs.solve_coordinate(curve, i, x)` does return the
-  parameter where the coordinate i of the curve is x.
-
-:::{note} Fixed after this version
-`gbs.max_coordinate(curve, i)` and `gbs.min_coordinate(curve, i)` return the parameter and the
-value of the largest and of the smallest coordinate i over the whole curve; their third argument,
-required in this version, is unused and optional. On the curve
-of [Curves](02_curves.md), the largest ordinate is 2.102 at u = 0.273, where this version returns
-(1.0, 0.25).
-:::

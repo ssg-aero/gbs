@@ -112,6 +112,17 @@ circles; a ruled B-spline otherwise.
   6.216), and the STEP writer also writes any cone of negative angle as the same cone of positive
   angle (`brep4_pr06_fillet_topology.md` § 4.7).
 
+### Variable chamfers, distance and angle
+
+The chamfers whose distances follow laws (`BlendLaw`, which `RadiusLaw` becomes, kept as an alias), and the
+distance-angle chamfers (`chamfer_angle`), come from pull request #241. The contacts are computed piece by piece between the
+kinks of the laws and joined C0, with a crease along the ruling at each kink; the angle is
+measured in the plane normal to the edge from the tangent plane of the reference face at its
+contact, and the second contact is where that line meets the other face; between two B-spline
+contacts on planes, the ruled surface is built exactly on their poles. See the
+[design note](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep7_pr01_variable_chamfers.md),
+§ 4 and § 9.
+
 ## Topology
 
 `fillet` and `chamfer` (`blend.h`) build a new solid:
@@ -315,9 +326,8 @@ Decisions and their reasons:
 
 ## Pockets
 
-**Merged after this version** (pull request #244, merged into master on 23 November 2026): a
-fillet that passes under small faces next to its edge swallows them, as CATIA and SolidWorks do.
-The design note is
+A fillet that passes under small faces next to its edge swallows them, as CATIA and SolidWorks do
+(pull request #244). The design note is
 [`brep_swallowed_faces.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_swallowed_faces.md),
 the note of the pull request
 [`brep_swallowed_faces_pr01.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_swallowed_faces_pr01.md)
@@ -388,8 +398,7 @@ also where the bridge crosses the origin of the circle (§ 6).
 
 ## Conic sections and constant chord
 
-**Merged after this version** (pull request #242, merged into master on 23 November 2026). The
-decisions are in
+Pull request #242. The decisions are in
 [`brep_palier7_blend_sections.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier7_blend_sections.md)
 (§ 4.1 to § 4.3), the work in
 [`brep7_pr02_conic_chordal.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep7_pr02_conic_chordal.md)
@@ -436,10 +445,9 @@ apart:
   times max(c, r) only, every chain of edges failed (code review, § 10 of the note).
 
 r(t) is then the law of a variable fillet of stage 5 (`fillet_law`, the envelope of the balls),
-with the section of the options. Between two planes that law is constant, yet the surface is
-skinned: a rational B-spline on the cylinder, not a cylinder. Fixed after this version: a constant
-chord between planes gives the exact `CylindricalSurface` of the fillet of constant radius, its
-contacts parametrized the same way.
+with the section of the options. Between two planes that law is constant, and the surface is not
+skinned: it is the exact `CylindricalSurface` of the fillet of constant radius, its contacts
+parametrized the same way.
 
 **Corners.** `EdgeBlend::circular` is false for a conic section. A sphere is tried at a corner
 only when all the fillets are arcs of circle; otherwise the corner is a vertex blend of stage 6,
@@ -455,9 +463,8 @@ of a second per edge.
 
 ## G2 sections
 
-**Merged after this version** (pull request #245, merged into master on 23 November 2026): the
-section of a fillet can be a quartic of continuous curvature with the faces
-(`BlendSection::g2()`, `SectionKind::G2`). The decisions of stage 7 are in
+The section of a fillet can be a quartic of continuous curvature with the faces
+(`BlendSection::g2()`, `SectionKind::G2`; pull request #245). The decisions of stage 7 are in
 [`brep_palier7_blend_sections.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier7_blend_sections.md)
 (§ 4.4 for rule C, § 9 for the summary of the stage), the work in
 [`brep7_pr03_g2_sections.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep7_pr03_g2_sections.md)
@@ -528,8 +535,7 @@ against 0.1 s for the arc; 6 s for the 12 cases of the test.
 
 ## Fillets between two faces
 
-**Merged after this version** (pull request #246, merged into master on 24 November 2026):
-`fillet_faces` (`gbs-brep/face_blend.h`) rounds two faces F₁ and F₂ that share no edge, over the
+`fillet_faces` (`gbs-brep/face_blend.h`, pull request #246) rounds two faces F₁ and F₂ that share no edge, over the
 faces between them. The design notes are
 [`brep_palier8_face_blends.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier8_face_blends.md)
 for stage 8 and
@@ -574,31 +580,31 @@ volume within 1e-9; OpenCascade has no face blend of its own.
 
 ### A strip on the far side
 
-**Fixed after this version** (pull request #253, merged into master on 24 November 2026; design
-note [`brep_face_blend_far_side.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_face_blend_far_side.md),
-in French). The check of the strip asked that every point of it be on the same side of the
-result as the virtual edge. That is half of what is needed: a strip far from the fillet and
-outside the solid passes it too. Between the flanks of a rib in undercut, the top is rightly
-refused (the flanks part above it), but the plate is a candidate as well: the flanks meet below
-the rib, inside the plate, the copy closed over the plate is the rib alone down to a sharp V,
-its fillet can be built, and nothing of the plate is in the result. The solid returned had 6
-faces of 10 and passed `check`.
+A strip must lie between the sides and their sharp edge, not only away from the result (pull
+request #253; design note
+[`brep_face_blend_far_side.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_face_blend_far_side.md),
+in French). Asking that every point of the strip be on the same side of the result as the
+virtual edge is half of what is needed: a strip far from the fillet and outside the solid passes
+that too. Between the flanks of a rib in undercut, the top is rightly refused (the flanks part
+above it), but the plate is a candidate as well: the flanks meet below the rib, inside the
+plate, the copy closed over the plate is the rib alone down to a sharp V, its fillet can be
+built, and nothing of the plate is in the result. Without the check below, the solid returned
+has 6 faces of 10 and passes `check`.
 
-Since the fix, once the copy is closed over the strip and before the fillet, every point of the
-strip must be **inside the copy** where the virtual edge is convex (the fillet takes matter
-off), **outside it** where it is concave: the volume between the strip and the virtual edge,
-which the fillet must cross. No point of the strip there: refused, "on the far side". A part of
-it only (a bump past the sides continued): refused, "in part beyond". The copy is checked
-first and its refusal kept for after this one. Of the strips tried, the refusal returned is
-that of the one that went furthest: its fillet refused, else its copy closed (invalid, or the
-strip not under the virtual edge), the first of those. The pockets (`through_pockets` of
-`blend.h`) get the same complement; no wrong pocket was built. A concave strip on the far side
-(a dovetail groove) was already refused, with the message of an invalid copy.
+Once the copy is closed over the strip and before the fillet, every point of the strip must be
+**inside the copy** where the virtual edge is convex (the fillet takes matter off), **outside
+it** where it is concave: the volume between the strip and the virtual edge, which the fillet
+must cross. No point of the strip there: refused, "on the far side". A part of it only (a bump
+past the sides continued): refused, "in part beyond". The copy is checked first and its refusal
+kept for after this one. Of the strips tried, the refusal returned is that of the one that went
+furthest: its fillet refused, else its copy closed (invalid, or the strip not under the virtual
+edge), the first of those. The pockets (`through_pockets` of `blend.h`) have the same check; no
+wrong pocket was built without it. A concave strip on the far side (a dovetail groove) is
+refused earlier, with the message of an invalid copy.
 
 ### Partial strips, laws by position
 
-**Merged after this version** (pull request #249, merged into master on 24 November 2026; design
-note
+Pull request #249 (design note
 [`brep8_pr02_partial_strips_laws.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr02_partial_strips_laws.md),
 in French). Where the sides already share an edge e and a strip runs on from it, the strip is
 swallowed instead of refused:
@@ -617,7 +623,7 @@ swallowed instead of refused:
    chamfered over half a turn, where the chamfer covers the seam of the boss) lies under the
    virtual edge from end to end, which then closes on itself, as round a foot chamfered all the
    way (code review, § 10 of the note).
-3. **The check** is that of PR 1 (completed by pull request #253, see below), on the partial
+3. **The check** is that of the strips above, on the partial
    strip alone: the contacts on the sides, no face
    of the strip cut, its points on the side taken off or filled. Of several candidate strips,
    the refusal returned is that of the first one closed over its copy, not that of the first
@@ -647,8 +653,7 @@ either side of its seam, the torus of the foot without the chamfer within 1e-8.
 
 ## Full round fillets
 
-**Merged after this version** (pull request #251, merged into master on 24 November 2026; design
-note
+Pull request #251 (design note
 [`brep8_pr03_full_round.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr03_full_round.md),
 in French, and the summary of stage 8 in
 [`brep_palier8_face_blends.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier8_face_blends.md)
@@ -690,9 +695,9 @@ face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida,
    isoparametric line halfway between its two edges with M (judged isoparametric within `tol`
    in space, at 17 points), from one crossing of its contour to the other; after the fillet the two pieces are merged (`merge_faces`) and the edges of the
    end faces joined again at the ends of the cut only (`join_edges`).
-7. **The orientation of the face of a blend** (`blend.h`, all blends) is now read at each
+7. **The orientation of the face of a blend** (`blend.h`, all blends) is read at each
    contact, where the normal of the blend is that of the face it touches. The sum of the normals
-   of the two faces, used before, vanishes between parallel flanks and points the wrong way
+   of the two faces, used before this pull request, vanishes between parallel flanks and points the wrong way
    beyond 180°; under 180° both rules agree.
 
 **Measured** (note § 6, 22 cases in 0.4 s): the straight and the drafted rib, the radius within
@@ -714,20 +719,17 @@ that target.
 
 | Limit | Status | Source |
 |---|---|---|
-| Sections of circle only in this version; conic sections and constant chord (pull request #242) and G2 sections (pull request #245) merged after it | Was below the target: options of CATIA and SolidWorks | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier7_blend_sections.md` § 9 |
 | Conic sections: refused on a radius law that kinks (in an edge or at a chain vertex); a kinked law of ρ in pieces for a constant radius, refused with a radius law; the law of ρ mapped linearly onto the centre line between the vertices, approximate on a curved edge | Below the target | `brep7_pr02_conic_chordal.md` § 8 |
-| Constant chord: between planes, a rational B-spline on the cylinder (4e-13), not a cylinder (`exact` false; fixed after this version: an exact `CylindricalSurface`); no G2 section | Below the target; OpenCascade has neither conic nor chord | measured by `conics.py`; `brep7_pr02_conic_chordal.md` § 4.3 |
+| Constant chord: no G2 section | Below the target; OpenCascade has neither conic nor chord | `brep7_pr02_conic_chordal.md` § 8 |
 | G2 sections: vertex blends between G2 fillets G1 only; no constant chord with a G2 section; at a chain vertex where the radius law changes slope, G2 fillets that do not join are refused; a crease where a contact crosses a knot below C3 or a non-periodic seam of a B-spline face; contacts defined by projection on the tangent of the arc, not compared with CATIA and SolidWorks on curved faces | Below the target (G2 vertex blends in CATIA); OpenCascade has no G2 fillet | `brep7_pr03_g2_sections.md` § 8, `brep_palier7_blend_sections.md` § 9 |
-| Chamfers at constant distances only in this version | Below the target; variable chamfers and distance-angle merged after it (pull request #241) | `brep_palier5_variable_fillets.md` § 1.2, `brep_palier6_vertex_blends.md` § 1.2 |
-| An overflow (a fillet rolling over a sharp edge next to it) is refused; a fillet passing under small faces is refused in this version (swallowed by pull request #244, merged after it) | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
-| Pull request #244: no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
-| No face blend (between faces that share no edge) in this version; `fillet_faces` merged after it (pull request #246) | Was below the target: the face-face fillet of CATIA, the face fillet of SolidWorks | `brep_palier4.md` § 9, `brep_palier6_vertex_blends.md` § 1.2 |
-| Fillets between two faces (pull request #246): constant radius only in this version, laws, sections and partial strips merged after it (pull request #249); strips on both sides of a common edge refused; over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8, `brep8_pr02_partial_strips_laws.md` § 10 |
-| Full round fillets (pull request #251, merged after this version), to come: several faces on a side or in the middle (a chain of guides); a middle face closed on itself (the rim of a disc or of a flange, the leading edge of a blade: a loop without end faces); the rounded end of a rib, its end face tangent to the flanks | Below the target: CATIA and SolidWorks take sets of faces and closed faces, and end a rounded rib in a quarter of a sphere | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
+| An overflow (a fillet rolling over a sharp edge next to it) is refused | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
+| Pockets (pull request #244): no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
+| Fillets between two faces: strips on both sides of a common edge refused; over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8, `brep8_pr02_partial_strips_laws.md` § 10 |
+| Full round fillets, to come: several faces on a side or in the middle (a chain of guides); a middle face closed on itself (the rim of a disc or of a flange, the leading edge of a blade: a loop without end faces); the rounded end of a rib, its end face tangent to the flanks | Below the target: CATIA and SolidWorks take sets of faces and closed faces, and end a rounded rib in a quarter of a sphere | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
 | Full round fillets, refused by nature: a middle face ending in a point or in a prow (several faces at an end), where the radius tends to zero | `fillet_faces` takes a face ending in a point | `brep8_pr03_full_round.md` § 9 point 4 |
 | Full round fillets, refused for now and worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides whose edges with the middle face are not isoparametric in one direction, whose cut does not cross its contour exactly twice, or that closes across a seam | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 10 |
 | Full round fillets: the arc of circle only (no conic or G2 section); the torus of a curved rib approximated (1.4e-6), not exact | Below the target | `brep8_pr03_full_round.md` § 9 point 12 |
-| `fillet_faces` between faces that meet on the far side of the strip (the flanks of a rib in undercut) returns a wrong solid in the versions with pull requests #246 and #249; refused since pull request #253. A dovetail groove is refused with the message of an invalid copy, which does not name the cause | A defect, fixed; the message below the target | `brep_face_blend_far_side.md` § 1, § 5 |
+| `fillet_faces` over a strip on the far side: a dovetail groove is refused with the message of an invalid copy, which does not name the cause | The message below the target | `brep_face_blend_far_side.md` § 1, § 5 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
 | No corner mode chosen by the user (a mitre where a vertex blend is possible, or the reverse) | Below the target | `brep_palier6_vertex_blends.md` § 1.2 |
@@ -746,7 +748,7 @@ that target.
 | A linear law continued with its slope can fall to zero past a vertex: refused; a smaller `extension` avoids it | Not compared | `brep5_pr01_variable_geometry.md` § 5 |
 | A setback assumes the parameter of the fillet follows that of the edge (true of the fillets of stages 4 and 5) | Not compared | `brep6_pr03_vertex_blends.md` § 8 |
 | The reference face of an unequal chamfer is the same for every edge | Below OpenCascade, which takes one face per edge | `brep4_pr06_fillet_topology.md` § 9 point 1 |
-| `angular_tol` cannot go much below 1e-6: the normal of the approximated fillets reaches a plateau there; the refusal names `approx_tol` | Not compared | `brep4_pr05_fillet_geometry.md` § 4.4; measured by `fillets.py` |
+| `angular_tol` cannot go much below 1e-6: the normal of the approximated fillets reaches a plateau there | Not compared | `brep4_pr05_fillet_geometry.md` § 4.4; measured by `fillets.py` |
 | `fill_n_sided`: the least bending energy is not the sphere (4 to 8 % on an octant without a guide sphere); precision limited to a few 1e-6 by the weight of the sides; regular domain, slow near corners whose angles differ from it; a hole not convex at a corner refused | Not compared | `brep6_pr02_nsided.md` § 8, `gbs/nsided.h` |
 | Python: `FilletOptions.intersect` and `BlendLune.deviation` are not exposed | Python only | `python/gbsBindBrepOps.cpp` |
 
@@ -770,18 +772,6 @@ gbs read back by OpenCascade are valid, with the same faces and the same volume 
 
 On the first three cases gbs does better than OpenCascade; on the last three the definitions
 differ.
-
-:::{note}
-**Merged after this version** (pull request #241, merged into master): chamfers
-whose distances follow laws (`BlendLaw`, which `RadiusLaw` becomes, kept as an alias), and
-distance-angle chamfers (`chamfer_angle`). The contacts are computed piece by piece between the
-kinks of the laws and joined C0, with a crease along the ruling at each kink; the angle is
-measured in the plane normal to the edge from the tangent plane of the reference face at its
-contact, and the second contact is where that line meets the other face; between two B-spline
-contacts on planes, the ruled surface is built exactly on their poles. See the
-[design note](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep7_pr01_variable_chamfers.md),
-§ 4 and § 9.
-:::
 
 ## See also
 

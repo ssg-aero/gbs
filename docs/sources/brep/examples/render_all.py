@@ -17,24 +17,17 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 # the example scripts, in the order of the chapters of the guide
-CHAPTERS = ["getting_started", "concepts", "building", "exploring", "editing", "sweeps", "booleans", "offsets", "fillets", "nsided", "meshing", "exchange"]
-
-# the scripts of sections on pull requests merged after the version the pages describe: each has
-# `available()`, false while the module loaded lacks the behaviour of its pull request (pockets:
-# pull request #244; conics: #242; g2: #245; face_blends: #246; partial_strips: #249; full_round: #251)
-NEWER = ["pockets", "conics", "g2", "face_blends", "partial_strips", "full_round"]
+CHAPTERS = ["getting_started", "concepts", "building", "exploring", "editing", "sweeps", "booleans", "offsets", "fillets", "pockets", "conics", "g2",
+            "face_blends", "partial_strips", "full_round", "nsided", "meshing", "exchange"]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("chapters", nargs="*", default=CHAPTERS + NEWER, help="example scripts to run (default: all)")
+    parser.add_argument("chapters", nargs="*", default=CHAPTERS, help="example scripts to run (default: all)")
     parser.add_argument("--out", help="folder of the figures (default: docs/sources/brep/images)")
     args = parser.parse_args()
     for name in args.chapters:
         module = importlib.import_module(name)
-        if name in NEWER and not module.available():
-            print(f"skipped {name}: the module loaded lacks its pull request")
-            continue
         module.verify()
         module.render(args.out)
 

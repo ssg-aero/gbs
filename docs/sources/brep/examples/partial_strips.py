@@ -4,11 +4,9 @@ section "Which faces a face fillet swallows" of `docs/sources/brep/guide/08_fill
     python partial_strips.py            # runs the examples and checks their results
     python partial_strips.py --render   # also renders the figures of the section
 
-The behaviour is the one of pull request #249 (stage 8, PR 2: partial strips, laws by position and
-sections of face fillets), merged into master after the version these pages describe:
-`available()` tells whether the module loaded has it. A U channel whose concave edge between its wall and its floor carries a face tapering to a
-point on the edge, a chamfer stopped half way, or a chamfer in the middle of the edge; each is
-filleted between the wall and the floor and compared with the fillet of the sharp edge.
+A U channel whose concave edge between its wall and its floor carries a face tapering to a point on
+the edge, a chamfer stopped half way, or a chamfer in the middle of the edge; each is filleted
+between the wall and the floor and compared with the fillet of the sharp edge.
 """
 from __future__ import annotations
 
@@ -28,11 +26,6 @@ Y = 0.6        # the wall of the U at y = -Y, the floor at z = 0
 U = [(-1.0, -0.6), (1.0, -0.6), (1.0, 1.0), (Y, 1.0), (Y, 0.0), (-Y, 0.0), (-Y, 1.0), (-1.0, 1.0)]
 C = 0.12       # the legs of the face in the corner, at its widest
 CORNER = [(-Y - 0.05, -0.05), (-Y + C + 0.05, -0.05), (-Y - 0.05, C + 0.05)]
-
-
-def available():
-    """Whether the module loaded has the partial strips of pull request #249."""
-    return hasattr(brep, "fillet_faces_chordal")
 
 
 def planar_face(m, points):

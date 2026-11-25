@@ -59,8 +59,7 @@ uses an explicit stack, so that no file overflows the call stack.
 1. **Parse** the text. A syntax error fails with `invalid_file`, its line and column in the
    message.
 2. **Check the unit and the options.** The target unit is `target_unit_mm`, or the unit of the
-   model. A model that is not empty only reads files into its own unit (`invalid_file`;
-   `invalid_options` once fixed after this version); invalid
+   model. A model that is not empty only reads files into its own unit (`invalid_options`); invalid
    face options fail (`invalid_options`). The sizes of the arenas of the model and its unit are
    recorded, for the rollback.
 3. **Read the assemblies.** The products used by a `NEXT_ASSEMBLY_USAGE_OCCURRENCE` and not
@@ -203,7 +202,8 @@ consistent, whatever its loops (design note `step_pr08_occt_compare.md` § 3.4).
 |---|---|---|
 | an entity gbs does not read | reported in `unsupported`, the face that needs it in `failed` | fails with `unsupported_entity` |
 | a face that cannot be built | left out and reported; its shell stays open; the solid is not made and the shell is returned in its place | fails with the code of the builder |
-| a syntax error, a missing file, no shape, a model of another unit | fails with `invalid_file` (a model of another unit: `invalid_options` once fixed after this version) | the same |
+| a syntax error, a missing file, no shape | fails with `invalid_file` | the same |
+| a model of another unit | fails with `invalid_options` | the same |
 
 The reading is partial by default because a file in which one face out of a thousand fails is
 still useful, and the report says exactly what is missing (design note `step_reader.md`

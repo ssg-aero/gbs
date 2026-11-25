@@ -236,7 +236,6 @@ instances follow, the part keys shifted after those of `m`. Both models must hav
 | `erase` does not cascade | by design | design note `brep_pr01_model.md` § 3.2 |
 | `Placement.frame` does not normalize; `inverse` assumes an orthonormal R | by design | design note `step_p2_instances.md` § 7 |
 | Instances are an attribute: each instance is a full copy of the geometry | below the target (no placement in the topology) | design note `step_p2_instances.md` § 3.1 |
-| The `repr` of a `CheckEntry` gives the index of the entity, not its type (`vertex off curve on #4`) | fixed after this version (`vertex off curve on EdgeId(4)`) | `python/gbsBindBrep.cpp` |
 
 ## See also
 

@@ -376,11 +376,10 @@ def verify():
     assert type(x.surface).__name__ == "BSSurfaceRational3d" and not x.exact and x.closed and x.deviation < 1e-5
     assert all(ct.deviation < 1e-5 for ct in x.contacts)
     assert x.deviation < 1e-7 and 1e-4 < r["y"].deviation < 1e-3
-    # a tangency tighter than the normals of the stations can be: refused (the message names approx_tol)
+    # a tangency tighter than the normals of the stations can be: refused, the message names angular_tol
     msg = refused(brep.BuildErrc.non_generic_configuration, brep.fillet_geometry, m, r["tee"], r["saddle"], 0.15,
                   brep.FilletOptions(angular_tol=1e-6))
-    # this version blames approx_tol; once fixed the message names angular_tol
-    assert "cannot be approximated" in msg or "angular_tol" in msg
+    assert "angular_tol" in msg
     assert (r["ch"].a, r["ch"].b) == (r["ch"].t1, r["ch"].t2)
 
     # radius laws

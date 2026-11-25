@@ -80,7 +80,8 @@ closed form (core, slabs, quarter cylinders, eight eighths of a ball) within 1e-
 `chamfer` has two forms. `chamfer(model, solid, edges, distance)` puts the same distance on both
 faces of each edge. `chamfer(model, solid, edges, face, d1, d2)` puts `d1` on `face`, the
 reference face, and `d2` on the other face of each edge; the reference face must be a face of
-every edge given.
+every edge given. Laws along the edges and a chamfer by distance and angle are
+[below](#variable-chamfers-distance-and-angle).
 
 ```{literalinclude} ../examples/fillets.py
 :start-after: "# [chamfers]"
@@ -366,13 +367,9 @@ edge. OpenCascade's fillet of the same root, on the same solid, is not a valid s
 
 ## Pockets swallowed by a fillet
 
-:::{note}
-**Merged after this version** (pull request #244, *Fillets that swallow a pocket (PR 1)*, merged
-into master on 23 November 2026). The results and the figures of this section come from master.
 The script
 [`pockets.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/pockets.py)
-checks them; the tests skip it while the module does not have the behaviour.
-:::
+checks the results of this section.
 
 A fillet can pass under a small face next to its edge without touching it. The two faces of the
 edge meet again past the small face, along another edge between the same two faces. The small
@@ -467,13 +464,9 @@ lets the user pick the edges to keep: below the target.
 
 ## Conic sections and constant chord
 
-:::{note}
-**Merged after this version** (pull request #242, *Stage 7, PR 2: conic sections, fillets of
-constant chord*, merged into master on 23 November 2026). The script
+The script
 [`conics.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/conics.py)
-checks the results of this section; the tests skip it while the module does not have the
-behaviour.
-:::
+checks the results of this section.
 
 `FilletOptions.section` takes the section of the fillets, a `BlendSection`:
 
@@ -575,15 +568,9 @@ to 0.2, the chord held within 1e-6.
 `fillet_chordal_geometry(model, solid, edge, chord)` returns its `EdgeBlend`. The radius is
 found station by station: a secant on r, the ball placed on both faces by Gauss-Newton, the
 balls marched from the middle of the edge; the fillet is then that of the radius law r(t), with
-the section of the options (a conic too). Between two planes the radius is constant, yet the
-surface is a rational B-spline, not a `CylindricalSurface`: it lies on the cylinder of radius
-c/√2 within 4e-13, but `exact` is false and `variable` true.
-
-:::{note}
-**Fixed after this version.** Between two planes, the fillet of constant chord is the
-`CylindricalSurface` of radius c/(2 sin(φ/2)), exact (`exact` true, `variable` false), its contact
-curves parametrized as those of the fillet of constant radius.
-:::
+the section of the options (a conic too). Between two planes the radius is constant and the
+fillet is the `CylindricalSurface` of radius c/(2 sin(φ/2)), exact (`exact` true, `variable`
+false), its contact curves parametrized as those of the fillet of constant radius.
 
 Refused: ρ out of ]0, 1[ (`invalid_bounds`); a conic section on a radius law that kinks, in an
 edge or at a vertex of a chain, and a kinked law of ρ with a radius law
@@ -600,14 +587,10 @@ not rest on both faces. OpenCascade has neither conic sections nor a constant ch
 
 ## Fillets of continuous curvature (G2)
 
-:::{note}
-**Merged after this version** (pull request #245, *Stage 7, PR 3: G2 sections of fillets*, merged
-into master on 23 November 2026). `FilletOptions.section` and `BlendSection` come from pull
-request #242: see [Conic sections and constant chord](#conic-sections-and-constant-chord). The
-script [`g2.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/g2.py)
-checks the results of this section; the tests skip it while the module does not have the
-behaviour.
-:::
+The script
+[`g2.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/g2.py)
+checks the results of this section. `FilletOptions.section` and `BlendSection` are those of
+[Conic sections and constant chord](#conic-sections-and-constant-chord).
 
 The section of a fillet of radius r is an arc of circle. Its curvature jumps from that of the
 faces to 1/r at the contacts, and the reflections on the part break there. A **G2** section is
@@ -699,13 +682,9 @@ continuity there.
 
 ## Fillets between two faces
 
-:::{note}
-**Merged after this version** (pull request #246, *Fillets between two faces over the faces
-between them (stage 8, PR 1)*, merged into master on 24 November 2026). The script
+The script
 [`face_blends.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/face_blends.py)
-checks the results of this section; the tests skip it while the module does not have the
-behaviour.
-:::
+checks the results of this section.
 
 `fillet_faces(model, solid, faces1, faces2, radius, options)` rounds two faces that share no
 edge, as the face-face fillet of CATIA and the face fillet of SolidWorks. The faces between them,
@@ -775,18 +754,17 @@ Refused, the model left as it was:
 - `non_generic_configuration`:
   - a fillet that spills over the strip;
   - faces that do not meet once continued, such as parallel faces (a
-    [full round fillet](#full-round-fillets), pull request #251) or two ribs on a plate that no
+    [full round fillet](#full-round-fillets) instead) or two ribs on a plate that no
     strip joins;
   - faces that meet, once continued, on the far side of the strip: the flanks of a rib in
-    undercut, which meet below the rib and not above its top (see the note below); a strip
+    undercut, which meet below the rib and not above its top (see below); a strip
     that lies in part beyond the sides continued to their sharp edge (a bump past them);
   - a strip that runs round the rest of the solid, as when a chamfer ends on another chamfer: no
     end face touches both sides;
   - faces that share edges in places only, with a strip between them elsewhere (an edge
-    chamfered along part of its length). Pull request #249, merged after this one, swallows a
-    strip next to the common edges (see [below](#which-faces-a-face-fillet-swallows)); a strip
-    elsewhere, not next to those edges, stays refused, as strips on both sides of a common
-    edge.
+    chamfered along part of its length), when the strip is not next to those edges; a strip
+    next to them is swallowed (see [below](#which-faces-a-face-fillet-swallows)). Strips on
+    both sides of a common edge are refused too.
 - `invalid_id`: a side without faces, a dead face, a face of another solid, a face on both sides,
   the faces of a side not joined tangentially (within `angular_tol`).
 
@@ -802,29 +780,19 @@ side of the top: there is no fillet between them over the top.
 :dedent: 4
 ```
 
-:::{note}
-**Fixed after this version** (pull request #253, merged into master on 24 November 2026). Until
-then, `fillet_faces` between the flanks of the rib in undercut took the plate for the strip and
-returned a wrong solid, 6 faces of 10 and the plate gone, which passed `check`. It is now
-refused (`non_generic_configuration`), with a message that names the full round fillet; a
+It is refused (`non_generic_configuration`), with a message that names the full round fillet: a
 strip must lie under the sharp edge of the sides continued, in the volume the fillet takes off
 or adds. Of several candidate strips, the refusal returned is that of the one that went
-furthest. Without the fix, check the number of faces and the volume of the result of
-`fillet_faces` between faces that lean away from each other.
-:::
+furthest.
 
 The search of the strip, the copy closed over it and the check are in
 [the architecture](../architecture/fillets.md#fillets-between-two-faces).
 
 ## Which faces a face fillet swallows
 
-:::{note}
-**Merged after this version** (pull request #249, *Stage 8, PR 2: partial strips, laws by
-position and sections of face fillets*, merged into master on 24 November 2026). The script
+The script
 [`partial_strips.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/partial_strips.py)
-checks the results of this section; the tests skip it while the module does not have the
-behaviour.
-:::
+checks the results of this section.
 
 `fillet_faces` swallows the **strip**: the faces between the two sides, crossed from one side
 to the other without going through either. Two kinds of faces touch both sides:
@@ -938,13 +906,9 @@ the cylinder of radius 0.3, the solid of `fillet_faces` at 0.3.
 
 ## Full round fillets
 
-:::{note}
-**Merged after this version** (pull request #251, *Stage 8, PR 3: full round fillets and summary
-of stage 8*, merged into master on 24 November 2026). The script
+The script
 [`full_round.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/full_round.py)
-checks the results of this section; the tests skip it while the module does not have the
-behaviour.
-:::
+checks the results of this section.
 
 `fillet_full_round(model, solid, faces1, middle, faces2, options)` replaces the face `middle` by
 the fillet tangent to it and to the faces on both sides of it, as the tritangent fillet of CATIA
@@ -1089,6 +1053,26 @@ The volumes follow `FilletOptions.tol`: for the straight rib, 7e-10 from the clo
 default 1e-6, 5e-11 at 1e-7. The station of three faces, the section and the topology are in
 [the architecture](../architecture/fillets.md#full-round-fillets).
 
+## Variable chamfers, distance and angle
+
+The distances of a chamfer can follow a law, and a chamfer can be given by a distance and an
+angle:
+
+- `BlendLaw`, `BlendPoint(edge, at, value)` and `BlendVariation`, a law for any size of a blend
+  (a radius, a distance), with `BlendLaw.linear(edge, v1, v2)` and `BlendLaw.constant(edge,
+  value)`. `RadiusLaw`, `RadiusPoint` and `RadiusVariation` remain, as the same classes, and the
+  keywords `radius`, `r1` and `r2` stay accepted.
+- `chamfer(model, solid, edges, face, d1, d2)` with two laws, and `chamfer(model, solid, edges,
+  law)` with one law on both faces; `chamfer_geometry` with two laws. Where a linear law kinks,
+  the chamfer comes in pieces with a crease between them.
+- `chamfer_angle(model, solid, edges, face, d1, angle)`: the distance `d1` (a number or a law) on
+  `face`, and a constant angle in radians, within ]0, π/2[, from the tangent plane of that face at
+  the contact; `chamfer_angle_geometry` with a constant `d1`.
+- A ruled surface built exactly on the poles of its contacts when both are B-splines on planes
+  (a hyperbolic paraboloid for a linear law along a straight edge), marked `exact`.
+
+Source: design note `brep7_pr01_variable_chamfers.md`, § 3 to § 5.
+
 ## Options
 
 `FilletOptions` holds the options of `fillet`, `chamfer`, `fillet_geometry` and
@@ -1101,7 +1085,7 @@ default 1e-6, 5e-11 at 1e-7. The station of three faces, the section and the top
 | `angular_tol` | 1e-5 | largest sine of the angle of the normal of an approximated fillet to the exact one |
 | `extension` | 1 | length of the blend past each end of an open edge, in radius (fillet) or largest distance (chamfer) |
 | `setbacks` | `()` | the setbacks of fillets at vertex blends (`fillet` only) |
-| `section` | circular | the section of the fillets: `BlendSection.circular()`, `conic(rho)`, `g2()` (pull requests #242 and #245, merged after this version) |
+| `section` | circular | the section of the fillets: `BlendSection.circular()`, `conic(rho)`, `g2()` |
 
 The options of the intersection of the offset faces (`intersect` in C++) are not in Python.
 
@@ -1117,8 +1101,7 @@ and 8 times further. Looser tolerances give a lighter surface: the fillet of the
 cylinders, 5.4e-8 from the rolling ball with the default tolerances (258 poles along it), is
 1.4e-4 from it with 1e-3 (34 poles).
 An `angular_tol` of 1e-6 is not reached on that fillet: it is refused, with a message that names
-`approx_tol` (fixed after this version: the message names the tolerance missed, here
-`angular_tol`).
+the tolerance missed, here `angular_tol`.
 
 ## Errors
 
@@ -1154,22 +1137,15 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
 
 ## Limits
 
-- In this version the sections of the fillets are arcs of circle only. Conic sections and a
-  constant chord (pull request #242, see [above](#conic-sections-and-constant-chord)) and G2
-  sections (pull request #245, see [above](#fillets-of-continuous-curvature-g2)) were merged after
-  it.
-- A fillet of constant chord between two planes is a rational B-spline lying on the cylinder,
-  not a cylinder: below the target. Fixed after this version (an exact cylinder).
-- The distances of a chamfer are constant in this version (see the box below for pull request
-  #241, merged after it).
-- There is no face blend (a fillet between two faces that share no edge) in this version. Pull
-  request #246, merged after it, adds `fillet_faces` (see [above](#fillets-between-two-faces)),
-  and pull request #249 its laws, its sections and the partial strips; when the sides face each
-  other over two strips, the smaller one that passes the check is filleted, without a refusal.
-  Between faces that meet on the far side of the strip (the flanks of a rib in undercut), the
-  versions before pull request #253 return a wrong solid; it is refused since.
-- Full round fillets (pull request #251, merged after this version) leave three ranks of
-  shapes refused, each with a message that names the case:
+- The sections of the fillets: an arc of circle, a conic, a constant chord, a G2 quartic. A
+  conic section is refused on a radius law that kinks; a full round fillet has the arc of
+  circle only.
+- A fillet between two faces: when the sides face each other over two strips, the smaller one
+  that passes the check is filleted, without a refusal. A chamfer ending on another chamfer, a
+  strip that is not next to the common edges and strips on both sides of a common edge are
+  refused.
+- Full round fillets leave three ranks of shapes refused, each with a message that names the
+  case:
   - to come: several faces on a side or in the middle, joined tangentially; a middle face
     closed on itself (the rim of a disc or of a flange, the leading edge of a blade); the
     rounded end of a rib, which CATIA and SolidWorks end in a quarter of a sphere;
@@ -1178,8 +1154,7 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   - refused for now, worked round by splitting the face first: a middle face with a hole, or
     meeting a side along several edges.
 
-  The section is the arc of circle only, and the torus of a curved rib is approximated, not
-  exact.
+  The torus of a curved rib is approximated, not exact.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.
@@ -1187,35 +1162,13 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   and chamfers.
 - The reference face of an unequal chamfer is the same for all its edges.
 - A fillet that rolls over a sharp edge next to it (an overflow) is refused. A fillet that passes
-  under a small face is refused in this version; pull request #244, merged after it, swallows it
-  (see [above](#pockets-swallowed-by-a-fillet)).
+  under a small face swallows it (see [above](#pockets-swallowed-by-a-fillet)), but not under a
+  chamfer, across the seam of a face, or between the two ends of one edge.
 - An edge that meets the face at its end at a grazing angle (19° in the case measured) can need
   the blend continued further than a B-spline face allows: it is refused.
 
 The architecture page lists every limit with its status against CATIA, SolidWorks and
 OpenCascade: [Fillets: known limits](../architecture/fillets.md#known-limits).
-
-:::{note}
-**Merged after this version: variable chamfers** (pull request #241, *Stage 7, PR 1: variable
-chamfers*, merged into master).
-
-The pull request adds:
-
-- `BlendLaw`, `BlendPoint(edge, at, value)` and `BlendVariation`, a law for any size of a blend
-  (a radius, a distance), with `BlendLaw.linear(edge, v1, v2)` and `BlendLaw.constant(edge,
-  value)`. `RadiusLaw`, `RadiusPoint` and `RadiusVariation` remain, as the same classes, and the
-  keywords `radius`, `r1` and `r2` stay accepted.
-- `chamfer(model, solid, edges, face, d1, d2)` with two laws, and `chamfer(model, solid, edges,
-  law)` with one law on both faces; `chamfer_geometry` with two laws. Where a linear law kinks,
-  the chamfer comes in pieces with a crease between them.
-- `chamfer_angle(model, solid, edges, face, d1, angle)`: the distance `d1` (a number or a law) on
-  `face`, and a constant angle in radians, within ]0, π/2[, from the tangent plane of that face at
-  the contact; `chamfer_angle_geometry` with a constant `d1`.
-- A ruled surface built exactly on the poles of its contacts when both are B-splines on planes
-  (a hyperbolic paraboloid for a linear law along a straight edge), marked `exact`.
-
-Source: design note `brep7_pr01_variable_chamfers.md`, § 3 to § 5.
-:::
 
 ## See also
 

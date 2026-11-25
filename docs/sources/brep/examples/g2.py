@@ -4,10 +4,8 @@ section "Fillets of continuous curvature" of `docs/sources/brep/guide/08_fillets
     python g2.py            # runs the examples and checks their results
     python g2.py --render   # also renders the figures of the section
 
-The behaviour is the one of pull request #245 (stage 7, PR 3), merged into master after the
-version these pages describe: `available()` tells whether the module loaded has it. The edge of a
-box filleted with the arc and with the G2 quartic, the contacts and the curvature across, the
-corner of three G2 fillets, a radius law, the refusals.
+The edge of a box filleted with the arc and with the G2 quartic, the contacts and the curvature
+across, the corner of three G2 fillets, a radius law, the refusals.
 """
 from __future__ import annotations
 
@@ -24,11 +22,6 @@ brep = gbs.brep
 # the area of the G2 section of rule C at right angles, over r^2 (the arc: 1 - pi / 4);
 # design note brep7_pr03_g2_sections.md, recomputed without gbs by its test
 G2_AREA = 0.23208374949396718
-
-
-def available():
-    """Whether the module loaded has the G2 section (pull request #245)."""
-    return hasattr(brep.SectionKind, "G2") if hasattr(brep, "SectionKind") else False
 
 
 def curvature(surface, u, v):
@@ -101,7 +94,7 @@ def chapter():
 
 
 def verify():
-    """Checks every claim of the section (requires pull request #245)."""
+    """Checks every claim of the section."""
     r = chapter()
     m, s, edge, o, g = r["m"], r["s"], r["edge"], r["o"], r["g"]
     for k in ("smooth", "arc", "rounded", "swelling"):

@@ -138,15 +138,11 @@ so. One face turned is enough to make it false; sewing the faces again would tur
 ```
 
 The accessors of the model return copies. To change an entity, change the copy and write it
-back with `set_shell`, `set_edge` and so on. The lists inside a copy are copies too: assigning to
-`shell.faces[0]` changes nothing; assign the whole list, made with `list(...)` as above.
-
-:::{note}
-**Fixed after this version.** `Shell.faces`, `Wire.coedges`, `Face.wires`, `Solid.voids` and
-`Compound.shapes` return tuples: `shell.faces[0] = ...` raises instead of changing nothing, and a
-comparison with a list is false (`solid.voids == []`); compare `list(solid.voids)`. They are still
-replaced by assigning a sequence.
-:::
+back with `set_shell`, `set_edge` and so on. `Shell.faces`, `Wire.coedges`, `Face.wires`,
+`Solid.voids` and `Compound.shapes` are tuples: `shell.faces[0] = ...` raises; make a list with
+`list(...)` as above, change it, and assign it whole (any sequence is accepted). A tuple is not
+equal to a list: `solid.voids == []` is false for a solid without voids, compare
+`list(solid.voids)` or test `not solid.voids`.
 
 For a wire, `is_closed` tells whether the last co-edge ends where the first one starts, and
 `is_chained` whether each co-edge ends where the next one starts:
@@ -230,7 +226,7 @@ a new model without `target_unit_mm`, it is in millimetres:
 ```
 
 A unit of 0 or less is refused, and so is a file read with `target_unit_mm` into a model of
-another unit (`invalid_file`; `invalid_options` once fixed after this version).
+another unit (`invalid_options`).
 
 ## Errors
 

@@ -110,8 +110,8 @@ only if the curve does not need it. Both take a tolerance, the largest move of t
   ([Parametrization](../concepts/parametrization.md)).
 - `copyPoles(poles)` replaces the poles by as many others, and raises a `ValueError` for another
   number. `pole(i)` reads one pole: the list returned is a copy, and changing it leaves the curve
-  as it was. After this version, `set_pole(i, pole)` replaces one pole, and
-  `set_pole(i, j, pole)` one pole of a surface.
+  as it was. `set_pole(i, pole)` replaces one pole, and `set_pole(i, j, pole)` one pole of a
+  surface.
 
 ```{image} ../images/cu_trim_extend.png
 :alt: The curve in grey; the part between u = 0.2 and u = 0.7 in red with its own control polygon; dashed straight continuations beyond both ends
@@ -204,11 +204,8 @@ surface: its point at t is the point of the surface at (u, v) = `uv.value(t)`.
 The curve lies on the surface exactly, whatever the surface. This is how the BREP kernel keeps
 the edges of a face on its surface ([Pcurves](../../brep/concepts/pcurves.md)).
 
-:::{note} Fixed after this version
-In this version, use the points and the first derivative of a `CurveOnSurface`: its second
-derivative is wrong. With the correction, the second derivative is right; the orders above raise a
-`RuntimeError` in both.
-:::
+A `CurveOnSurface` gives its points and its first two derivatives; the orders above raise a
+`RuntimeError`.
 
 ## Lines and circles
 

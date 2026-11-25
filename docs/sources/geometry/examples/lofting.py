@@ -18,9 +18,6 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
-# True when the pygbs module loaded has the corrections made after the documented version (the
-# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
-FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
 
 CHORD = gbs.KnotsCalcMode.CHORD_LENGTH
 
@@ -182,11 +179,7 @@ def verify():
     u1, u2, _, _ = big.bounds()
     assert abs(u2 - 3141.46) < 0.01
     off = max(abs(math.hypot(*big.value(t, 0.0)[:2]) - 1000.0) for t in np.linspace(u1, u2, 2001))
-    if FIXED:
-        assert big.nPolesU() == 18 and off < 2e-4
-    else:
-        # the documented version doubles a knot and gives a wrong surface
-        assert big.nPolesU() == 20 and abs(off - 521.6) < 0.1
+    assert big.nPolesU() == 18 and off < 2e-4
     try:
         gbs.loftbs([low, high], 3)
     except TypeError:

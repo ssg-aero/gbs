@@ -4,10 +4,8 @@ section "Conic sections and constant chord" of `docs/sources/brep/guide/08_fille
     python conics.py            # runs the examples and checks their results
     python conics.py --render   # also renders the figures of the section
 
-The behaviour is the one of pull request #242 (stage 7, PR 2), merged into master after the
-version these pages describe: `available()` tells whether the module loaded has it. The edge of a
-box filleted with conics of several rho, a law of rho, the fillets of constant chord of a prism on
-a pentagon and of the rim of a cylinder cut by a tilted plane, the refusals.
+The edge of a box filleted with conics of several rho, a law of rho, the fillets of constant chord
+of a prism on a pentagon and of the rim of a cylinder cut by a tilted plane, the refusals.
 """
 from __future__ import annotations
 
@@ -24,11 +22,6 @@ brep = gbs.brep
 
 RHO_CIRCLE = math.cos(math.pi / 4) / (1.0 + math.cos(math.pi / 4))   # 0.4142...
 PENTAGON = [(0.0, 0.0), (2.0, 0.0), (2.6, 0.6), (2.6, 1.6), (0.0, 1.6)]
-
-
-def available():
-    """Whether the module loaded has conic sections (pull request #242)."""
-    return hasattr(brep, "fillet_chordal")
 
 
 def conic_area(r, rho, n=20000):
@@ -125,7 +118,7 @@ def chapter():
 
 
 def verify():
-    """Checks every claim of the section (requires pull request #242)."""
+    """Checks every claim of the section."""
     r = chapter()
     m, s, edge = r["m"], r["s"], r["edge"]
     for k in ("ridge", "even", "lip"):
@@ -176,11 +169,9 @@ def verify():
     # the chord of the box edge: the fillet of radius c / sqrt(2)
     box_chord = brep.fillet_chordal(m, s, [edge], 0.4)
     assert abs(volume(m, box_chord) - volume(m, brep.fillet(m, s, [edge], 0.4 / math.sqrt(2.0)))) < 1e-7
-    # its surface: in this version a rational B-spline on the cylinder of that radius; once fixed,
-    # the cylinder itself, exact
+    # its surface: the cylinder of that radius, exact
     g = brep.fillet_chordal_geometry(m, s, edge, 0.4)
-    assert (type(g.surface).__name__ == "BSSurfaceRational3d" and not g.exact and g.variable) or (
-        type(g.surface).__name__ == "CylindricalSurface" and g.exact and not g.variable)
+    assert type(g.surface).__name__ == "CylindricalSurface" and g.exact and not g.variable
     u1, u2, v1, v2 = g.surface.bounds()
     rc = 0.4 / math.sqrt(2.0)
     for i in range(11):

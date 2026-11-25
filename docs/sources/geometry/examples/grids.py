@@ -17,9 +17,6 @@ import numpy as np
 
 import pygbs.gbs as gbs
 
-# True when the pygbs module loaded has the corrections made after the documented version (the
-# defects of docs/sources/geometry/limits.md): the checks below then expect the corrected results
-FIXED = gbs.rotate([1.0, 0.0], 0.0) is not None
 
 CHORD = gbs.KnotsCalcMode.CHORD_LENGTH
 N_ACROSS, N_ALONG = 13, 31
@@ -108,7 +105,7 @@ def on_a_surface():
     stations = [0.0, 0.25, 0.5, 0.75, 1.0]      # the curves u = constant and v = constant that are held
     points, n_fast, n_slow, _, _ = gbs.tfi_mesh(surface, stations, stations, 21, 11)
     # between the curves held the points are near the surface, not on it: put each on it
-    on_surface = [surface.value(*gbs.extrema_surf_pnt(surface, p, 1e-9)[:2]) for p in points]
+    on_surface = gbs.project_points(surface, points, 1e-9)
     # [/surface]
     return surface, points, on_surface, n_fast, n_slow
 
@@ -158,16 +155,12 @@ def verify():
         return max(gbs.extrema_surf_pnt(surface, p, 1e-9)[2] for p in pts)
 
     assert 1e-4 < gap(points) < 2e-3 and gap(on_surface) < 1e-9
-    # project_points: the list is copied on its way to C++, and stays as it was. The documented
-    # version returns nothing; with the corrections, the points on the surface
+    # project_points returns the points on the surface; the list given is copied on its way to
+    # C++, and stays as it was. The same points, each put on the surface by its closest point
     before = [list(p) for p in points]
-    projected = gbs.project_points(surface, before, 1e-9)
-    assert before == [list(p) for p in points]
-    if FIXED:
-        assert len(projected) == len(points) and gap(projected) < 1e-9
-        assert max(math.dist(p, q) for p, q in zip(projected, on_surface)) < 1e-9
-    else:
-        assert projected is None
+    assert gbs.project_points(surface, before, 1e-9) == on_surface and before == [list(p) for p in points]
+    by_hand = [surface.value(*gbs.extrema_surf_pnt(surface, p, 1e-9)[:2]) for p in points]
+    assert max(math.dist(p, q) for p, q in zip(on_surface, by_hand)) < 1e-9
     # with the four sides only, the mesh is much farther from the surface
     rough = gbs.tfi_mesh(surface, [0.0, 1.0], [0.0, 1.0], 21, 11)[0]
     assert gap(rough) > 5e-2

@@ -4,10 +4,8 @@
     python pockets.py            # runs the examples and checks their results
     python pockets.py --render   # also renders the figures of the section
 
-The behaviour is the one of pull request #244, merged into master after the version these pages
-describe: `available()` tells whether the module loaded has it. The rim of a cylinder cut by a tilted plane
-(a sliver of the top between the arcs of the rim), a shallow flat across the edge of a box, a bump
-in the inner corner of an L.
+The rim of a cylinder cut by a tilted plane (a sliver of the top between the arcs of the rim), a
+shallow flat across the edge of a box, a bump in the inner corner of an L.
 """
 from __future__ import annotations
 
@@ -124,18 +122,6 @@ def faces(m, s):
     return len(brep.explore_faces(m, s))
 
 
-def available():
-    """Whether the module loaded swallows pockets (pull request #244): the
-    rim of the cut cylinder is filleted at r = 0.14, refused before."""
-    m = brep.Model()
-    s, rim = tilted_cut(m, 2.0)
-    try:
-        brep.fillet(m, s, rim, 0.14)
-    except brep.BRepError:
-        return False
-    return True
-
-
 def chapter():
     m = brep.Model()
 
@@ -191,7 +177,7 @@ def chapter():
 
 
 def verify():
-    """Checks every claim of the section (requires pull request #244)."""
+    """Checks every claim of the section."""
     r = chapter()
     m = r["m"]
     for k in ("filleted", "reference", "by_arcs", "mitred", "rounded", "plain_round", "ell_round",

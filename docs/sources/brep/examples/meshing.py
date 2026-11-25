@@ -112,10 +112,10 @@ def tutorial(out: pathlib.Path):
     o = brep.MeshOptions()
     print(o.deflection, o.angle, o.max_edge)        # 0.0 0.5 0.0
     print(o.max_points, math.degrees(o.min_angle))  # 200000 20.0
-    lo, hi = brep.bounding_box(m, s)
+    lo, hi = brep.exact_bounding_box(m, s)          # [-1, 1]^3 for the unit sphere
     d0 = 1e-3 * np.linalg.norm(np.subtract(hi, lo))
     same = brep.mesh(m, s, brep.MeshOptions(deflection=d0))
-    print(len(brep.mesh(m, s).triangles), len(same.triangles))  # 3792 3792
+    print(len(brep.mesh(m, s).triangles), len(same.triangles))  # 3648 3648
     # [/default]
     r.update(d0=d0)
 
@@ -268,23 +268,22 @@ def verify():
     assert math.isclose(np.einsum("ij,ij->i", v[t[:, 0]], np.cross(v[t[:, 1]], v[t[:, 2]])).sum() / 6, sm.volume(),
                         rel_tol=1e-12)
 
-    # the default options: the deflection 1e-3 of the diagonal of the box, sampled in this version
-    # (bounding_box), exact once fixed after it (exact_bounding_box: [-1, 1]^3 on the unit sphere)
+    # the default options: the deflection 1e-3 of the diagonal of the exact box (exact_bounding_box:
+    # [-1, 1]^3 on the unit sphere); the sampled box (bounding_box) is 2.5 % smaller
     o = brep.MeshOptions()
     assert (o.deflection, o.angle, o.max_edge, o.max_points) == (0.0, 0.5, 0.0, 200000)
     assert math.isclose(o.min_angle, math.radians(20.0))
     default = brep.mesh(m, s)
     d0 = r["d0"]
-    if hasattr(brep, "exact_bounding_box"):
-        lo, hi = brep.exact_bounding_box(m, s)
-        assert np.allclose(lo, [-1.0] * 3, atol=1e-9) and np.allclose(hi, [1.0] * 3, atol=1e-9)
-        exact = 1e-3 * np.linalg.norm(np.subtract(hi, lo))
-        assert 0.97 < d0 / exact < 0.98          # the sampled box: 2.5 % smaller
-        d0 = exact
+    lo, hi = brep.exact_bounding_box(m, s)
+    assert np.allclose(lo, [-1.0] * 3, atol=1e-9) and np.allclose(hi, [1.0] * 3, atol=1e-9)
+    assert math.isclose(d0, 1e-3 * np.linalg.norm(np.subtract(hi, lo)))
+    lo, hi = brep.bounding_box(m, s)
+    assert 0.97 < 1e-3 * np.linalg.norm(np.subtract(hi, lo)) / d0 < 0.98
     same = brep.mesh(m, s, brep.MeshOptions(deflection=d0))
     assert len(default.triangles) == len(same.triangles)
     assert np.array_equal(default.triangles, same.triangles)
-    assert near(len(same.triangles), 3792) or hasattr(brep, "exact_bounding_box")
+    assert near(len(same.triangles), 3648)
 
     # the arrays of the cylinder
     cm = r["cyl_mesh"]
@@ -325,8 +324,7 @@ def verify():
     assert near(len(fine.triangles), 296) and sides.max() <= 0.5 + 1e-12
     limited = r["limited"]
     assert len(limited.incomplete) == 1 and limited.open_sides() == 0
-    # also listed in folded in this version; only in incomplete once fixed
-    assert limited.folded in (limited.incomplete, [])
+    assert limited.folded == []          # stopped early: listed in incomplete only
     cone_meshes = [brep.mesh(m, r["cone"], brep.MeshOptions(deflection=1e-2, min_angle=a))
                    for a in (math.radians(20.0), 0.0)]
     assert all(near(len(x.triangles), e) for x, e in zip(cone_meshes, (932, 64)))

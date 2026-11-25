@@ -221,7 +221,8 @@ def iges(out: pathlib.Path):
     writer.write(str(out / "cylinder.igs"))
     print(report.faces, report.wires, report.free_edges)    # 3 3 0
     print(report.approximated_surfaces)         # 0: exact NURBS
-    print(report.approximated_curves)           # 4: pcurves on the cylinder
+    print(report.approximated_curves)           # 5: pcurves on the cylinder
+    print(report.lost_segments)                 # 0: every boundary whole
     # [/iges]
     return dict(m=m, cylinder=cylinder, report=report, path=out / "cylinder.igs")
 
@@ -287,8 +288,7 @@ def verify():
         brep.read_step(mm, STEP_DIR / "box.stp", target_unit_mm=25.4)
         assert False
     except brep.BRepError as error:
-        # invalid_file in this version, invalid_options once fixed
-        assert error.code in (brep.BuildErrc.invalid_file, brep.BuildErrc.invalid_options)
+        assert error.code == brep.BuildErrc.invalid_options
     # angles in degrees
     assert brep.read_step(brep.Model(), STEP_DIR / "cone.stp")[1].angle_unit == "DEGREE"
     # torus elbow: analytic surfaces, a seam inserted
@@ -468,18 +468,17 @@ def verify():
 
         g = iges(out)
         rep = g["report"]
-        # once the boundaries of natural faces are fixed, a wire through its first vertex starts in the
-        # middle of a co-edge: one more pcurve (5) and two more composite segments; nothing lost
-        fixed = hasattr(rep, "lost_segments")
+        # a wire through its first vertex starts in the middle of a co-edge: one pcurve more (5)
+        # than the co-edges on the cylinder, two composite segments more; nothing lost
         assert (rep.faces, rep.wires, rep.free_edges, rep.approximated_surfaces, rep.approximated_curves) == (
-            3, 3, 0, 0, 5 if fixed else 4)
-        assert not fixed or rep.lost_segments == 0
+            3, 3, 0, 0, 5)
+        assert rep.lost_segments == 0
         assert rep.over_tolerance == 0 and 0 < rep.max_deviation <= 1e-5
         entities = {}
         lines = [x for x in g["path"].read_text().splitlines() if len(x) >= 73 and x[72] == "D"]
         for i in range(0, len(lines), 2):
             entities[int(lines[i][0:8])] = entities.get(int(lines[i][0:8]), 0) + 1
-        assert entities == {102: 6, 126: 14 if fixed else 12, 128: 3, 142: 3, 144: 3}
+        assert entities == {102: 6, 126: 14, 128: 3, 142: 3, 144: 3}
         # a box: no approximation at all
         bm = brep.Model()
         rep = gbs.IgesWriter().add_brep(bm, brep.read_step(bm, STEP_DIR / "box.stp")[0])
