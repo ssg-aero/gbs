@@ -11,10 +11,10 @@ function overloaded on its arguments. Everything is in double precision. The C++
 functions ([C++ reference](cpp.md)); what exists in C++ only is listed at the end of each chapter
 of the guide and in [Using the C++ API](../guide/16_cpp.md).
 
-Some names double others ([Known limits](../limits.md) lists them with the defects known in the
-functions of this page): `extention_to_point` and `extention_to_curve` beside `extended_to_point`
-and `extended_to_curve`, `build_derivate` beside `derivative_curve`, `loftbs` beside `loft`. `join`
-on two curves does not check that they meet; `join_curves` does.
+Some names double others ([Known limits](../limits.md)): `extention_to_point` and
+`extention_to_curve` beside `extended_to_point` and `extended_to_curve`, `build_derivate` beside
+`derivative_curve`, `loftbs` beside `loft`. `join` on two curves checks that they meet only when
+given a tolerance (`tol`); `join_curves` always does.
 
 ## Points and vectors
 
@@ -773,4 +773,4 @@ its plotting library, which pygbs does not install.
 
 These names of `pygbs.gbs` are in the
 [Python reference of the BREP kernel](../../brep/reference/python.md), with the operations that use
-them: `OffsetSurface`, `fill_n_sided`, `Ribbon`, `NSidedOptions`, `GuideSphere`, `NSidedSurface`, `IgesWriter`, `IgesExportReport`. So is everything in `pygbs.gbs.brep`.
+them: `OffsetSurface`, `fill_n_sided`, `Ribbon`, `NSidedOptions`, `GuideSphere`, `NSidedSurface`, `IgesWriter`, `IgesExportReport`, `IgesModel`, `IgesUnit`. So is everything in `pygbs.gbs.brep`.

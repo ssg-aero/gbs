@@ -105,6 +105,10 @@ See [the chapter of the guide](../guide/02_building_shapes.md).
 .. autofunction:: pygbs.gbs.brep.set_instance
 
 .. autofunction:: pygbs.gbs.brep.instance
+
+.. autofunction:: pygbs.gbs.brep.equal
+
+.. autofunction:: pygbs.gbs.brep.first_difference
 ```
 
 ## Errors
@@ -195,6 +199,8 @@ See [the chapter of the guide](../guide/03_exploring.md).
 .. autofunction:: pygbs.gbs.brep.is_orientable
 
 .. autofunction:: pygbs.gbs.brep.bounding_box
+
+.. autofunction:: pygbs.gbs.brep.exact_bounding_box
 
 .. autofunction:: pygbs.gbs.brep.signed_volume
 
@@ -354,15 +360,51 @@ See [the chapter of the guide](../guide/08_fillets_and_chamfers.md).
 
 .. autofunction:: pygbs.gbs.brep.chamfer
 
+.. autofunction:: pygbs.gbs.brep.chamfer_angle
+
+.. autofunction:: pygbs.gbs.brep.fillet_chordal
+
+.. autofunction:: pygbs.gbs.brep.fillet_faces
+
+.. autofunction:: pygbs.gbs.brep.fillet_faces_chordal
+
+.. autofunction:: pygbs.gbs.brep.fillet_full_round
+
 .. autofunction:: pygbs.gbs.brep.fillet_geometry
 
 .. autofunction:: pygbs.gbs.brep.chamfer_geometry
+
+.. autofunction:: pygbs.gbs.brep.chamfer_angle_geometry
+
+.. autofunction:: pygbs.gbs.brep.fillet_chordal_geometry
+
+.. autofunction:: pygbs.gbs.brep.full_round_geometry
 
 .. autoclass:: pygbs.gbs.brep.FilletOptions
    :members:
    :undoc-members:
 
+.. autoclass:: pygbs.gbs.brep.BlendSection
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.SectionKind
+   :members:
+   :undoc-members:
+
 .. autoclass:: pygbs.gbs.brep.Setback
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.BlendLaw
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.BlendPoint
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.BlendVariation
    :members:
    :undoc-members:
 
@@ -486,6 +528,14 @@ See [the chapter of the guide](../guide/11_data_exchange.md).
    :members:
    :undoc-members:
 
+.. autoclass:: pygbs.gbs.IgesModel
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesUnit
+   :members:
+   :undoc-members:
+
 .. autoclass:: pygbs.gbs.brep.PolygonMesh
    :members:
    :undoc-members:
@@ -495,4 +545,14 @@ See [the chapter of the guide](../guide/11_data_exchange.md).
 .. autofunction:: pygbs.gbs.brep.read_obj_text
 
 .. autoexception:: pygbs.gbs.brep.ObjError
+
+.. autofunction:: pygbs.gbs.brep.write_brep
+
+.. autofunction:: pygbs.gbs.brep.write_brep_text
+
+.. autofunction:: pygbs.gbs.brep.write_brep_compact_text
+
+.. autofunction:: pygbs.gbs.brep.read_brep
+
+.. autofunction:: pygbs.gbs.brep.read_brep_text
 ```

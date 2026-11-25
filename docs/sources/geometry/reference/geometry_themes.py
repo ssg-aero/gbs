@@ -69,7 +69,7 @@ THEMES = [
 
 # names of pygbs.gbs documented in the reference of the BREP kernel, with what uses them
 IN_BREP = ["OffsetSurface", "fill_n_sided", "Ribbon", "NSidedOptions", "GuideSphere", "NSidedSurface", "IgesWriter",
-           "IgesExportReport"]
+           "IgesExportReport", "IgesModel", "IgesUnit"]
 
 # the plotting modules written in Python
 MODULES = [("pygbs.vistaplot", "PyVista"), ("pygbs.plotlyplot", "Plotly"), ("pygbs.vtkplot", "VTK")]
