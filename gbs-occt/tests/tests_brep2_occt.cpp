@@ -1178,3 +1178,190 @@ TEST(tests_brep2_occt, vertex_blends)
         CHECK(volume(mk.Shape()) - volume(back) <= 0.02);
     }
 }
+
+TEST(tests_brep2_occt, variable_chamfers)
+{
+    // stage 7, PR 1: chamfers of two distances (AddDD) and of a distance and an angle (AddDA), at
+    // right angles and at 120 degrees; gbs builds them through its laws (constant here, as OCCT
+    // has none): the same volumes, the same faces, both valid
+    const point<double, 3> X{1., 0., 0.}, Z{0., 0., 1.};
+    const double c = std::cos(2. * std::numbers::pi / 3.), s3 = std::sin(2. * std::numbers::pi / 3.);
+    struct Case
+    {
+        std::vector<point<double, 3>> base;
+        point<double, 3> edge, face; // a point of the edge, a point of the face of d1
+        bool angle;
+        double d1, d2; // d2: the angle in radians
+        const char *name;
+    };
+    const std::vector<Case> cases{
+        {{{0., 0., 0.}, {3., 0., 0.}, {3., 1., 0.}, {0., 1., 0.}}, {1.5, 1., 1.}, {1.5, 0.5, 1.}, false, 0.1, 0.3, "chamfer_dd"},
+        {{{0., 0., 0.}, {3., 0., 0.}, {3., 1., 0.}, {0., 1., 0.}}, {1.5, 1., 1.}, {1.5, 0.5, 1.}, true, 0.3, std::numbers::pi / 6., "chamfer_da"},
+        {{{0., 0., 0.}, {3., 0., 0.}, {3., 2. * s3, 0.}, {2. * c, 2. * s3, 0.}}, {0., 0., 0.5}, {1., 0., 0.5}, true, 0.5, 40. * std::numbers::pi / 180., "chamfer_da_120"},
+    };
+    for (const auto &k : cases)
+    {
+        INFO(k.name);
+        Model<double> m;
+        const auto s = gbs_solid(m, make_prism(m, gbs_polygon(m, k.base, Z, X), point<double, 3>{0., 0., 1.}));
+        const auto ref = to_occt(m, s, std::string(k.name) + "_source");
+        const auto e = gbs_edge_near(m, s, k.edge);
+        auto bounds_edge = [&](FaceId x) {
+            for (auto w : m.face(x).wires)
+                for (const auto &ce : m.wire(w).coedges)
+                    if (ce.edge == e)
+                        return true;
+            return false;
+        };
+        FaceId f{};
+        for (auto x : explore<FaceId>(m, ShapeId{s}))
+            if (const auto *pl = dynamic_cast<const Plane<double> *>(m.face(x).surface.get()))
+            {
+                const auto uv = pl->parameters(k.face);
+                if (norm(pl->value(uv[0], uv[1]) - k.face) < 1e-9 && bounds_edge(x))
+                    f = x;
+            }
+        REQUIRE(f.valid());
+        const auto g = k.angle ? unwrap(chamfer_angle(m, s, std::vector{e}, f, k.d1, k.d2))
+                               : unwrap(chamfer(m, s, std::vector{e}, f, BlendLaw<double>::constant(e, k.d1), BlendLaw<double>::constant(e, k.d2)));
+        BRepFilletAPI_MakeChamfer mk(ref);
+        if (k.angle)
+            mk.AddDA(k.d1, k.d2, occt_edge_near(ref, k.edge), occt_face_near(ref, k.face));
+        else
+            mk.Add(k.d1, k.d2, occt_edge_near(ref, k.edge), occt_face_near(ref, k.face));
+        mk.Build();
+        REQUIRE(mk.IsDone());
+        const auto back = to_occt(m, ShapeId{g}, k.name);
+        CHECK(BRepCheck_Analyzer(back).IsValid());
+        CHECK(BRepCheck_Analyzer(mk.Shape()).IsValid());
+        CHECK(count(back, TopAbs_FACE) == count(mk.Shape(), TopAbs_FACE));
+        CHECK(std::abs(volume(back) - volume(mk.Shape())) <= 1e-9);
+    }
+}
+
+// fillets between two faces over a chamfer (stage 8, PR 1): OCCT has none; the fillet of the
+// edge before the chamfer by BRepFilletAPI_MakeFillet is the same solid
+TEST(tests_brep2_occt, fillet_faces_over_chamfers)
+{
+    const point<double, 3> X{1., 0., 0.}, Z{0., 0., 1.};
+    auto face_where = [](const Model<double> &m, SolidId s, auto &&keep) {
+        for (auto f : explore<FaceId>(m, ShapeId{s}))
+        {
+            bool all = true;
+            for (auto v : explore<VertexId>(m, ShapeId{f}))
+                all = all && keep(m.vertex(v).pnt);
+            if (all)
+                return f;
+        }
+        return FaceId{};
+    };
+    // the box 2 x 1 x 1, its edge y = 1, z = 1 chamfered at 0.1, r = 0.3
+    {
+        Model<double> m;
+        const auto s = gbs_solid(m, make_prism(m, gbs_polygon(m, {{0., 0., 0.}, {2., 0., 0.}, {2., 1., 0.}, {0., 1., 0.}}, Z, X), point<double, 3>{0., 0., 1.}));
+        const auto ref = to_occt(m, s, "fillet_faces_box_source");
+        const auto ch = unwrap(chamfer(m, s, std::vector<EdgeId>{gbs_edge_near(m, s, {1., 1., 1.})}, 0.1));
+        const auto top = face_where(m, ch, [](const point<double, 3> &p) { return std::abs(p[2] - 1.) < 1e-12; });
+        const auto side = face_where(m, ch, [](const point<double, 3> &p) { return std::abs(p[1] - 1.) < 1e-12; });
+        const auto g = fillet_faces(m, ch, std::vector<FaceId>{top}, std::vector<FaceId>{side}, 0.3);
+        INFO((g ? std::string{} : g.error().message));
+        REQUIRE(g.has_value());
+        BRepFilletAPI_MakeFillet mk(ref);
+        mk.Add(0.3, occt_edge_near(ref, {1., 1., 1.}));
+        mk.Build();
+        REQUIRE(mk.IsDone());
+        CHECK(BRepCheck_Analyzer(mk.Shape()).IsValid());
+        expect_same(m, ShapeId{*g}, mk.Shape(), "fillet_faces_box", 1e-9, Faces::same);
+    }
+    // a partial strip (PR 2): a U channel, wall y = -0.6 and floor z = 0, with a face tapering
+    // from 0.12 wide at x = 0 to a point on their corner at x = 1 (a tetrahedron fused over it);
+    // fillet_faces of the wall and the floor at r = 0.3 against BRepFilletAPI_MakeFillet on the
+    // corner of the U without the face (OCCT cannot fillet the corner across the face)
+    for (const double r : {0.3, 0.5})
+    {
+        INFO("r " << r);
+        Model<double> m;
+        const point<double, 3> Y{0., 1., 0.};
+        auto u_channel = [&] {
+            const std::vector<std::array<double, 2>> yz{{-1., -0.6}, {1., -0.6}, {1., 1.}, {0.6, 1.}, {0.6, 0.}, {-0.6, 0.}, {-0.6, 1.}, {-1., 1.}};
+            std::vector<point<double, 3>> p;
+            for (const auto &[y, z] : yz)
+                p.push_back({0., y, z});
+            return gbs_solid(m, make_prism(m, gbs_polygon(m, p, X, Y), point<double, 3>{2., 0., 0.}));
+        };
+        auto planar = [&](const std::vector<point<double, 3>> &p) {
+            const auto n = cross(p[1] - p[0], p[2] - p[0]), x = p[1] - p[0];
+            return gbs_polygon(m, p, n / norm(n), x / norm(x));
+        };
+        const auto sharp = u_channel();
+        const auto ref = to_occt(m, sharp, "fillet_faces_u_source");
+        const point<double, 3> a{0., -0.65, -0.05}, b{0., -0.65, 0.17}, c{0., -0.43, -0.05}, d{0.22 / 0.12, -0.65, -0.05};
+        SewOptions<double> so;
+        so.tol = 1e-9;
+        const auto sewn = unwrap(sew(m, std::vector<FaceId>{planar({a, c, b}), planar({a, b, d}), planar({a, d, c}), planar({b, c, d})}, so));
+        const auto tet = unwrap(make_solid(m, sewn.shells.front()));
+        const auto s = unwrap(fuse(m, ShapeId{u_channel()}, ShapeId{tet})).solids.front();
+        const auto wall = face_where(m, s, [](const point<double, 3> &p) { return std::abs(p[1] + 0.6) < 1e-12 && p[2] > -1e-12; });
+        const auto floor = face_where(m, s, [](const point<double, 3> &p) { return std::abs(p[2]) < 1e-12 && std::abs(p[1]) < 0.6 + 1e-12; });
+        const auto g = fillet_faces(m, s, std::vector<FaceId>{wall}, std::vector<FaceId>{floor}, r);
+        INFO((g ? std::string{} : g.error().message));
+        REQUIRE(g.has_value());
+        BRepFilletAPI_MakeFillet mk(ref);
+        mk.Add(r, occt_edge_near(ref, {1., -0.6, 0.}));
+        mk.Build();
+        REQUIRE(mk.IsDone());
+        CHECK(BRepCheck_Analyzer(mk.Shape()).IsValid());
+        expect_same(m, ShapeId{*g}, mk.Shape(), "fillet_faces_tapered", 1e-9, Faces::same);
+    }
+}
+
+// full round fillets (stage 8, PR 3): OCCT has none; the equivalent solid of a straight rib, its
+// top replaced by a half cylinder of radius w / 2, is the rib lowered by w / 2 fused with that
+// cylinder (BRepAlgoAPI_Fuse), its faces of one domain merged; with a draft a the cylinder of
+// radius (w / 2) cos a / (1 - sin a) tangent to both flanks, fused with the rib cut below its
+// contacts
+TEST(tests_brep2_occt, full_round_ribs)
+{
+    const point<double, 3> X{1., 0., 0.}, Y{0., 1., 0.};
+    for (const double deg : {0., 10.})
+    {
+        INFO("draft " << deg);
+        Model<double> m;
+        const double w = 0.6, h = 1., L = 2., a = deg * pi / 180., d = h * std::tan(a);
+        auto prism = [&](const std::vector<std::array<double, 2>> &yz) {
+            std::vector<point<double, 3>> p;
+            for (const auto &[y, z] : yz)
+                p.push_back({0., y, z});
+            return gbs_solid(m, make_prism(m, gbs_polygon(m, p, X, Y), point<double, 3>{L, 0., 0.}));
+        };
+        const auto s = prism({{-2., 0.}, {2., 0.}, {2., 1.}, {w / 2. + d, 1.}, {w / 2., 1. + h}, {-w / 2., 1. + h}, {-w / 2. - d, 1.}, {-2., 1.}});
+        auto face_where = [&](auto &&keep) {
+            for (auto f : explore<FaceId>(m, ShapeId{s}))
+            {
+                bool all = true;
+                for (auto v : explore<VertexId>(m, ShapeId{f}))
+                    all = all && keep(m.vertex(v).pnt);
+                if (all)
+                    return f;
+            }
+            return FaceId{};
+        };
+        const auto top = face_where([&](const point<double, 3> &p) { return std::abs(p[2] - 1. - h) < 1e-12; });
+        const auto f1 = face_where([&](const point<double, 3> &p) { return p[1] < 0. && p[1] > -1. && p[2] > 1. - 1e-12; });
+        const auto f2 = face_where([&](const point<double, 3> &p) { return p[1] > 0. && p[1] < 1. && p[2] > 1. - 1e-12; });
+        const auto g = fillet_full_round(m, s, std::vector<FaceId>{f1}, std::vector<FaceId>{top}, std::vector<FaceId>{f2});
+        INFO((g ? std::string{} : g.error().message));
+        REQUIRE(g.has_value());
+        // the cylinder: tangent to the top (its centre r below it) and to the flanks; the rib cut
+        // at the height of its contacts with the flanks, where the flanks are at y = -+ yc
+        const double r = (w / 2.) * std::cos(a) / (1. - std::sin(a)), zc = 1. + h - r, zt = zc + r * std::sin(a), yc = r * std::cos(a);
+        const auto lowered = to_occt(m, prism({{-2., 0.}, {2., 0.}, {2., 1.}, {w / 2. + d, 1.}, {yc, zt}, {-yc, zt}, {-w / 2. - d, 1.}, {-2., 1.}}), "full_round_lowered");
+        const auto cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0., 0., zc), gp_Dir(1., 0., 0.)), r, L).Shape();
+        BRepAlgoAPI_Fuse fu(lowered, cyl);
+        fu.Build();
+        REQUIRE(fu.IsDone());
+        const auto ref = unified(fu.Shape());
+        CHECK(BRepCheck_Analyzer(ref).IsValid());
+        expect_same(m, ShapeId{*g}, ref, deg == 0. ? "full_round_rib" : "full_round_drafted_rib", 1e-8, Faces::same);
+    }
+}

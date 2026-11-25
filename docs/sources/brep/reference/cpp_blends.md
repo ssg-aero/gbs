@@ -26,3 +26,8 @@ Radius laws, the geometry of fillets and chamfers along an edge, fillets and cha
 :project: GBS
 ```
 
+## `seamless.h`
+
+```{doxygenfile} seamless.h
+:project: GBS
+```

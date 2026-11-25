@@ -751,6 +751,203 @@ def _vertex_blend_dropping(m):
     return brep.fillet(m, s, edges, brep.RadiusLaw(points, brep.RadiusVariation.Linear)), s, None
 
 
+# ---------------------------------------------------------------------------- variable chamfers (stage 7)
+def _face_through(m, s, point, normal):
+    """The planar face of `s` through `point` whose normal is along `normal` (either way)."""
+    p, n = np.asarray(point, float), np.asarray(normal, float)
+    for f in brep.explore_faces(m, s):
+        srf = m.face(f).surface
+        if not isinstance(srf, gbs.Plane):
+            continue
+        uv = srf.parameters(list(p))
+        if np.linalg.norm(np.asarray(srf.value(*uv)) - p) < 1e-9 and abs(np.dot(np.asarray(gbs.normal_direction(srf, *uv)), n)) > 1 - 1e-9:
+            return f
+    raise ValueError("no such face")
+
+
+def _chamfer_variable_box(m):
+    s = box(m, size=(3.0, 1.0, 1.0))
+    e = edge_near(m, s, (1.5, 1.0, 1.0))
+    top = _face_through(m, s, (1.5, 0.5, 1.0), (0.0, 0.0, 1.0))
+    d1 = brep.BlendLaw([brep.BlendPoint(e, 0.0, 0.1), brep.BlendPoint(e, 0.5, 0.4), brep.BlendPoint(e, 1.0, 0.18)], brep.BlendVariation.Linear)
+    return brep.chamfer(m, s, [e], top, d1, brep.BlendLaw.constant(e, 0.2)), s, 3.0 - 1.5 * 0.2 / 2.0 * ((0.1 + 0.4) / 2.0 + (0.4 + 0.18) / 2.0)
+
+
+def _chamfer_angle_prism(m):
+    c, s3 = math.cos(2.0 * math.pi / 3.0), math.sin(2.0 * math.pi / 3.0)
+    f = planar_face(m, [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 2.0 * s3, 0.0], [2.0 * c, 2.0 * s3, 0.0]])
+    s = solid_of(m, brep.make_prism(m, f, [0.0, 0.0, 2.0]))
+    e = edge_near(m, s, (0.0, 0.0, 1.0))
+    side = _face_through(m, s, (1.0, 0.0, 1.0), (0.0, 1.0, 0.0))
+    d1, a = 0.5, math.radians(40.0)
+    d2 = d1 * math.sin(a) / math.sin(2.0 * math.pi / 3.0 + a)
+    return brep.chamfer_angle(m, s, [e], side, d1, a), s, 2.0 * s3 * (6.0 - 2.0 * c) / 2.0 * 2.0 - 2.0 * d1 * d2 * s3 / 2.0
+
+
+def _chamfer_variable_slab(m):
+    L, R, H = 3.0, 1.0, 0.8
+    s = _stadium_slab(m, L, R, H)
+    rim = [edge_near(m, s, p) for p in ((1.5, -R, H), (L + R, 0.0, H), (1.5, R, H), (-R, 0.0, H))]
+    law = brep.BlendLaw([brep.BlendPoint(rim[0], 0.5, 0.1), brep.BlendPoint(rim[2], 0.5, 0.3)])
+    return brep.chamfer(m, s, rim, law), s, None
+
+
+# ---------------------------------------------------------------------------- sections of fillets (stage 7)
+def _conic_area(r, rho, n=4000):
+    """The area between the conic of rho (a fillet of radius r at a right-angled edge) and the edge."""
+    w = rho / (1.0 - rho)
+    t = np.linspace(0.0, 1.0, n + 1)
+    a, c = (1 - t) ** 2, t * t
+    d = a + 2 * w * t * (1 - t) + c
+    x, y = r * a / d, r * c / d
+    return 0.5 * abs(np.sum(x[:-1] * np.diff(y) - y[:-1] * np.diff(x)))
+
+
+def _conic_box(m):
+    s = box(m, size=(2.0, 1.0, 1.0))
+    o3, o7 = brep.FilletOptions(), brep.FilletOptions()
+    o3.section, o7.section = brep.BlendSection.conic(0.3), brep.BlendSection.conic(0.7)
+    a = brep.fillet(m, s, [edge_near(m, s, (0.0, 0.5, 1.0))], 0.3, o3)
+    b = brep.fillet(m, a, [edge_near(m, a, (2.0, 0.5, 1.0))], 0.3, o7)
+    return b, s, 2.0 - _conic_area(0.3, 0.3) - _conic_area(0.3, 0.7)
+
+
+def _conic_corner(m):
+    s = box(m)
+    o = brep.FilletOptions()
+    o.section = brep.BlendSection.conic(0.6)
+    return brep.fillet(m, s, _corner_edges(m, s), 0.2, o), s, None
+
+
+# the area of the G2 section of rule C (stage 7, § 4.4) at right angles, over r^2 (the arc: 1 - pi / 4)
+G2_AREA = 0.23208374949396718
+
+
+def _g2_box(m):
+    s = box(m, size=(2.0, 1.0, 1.0))
+    o = brep.FilletOptions()
+    o.section = brep.BlendSection.g2()
+    a = brep.fillet(m, s, [edge_near(m, s, (0.0, 0.5, 1.0))], 0.3)
+    b = brep.fillet(m, a, [edge_near(m, a, (2.0, 0.5, 1.0))], 0.3, o)
+    return b, s, 2.0 - 0.09 * (1.0 - np.pi / 4.0) - 0.09 * G2_AREA
+
+
+def _g2_corner(m):
+    s = box(m)
+    o = brep.FilletOptions()
+    o.section = brep.BlendSection.g2()
+    return brep.fillet(m, s, _corner_edges(m, s), 0.2, o), s, None
+
+
+def _face_blend_chamfer(m):
+    # a box edge chamfered at 0.1, then the fillet between the top and the side over the chamfer:
+    # that of the edge before the chamfer
+    s = box(m, size=(2.0, 1.0, 1.0))
+    c = brep.chamfer(m, s, [edge_near(m, s, (1.0, 1.0, 1.0))], 0.1)
+    top = face_where(m, c, lambda p: abs(p[2] - 1.0) < 1e-12)
+    side = face_where(m, c, lambda p: abs(p[1] - 1.0) < 1e-12)
+    return brep.fillet_faces(m, c, [top], [side], 0.3), c, 2.0 - 2.0 * (1.0 - np.pi / 4.0) * 0.09
+
+
+def _face_blend_boss(m):
+    # a boss on a plate chamfered at its foot: the fillet between the plate and the boss over
+    # the chamfer adds matter round the boss (a torus)
+    plate = box(m, (-1.5, -1.5, -0.5), (3.0, 3.0, 0.5))
+    s = brep.explore_solids(m, brep.fuse(m, plate, cylinder(m, 0.5, 0.8)).shape)[0]
+    c = brep.chamfer(m, s, [edge_near(m, s, (0.5, 0.0, 0.0))], 0.06)
+    top = next(f for f in brep.explore_faces(m, c) if isinstance(m.face(f).surface, gbs.Plane) and abs(brep.mesh(m, f).vertices[:, 2]).max() < 1e-12)
+    wall = next(f for f in brep.explore_faces(m, c) if type(m.face(f).surface).__name__ == "CylindricalSurface")
+    return brep.fillet_faces(m, c, [top], [wall], 0.15), c, None
+
+
+def _face_blend_tapered(m):
+    # a U channel whose wall and floor meet along their corner from x = 1 to 2, a face tapering to
+    # a point on it from x = 0 (0.12 wide there): the face is under the continuation of the corner
+    # (it touches both, its edges with them end on the tip), swallowed; the corner and the virtual
+    # edge fused, one cylinder, as the fillet of the corner of the U without the face
+    yz = [(-1.0, -0.6), (1.0, -0.6), (1.0, 1.0), (0.6, 1.0), (0.6, 0.0), (-0.6, 0.0), (-0.6, 1.0), (-1.0, 1.0)]
+    u = solid_of(m, brep.make_prism(m, planar_face(m, [[0.0, y, z] for y, z in yz]), [2.0, 0.0, 0.0]))
+    a, b, c, d = [0.0, -0.65, -0.05], [0.0, -0.65, 0.17], [0.0, -0.43, -0.05], [0.22 / 0.12, -0.65, -0.05]
+    tet = brep.make_solid(m, brep.sew(m, [planar_face(m, q) for q in ((a, c, b), (a, b, d), (a, d, c), (b, c, d))], 1e-9, 16).shells[0], [])
+    s = brep.explore_solids(m, brep.fuse(m, u, tet).shape)[0]
+    wall = face_where(m, s, lambda p: abs(p[1] + 0.6) < 1e-12 and p[2] > -1e-12)
+    floor = face_where(m, s, lambda p: abs(p[2]) < 1e-12 and abs(p[1]) < 0.6 + 1e-12)
+    return brep.fillet_faces(m, s, [wall], [floor], 0.3), s, 4.0 + 2.0 * (1.0 - np.pi / 4.0) * 0.09
+
+
+def _rib(m, w, h, a, length):
+    """A rib of width w at its top and of draft a on a plate 4 x 1, along x: the solid, a flank, the top, the other flank."""
+    d = h * math.tan(a)
+    yz = [(-2.0, 0.0), (2.0, 0.0), (2.0, 1.0), (w / 2.0 + d, 1.0), (w / 2.0, 1.0 + h), (-w / 2.0, 1.0 + h), (-w / 2.0 - d, 1.0), (-2.0, 1.0)]
+    s = solid_of(m, brep.make_prism(m, planar_face(m, [[0.0, y, z] for y, z in yz]), [length, 0.0, 0.0]))
+    top = face_where(m, s, lambda p: abs(p[2] - 1.0 - h) < 1e-12)
+    f1 = face_where(m, s, lambda p: -1.0 < p[1] < 0.0 and p[2] > 1.0 - 1e-12)
+    f2 = face_where(m, s, lambda p: 0.0 < p[1] < 1.0 and p[2] > 1.0 - 1e-12)
+    return s, f1, top, f2
+
+
+def _full_round_rib(m):
+    # a rib with a draft of 8 degrees: its top replaced by the cylinder tangent to it and to both
+    # flanks, of radius (w / 2) cos a / (1 - sin a); each corner between the top, a flank and the
+    # arc is r^2 (tan b - b) in area, b = pi / 4 - a / 2
+    w, a, length = 0.5, math.radians(8.0), 3.0
+    s, f1, top, f2 = _rib(m, w, 0.9, a, length)
+    r, b = (w / 2.0) * math.cos(a) / (1.0 - math.sin(a)), math.pi / 4.0 - a / 2.0
+    volume = brep.signed_volume(m, m.solid(s).outer, 64) - length * 2.0 * r * r * (math.tan(b) - b)
+    return brep.fillet_full_round(m, s, [f1], [top], [f2]), s, volume
+
+
+def blunt_blade(m):
+    """A blade with a blunt trailing edge: two cubic B-spline sides from a sharp leading edge,
+    the face of the trailing edge ruled between their ends (0.08 thick at the root, 0.044 at the
+    tip), swept back and twisted, closed by the planes of the root and of the tip. Returns the
+    solid, the suction side, the face of the trailing edge and the pressure side."""
+    z, e = (0.0, 0.5, 1.0, 1.5), (0.04, 0.035, 0.03, 0.022)
+    xte, twist = (1.0, 1.04, 1.1, 1.18), (0.0, 0.06, 0.12, 0.2)
+    up = ((0.0, 0.0), (0.05, 0.08), (0.4, 0.16), (0.8, 0.1))
+    down = ((0.0, 0.0), (0.05, -0.05), (0.4, -0.04), (0.8, -0.03))
+
+    def pole(p, j):
+        c, s = math.cos(twist[j]), math.sin(twist[j])
+        return [c * p[0] - s * p[1], s * p[0] + c * p[1], z[j]]
+
+    pu = [[pole(q, j) for q in up] + [pole((xte[j], e[j]), j)] for j in range(4)]
+    pd = [[pole(q, j) for q in down] + [pole((xte[j], -e[j]), j)] for j in range(4)]
+    pt = [[row_d[-1], row_u[-1]] for row_d, row_u in zip(pd, pu)]
+    ku, kv, k1 = [0.0] * 4 + [0.5] + [1.0] * 4, [0.0] * 4 + [1.0] * 4, [0.0, 0.0, 1.0, 1.0]
+    flat = lambda rows: [q for row in rows for q in row]
+    su, sd = gbs.BSSurface3d(flat(pu), ku, kv, 3, 3), gbs.BSSurface3d(flat(pd), ku, kv, 3, 3)
+    st = gbs.BSSurface3d(flat(pt), k1, kv, 1, 3)
+    faces = [brep.make_face(m, srf) for srf in (su, sd, st)]
+    for j in (0, 3):
+        cu, cd = gbs.BSCurve3d(pu[j], ku, 3), gbs.BSCurve3d(pd[j], ku, 3)
+        v0, vu, vd = (brep.make_vertex(m, q) for q in (pu[j][0], pu[j][-1], pd[j][-1]))
+        edges = [brep.make_edge(m, cd, 0.0, 1.0, v0, vd), brep.make_edge(m, vd, vu), brep.make_edge(m, cu, 0.0, 1.0, v0, vu)]
+        plane = gbs.Plane([[0.0, 0.0, z[j]], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], [-5.0, 5.0, -5.0, 5.0])
+        faces.append(brep.make_face(m, plane, brep.make_wire(m, edges)))
+    s = brep.make_solid(m, brep.sew(m, faces).shells[0], [])
+    # (each face of the blade by its surface: the same point at the middle of its parameters)
+    side = lambda srf: next(f for f in brep.explore_faces(m, s)
+                            if isinstance(m.face(f).surface, gbs.BSSurface3d) and math.dist(m.face(f).surface.value(0.5, 0.5), srf.value(0.5, 0.5)) < 1e-12)
+    return s, side(su), side(st), side(sd)
+
+
+def _full_round_blade(m):
+    # the blunt trailing edge of a blade between its B-spline sides: replaced by the fillet tangent
+    # to it and to both sides, its radius following the thickness (0.044 at the root, 0.024 at the tip)
+    s, suction, trailing, pressure = blunt_blade(m)
+    return brep.fillet_full_round(m, s, [suction], [trailing], [pressure]), s, None
+
+
+def _chordal_prism(m):
+    # a prism on a pentagon of angles 90, 135, 135, 90, 90 degrees: the same chord at each vertical edge, the radius following the angle
+    pts = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.6, 0.6, 0.0], [2.6, 1.6, 0.0], [0.0, 1.6, 0.0]]
+    f = planar_face(m, pts)
+    s = solid_of(m, brep.make_prism(m, f, [0.0, 0.0, 1.0]))
+    edges = [edge_near(m, s, (p[0], p[1], 0.5)) for p in pts]
+    return brep.fillet_chordal(m, s, edges, 0.3), s, None
+
+
 FILLETS = [
     FilletCase("fillet_l_block", "L-shaped block: two convex edges, then the concave one", _fillet_l_block,
                "cylinders; the faces at their ends cut by quarter circles (convex) or grown by them (concave)"),
@@ -786,6 +983,35 @@ FILLETS = [
                "spheres at the corners, of four arcs at the top where the four centre lines meet"),
     FilletCase("fillet_pyramid_side", "Pyramid: one side edge", _pyramid_side,
                "at the top, a vertex of four edges: the fillet cut by the two faces across, split on the edge between them"),
+    FilletCase("chamfer_variable_box", "Box: a chamfer of distance d1 linear (0.1, 0.4, 0.18) on the top, 0.2 on the side", _chamfer_variable_box,
+               "two ruled pieces (hyperbolic paraboloids), a crease where the slope of the law jumps"),
+    FilletCase("chamfer_angle_prism", "Prism at 120 degrees: a chamfer of 0.5 and 40 degrees", _chamfer_angle_prism,
+               "distance and angle: the other distance found where the line at the angle meets the other face (0.94, not d1 tan 40 = 0.42)"),
+    FilletCase("chamfer_variable_slab", "Stadium slab: a chamfer smooth round its rim", _chamfer_variable_slab,
+               "the same distance on both faces, from 0.1 to 0.3 along the chain of lines and half circles"),
+    FilletCase("fillet_conic_box", "Box: two edges filleted at r = 0.3, conic sections rho = 0.3 and 0.7", _conic_box,
+               "the same contacts as the fillet of radius 0.3: a hollower section (left, an ellipse), a fuller one (right, a hyperbola); exact extrusions"),
+    FilletCase("fillet_conic_corner", "Corner of a box: three conic fillets (rho = 0.6)", _conic_corner,
+               "no sphere for conic sections: a vertex blend"),
+    FilletCase("fillet_chordal_prism", "Prism on a pentagon: its vertical edges at a chord of 0.3", _chordal_prism,
+               "the same width at every edge, the radius following the angle of the faces (cylinders, c / (2 sin(a / 2)))"),
+    FilletCase("fillet_g2_box", "Box: two edges filleted at r = 0.3, circular (left) and G2 (right)", _g2_box,
+               "the G2 section: a quartic of continuous curvature with the faces, wider (contacts at 1.305 r), the same sag; an exact extrusion"),
+    FilletCase("fillet_g2_corner", "Corner of a box: three G2 fillets (r = 0.2)", _g2_corner,
+               "no sphere for G2 sections: a vertex blend, G1 on its sides"),
+    FilletCase("fillet_faces_chamfer", "Box: the top and the side filleted over a chamfer (r = 0.3)", _face_blend_chamfer,
+               "a fillet between two faces without a common edge: the chamfer swallowed, the fillet of the edge before it"),
+    FilletCase("fillet_faces_tapered", "U channel: the wall and the floor filleted over a face tapering to a point on their corner (r = 0.3)",
+               _face_blend_tapered,
+               "a partial strip: the face touches both sides and ends on a vertex of their corner, swallowed; one cylinder, as the "
+               "fillet of the corner without the face (refused at r = 0.2: the face spills over the arc)"),
+    FilletCase("fillet_faces_boss", "Boss chamfered at its foot: the plate and the boss filleted over the chamfer (r = 0.15)", _face_blend_boss,
+               "a concave fillet between two faces, round the boss: the chamfer filled in, a torus"),
+    FilletCase("full_round_rib", "Rib with a draft of 8 degrees: its top replaced by a full round fillet", _full_round_rib,
+               "no radius given: the ball touches the top and both flanks; a cylinder of radius (w / 2) cos a / (1 - sin a), the top gone"),
+    FilletCase("full_round_blade", "Blade with a blunt trailing edge: a full round fillet between its sides", _full_round_blade,
+               "the face of the trailing edge replaced by the fillet tangent to it and to both B-spline sides, its radius following the thickness",
+               camera=[(2.6, -1.5, 1.9), (0.9, 0.05, 0.75), (0.0, 0.0, 1.0)]),
     FilletCase("vertex_blend_box", "Corner of a box: three radii, 0.15, 0.25 and 0.35", _vertex_blend_box,
                "no sphere: a vertex blend, one B-spline face tangent to the fillets and the faces round it"),
     FilletCase("vertex_blend_suitcase", "Corner of a box: setbacks of 0.4 along its three edges", _vertex_blend_suitcase,
@@ -942,7 +1168,9 @@ def edge_lines(m, shape, samples=48, seams=False):
 
 def face_polydata(m, shape, options=None):
     """The mesh of `shape` as PyVista polydata, with a `face` cell array (index of the face of the
-    model of each triangle) and the normals of the surfaces at the corners."""
+    model of each triangle) and the normals of the surfaces at the corners as its active normals.
+    Draw it with `**SHADE` (`smooth_shading=False`, `interpolation="phong"`: the flat shading of
+    PyVista's default theme leaves the active normals unused)."""
     import pyvista as pv
 
     mesh = brep.mesh(m, shape, options or brep.MeshOptions())
@@ -950,12 +1178,19 @@ def face_polydata(m, shape, options=None):
     if len(t) == 0:  # (an empty result: nothing in common)
         return None, mesh
     poly = pv.PolyData(mesh.vertices[t.reshape(-1)], np.hstack([np.full((len(t), 1), 3), np.arange(3 * len(t)).reshape(-1, 3)]).ravel())
-    poly.point_data["Normals"] = mesh.normals
+    poly.point_data.active_normals = mesh.normals
     face = np.empty(len(t), dtype=int)
     for k, fr in enumerate(mesh.faces):
         face[fr.first:fr.first + fr.count] = k
     poly.cell_data["face"] = face
     return poly, mesh
+
+
+# shaded by the exact normals of the mesh: smooth_shading=True would make PyVista compute its own
+# normals, and since no two triangles share a point, each corner would get the normal of its
+# triangle, a faceted picture; Phong interpolation, the flat shading of PyVista's default theme
+# leaving the normals unused
+SHADE = dict(smooth_shading=False, interpolation="phong")
 
 
 def add_shape(plotter, m, shape, opacity=1.0, color=None, edges=True, options=None, seams=False):
@@ -967,14 +1202,29 @@ def add_shape(plotter, m, shape, opacity=1.0, color=None, edges=True, options=No
             colors = np.array([PALETTE[i % len(PALETTE)] for i in poly.cell_data["face"]])
             rgb = np.array([[int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)] for c in colors], dtype=np.uint8)
             poly.cell_data["rgb"] = rgb
-            plotter.add_mesh(poly, scalars="rgb", rgb=True, opacity=opacity, smooth_shading=True)
+            plotter.add_mesh(poly, scalars="rgb", rgb=True, opacity=opacity, **SHADE)
         else:
-            plotter.add_mesh(poly, color=color, opacity=opacity, smooth_shading=True)
+            plotter.add_mesh(poly, color=color, opacity=opacity, **SHADE)
     if edges:
         lines = edge_lines(m, shape, seams=seams)
         if lines is not None:
             plotter.add_mesh(lines, color="#222222", line_width=2)
     return mesh
+
+
+def depth_peeling(plotter):
+    """Draws the translucent faces of every view of `plotter` by depth peeling: a transparency
+    independent of the order of the triangles. Without it, VTK blends the translucent faces in the
+    order of their triangles, which shows blotches."""
+    for renderer in plotter.renderers:
+        if renderer.enable_depth_peeling(number_of_peels=16, occlusion_ratio=0.0):
+            plotter.render_window.AlphaBitPlanesOn()
+
+
+def screenshot(plotter, path):
+    """Writes the picture of `plotter` to `path`, its translucent faces drawn by depth peeling."""
+    depth_peeling(plotter)
+    plotter.screenshot(str(path))
 
 
 def plot_case(result: Result, case: Case, off_screen=False, window_size=(1600, 450)):
@@ -999,4 +1249,5 @@ def plot_case(result: Result, case: Case, off_screen=False, window_size=(1600, 4
             p.add_text(f"{op}: {result.errors.get(op, '')}"[:80], font_size=8, color="red")
     p.link_views()
     p.view_isometric()
+    depth_peeling(p)        # the translucent operands
     return p, meshes

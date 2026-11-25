@@ -5,7 +5,20 @@
  * cut along the contacts of its blend, the faces at its ends cut by the blend, the face of the
  * blend between them; a new solid (stage 4, `docs/sources/design/brep_palier4.md`, § 4.2,
  * § 4.5 and § 4.6; notes `brep4_pr06_fillet_topology.md`, `brep4_pr07_fillet_corners.md`;
- * stage 6, `brep_palier6_vertex_blends.md`, notes `brep6_pr01_mitres.md`, `brep6_pr03_vertex_blends.md`).
+ * stage 6, `brep_palier6_vertex_blends.md`, notes `brep6_pr01_mitres.md`, `brep6_pr03_vertex_blends.md`;
+ * pockets, `brep_swallowed_faces.md`, note `brep_swallowed_faces_pr01.md`).
+ *
+ * **Pockets** (fillets: by radius, law or chord). Where the faces of two edges filleted meet
+ * again past their ends round a few small faces (a pocket: the sliver left on the top of a
+ * cylinder cut by a tilted plane, a flat across an edge), the fillet may pass beside them without
+ * touching them. The solid is then filleted with each pocket filled first, on a copy: the
+ * surfaces of both faces continued, their intersection from one end to the other (the bridge) as
+ * an edge in place of the pocket, filleted with the others; the result is kept when every point
+ * of the pocket is on the side of it where the bridge is (outside it; inside for a concave
+ * fillet) and no face of the pocket meets it: the pocket and its edges, given or not, are
+ * swallowed (with the points of a law and the setbacks on them: without effect). Otherwise the
+ * solid is filleted as it is; a fillet found to cut through a pocket then, if refused, is
+ * refused as an overflow (`through_pockets`).
  *
  * The solid is copied, and the copy edited:
  * 1. **Geometry.** The blend of each edge (`fillet_geometry`, `chamfer_geometry`): its surface
@@ -20,8 +33,9 @@
  *      curve and its pcurves are within tol / 10 of the exact points between them);
  *    - **joined** to the blend of the next edge of a **chain**, a blended edge going on
  *      tangentially at the vertex: both blends end on the same arc across them at the vertex
- *      (their contacts meet there, checked); a contact passing onto the next face splits the edge
- *      between both faces (that edge must run through it);
+ *      (their contacts meet there, checked; the arc of the second projected from that of the
+ *      first where both surfaces put it on other parameters); a contact passing onto the next
+ *      face splits the edge between both faces (that edge must run through it);
  *    - **vanishing**, where the faces become tangent at the vertex (`fillet_geometry` ends the
  *      fillet there): its contacts meet at the vertex, the face of the fillet ends in a point;
  *    - at a **corner**, a vertex of n edges all filleted (`fillet`): the n centre lines meet at
@@ -57,7 +71,7 @@
  * further (from one radius or distance at least, `FilletOptions::extension` being 0), keeping the
  * last geometry that could be computed.
  *
- * Refused (`NonGeneric`): two blended edges meeting not tangentially at a vertex of more than
+ * Refused (`NonGeneric`): a fillet cutting through a pocket (overflow), two blended edges meeting not tangentially at a vertex of more than
  * three edges, blended edges at a vertex where some are left sharp but in a mitre of two, a mitre
  * of convex and concave edges, a vertex blend whose contacts do not cross or whose hole cannot be
  * filled within the tolerances, a setback shorter than where the contacts cross, so little
@@ -424,10 +438,11 @@ namespace gbs::brep
 
         /**
          * In a wire of the face f, the run of co-edges from the vertex a to the vertex b (a == b:
-         * a loop through a) holding a doomed edge, the rest of the wire holding none, replaced by
-         * `chain` (co-edges from a to b; tried the other way round too, and a closed chain both
-         * ways), its pcurves moved by periods to follow on. The edges of the run are added to
-         * `removed`. False when there is no such run.
+         * a loop through a, the whole wire only where no shorter run will do) holding a doomed
+         * edge, the rest of the wire holding none, replaced by `chain` (co-edges from a to b;
+         * tried the other way round too, and a closed chain both ways), its pcurves moved by
+         * periods to follow on. The edges of the run are added to `removed`. False when there is
+         * no such run.
          */
         template <std::floating_point T>
         bool replace_run(Model<T> &m, FaceId f, const std::vector<CoEdge<T>> &chain, VertexId a, VertexId b, const std::set<EdgeId> &doomed,
@@ -447,6 +462,8 @@ namespace gbs::brep
                             return true;
                     return false;
                 };
+                // (a == b: a run through a short of the whole wire first, the whole wire last)
+                for (const bool whole : {false, true})
                 for (const bool flip : {false, true})
                 {
                     const auto run_chain = flip ? reversed(chain) : chain;
@@ -457,7 +474,7 @@ namespace gbs::brep
                             continue;
                         for (std::size_t ib = 0; ib < n; ++ib)
                         {
-                            if (ends_of(m, cs[ib])[0] != to || (ia == ib && from != to))
+                            if (ends_of(m, cs[ib])[0] != to || (ia == ib && from != to) || (ia == ib) != whole)
                                 continue;
                             const std::size_t count = ia == ib ? n : (ib + n - ia) % n;
                             if (!has_doomed(ia, count) || has_doomed(ib, n - count))
@@ -835,6 +852,97 @@ namespace gbs::brep
             return r;
         }
 
+        /// The faces next to the face g across its edges (g itself across a seam).
+        template <std::floating_point T>
+        auto neighbours(const Model<T> &m, const SolidView<T> &sv, FaceId g) -> std::set<FaceId>
+        {
+            std::set<FaceId> r;
+            for (auto wid : m.face(g).wires)
+                for (const auto &ce : m.wire(wid).coedges)
+                    if (!m.edge(ce.edge).degenerate)
+                        for (auto u : sv.users(ce.edge))
+                            if (u != g)
+                                r.insert(u);
+            return r;
+        }
+
+        /// The edges between a face of f[0] and a face of f[1] (their common edges).
+        template <std::floating_point T>
+        auto common_edges(const Model<T> &m, const SolidView<T> &sv, const std::array<std::set<FaceId>, 2> &f) -> std::set<EdgeId>
+        {
+            std::set<EdgeId> r;
+            for (auto g : f[0])
+                for (auto wid : m.face(g).wires)
+                    for (const auto &ce : m.wire(wid).coedges)
+                        if (!m.edge(ce.edge).degenerate && std::ranges::any_of(sv.users(ce.edge), [&](FaceId u) { return f[1].contains(u); }))
+                            r.insert(ce.edge);
+            return r;
+        }
+
+        /**
+         * Whether the face h, next to both sides f[0] and f[1], lies under the continuation of
+         * their common edges (stage 8, PR 2, § 4.1): an edge of h with f[0] and one with f[1]
+         * ending on the same vertex of a common edge (`cv`: their vertices). Such a face (a face
+         * tapering to a point on the edge, the triangle closing a chamfer stopped on it) is of the
+         * strip between the sides; one that touches them away from their common edges is an end
+         * face.
+         */
+        template <std::floating_point T>
+        bool under_common(const Model<T> &m, const SolidView<T> &sv, FaceId h, const std::array<std::set<FaceId>, 2> &f, const std::set<VertexId> &cv)
+        {
+            if (cv.empty())
+                return false;
+            std::array<std::set<VertexId>, 2> ends;
+            for (auto wid : m.face(h).wires)
+                for (const auto &ce : m.wire(wid).coedges)
+                {
+                    const auto &ed = m.edge(ce.edge);
+                    if (ed.degenerate)
+                        continue;
+                    for (std::size_t k = 0; k < 2; ++k)
+                        if (std::ranges::any_of(sv.users(ce.edge), [&](FaceId u) { return u != h && f[k].contains(u); }))
+                            ends[k].insert(ed.v1), ends[k].insert(ed.v2);
+                }
+            return std::ranges::any_of(cv, [&](VertexId v) { return ends[0].contains(v) && ends[1].contains(v); });
+        }
+
+        /// The vertices of the edges `edges`.
+        template <std::floating_point T>
+        auto vertices_of(const Model<T> &m, const std::set<EdgeId> &edges) -> std::set<VertexId>
+        {
+            std::set<VertexId> r;
+            for (auto e : edges)
+                r.insert(m.edge(e).v1), r.insert(m.edge(e).v2);
+            return r;
+        }
+
+        /**
+         * Whether faces between the faces f0 and f1 of an edge lie past its end at the face f3 (a
+         * partial strip, stage 8, PR 2, § 4.4): the faces reached from f3 without crossing f0, f1,
+         * nor a face that touches both away from their common edges (an end face), short of the
+         * whole shell. `fillet` of the edge does not cross them: `fillet_faces` does.
+         */
+        template <std::floating_point T>
+        bool strip_past(const Model<T> &m, const SolidView<T> &sv, FaceId f0, FaceId f1, FaceId f3)
+        {
+            const std::array<std::set<FaceId>, 2> f{{{f0}, {f1}}};
+            if (f[0].contains(f3) || f[1].contains(f3))
+                return false;
+            const auto cv = vertices_of(m, common_edges(m, sv, f));
+            auto touches = [&](FaceId g, std::size_t k) { return std::ranges::any_of(neighbours(m, sv, g), [&](FaceId h) { return f[k].contains(h); }); };
+            std::set<FaceId> in{f3};
+            std::vector<FaceId> todo{f3};
+            while (!todo.empty())
+            {
+                const auto g = todo.back();
+                todo.pop_back();
+                for (auto h : neighbours(m, sv, g))
+                    if (h != f0 && h != f1 && !in.contains(h) && !(touches(h, 0) && touches(h, 1) && !under_common(m, sv, h, f, cv)))
+                        in.insert(h), todo.push_back(h);
+            }
+            return in.size() + 2 < m.shell(sv.shell_of(f0)).faces.size();
+        }
+
         /// The face at a free end of a blend: the edges between it and the faces of the edge, its surface continued.
         template <std::floating_point T>
         struct ThirdFace
@@ -917,13 +1025,24 @@ namespace gbs::brep
             const FaceId f3 = tf.face;
             end.f3 = f3;
             const auto &s3 = tf.surface;
+            // (a partial strip past the end: the faces fillet_faces swallows, § 4.4 of stage 8, PR 2;
+            // within fillet_faces itself, a second strip past a common edge of the faces given)
+            auto past_strip = [&]() -> std::string {
+                // (a full round, `full_round.h`: the end face of its middle face)
+                if (op.starts_with("fillet_full_round"))
+                    return ": the face at that end of the middle face does not cut the full round (too oblique to it, or narrower than it)";
+                if (!strip_past(m, sv, g.contacts[0].face, g.contacts[1].face, f3))
+                    return "";
+                return op.starts_with("fillet_faces") ? ": faces between the faces given there too (strips on both sides of an edge where they meet: not handled)"
+                                                      : ": faces between its faces there, fillet_faces swallows them";
+            };
             // the contacts on the third face, on the edges next to it
             std::array<point<T, 2>, 2> uv3;
             for (std::size_t k = 0; k < 2; ++k)
             {
                 const auto x = meet_contact(g, k, tf, end.t, tol);
                 if (!x)
-                    refuse<T>(op, "a contact does not meet the face at an end of its edge within the blend continued", {g.edge, f3});
+                    refuse<T>(op, "a contact does not meet the face at an end of its edge within the blend continued" + past_strip(), {g.edge, f3});
                 end.tc[k] = std::clamp(x->first, g.a, g.b);
                 uv3[k] = x->second;
                 const auto p = g.contacts[k].curve->value(end.tc[k]);
@@ -931,7 +1050,7 @@ namespace gbs::brep
                 const auto [u, d] = fillet_detail::edge_point(e, p);
                 const T eps = T(1e-9) * (e.u2 - e.u1);
                 if (!(d <= T(100) * tol))
-                    refuse<T>(op, "a blend wider than a face at an end of its edge", {g.edge, side[k]});
+                    refuse<T>(op, "a blend wider than a face at an end of its edge" + past_strip(), {g.edge, side[k]});
                 if (!(u > e.u1 + eps && u < e.u2 - eps))
                     refuse<T>(op, "a contact meets the face at an end of its edge at a vertex of it (blends meeting there, as a full round: not handled)",
                               {g.edge, side[k]});
@@ -942,7 +1061,11 @@ namespace gbs::brep
                 sv.invalidate();
             }
             // the end curve across the blend, from the contact 0 to the contact 1
-            const auto cc = cross_curve(g, *s3, T(0), T(1), end.tc[0], uv3[0], tol, op, "the blend does not meet the face at an end of its edge", {g.edge, f3});
+            const auto cc = cross_curve(g, *s3, T(0), T(1), end.tc[0], uv3[0], tol, op,
+                                        op.starts_with("fillet_full_round")
+                                            ? "the full round does not meet the face at an end of the middle face (the middle face too narrow there: end it wider)"
+                                            : "the blend does not meet the face at an end of its edge",
+                                        {g.edge, f3});
             if (!(cc.dev <= tol))
                 refuse<T>(op, "the end curve of a blend cannot be approximated within the tolerance", {g.edge, f3});
             end.edge = add_edge(m, std::shared_ptr<Curve<T, 3>>{cc.c3}, T(0), T(1), end.v[0], end.v[1], std::max(tol, cc.dev),
@@ -1563,13 +1686,38 @@ namespace gbs::brep
                 gap[k] = std::min(d0, d1);
             }
             const auto pc1 = fillet_detail::segment(across(g1, e1.t, T(0)), across(g1, e1.t, T(1)), T(0), T(1));
-            const auto pc2 = fillet_detail::segment(across(g2, e2.t, T(k2[0])), across(g2, e2.t, T(k2[1])), T(0), T(1));
+            std::shared_ptr<Curve<T, 2>> pc2 = fillet_detail::segment(across(g2, e2.t, T(k2[0])), across(g2, e2.t, T(k2[1])), T(0), T(1));
             T arc_gap{};
             for (int i = 1; i < 8; ++i)
             {
                 const T s = T(i) / T(8);
                 const auto w1 = pc1->value(s), w2 = pc2->value(s);
                 arc_gap = std::max(arc_gap, norm(g1.surface->value(w1[0], w1[1]) - g2.surface->value(w2[0], w2[1])));
+            }
+            // the same arc parametrized otherwise across each blend (its rational segments split
+            // differently: a bridge through a pocket, `brep_swallowed_faces.md`), each point of
+            // the arc of b1 on that of b2 (not two arcs of a ball in two planes: the lune below)
+            auto same_arc = [&] {
+                const CurveOnSurface<T, 3> a2(pc2, g2.surface);
+                for (int i = 1; i < 16; ++i)
+                {
+                    const T s = T(i) / T(16);
+                    const auto w1 = pc1->value(s);
+                    if (extrema_curve_point(a2, g1.surface->value(w1[0], w1[1]), s, T(1e-12))[1] > limit)
+                        return false;
+                }
+                return true;
+            };
+            if (arc_gap > limit && k2[0] != k2[1] && gap[0] <= limit && gap[1] <= limit && same_arc())
+            {
+                // the pcurve on b2 projected from the arc of b1, as the edge between them is
+                Edge<T> arc;
+                arc.curve = std::make_shared<CurveOnSurface<T, 3>>(pc1, g1.surface);
+                arc.u1 = T(0), arc.u2 = T(1);
+                MakeFaceOptions<T> mo;
+                mo.pcurve_tol = tol / T(10);
+                if (const auto fit = project_pcurve(arc, *g2.surface, surface_closure(*g2.surface, tol), std::optional<point<T, 2>>{}, mo); fit && fit->deviation <= limit)
+                    pc2 = fit->pcurve, arc_gap = fit->deviation;
             }
             if (k2[0] == k2[1] || gap[0] > limit || gap[1] > limit)
                 refuse<T>(op, "blended edges meeting at a vertex but not tangentially, or blends that do not join there (not handled)", {g1.edge, g2.edge, e1.vertex});
@@ -1584,6 +1732,10 @@ namespace gbs::brep
                 // not (the lune is part of the fillet)
                 if (!g1.variable && !g2.variable)
                     refuse<T>(op, "blended edges meeting at a vertex but not tangentially, or blends that do not join there (not handled)", {g1.edge, g2.edge, e1.vertex});
+                // (the lune of the ball meets arcs of circle only: as within an edge, `fillet_law`)
+                if (!g1.circular || !g2.circular)
+                    refuse<T>(op, "conic fillets of a chain whose radius law kinks at their vertex (the lune of the ball meets arcs of circle only: not handled)",
+                              {g1.edge, g2.edge, e1.vertex});
                 const auto c = g1.spine->value(e1.t);
                 const auto p1 = g1.contacts[0].curve->value(e1.t), p2 = g1.contacts[1].curve->value(e1.t);
                 const T r = norm(p1 - c);
@@ -1625,9 +1777,10 @@ namespace gbs::brep
             }
             // (along the crease from contact 0 of b1: on b2 its pcurve runs from the contact of b2
             // that meets contact 0 of b1, as the arc pc2)
+            // (its tolerance: the gap of the two arcs, projected or not, or of the crease)
             const auto q1 = crease ? crease->on_pieces[0] : pc1, q2 = crease ? crease->on_pieces[1] : pc2;
             const auto eid = add_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<CurveOnSurface<T, 3>>(q1, g1.surface)}, T(0), T(1), e1.v[0], e1.v[1],
-                                      std::max(tol, crease ? crease->deviation * (T(1) + T(1e-6)) : T(0)), {{g1.surface.get(), q1}, {g2.surface.get(), q2}});
+                                      std::max(tol, (crease ? crease->deviation : arc_gap) * (T(1) + T(1e-6))), {{g1.surface.get(), q1}, {g2.surface.get(), q2}});
             e1.kind = e2.kind = EndKind::Joint;
             e1.edge = e2.edge = eid;
             e1.on_blend = q1;
@@ -2430,18 +2583,19 @@ namespace gbs::brep
             w.closed = true;
             const auto wid = m.add(std::move(w));
             const auto fid = m.add(Face<T>{g.surface, {wid}, tol, false});
-            // oriented as the faces of the edge: its normal along the sum of theirs, at the middle
-            const T tm = (bl.ends[0].tc[0] + bl.ends[1].tc[0]) / T(2);
-            point<T, 3> out{};
+            // oriented as the faces of the edge: its normal along theirs at each contact, at the
+            // middle (a fillet is tangent to them there; not the sum of their normals against its
+            // normal at the middle of its section: between the parallel flanks of a full round
+            // that sum is null, and points the other way where its arc is more than a half turn)
+            T along{};
             for (std::size_t k = 0; k < 2; ++k)
             {
                 const auto &ct = g.contacts[k];
                 const T t = (bl.ends[0].tc[k] + bl.ends[1].tc[k]) / T(2);
-                out = out + sv.outward(ct.face, *ct.support, ct.pcurve->value(t));
+                const auto w0 = ct.on_blend->value(t);
+                along += normal_direction(*g.surface, w0[0], w0[1]) * sv.outward(ct.face, *ct.support, ct.pcurve->value(t));
             }
-            const auto w0 = across(g, tm, T(0.5));
-            const auto n = normal_direction(*g.surface, w0[0], w0[1]);
-            return FaceUse{fid, n * out >= T(0) ? Orientation::Forward : Orientation::Reversed};
+            return FaceUse{fid, along >= T(0) ? Orientation::Forward : Orientation::Reversed};
         }
 
         /// Whether the edges e1 and e2 at v go on one into the other there (a chain): their
@@ -2479,8 +2633,8 @@ namespace gbs::brep
          * tangent, meet in a mitre either way (`mitre`).
          */
         template <std::floating_point T, typename Geometry>
-        auto blend(Model<T> &m, SolidId s, std::span<const EdgeId> edges, Geometry &&geometry, const FilletOptions<T> &o, const std::string &op,
-                   bool fillets) -> SolidId
+        auto blend_on_copy(Model<T> &m, detail::ShapeCopier<T> &copier, SolidId s, std::span<const EdgeId> edges, Geometry &&geometry,
+                           const FilletOptions<T> &o, const std::string &op, bool fillets) -> SolidId
         {
             if (!m.alive(s))
                 fillet_detail::refuse<T>(BuildErrc::InvalidId, op, "dead or invalid solid", {s});
@@ -2491,7 +2645,6 @@ namespace gbs::brep
                     fillet_detail::refuse<T>(BuildErrc::InvalidId, op, "an edge given twice", {edges[i]});
             const T tol = o.tol;
             // ---- the copy, and the geometry of each blend on it
-            detail::ShapeCopier<T> copier{m, Placement<T>{}};
             const auto ns = std::get<SolidId>(copier.copy(ShapeId{s}));
             std::vector<Blend<T>> bls;
             for (auto e : edges)
@@ -2761,7 +2914,8 @@ namespace gbs::brep
                         // the sphere where it is exact and no setback is asked; the vertex blend otherwise
                         const bool asked = std::ranges::any_of(all, [&](const auto &p) { return setbacks.contains({end.vertex, bls[p.first].g.edge}); });
                         bool sphere = false;
-                        if (!asked)
+                        // (a sphere only where every section is an arc of circle)
+                        if (!asked && std::ranges::all_of(all, [&](const auto &p) { return bls[p.first].g.circular; }))
                         {
                             const auto size = detail::arena_size(m);
                             std::vector<End<T>> kept;
@@ -2950,6 +3104,504 @@ namespace gbs::brep
             return ns;
         }
 
+        /// `blend_on_copy` on a copy of s: a failure names the entities given (the copies of
+        /// them are erased with the attempt).
+        template <std::floating_point T, typename Geometry>
+        auto blend(Model<T> &m, SolidId s, std::span<const EdgeId> edges, Geometry &&geometry, const FilletOptions<T> &o, const std::string &op,
+                   bool fillets) -> SolidId
+        {
+            detail::ShapeCopier<T> copier{m, Placement<T>{}};
+            try
+            {
+                return blend_on_copy(m, copier, s, edges, std::forward<Geometry>(geometry), o, op, fillets);
+            }
+            catch (const BuildFailure &e)
+            {
+                throw BuildFailure(detail::to_originals(e.error(), {&copier}));
+            }
+        }
+
+        // ---- pockets swallowed by a blend (`brep_swallowed_faces.md`)
+
+        /**
+         * A pocket (§ 3.1): between the ends v and w of two blended edges e and e2 bounded by the
+         * same faces f[0] and f[1], the wires of both faces run from v to w through other faces
+         * only, which they enclose. The edges of the runs, the faces enclosed and their edges and
+         * vertices are the pocket. (The two ends of one edge are not looked for: e2 != e.)
+         */
+        template <std::floating_point T>
+        struct Pocket
+        {
+            std::array<FaceId, 2> f;                  ///< the faces of the blended edges
+            EdgeId e, e2;                             ///< the blended edges at v and at w
+            VertexId v, w;                            ///< where the runs start and end
+            std::array<std::set<EdgeId>, 2> runs;     ///< the edges of f[k] from v to w through the pocket
+            std::set<FaceId> faces;                   ///< the faces enclosed
+            std::set<EdgeId> edges;                   ///< the edges of those faces (the runs included)
+            std::vector<point<T, 3>> samples;         ///< points of the pocket, all to be swallowed
+        };
+
+        /**
+         * The pockets between the edges `edges` of the solid (§ 3.1): at each end v of an open edge
+         * e of two faces where no edge given goes on tangentially, the runs of both faces from v,
+         * away from e, reach the same end w of an edge given of the same two faces; no edge given
+         * at v or w but e, e2 and edges of the pocket; the faces across the runs, and those met
+         * from them, bounded by the runs where they touch f[0] or f[1]. Candidates: the same
+         * pocket may come from both of its ends, and the faces round the other way (the rest of
+         * the solid) form one too (`bridge` tells them apart).
+         */
+        template <std::floating_point T>
+        auto pockets(const Model<T> &m, const SolidView<T> &sv, std::span<const EdgeId> edges) -> std::vector<Pocket<T>>
+        {
+            auto faces_of = [&](EdgeId x) -> std::optional<std::array<FaceId, 2>> {
+                const auto us = sv.users(x);
+                if (us.size() != 2 || us[0] == us[1])
+                    return std::nullopt;
+                return std::array{us[0], us[1]};
+            };
+            auto same_faces = [&](EdgeId x, const std::array<FaceId, 2> &f) {
+                const auto g = faces_of(x);
+                return g && ((*g)[0] == f[0] && (*g)[1] == f[1] || (*g)[0] == f[1] && (*g)[1] == f[0]);
+            };
+            // the run of the face f from v away from e: its edges, and the edge given of the faces
+            // f2 met at its end, with that end
+            auto run = [&](FaceId f, EdgeId e, VertexId v, const std::array<FaceId, 2> &f2)
+                -> std::optional<std::tuple<std::set<EdgeId>, EdgeId, VertexId>> {
+                for (auto wid : m.face(f).wires)
+                {
+                    const auto &cs = m.wire(wid).coedges;
+                    const std::size_t n = cs.size();
+                    for (std::size_t i = 0; i < n; ++i)
+                    {
+                        if (cs[i].edge != e)
+                            continue;
+                        const auto ends = ends_of(m, cs[i]);
+                        if (ends[0] == ends[1])
+                            return std::nullopt;
+                        const bool fwd = ends[1] == v;
+                        std::set<EdgeId> r;
+                        for (std::size_t k = 1; k < n; ++k)
+                        {
+                            const auto &ce = cs[fwd ? (i + k) % n : (i + n - k) % n];
+                            if (std::ranges::contains(edges, ce.edge) && same_faces(ce.edge, f2))
+                            {
+                                if (r.empty())
+                                    return std::nullopt;
+                                return std::tuple{r, ce.edge, ends_of(m, ce)[fwd ? 0 : 1]};
+                            }
+                            if (!m.edge(ce.edge).degenerate)
+                                r.insert(ce.edge);
+                        }
+                        return std::nullopt;
+                    }
+                }
+                return std::nullopt;
+            };
+            std::vector<Pocket<T>> r;
+            for (auto e : edges)
+            {
+                const auto f = faces_of(e);
+                const auto &ed = m.edge(e);
+                if (!f || ed.degenerate || ed.v1 == ed.v2)
+                    continue;
+                for (auto v : {ed.v1, ed.v2})
+                {
+                    // (the edges given at v only: `tangent_at` of an edge away from v compares
+                    // its end, and two opposite edges anywhere would make a chain through v)
+                    std::vector<EdgeId> at_v;
+                    for (auto x : edges)
+                        if (m.edge(x).v1 == v || m.edge(x).v2 == v)
+                            at_v.push_back(x);
+                    if (chain_through(m, std::span<const EdgeId>{at_v}, v))
+                        continue;
+                    const auto r0 = run((*f)[0], e, v, *f), r1 = run((*f)[1], e, v, *f);
+                    if (!r0 || !r1 || std::get<1>(*r0) != std::get<1>(*r1) || std::get<2>(*r0) != std::get<2>(*r1))
+                        continue;
+                    Pocket<T> p{*f, e, std::get<1>(*r0), v, std::get<2>(*r0), {std::get<0>(*r0), std::get<0>(*r1)}, {}, {}, {}};
+                    // the faces across the runs, and those met from them
+                    bool ok = true;
+                    std::vector<FaceId> todo;
+                    for (std::size_t k = 0; k < 2 && ok; ++k)
+                        for (auto x : p.runs[k])
+                        {
+                            const auto us = sv.users(x);
+                            if (us.size() != 2 || std::ranges::count(us, p.f[k]) != 1 || std::ranges::contains(us, p.f[1 - k]))
+                                ok = false;
+                            else
+                                todo.push_back(us[0] == p.f[k] ? us[1] : us[0]);
+                        }
+                    while (ok && !todo.empty())
+                    {
+                        const auto g = todo.back();
+                        todo.pop_back();
+                        if (!p.faces.insert(g).second)
+                            continue;
+                        for (auto wid : m.face(g).wires)
+                            for (const auto &ce : m.wire(wid).coedges)
+                            {
+                                p.edges.insert(ce.edge);
+                                for (auto u : sv.users(ce.edge))
+                                    if (u == p.f[0] || u == p.f[1])
+                                        ok = ok && (p.runs[0].contains(ce.edge) || p.runs[1].contains(ce.edge));
+                                    else if (u != g && !p.faces.contains(u))
+                                        todo.push_back(u);
+                            }
+                    }
+                    if (!ok || p.faces.empty() || std::ranges::any_of(p.faces, [&](FaceId g) { return sv.shell_of(g) != sv.shell_of(p.f[0]); }))
+                        continue;
+                    // no other edge given at v or w
+                    for (auto x : {v, p.w})
+                        for (auto y : sv.edges_at(x))
+                            if (y != p.e && y != p.e2 && !p.edges.contains(y) && std::ranges::contains(edges, y))
+                                ok = false;
+                    if (!ok)
+                        continue;
+                    r.push_back(std::move(p));
+                }
+            }
+            return r;
+        }
+
+        /**
+         * The points of the pocket p that must all be swallowed (§ 3.3): inside each face, on each
+         * edge (at 8 parameters), at each vertex but v and w (those of the blended edges).
+         */
+        template <std::floating_point T>
+        void sample(const Model<T> &m, Pocket<T> &p, T tol)
+        {
+            for (auto g : p.faces)
+                for (const auto &uv : interior_points(m, g, tol))
+                    p.samples.push_back(m.face(g).surface->value(uv[0], uv[1]));
+            for (auto x : p.edges)
+            {
+                const auto &ed = m.edge(x);
+                if (ed.degenerate || !ed.curve)
+                    continue;
+                for (int i = 1; i < 8; ++i)
+                    p.samples.push_back(ed.curve->value(ed.u1 + (ed.u2 - ed.u1) * T(i) / T(8)));
+                for (auto y : {ed.v1, ed.v2})
+                    if (y != p.v && y != p.w)
+                        p.samples.push_back(m.vertex(y).pnt);
+            }
+        }
+
+        /// The edge to come in place of the runs of a pocket: on the intersection of the surfaces of its faces continued.
+        template <std::floating_point T>
+        struct Bridge
+        {
+            std::shared_ptr<Curve<T, 3>> curve;
+            T u1{}, u2{};
+            VertexId a, b;                                    ///< at u1 and u2 (v and w in some order)
+            std::array<std::shared_ptr<Curve<T, 2>>, 2> pc;   ///< on the surfaces continued, same parameter
+            std::array<std::shared_ptr<Surface<T, 3>>, 2> surface; ///< those of f[0] and f[1] continued (same parameters)
+            T deviation{};
+        };
+
+        /**
+         * The bridge of the pocket p (§ 3.2): the surfaces of f[0] and f[1] continued over it (by
+         * twice its reach from v and w), the branch of their intersection through v and w, from
+         * one to the other on the side of the pocket (of the two arcs of a closed curve, the one
+         * whose middle is nearer the middle of the pocket, across the origin of its parameter or
+         * not, then the curve and its pcurves on that arc alone; a closed B-spline only within
+         * its bounds). None where there is no such branch, or where it runs along an edge of both
+         * faces (the faces round the other way, the rest of the solid, are no pocket).
+         */
+        template <std::floating_point T>
+        auto bridge(const Model<T> &m, const SolidView<T> &sv, const Pocket<T> &p, const FilletOptions<T> &o) -> std::optional<Bridge<T>>
+        {
+            const T tol = o.tol;
+            if (p.samples.empty())
+                return std::nullopt;
+            const auto pv = m.vertex(p.v).pnt, pw = m.vertex(p.w).pnt;
+            T reach = norm(pw - pv);
+            point<T, 3> mid{};
+            for (const auto &q : p.samples)
+            {
+                reach = std::max({reach, norm(q - pv), norm(q - pw)});
+                mid = mid + q;
+            }
+            mid = (T(1) / T(p.samples.size())) * mid;
+            std::array<thick_detail::Extended<T>, 2> ext;
+            for (std::size_t k = 0; k < 2; ++k)
+                ext[k] = thick_detail::extended_surface(m.face(p.f[k]).surface, classify_detail::face_uv_box(m, p.f[k]), T(2) * reach, tol);
+            IntersectOptions<T> io = o.intersect;
+            io.tol = std::max(io.tol, tol / T(10));
+            const auto res = intersect(*ext[0].surface, ext[0].box, *ext[1].surface, ext[1].box, io);
+            const T near = T(10) * std::max({tol, m.vertex(p.v).tol, m.vertex(p.w).tol});
+            // the edges of both faces
+            std::vector<EdgeId> common;
+            for (auto wid : m.face(p.f[0]).wires)
+                for (const auto &ce : m.wire(wid).coedges)
+                    if (std::ranges::contains(sv.users(ce.edge), p.f[1]) && !m.edge(ce.edge).degenerate)
+                        common.push_back(ce.edge);
+            for (const auto &c : res.curves)
+            {
+                const T eps = T(1e-12) * (T(1) + std::abs(c.b - c.a));
+                auto proj = [&](const point<T, 3> &q) {
+                    T best = c.a, gap = std::numeric_limits<T>::infinity();
+                    for (int i = 0; i <= 16; ++i)
+                    {
+                        const auto x = extrema_curve_point(*c.curve, q, c.a + (c.b - c.a) * T(i) / T(16), eps);
+                        if (x[1] < gap)
+                            gap = x[1], best = x[0];
+                    }
+                    return std::pair{best, gap};
+                };
+                const auto [tv, dv] = proj(pv);
+                const auto [tw, dw] = proj(pw);
+                if (!(dv <= near && dw <= near))
+                    continue;
+                const bool elementary = dynamic_cast<const ElementaryCurve<T> *>(c.curve.get()) != nullptr;
+                std::vector<std::array<T, 2>> arcs{{std::min(tv, tw), std::max(tv, tw)}};
+                if (c.closed && elementary)
+                    arcs.push_back({std::max(tv, tw), std::min(tv, tw) + (c.b - c.a)});
+                std::ranges::sort(arcs, {}, [&](const std::array<T, 2> &x) { return norm(c.curve->value((x[0] + x[1]) / T(2)) - mid); });
+                const auto [u1, u2] = arcs.front();
+                for (int i = 1; i < 16; ++i)
+                {
+                    const auto q = c.curve->value(u1 + (u2 - u1) * T(i) / T(16));
+                    for (auto x : common)
+                        if (fillet_detail::edge_point(m.edge(x), q)[1] <= near)
+                            return std::nullopt;
+                }
+                Bridge<T> b{c.curve, u1, u2, u1 == tv ? p.v : p.w, u1 == tv ? p.w : p.v, {c.pc1, c.pc2}, {ext[0].surface, ext[1].surface}, c.deviation};
+                if (c.closed && elementary)
+                {
+                    // the arc alone, its pcurves from its start (the arc across the origin of the
+                    // curve runs past the bounds of the pcurves of the whole turn, which may also
+                    // have crossed the seam of a surface before reaching it)
+                    b.curve = intersect_detail::restricted(dynamic_cast<const ElementaryCurve<T> &>(*c.curve), u1, u2);
+                    b.deviation = T(0);
+                    for (std::size_t k = 0; k < 2; ++k)
+                    {
+                        const auto *es = dynamic_cast<const ElementarySurface<T> *>(ext[k].surface.get());
+                        if (!es)
+                            return std::nullopt;
+                        const auto fit = intersect_detail::primitive_pcurve(*b.curve, u1, u2, *es, ext[k].box, io.tol);
+                        b.pc[k] = fit.pcurve;
+                        b.deviation = std::max(b.deviation, fit.deviation);
+                    }
+                }
+                return b;
+            }
+            return std::nullopt;
+        }
+
+        /**
+         * The pocket p filled (§ 4) along its bridge b: the surfaces of f[0] and f[1] continued,
+         * the edge of b in place of the run of each, the faces of the pocket out of the shell and
+         * erased with its edges and vertices. The edge of the bridge, or none where a run cannot
+         * be replaced (the model then partly edited: rolled back by the caller).
+         */
+        template <std::floating_point T>
+        auto fill(Model<T> &m, const SolidView<T> &sv, const Pocket<T> &p, const Bridge<T> &b, T tol) -> std::optional<EdgeId>
+        {
+            for (std::size_t k = 0; k < 2; ++k)
+                m.face(p.f[k]).surface = b.surface[k];
+            const auto x = add_edge(m, b.curve, b.u1, b.u2, b.a, b.b, std::max(tol, b.deviation),
+                                    {OnSurface<T>{b.surface[0].get(), b.pc[0]}, OnSurface<T>{b.surface[1].get(), b.pc[1]}});
+            std::set<EdgeId> removed;
+            for (std::size_t k = 0; k < 2; ++k)
+                if (!replace_run(m, p.f[k], std::vector<CoEdge<T>>{CoEdge<T>{x, Orientation::Forward, b.pc[k]}}, b.a, b.b, p.runs[k], removed))
+                    return std::nullopt;
+            const auto sh = sv.shell_of(p.f[0]);
+            std::erase_if(m.shell(sh).faces, [&](const FaceUse &fu) { return p.faces.contains(fu.face); });
+            for (auto g : p.faces)
+            {
+                for (auto wid : m.face(g).wires)
+                    m.erase(wid);
+                m.erase(g);
+            }
+            for (auto y : p.edges)
+            {
+                for (auto z : {m.edge(y).v1, m.edge(y).v2})
+                    if (z != p.v && z != p.w && m.alive(z))
+                        m.erase(z);
+                m.erase(y);
+            }
+            return x;
+        }
+
+        /**
+         * The copy of a solid whose pockets are filled (`through_pockets`), for the blend of its
+         * edges: the copies of the edges of the solid, the edges given that a pocket swallows
+         * (their copies erased with it), the options on the copy.
+         */
+        template <std::floating_point T>
+        struct Filled
+        {
+            std::map<EdgeId, EdgeId> copies; ///< of the edges of the solid
+            std::set<EdgeId> swallowed;      ///< the edges given in a pocket
+            FilletOptions<T> options;        ///< those given, the setbacks on the copies (none on an edge swallowed: without effect, as the edge)
+        };
+
+        /**
+         * The blend `run` of the edges given, through the pockets they enclose (§ 3, § 4): the
+         * pockets with a bridge, found on the solid (a candidate that throws is no pocket); a copy
+         * of the solid where each is filled, blended on the edges given but those of a pocket and
+         * on the bridges; kept if every point of each pocket is on the side of the result where
+         * the bridge is (out of the solid, in for a concave blend), not on it, the filled copy
+         * then erased. Otherwise, or without pocket (then without copy), the blend of the solid
+         * as it is; a blend found to roll over a pocket (overflow, § 5) refused as such when that
+         * one fails too. `run(s, edges, filled)`: the solid, its edges, the filled copy (none for
+         * the solid as it is).
+         */
+        template <std::floating_point T, typename Run>
+        auto through_pockets(Model<T> &m, SolidId s, std::span<const EdgeId> edges, const FilletOptions<T> &o, const std::string &op, Run &&run)
+            -> SolidId
+        {
+            if (!m.alive(s) || std::ranges::any_of(edges, [&](EdgeId e) { return !m.alive(e); }))
+                return run(s, edges, nullptr);
+            const T tol = o.tol;
+            // the pockets with a bridge, each once, none sharing a face with another
+            std::vector<Pocket<T>> ps;
+            std::vector<Bridge<T>> bs;
+            try
+            {
+                const SolidView<T> sv{m, s};
+                std::set<FaceId> taken;
+                for (auto &p : pockets(m, sv, edges))
+                {
+                    if (std::ranges::any_of(p.faces, [&](FaceId g) { return taken.contains(g); }))
+                        continue;
+                    try
+                    {
+                        sample(m, p, tol);
+                        if (auto b = bridge(m, sv, p, o))
+                        {
+                            taken.insert(p.faces.begin(), p.faces.end());
+                            ps.push_back(std::move(p));
+                            bs.push_back(std::move(*b));
+                        }
+                    }
+                    catch (const std::exception &)
+                    {
+                    }
+                }
+            }
+            catch (const std::exception &)
+            {
+                ps.clear(), bs.clear();
+            }
+            std::vector<ShapeId> overflow;
+            if (!ps.empty())
+            {
+                const auto size = detail::arena_size(m);
+                try
+                {
+                    detail::ShapeCopier<T> copier{m, Placement<T>{}};
+                    const auto ns = std::get<SolidId>(copier.copy(ShapeId{s}));
+                    Filled<T> filled;
+                    for (auto e : explore<EdgeId>(m, ShapeId{s}))
+                        filled.copies[e] = copier.copy(e);
+                    const SolidView<T> sv{m, ns};
+                    std::set<EdgeId> swallowed; // (on the copy)
+                    std::vector<EdgeId> bridges;
+                    for (std::size_t i = 0; i < ps.size(); ++i)
+                    {
+                        // the pocket and its bridge on the copy
+                        const auto &p = ps[i];
+                        Pocket<T> q{{copier.copy(p.f[0]), copier.copy(p.f[1])}, copier.copy(p.e), copier.copy(p.e2), copier.copy(p.v), copier.copy(p.w), {}, {}, {}, p.samples};
+                        for (std::size_t k = 0; k < 2; ++k)
+                            for (auto x : p.runs[k])
+                                q.runs[k].insert(copier.copy(x));
+                        for (auto g : p.faces)
+                            q.faces.insert(copier.copy(g));
+                        for (auto x : p.edges)
+                            q.edges.insert(copier.copy(x));
+                        auto b = bs[i];
+                        b.a = copier.copy(b.a), b.b = copier.copy(b.b);
+                        const auto x = fill(m, sv, q, b, tol);
+                        if (!x)
+                            throw BuildFailure({BuildErrc::NonGeneric, op + ": a pocket that cannot be filled", {}});
+                        sv.invalidate();
+                        swallowed.insert(q.edges.begin(), q.edges.end());
+                        bridges.push_back(*x);
+                    }
+                    if (!check(m, ShapeId{ns}).ok())
+                        throw BuildFailure({BuildErrc::NonGeneric, op + ": a pocket filled into an invalid solid", {}});
+                    std::vector<EdgeId> through;
+                    for (auto e : edges)
+                    {
+                        const auto it = filled.copies.find(e);
+                        const auto c = it != filled.copies.end() ? it->second : e;
+                        if (swallowed.contains(c))
+                            filled.swallowed.insert(e);
+                        else
+                            through.push_back(c);
+                    }
+                    through.insert(through.end(), bridges.begin(), bridges.end());
+                    // the setbacks at the copies of their vertices and edges (one at a vertex not
+                    // of its edge, or on an edge of another solid, left to `blend` to refuse)
+                    filled.options = o;
+                    filled.options.setbacks.clear();
+                    for (auto sb : o.setbacks)
+                    {
+                        if (filled.swallowed.contains(sb.edge))
+                            continue;
+                        if (filled.copies.contains(sb.edge) && m.alive(sb.vertex) && (m.edge(sb.edge).v1 == sb.vertex || m.edge(sb.edge).v2 == sb.vertex))
+                            sb.vertex = copier.copy(sb.vertex), sb.edge = filled.copies.at(sb.edge);
+                        filled.options.setbacks.push_back(sb);
+                    }
+                    const auto r = run(ns, std::span<const EdgeId>{through}, &filled);
+                    // every point of each pocket where the bridge is, no face of the pocket
+                    // (of the solid given) meeting the result
+                    bool swallows = true;
+                    for (std::size_t i = 0; i < ps.size() && swallows; ++i)
+                    {
+                        const auto &b = m.edge(bridges[i]);
+                        const auto side = classify(m, r, b.curve->value((b.u1 + b.u2) / T(2)), tol);
+                        // (and between the bridge and the blend: in the filled copy where the blend
+                        // takes material off, out of it where it adds, not merely out of (in) the
+                        // result: brep_face_blend_far_side.md)
+                        const auto inside_copy = side == Location::Out ? Location::In : Location::Out;
+                        swallows = side != Location::On && std::ranges::all_of(ps[i].samples, [&](const point<T, 3> &q) {
+                            if (classify(m, r, q, tol) != side)
+                                return false;
+                            const auto at = classify(m, ns, q, tol);
+                            return at == inside_copy || at == Location::On;
+                        });
+                        for (auto g : ps[i].faces)
+                        {
+                            if (!swallows)
+                                break;
+                            const auto before = detail::arena_size(m);
+                            SectionOptions<T> so;
+                            so.tol = tol;
+                            const auto x = section(m, ShapeId{r}, ShapeId{g}, so);
+                            swallows = x && x->complete && x->edges.empty() && x->points.empty() && x->boundary_edges.empty();
+                            detail::rollback(m, before);
+                        }
+                        if (!swallows)
+                            for (auto e : edges)
+                                if (e == ps[i].e || e == ps[i].e2)
+                                    overflow.push_back(e);
+                    }
+                    if (swallows)
+                    {
+                        // the filled copy was a step: erased
+                        boolean_detail::erase_shape(m, ShapeId{ns});
+                        boolean_detail::erase_unused(m, size[1], size[0]);
+                        return r;
+                    }
+                }
+                catch (const std::exception &)
+                {
+                }
+                detail::rollback(m, size);
+            }
+            try
+            {
+                return run(s, edges, nullptr);
+            }
+            catch (const BuildFailure &e)
+            {
+                if (overflow.empty() || e.error().code != BuildErrc::NonGeneric)
+                    throw;
+                refuse<T>(op, "a blend that rolls over a sharp edge next to it (overflow, not handled)", overflow);
+            }
+        }
+
         /**
          * The edges given grouped into chains along which a radius law runs: open edges meeting two
          * by two at a vertex where no other edge given meets them, one going on there the way the
@@ -3029,6 +3681,138 @@ namespace gbs::brep
             return r;
         }
 
+        /**
+         * The law on each edge given, from the chains of the edges (`law_chains`, `chain_radius`),
+         * its points given by position put at their feet first (`law_by_position`): its value
+         * where it is the same along the whole chain, its function on the edge otherwise. Refused (`InvalidBounds`): a point of the law on an edge not given, the
+         * refusals of `chain_radius` (`what`: the name of the value in the messages).
+         */
+        template <std::floating_point T>
+        auto law_on_edges(const Model<T> &m, std::span<const EdgeId> edges, const BlendLaw<T> &given, T tol, const std::string &op, const std::string &what)
+            -> std::map<EdgeId, std::variant<T, fillet_detail::EdgeRadius<T>>>
+        {
+            // (the points given by position at their feet on the edges)
+            const auto law = fillet_detail::law_by_position(m, edges, given, op);
+            for (auto e : edges)
+                if (m.alive(e) && (m.edge(e).degenerate || !m.edge(e).curve))
+                    fillet_detail::refuse<T>(BuildErrc::InvalidId, op, "a degenerate edge (no curve)", {e});
+            for (const auto &p : law.points)
+                if (!std::ranges::contains(edges, p.edge))
+                    fillet_detail::refuse<T>(BuildErrc::InvalidBounds, op, "a point of the law on an edge not " + std::string(op.starts_with("chamfer") ? "chamfered" : "filleted"),
+                                             {p.edge});
+            std::map<EdgeId, std::variant<T, fillet_detail::EdgeRadius<T>>> r;
+            for (const auto &[chain, closed] : law_chains(m, edges))
+            {
+                const auto R = fillet_detail::chain_radius(m, chain, closed, law, tol, op, what);
+                for (std::size_t i = 0; i < chain.size(); ++i)
+                {
+                    if (R)
+                        r.emplace(chain[i].edge, (*R)[i]);
+                    else
+                        r.emplace(chain[i].edge, std::ranges::find_if(law.points, [&](const BlendPoint<T> &p) {
+                                                     return std::ranges::any_of(chain, [&](const auto &ce) { return ce.edge == p.edge; });
+                                                 })->value);
+                }
+            }
+            return r;
+        }
+
+        /// The distance on an edge from `law_on_edges`.
+        template <std::floating_point T>
+        auto distance_of(const std::variant<T, fillet_detail::EdgeRadius<T>> &v) -> fillet_detail::EdgeDistance<T>
+        {
+            if (const auto *d = std::get_if<T>(&v))
+                return fillet_detail::edge_distance<T>(*d);
+            return fillet_detail::edge_distance(std::get<fillet_detail::EdgeRadius<T>>(v));
+        }
+
+        /**
+         * The section of the fillet of each edge given (`FilletOptions::section`, stage 7, § 4):
+         * the arc of circle, a conic of rho constant or along the chains of tangent edges
+         * (`law_on_edges`), or the G2 quartic. Refused (`InvalidBounds`): rho out of ]0, 1[.
+         */
+        template <std::floating_point T>
+        auto sections_on_edges(const Model<T> &m, std::span<const EdgeId> edges, const BlendSection<T> &sec, T tol, const std::string &op)
+            -> std::map<EdgeId, fillet_detail::SectionOf<T>>
+        {
+            std::map<EdgeId, fillet_detail::SectionOf<T>> r;
+            auto inside = [](T x) { return x > T(0) && x < T(1); };
+            for (auto e : edges)
+            {
+                fillet_detail::SectionOf<T> s;
+                s.g2 = sec.kind == SectionKind::G2;
+                if (sec.kind == SectionKind::Conic && !sec.rho_law)
+                {
+                    if (!inside(sec.rho))
+                        fillet_detail::refuse<T>(BuildErrc::InvalidBounds, op, "the rho of a conic section must be within ]0, 1[", {e});
+                    s.conic = true;
+                    s.rho = [rho = sec.rho](T) { return rho; };
+                }
+                r.emplace(e, std::move(s));
+            }
+            if (sec.kind == SectionKind::Conic && sec.rho_law)
+            {
+                for (const auto &p : sec.rho_law->points)
+                    if (!inside(p.value))
+                        fillet_detail::refuse<T>(BuildErrc::InvalidBounds, op, "the rho of a conic section must be within ]0, 1[", {p.edge});
+                for (const auto &[e, v] : law_on_edges(m, edges, *sec.rho_law, std::min(tol, T(1e-9)), op, "rho"))
+                {
+                    auto &s = r.at(e);
+                    s.conic = true;
+                    if (const auto *c = std::get_if<T>(&v))
+                        s.rho = [rho = *c](T) { return rho; };
+                    else
+                    {
+                        const auto &R = std::get<fillet_detail::EdgeRadius<T>>(v);
+                        s.constant = false;
+                        s.kinks = R.kinks;
+                        // (continued past the vertices with its slope: kept within ]0, 1[)
+                        s.rho = [f = R.r](T t) { return std::clamp(f(t), T(1e-3), T(1) - T(1e-3)); };
+                    }
+                }
+            }
+            return r;
+        }
+
+        /**
+         * The law `law` on the filled copy (`through_pockets`; none: as it is): its points on the
+         * copies of their edges, those on an edge swallowed left out (without effect, as the edge).
+         */
+        template <std::floating_point T>
+        auto law_on_copies(BlendLaw<T> law, const Filled<T> *filled) -> BlendLaw<T>
+        {
+            if (filled)
+            {
+                std::erase_if(law.points, [&](const BlendPoint<T> &p) { return filled->swallowed.contains(p.edge); });
+                for (auto &p : law.points)
+                    if (const auto it = filled->copies.find(p.edge); it != filled->copies.end())
+                        p.edge = it->second;
+            }
+            return law;
+        }
+
+        /// The section `sec` with its law of rho on the filled copy (`law_on_copies`).
+        template <std::floating_point T>
+        auto section_on_copies(BlendSection<T> sec, const Filled<T> *filled) -> BlendSection<T>
+        {
+            if (sec.rho_law)
+                sec.rho_law = law_on_copies(*sec.rho_law, filled);
+            return sec;
+        }
+
+        /// The face of an edge of the solid ns in its shells (the first use), for a chamfer on any face.
+        template <std::floating_point T>
+        auto any_face(const Model<T> &m, SolidId ns, EdgeId e) -> FaceId
+        {
+            const auto uses = shell_edge_uses(m, m.solid(ns).outer);
+            if (const auto it = uses.find(e); it != uses.end() && !it->second.empty())
+                return it->second.front().face;
+            for (auto v : m.solid(ns).voids)
+                if (const auto u = shell_edge_uses(m, v); u.contains(e) && !u.at(e).empty())
+                    return u.at(e).front().face;
+            return FaceId{};
+        }
+
         template <std::floating_point T, typename F>
         auto guarded(Model<T> &m, const std::string &op, F &&f) -> BuildResult<SolidId>
         {
@@ -3040,7 +3824,7 @@ namespace gbs::brep
             catch (const BuildFailure &e)
             {
                 detail::rollback(m, size);
-                return std::unexpected(e.error());
+                return std::unexpected(detail::rolled_back(size, e.error()));
             }
             catch (const std::exception &e)
             {
@@ -3063,8 +3847,18 @@ namespace gbs::brep
     {
         const std::string op = "fillet";
         return blend_detail::guarded(m, op, [&] {
-            return blend_detail::blend(
-                m, s, edges, [&](SolidId ns, EdgeId e, detail::ShapeCopier<T> &, const FilletOptions<T> &oe) { return fillet_detail::fillet(m, ns, e, r, oe); }, o, op, true);
+            return blend_detail::through_pockets(m, s, edges, o, op, [&](SolidId s0, std::span<const EdgeId> e0, const blend_detail::Filled<T> *filled) {
+                return blend_detail::blend(
+                    m, s0, e0,
+                    [&, sections = blend_detail::sections_on_edges(m, e0, blend_detail::section_on_copies(o.section, filled), o.tol, op),
+                     original = std::map<EdgeId, EdgeId>{}](SolidId ns, EdgeId e, detail::ShapeCopier<T> &c, const FilletOptions<T> &oe) mutable {
+                        if (original.empty())
+                            for (auto x : e0)
+                                original[c.copy(x)] = x;
+                        return fillet_detail::fillet(m, ns, e, r, oe, sections.at(original.at(e)));
+                    },
+                    filled ? filled->options : o, op, true);
+            });
         });
     }
 
@@ -3091,40 +3885,24 @@ namespace gbs::brep
     {
         const std::string op = "fillet";
         return blend_detail::guarded(m, op, [&] {
-            for (auto e : edges)
-                if (m.alive(e) && (m.edge(e).degenerate || !m.edge(e).curve))
-                    fillet_detail::refuse<T>(BuildErrc::InvalidId, op, "a degenerate edge (no curve)", {e});
-            for (const auto &p : law.points)
-                if (!std::ranges::contains(edges, p.edge))
-                    fillet_detail::refuse<T>(BuildErrc::InvalidBounds, op, "a point of the law on an edge not filleted", {p.edge});
-            // the law on each edge, from the chains of the edges given (constant: a radius)
-            std::map<EdgeId, std::variant<T, fillet_detail::EdgeRadius<T>>> radius;
-            for (const auto &[chain, closed] : blend_detail::law_chains(m, edges))
-            {
-                const auto r = fillet_detail::chain_radius(m, chain, closed, law, o.tol, op);
-                for (std::size_t i = 0; i < chain.size(); ++i)
-                {
-                    if (r)
-                        radius.emplace(chain[i].edge, (*r)[i]);
-                    else
-                        radius.emplace(chain[i].edge, std::ranges::find_if(law.points, [&](const RadiusPoint<T> &p) {
-                                                          return std::ranges::any_of(chain, [&](const auto &ce) { return ce.edge == p.edge; });
-                                                      })->radius);
-                }
-            }
-            std::map<EdgeId, EdgeId> original; // the copies of the edges
-            return blend_detail::blend(
-                m, s, edges,
-                [&](SolidId ns, EdgeId e, detail::ShapeCopier<T> &c, const FilletOptions<T> &oe) {
-                    if (original.empty())
-                        for (auto x : edges)
-                            original[c.copy(x)] = x;
-                    const auto &r = radius.at(original.at(e));
-                    if (const auto *v = std::get_if<T>(&r))
-                        return fillet_detail::fillet(m, ns, e, *v, oe);
-                    return fillet_detail::fillet_law(m, ns, e, std::get<fillet_detail::EdgeRadius<T>>(r), oe);
-                },
-                o, op, true);
+            return blend_detail::through_pockets(m, s, edges, o, op, [&](SolidId s0, std::span<const EdgeId> e0, const blend_detail::Filled<T> *filled) {
+                // the laws on the copies of their edges, the bridges in the chains
+                const auto radius = blend_detail::law_on_edges(m, e0, blend_detail::law_on_copies(law, filled), o.tol, op, "radius");
+                const auto sections = blend_detail::sections_on_edges(m, e0, blend_detail::section_on_copies(o.section, filled), o.tol, op);
+                std::map<EdgeId, EdgeId> original; // the copies of the edges
+                return blend_detail::blend(
+                    m, s0, e0,
+                    [&](SolidId ns, EdgeId e, detail::ShapeCopier<T> &c, const FilletOptions<T> &oe) {
+                        if (original.empty())
+                            for (auto x : e0)
+                                original[c.copy(x)] = x;
+                        const auto &r = radius.at(original.at(e));
+                        if (const auto *v = std::get_if<T>(&r))
+                            return fillet_detail::fillet(m, ns, e, *v, oe, sections.at(original.at(e)));
+                        return fillet_detail::fillet_law(m, ns, e, std::get<fillet_detail::EdgeRadius<T>>(r), oe, T(0), sections.at(original.at(e)));
+                    },
+                    filled ? filled->options : o, op, true);
+            });
         });
     }
 
@@ -3195,5 +3973,198 @@ namespace gbs::brep
         -> BuildResult<SolidId>
     {
         return chamfer(m, s, std::span<const EdgeId>{edges}, d, o);
+    }
+
+    /**
+     * @brief The solid `s` with its edges `edges` chamfered at distances following laws (stage 7,
+     * `docs/sources/design/brep_palier7_blend_sections.md`, § 3): `d1` on the face `f` (every edge
+     * a boundary of `f`), `d2` on the other face of each edge, each along the chains of tangent
+     * edges given (`BlendLaw`, as the radius of `fillet`). Where the slope of a law jumps, the
+     * chamfer comes in ruled pieces with a crease between them. The ends, chains, mitres of
+     * `chamfer`; on failure the model is left as it was.
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer(Model<T> &m, SolidId s, std::span<const EdgeId> edges, FaceId f, const BlendLaw<T> &d1, const BlendLaw<T> &d2,
+                               const FilletOptions<T> &o = {}) -> BuildResult<SolidId>
+    {
+        const std::string op = "chamfer";
+        return blend_detail::guarded(m, op, [&] {
+            if (!m.alive(f))
+                fillet_detail::refuse<T>(BuildErrc::InvalidId, op, "dead or invalid face", {f});
+            const auto l1 = blend_detail::law_on_edges(m, edges, d1, o.tol, op, "distance"), l2 = blend_detail::law_on_edges(m, edges, d2, o.tol, op, "distance");
+            std::map<EdgeId, EdgeId> original;
+            return blend_detail::blend(
+                m, s, edges,
+                [&](SolidId ns, EdgeId e, detail::ShapeCopier<T> &c, const FilletOptions<T> &oe) {
+                    if (original.empty())
+                        for (auto x : edges)
+                            original[c.copy(x)] = x;
+                    const auto e0 = original.at(e);
+                    return fillet_detail::chamfer_law(m, ns, e, c.copy(f), blend_detail::distance_of(l1.at(e0)),
+                                                      std::optional{blend_detail::distance_of(l2.at(e0))}, T(0), oe);
+                },
+                o, op, false);
+        });
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer(Model<T> &m, SolidId s, const std::vector<EdgeId> &edges, FaceId f, const BlendLaw<T> &d1, const BlendLaw<T> &d2,
+                               const FilletOptions<T> &o = {}) -> BuildResult<SolidId>
+    {
+        return chamfer(m, s, std::span<const EdgeId>{edges}, f, d1, d2, o);
+    }
+
+    /**
+     * @brief The solid `s` with its edges `edges` chamfered at the same distance on both faces,
+     * following the law `d` (stage 7, § 3), as `chamfer` with two laws.
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer(Model<T> &m, SolidId s, std::span<const EdgeId> edges, const BlendLaw<T> &d, const FilletOptions<T> &o = {})
+        -> BuildResult<SolidId>
+    {
+        const std::string op = "chamfer";
+        return blend_detail::guarded(m, op, [&] {
+            const auto l = blend_detail::law_on_edges(m, edges, d, o.tol, op, "distance");
+            std::map<EdgeId, EdgeId> original;
+            return blend_detail::blend(
+                m, s, edges,
+                [&](SolidId ns, EdgeId e, detail::ShapeCopier<T> &c, const FilletOptions<T> &oe) {
+                    if (original.empty())
+                        for (auto x : edges)
+                            original[c.copy(x)] = x;
+                    const auto D = blend_detail::distance_of(l.at(original.at(e)));
+                    return fillet_detail::chamfer_law(m, ns, e, blend_detail::any_face(m, ns, e), D, std::optional{D}, T(0), oe);
+                },
+                o, op, false);
+        });
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer(Model<T> &m, SolidId s, const std::vector<EdgeId> &edges, const BlendLaw<T> &d, const FilletOptions<T> &o = {})
+        -> BuildResult<SolidId>
+    {
+        return chamfer(m, s, std::span<const EdgeId>{edges}, d, o);
+    }
+
+    /**
+     * @brief The solid `s` with its edges `edges` chamfered at the distance `d1` (a law) on the
+     * face `f` and at the angle `angle` (radians, within ]0, pi/2[) from it (stage 7, § 3.2): the
+     * other contact where the line from the first at that angle, in the plane normal to the
+     * edge, meets the other face (between two planes at right angles, d2 = d1 tan(angle)). As
+     * `chamfer` otherwise.
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer_angle(Model<T> &m, SolidId s, std::span<const EdgeId> edges, FaceId f, const BlendLaw<T> &d1, std::type_identity_t<T> angle,
+                                     const FilletOptions<T> &o = {}) -> BuildResult<SolidId>
+    {
+        const std::string op = "chamfer_angle";
+        return blend_detail::guarded(m, op, [&] {
+            if (!m.alive(f))
+                fillet_detail::refuse<T>(BuildErrc::InvalidId, op, "dead or invalid face", {f});
+            const auto l = blend_detail::law_on_edges(m, edges, d1, o.tol, op, "distance");
+            std::map<EdgeId, EdgeId> original;
+            return blend_detail::blend(
+                m, s, edges,
+                [&](SolidId ns, EdgeId e, detail::ShapeCopier<T> &c, const FilletOptions<T> &oe) {
+                    if (original.empty())
+                        for (auto x : edges)
+                            original[c.copy(x)] = x;
+                    return fillet_detail::chamfer_law(m, ns, e, c.copy(f), blend_detail::distance_of(l.at(original.at(e))), std::nullopt, angle, oe);
+                },
+                o, op, false);
+        });
+    }
+
+    /// `chamfer_angle` at the same distance d1 everywhere.
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer_angle(Model<T> &m, SolidId s, std::span<const EdgeId> edges, FaceId f, std::type_identity_t<T> d1, std::type_identity_t<T> angle,
+                                     const FilletOptions<T> &o = {}) -> BuildResult<SolidId>
+    {
+        BlendLaw<T> law;
+        for (auto e : edges)
+            law.points.push_back({e, T(0), d1});
+        return chamfer_angle(m, s, edges, f, law, angle, o);
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer_angle(Model<T> &m, SolidId s, const std::vector<EdgeId> &edges, FaceId f, std::type_identity_t<T> d1, std::type_identity_t<T> angle,
+                                     const FilletOptions<T> &o = {}) -> BuildResult<SolidId>
+    {
+        return chamfer_angle(m, s, std::span<const EdgeId>{edges}, f, d1, angle, o);
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto chamfer_angle(Model<T> &m, SolidId s, const std::vector<EdgeId> &edges, FaceId f, const BlendLaw<T> &d1, std::type_identity_t<T> angle,
+                                     const FilletOptions<T> &o = {}) -> BuildResult<SolidId>
+    {
+        return chamfer_angle(m, s, std::span<const EdgeId>{edges}, f, d1, angle, o);
+    }
+
+    namespace blend_detail
+    {
+        /**
+         * The fillets of the edges e0 of the solid s0 at the chord c (stage 7, § 4.3), their
+         * sections `sections` (on the edges e0): the blend of `fillet_chordal` and of
+         * `fillet_faces_chordal` (one geometry for both, on the edges given or on the virtual
+         * edge of the copy closed over a strip). Between two planes, the exact fillet of
+         * constant radius (`chord_radius`).
+         */
+        template <std::floating_point T>
+        auto chordal_blend(Model<T> &m, SolidId s0, std::span<const EdgeId> e0, T c, const std::map<EdgeId, fillet_detail::SectionOf<T>> &sections,
+                           const FilletOptions<T> &o, const std::string &op) -> SolidId
+        {
+            std::map<EdgeId, EdgeId> original;
+            std::vector<EdgeId> copies;
+            return blend_detail::blend(
+                m, s0, e0,
+                [&](SolidId ns, EdgeId e, detail::ShapeCopier<T> &cp, const FilletOptions<T> &oe) {
+                    if (original.empty())
+                        for (auto x : e0)
+                            original[cp.copy(x)] = x, copies.push_back(cp.copy(x));
+                    auto radius = fillet_detail::chord_radius(m, ns, e, c, oe);
+                    // between two planes: the exact fillet of constant radius
+                    if (const auto *r = std::get_if<T>(&radius))
+                        return fillet_detail::fillet(m, ns, e, *r, oe, sections.at(original.at(e)));
+                    auto &R = std::get<fillet_detail::EdgeRadius<T>>(radius);
+                    // a chain going on at a vertex: the blend continued there for the joint
+                    const auto &ed = m.edge(e);
+                    for (std::size_t k = 0; k < 2; ++k)
+                    {
+                        const auto v = k == 0 ? ed.v1 : ed.v2;
+                        R.joined[k] = std::ranges::any_of(copies, [&](EdgeId x) {
+                            return x != e && (m.edge(x).v1 == v || m.edge(x).v2 == v) && tangent_at(m, e, x, v);
+                        });
+                    }
+                    return fillet_detail::fillet_law(m, ns, e, R, oe, T(0), sections.at(original.at(e)));
+                },
+                o, op, true);
+        }
+    }
+
+    /**
+     * @brief The solid `s` with its edges `edges` filleted at the chord c (stage 7, § 4.3): at
+     * every station the contacts of the fillet c apart, its radius following from the angle of
+     * the faces (between two planes at a constant angle: a cylinder), the section of `o`. The
+     * chains, ends, mitres and vertex blends of `fillet` (a corner of radii that differ: a vertex
+     * blend); on failure the model is left as it was.
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto fillet_chordal(Model<T> &m, SolidId s, std::span<const EdgeId> edges, std::type_identity_t<T> c, const FilletOptions<T> &o = {})
+        -> BuildResult<SolidId>
+    {
+        const std::string op = "fillet_chordal";
+        return blend_detail::guarded(m, op, [&] {
+            return blend_detail::through_pockets(m, s, edges, o, op, [&](SolidId s0, std::span<const EdgeId> e0, const blend_detail::Filled<T> *filled) {
+                const auto sections = blend_detail::sections_on_edges(m, e0, blend_detail::section_on_copies(o.section, filled), o.tol, op);
+                return blend_detail::chordal_blend(m, s0, e0, c, sections, filled ? filled->options : o, op);
+            });
+        });
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto fillet_chordal(Model<T> &m, SolidId s, const std::vector<EdgeId> &edges, std::type_identity_t<T> c, const FilletOptions<T> &o = {})
+        -> BuildResult<SolidId>
+    {
+        return fillet_chordal(m, s, std::span<const EdgeId>{edges}, c, o);
     }
 }

@@ -39,6 +39,55 @@ namespace
     using Srf = std::shared_ptr<Surface<T, 3>>;
     using M = Model<T>;
 
+    // The rule of the faces a fillet between faces swallows (stage 8, PR 2, § 5)
+    constexpr const char *FILLET_FACES_DOC = R"(The solid with a fillet of a radius between two faces, or two sets of faces joined tangentially: a new solid, the
+solid given unchanged.
+
+The fillet is that of the sharp edge where both sides meet once continued over the faces between them (the virtual
+edge). Which faces it swallows:
+
+- the strip: the faces between the sides, connected, each face of both sides next to it;
+- it ends at end faces: a face that touches both sides is an end face (kept, continued to meet the virtual edge, as
+  the end of a box), except
+- a face under the common edge: where the sides already meet along an edge e, a face G is of the strip when (1) G is
+  of neither side, (2) G touches both sides, (3) its edges with them end on a vertex of e. A face tapering to a point
+  on e, the triangle closing a chamfer stopped on e: the virtual edge continues e, both fused into one edge, one
+  fillet in one piece. A common edge from the strip to the strip (the rest of the foot of a boss chamfered over
+  its seam) lies under the virtual edge from end to end.
+
+Faces that meet along edges with no strip running on from them: the fillet of those edges.
+
+Refused (BRepError) when the fillet spills over the strip: its contacts off the sides, a face of the strip cut by it,
+a point of the strip not taken off (or not filled in, for a concave fillet). A larger radius swallows it: in a U of a
+wall and a floor at a right angle (a concave corner, the fillet filling it),
+the arc of the fillet is r (sqrt 2 - 1) from the corner, so a face tapering to a point on the corner, w wide at its
+widest point from it, is swallowed from r = w / (sqrt 2 - 1) on (w = 0.085: refused at r = 0.2, swallowed at 0.3).
+
+Refused as well: strips on both sides of a common edge; sides that meet, once continued, on the far side of the
+strip (the flanks of a rib in undercut, which meet below it, inside the plate), or a strip in part beyond the
+sides continued (a bump past them). Where several strips are tried, the refusal is that of the one that went
+furthest.
+
+fillet of an edge does not cross a strip: where one runs on from the edge, fillet is refused at its end and names
+fillet_faces.)";
+
+    // A full round fillet (stage 8, PR 3)
+    constexpr const char *FULL_ROUND_DOC = R"(The solid with its face `middle` replaced by the full round fillet tangent to it and to its neighbours
+`faces1` and `faces2`: a new solid, the solid given unchanged.
+
+No radius is given: a ball touching the three faces rolls along the middle face, its radius following them (half the
+width of a rib with parallel flanks, (w / 2) cos(a) / (1 - sin(a)) with a draft a). The middle face is taken away, the
+sides are cut along the contacts of the ball, the faces at the ends of the middle face along the curve where they meet
+the fillet. The surface is a cylinder along a straight edge (a straight rib, with or without draft), a cone between
+three planes meeting at a point (a rib whose top narrows), a rational B-spline within approx_tol otherwise (the blunt
+trailing edge of a blade). Along a middle face concave with its sides (the bottom of a slot) the fillet adds material.
+
+One face on each side and one in the middle; the same face on both sides (a blade of one patch) is split between its
+two edges with the middle face and merged again. Refused (BRepError): a middle face that has no edge with a side; no
+ball touching the three faces, a contact out of its face (a rib lower than the radius: fillet its two edges instead);
+an end face that does not cut the fillet; a middle face closing on itself, with holes, narrowing to a point, with
+several faces at an end or ending on a face tangent to a side (a rounded end), all not handled; a conic or G2 section.)";
+
     IntersectOptions<T> options(T tol, T angular_tol, std::size_t max_pairs, bool closed_forms)
     {
         IntersectOptions<T> o;
@@ -340,6 +389,21 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readwrite("vertex", &Setback<T>::vertex)
         .def_readwrite("edge", &Setback<T>::edge)
         .def_readwrite("distance", &Setback<T>::distance);
+    py::enum_<SectionKind>(m, "SectionKind", "The shape of the section of a fillet")
+        .value("Circular", SectionKind::Circular)
+        .value("Conic", SectionKind::Conic)
+        .value("G2", SectionKind::G2);
+    py::class_<BlendSection<T>>(m, "BlendSection", "The section of a fillet: the arc of circle, the conic of parameter rho (0.5 a parabola) "
+                                                   "tangent to the faces at the contacts of the ball of the radius, or the quartic of continuous "
+                                                   "curvature (g2: contacts spread for the sag of the arc, 1.305 r at right angles)")
+        .def(py::init<>())
+        .def_static("circular", &BlendSection<T>::circular)
+        .def_static("conic", py::overload_cast<T>(&BlendSection<T>::conic), py::arg("rho"))
+        .def_static("conic", py::overload_cast<const BlendLaw<T> &>(&BlendSection<T>::conic), py::arg("law"), "rho following a law along the edges")
+        .def_static("g2", &BlendSection<T>::g2, "the quartic of continuous curvature with the faces (stage 7, rule C)")
+        .def_readwrite("kind", &BlendSection<T>::kind)
+        .def_readwrite("rho", &BlendSection<T>::rho)
+        .def_readwrite("rho_law", &BlendSection<T>::rho_law, "rho following a law (None: constant); a copy, set by assigning a law (changing the copy changes nothing)");
     py::class_<FilletOptions<T>>(m, "FilletOptions", "Options of fillet, chamfer, fillet_geometry and chamfer_geometry")
         .def(py::init([](T tol, T approx_tol, T angular_tol, T extension) {
                  FilletOptions<T> o;
@@ -354,6 +418,7 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readwrite("approx_tol", &FilletOptions<T>::approx_tol, "approximated surfaces: largest distance from the exact blend")
         .def_readwrite("angular_tol", &FilletOptions<T>::angular_tol, "approximated fillets: sine of the angle of their normal to the exact one")
         .def_readwrite("extension", &FilletOptions<T>::extension, "length of the blend past the ends of an open edge, in radius or largest distance")
+        .def_readwrite("section", &FilletOptions<T>::section, "the section of a fillet (BlendSection: circular by default, or conic)")
         // (a tuple: appending to a list converted from the vector would change a copy, silently)
         .def_property(
             "setbacks",
@@ -389,7 +454,8 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("contacts", &EdgeBlend<T>::contacts, "on the faces of the edge (a chamfer: the face of d1 first)")
         .def_readonly("pieces", &EdgeBlend<T>::pieces, "a fillet whose radius law kinks: its surface in pieces (surface None)")
         .def_readonly("lunes", &EdgeBlend<T>::lunes, "the lunes of the ball between pieces (a hollow of the law)")
-        .def_readonly("creases", &EdgeBlend<T>::creases, "the creases between pieces (a peak of the law)");
+        .def_readonly("creases", &EdgeBlend<T>::creases, "the creases between pieces (a peak of the law)")
+        .def_readonly("circular", &EdgeBlend<T>::circular, "sections arcs of circle (false: a conic section)");
     py::class_<BlendPiece<T>>(m, "BlendPiece", "A piece of the surface of a fillet in pieces, on [a, b]")
         .def_readonly("surface", &BlendPiece<T>::surface)
         .def_readonly("a", &BlendPiece<T>::a)
@@ -406,21 +472,37 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("curve", &BlendCrease<T>::curve, "from contact 0 to contact 1, on [0, 1]")
         .def_readonly("on_pieces", &BlendCrease<T>::on_pieces)
         .def_readonly("deviation", &BlendCrease<T>::deviation);
-    py::enum_<RadiusVariation>(m, "RadiusVariation", "How the radius of a fillet varies between two control points")
-        .value("Linear", RadiusVariation::Linear)
-        .value("Smooth", RadiusVariation::Smooth);
-    py::class_<RadiusPoint<T>>(m, "RadiusPoint", "A radius at a point of an edge: at, the fraction of its length from its first vertex")
-        .def(py::init([](EdgeId e, T at, T r) { return RadiusPoint<T>{e, at, r}; }), py::arg("edge"), py::arg("at"), py::arg("radius"))
-        .def_readwrite("edge", &RadiusPoint<T>::edge)
-        .def_readwrite("at", &RadiusPoint<T>::at)
-        .def_readwrite("radius", &RadiusPoint<T>::radius);
-    py::class_<RadiusLaw<T>>(m, "RadiusLaw", "The radius of a fillet along its edges: control points, a linear or smooth variation between them")
-        .def(py::init([](const std::vector<RadiusPoint<T>> &pts, RadiusVariation v) { return RadiusLaw<T>{pts, v}; }), py::arg("points"),
-             py::arg("variation") = RadiusVariation::Smooth)
-        .def_readwrite("points", &RadiusLaw<T>::points)
-        .def_readwrite("variation", &RadiusLaw<T>::variation)
-        .def_static("linear", &RadiusLaw<T>::linear, py::arg("edge"), py::arg("r1"), py::arg("r2"),
-                    "From r1 at the first vertex of the edge to r2 at its second, linearly");
+    py::enum_<BlendVariation>(m, "BlendVariation", "How a value of a blend (a radius, a distance) varies between two control points")
+        .value("Linear", BlendVariation::Linear)
+        .value("Smooth", BlendVariation::Smooth);
+    m.attr("RadiusVariation") = m.attr("BlendVariation");
+    py::class_<BlendPoint<T>>(m, "BlendPoint", "A value of a blend (a radius, a distance) at a point of an edge: at, the fraction of its length from its first vertex; "
+                                               "or at a point given by position (BlendPoint.at_point), put at its foot on the nearest edge blended")
+        .def(py::init([](EdgeId e, T at, T v) { return BlendPoint<T>{e, at, v}; }), py::arg("edge"), py::arg("at"), py::arg("value"))
+        // (the keyword of stage 5, RadiusPoint(edge, at, radius=...))
+        .def(py::init([](EdgeId e, T at, T r) { return BlendPoint<T>{e, at, r}; }), py::arg("edge"), py::arg("at"), py::arg("radius"))
+        .def_readwrite("edge", &BlendPoint<T>::edge)
+        .def_readwrite("at", &BlendPoint<T>::at)
+        .def_readwrite("value", &BlendPoint<T>::value)
+        .def_readwrite("radius", &BlendPoint<T>::value, "the value, for a radius")
+        .def_readwrite("where", &BlendPoint<T>::where, "the point given by position (None: on `edge` at `at`)")
+        .def_static("at_point", &BlendPoint<T>::at_point, py::arg("point"), py::arg("value"),
+                    "The value at the point of the edges blended nearest `point` (its foot): on the edges given for a fillet of edges, on the "
+                    "virtual edge for a fillet of faces. Refused: a point farther than ten times its value and the length of the edge, two "
+                    "points at the same foot with different values");
+    m.attr("RadiusPoint") = m.attr("BlendPoint");
+    py::class_<BlendLaw<T>>(m, "BlendLaw", "A value of a blend (the radius of a fillet, a distance of a chamfer) along its edges: control points, a linear or "
+                                           "smooth variation between them along each chain of tangent edges")
+        .def(py::init([](const std::vector<BlendPoint<T>> &pts, BlendVariation v) { return BlendLaw<T>{pts, v}; }), py::arg("points"),
+             py::arg("variation") = BlendVariation::Smooth)
+        .def_readwrite("points", &BlendLaw<T>::points)
+        .def_readwrite("variation", &BlendLaw<T>::variation)
+        .def_static("linear", &BlendLaw<T>::linear, py::arg("edge"), py::arg("v1"), py::arg("v2"),
+                    "From v1 at the first vertex of the edge to v2 at its second, linearly")
+        // (the keywords of stage 5, RadiusLaw.linear(edge, r1=..., r2=...))
+        .def_static("linear", &BlendLaw<T>::linear, py::arg("edge"), py::arg("r1"), py::arg("r2"), "As linear(edge, v1, v2), with the names of a radius")
+        .def_static("constant", &BlendLaw<T>::constant, py::arg("edge"), py::arg("value"), "The same value along the edge");
+    m.attr("RadiusLaw") = m.attr("BlendLaw");
     m.def(
         "fillet_geometry",
         [](const M &mdl, SolidId s, EdgeId e, T r, const FilletOptions<T> &o) { return value_or_raise(fillet_geometry(mdl, s, e, r, o)); },
@@ -444,11 +526,81 @@ void gbs_bind_brep_ops(py::module &parent)
         "modified)",
         release_gil());
     m.def(
+        "chamfer_geometry",
+        [](const M &mdl, SolidId s, EdgeId e, FaceId f, const BlendLaw<T> &d1, const BlendLaw<T> &d2, const FilletOptions<T> &o) {
+            return value_or_raise(chamfer_geometry(mdl, s, e, f, d1, d2, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("edge"), py::arg("face"), py::arg("d1"), py::arg("d2"), py::arg("options") = FilletOptions<T>{},
+        "The geometry of the chamfer along an edge at distances following laws, d1 on `face`, d2 on the other: ruled, in pieces with "
+        "creases where a law kinks (the model is not modified)",
+        release_gil());
+    m.def(
+        "fillet_chordal_geometry",
+        [](const M &mdl, SolidId s, EdgeId e, T c, const FilletOptions<T> &o) { return value_or_raise(fillet_chordal_geometry(mdl, s, e, c, o)); },
+        py::arg("model"), py::arg("solid"), py::arg("edge"), py::arg("chord"), py::arg("options") = FilletOptions<T>{},
+        "The geometry of the fillet of constant chord along an edge: its contacts that far apart at every station, its radius following "
+        "(the model is not modified)",
+        release_gil());
+    m.def(
+        "fillet_chordal",
+        [](M &mdl, SolidId s, const std::vector<EdgeId> &edges, T c, const FilletOptions<T> &o) { return value_or_raise(fillet_chordal(mdl, s, edges, c, o)); },
+        py::arg("model"), py::arg("solid"), py::arg("edges"), py::arg("chord"), py::arg("options") = FilletOptions<T>{},
+        "The solid with its edges filleted at a constant chord (the distance between the contacts): a new solid, the solid given unchanged",
+        release_gil());
+    m.def(
+        "chamfer_angle_geometry",
+        [](const M &mdl, SolidId s, EdgeId e, FaceId f, T d1, T angle, const FilletOptions<T> &o) {
+            return value_or_raise(chamfer_angle_geometry(mdl, s, e, f, d1, angle, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("edge"), py::arg("face"), py::arg("d1"), py::arg("angle"), py::arg("options") = FilletOptions<T>{},
+        "The geometry of the chamfer along an edge at the distance d1 on `face` and the angle (radians) from it (the model is not modified)",
+        release_gil());
+    m.def(
         "fillet",
         [](M &mdl, SolidId s, const std::vector<EdgeId> &edges, T r, const FilletOptions<T> &o) { return value_or_raise(fillet(mdl, s, edges, r, o)); },
         py::arg("model"), py::arg("solid"), py::arg("edges"), py::arg("radius"), py::arg("options") = FilletOptions<T>{},
         "The solid with its edges filleted at a radius: a new solid, the solid given unchanged (edges filleted together meet "
         "along chains of tangent edges, or three at a vertex of three edges: a sphere at the corner)",
+        release_gil());
+    m.def(
+        "fillet_faces",
+        [](M &mdl, SolidId s, const std::vector<FaceId> &faces1, const std::vector<FaceId> &faces2, T r, const FilletOptions<T> &o) {
+            return value_or_raise(fillet_faces(mdl, s, faces1, faces2, r, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("faces1"), py::arg("faces2"), py::arg("radius"), py::arg("options") = FilletOptions<T>{},
+        FILLET_FACES_DOC, release_gil());
+    m.def(
+        "fillet_faces",
+        [](M &mdl, SolidId s, const std::vector<FaceId> &faces1, const std::vector<FaceId> &faces2, const RadiusLaw<T> &law, const FilletOptions<T> &o) {
+            return value_or_raise(fillet_faces(mdl, s, faces1, faces2, law, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("faces1"), py::arg("faces2"), py::arg("law"), py::arg("options") = FilletOptions<T>{},
+        "fillet_faces at a radius following a law along the virtual edge: its points on edges of the solid or by position "
+        "(BlendPoint.at_point), each put at its foot on the virtual edge",
+        release_gil());
+    m.def(
+        "fillet_faces_chordal",
+        [](M &mdl, SolidId s, const std::vector<FaceId> &faces1, const std::vector<FaceId> &faces2, T c, const FilletOptions<T> &o) {
+            return value_or_raise(fillet_faces_chordal(mdl, s, faces1, faces2, c, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("faces1"), py::arg("faces2"), py::arg("chord"), py::arg("options") = FilletOptions<T>{},
+        "fillet_faces at a constant chord (as fillet_chordal) along the virtual edge", release_gil());
+    m.def(
+        "fillet_full_round",
+        [](M &mdl, SolidId s, const std::vector<FaceId> &faces1, const std::vector<FaceId> &middle, const std::vector<FaceId> &faces2, const FilletOptions<T> &o) {
+            return value_or_raise(fillet_full_round(mdl, s, faces1, middle, faces2, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("faces1"), py::arg("middle"), py::arg("faces2"), py::arg("options") = FilletOptions<T>{}, FULL_ROUND_DOC,
+        release_gil());
+    m.def(
+        "full_round_geometry",
+        [](const M &mdl, SolidId s, FaceId face1, FaceId middle, FaceId face2, const FilletOptions<T> &o) {
+            return value_or_raise(full_round_geometry(mdl, s, face1, middle, face2, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("face1"), py::arg("middle"), py::arg("face2"), py::arg("options") = FilletOptions<T>{},
+        "The geometry of the full round fillet of the face `middle` between `face1` and `face2`: the surface, the centres of the balls (spine; the "
+        "radius at t is its distance to a contact) and the contacts on both faces, on the parameter of the edge between `middle` and `face1` (the "
+        "model is not modified)",
         release_gil());
     m.def(
         "fillet",
@@ -458,6 +610,38 @@ void gbs_bind_brep_ops(py::module &parent)
         py::arg("model"), py::arg("solid"), py::arg("edges"), py::arg("law"), py::arg("options") = FilletOptions<T>{},
         "The solid with its edges filleted at a radius following a law along each chain of tangent edges given: a new solid, the "
         "solid given unchanged",
+        release_gil());
+    m.def(
+        "chamfer",
+        [](M &mdl, SolidId s, const std::vector<EdgeId> &edges, const BlendLaw<T> &d, const FilletOptions<T> &o) {
+            return value_or_raise(chamfer(mdl, s, edges, d, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("edges"), py::arg("law"), py::arg("options") = FilletOptions<T>{},
+        "The solid with its edges chamfered at the same distance on both faces, following a law along each chain of tangent edges",
+        release_gil());
+    m.def(
+        "chamfer",
+        [](M &mdl, SolidId s, const std::vector<EdgeId> &edges, FaceId f, const BlendLaw<T> &d1, const BlendLaw<T> &d2, const FilletOptions<T> &o) {
+            return value_or_raise(chamfer(mdl, s, edges, f, d1, d2, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("edges"), py::arg("face"), py::arg("d1"), py::arg("d2"), py::arg("options") = FilletOptions<T>{},
+        "The solid with its edges chamfered at distances following laws, d1 on `face`, d2 on the other face of each edge",
+        release_gil());
+    m.def(
+        "chamfer_angle",
+        [](M &mdl, SolidId s, const std::vector<EdgeId> &edges, FaceId f, T d1, T angle, const FilletOptions<T> &o) {
+            return value_or_raise(chamfer_angle(mdl, s, edges, f, d1, angle, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("edges"), py::arg("face"), py::arg("d1"), py::arg("angle"), py::arg("options") = FilletOptions<T>{},
+        "The solid with its edges chamfered at the distance d1 on `face` and the angle (radians, within ]0, pi/2[) from it",
+        release_gil());
+    m.def(
+        "chamfer_angle",
+        [](M &mdl, SolidId s, const std::vector<EdgeId> &edges, FaceId f, const BlendLaw<T> &d1, T angle, const FilletOptions<T> &o) {
+            return value_or_raise(chamfer_angle(mdl, s, edges, f, d1, angle, o));
+        },
+        py::arg("model"), py::arg("solid"), py::arg("edges"), py::arg("face"), py::arg("d1"), py::arg("angle"), py::arg("options") = FilletOptions<T>{},
+        "The solid with its edges chamfered at a distance following a law on `face` and the angle (radians) from it",
         release_gil());
     m.def(
         "chamfer",
@@ -479,7 +663,7 @@ void gbs_bind_brep_ops(py::module &parent)
              }),
              py::arg("deflection") = 0., py::arg("angle") = 0.5, py::arg("max_edge") = 0., py::arg("max_points") = 200000,
              py::arg("min_angle") = MeshOptions<T>{}.min_angle)
-        .def_readwrite("deflection", &MeshOptions<T>::deflection, "largest distance between the mesh and the geometry (0: 1e-3 of the diagonal of the shape)")
+        .def_readwrite("deflection", &MeshOptions<T>::deflection, "largest distance between the mesh and the geometry (0: 1e-3 of the diagonal of the exact box of the shape, exact_bounding_box)")
         .def_readwrite("angle", &MeshOptions<T>::angle, "largest turn of the tangent along a segment, of the normal across a triangle (radians)")
         .def_readwrite("max_edge", &MeshOptions<T>::max_edge, "longest segment or side of a triangle (0: none)")
         .def_readwrite("max_points", &MeshOptions<T>::max_points, "most points of a face")
@@ -497,7 +681,7 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_property_readonly("normals", [](const Mesh<T> &x) { return points_to_numpy(x.normals); }, "(3 m, 3) array: unit normal at each corner, oriented")
         .def_readonly("faces", &Mesh<T>::faces)
         .def_readonly("incomplete", &Mesh<T>::incomplete, "faces whose refinement stopped at max_points")
-        .def_readonly("folded", &Mesh<T>::folded, "faces with a triangle against the normal of the surface at a corner (a defect)")
+        .def_readonly("folded", &Mesh<T>::folded, "faces with a triangle against the normal of the surface at a corner (a defect); not those incomplete")
         .def_property_readonly(
             "edges",
             [](const Mesh<T> &x) {

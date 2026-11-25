@@ -96,6 +96,10 @@ def test_vtk_and_pyvista():
     poly = mesh_to_polydata(mesh)
     assert poly.n_cells == len(mesh.triangles)
     assert poly.volume == pytest.approx(mesh.volume(), rel=1e-9)
+    # the normals of the surfaces, as the active normals: as a plain array, VTK would not shade
+    # with them, and each triangle would be drawn flat (no two share a point)
+    assert poly.point_data.active_normals_name == "Normals"
+    assert np.allclose(poly.point_data.active_normals, mesh.normals)
 
 
 def test_options_out_of_range():
@@ -167,3 +171,12 @@ def test_polygon_mesh_obj(tmp_path):
         brep.read_obj(tmp_path / "none.obj")
     with pytest.raises(OSError):
         brep.write_obj(mesh, tmp_path / "no_such_directory" / "x.obj")
+
+
+def test_default_deflection_on_the_exact_box():
+    # the sphere of radius 3: the default deflection 1e-3 of the diagonal of [-3, 3]^3, not of the
+    # sampled box (2.5 % smaller)
+    m = brep.Model()
+    root = read(m, "sphere.stp")
+    lo, hi = brep.exact_bounding_box(m, root)
+    assert lo == pytest.approx([-3.0] * 3, abs=1e-9) and hi == pytest.approx([3.0] * 3, abs=1e-9)

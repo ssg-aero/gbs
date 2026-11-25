@@ -56,3 +56,8 @@ The data model, the entities and their identifiers, placements, exploration, clo
 :project: GBS
 ```
 
+## `equal.h`
+
+```{doxygenfile} equal.h
+:project: GBS
+```

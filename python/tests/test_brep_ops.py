@@ -222,6 +222,216 @@ def test_fillet_and_chamfer():
     assert volume(c2) == pytest.approx(3. - 0.03 * 1.5, abs=1e-9)
     with pytest.raises(brep.BRepError):
         brep.fillet(m, box, [top_edge(2.)], 1.2)  # wider than the side face
+    # variable chamfers (stage 7): d1 linear from 0.1 to 0.4 on the top, d2 = 0.2 on the side: the
+    # triangle d1 d2 / 2 taken off at each abscissa; the same distance on both faces; distance
+    # and angle (d2 = d1 tan(angle) between planes at right angles)
+    e = top_edge(2.)
+    c3 = brep.chamfer(m, box, [e], top, brep.BlendLaw.linear(e, 0.1, 0.4), brep.BlendLaw.constant(e, 0.2))
+    assert volume(c3) == pytest.approx(3. - 0.25 * 0.2 / 2. * 1.5, abs=1e-9)
+    c4 = brep.chamfer(m, box, [e], brep.BlendLaw([brep.BlendPoint(e, 0.0, 0.1), brep.BlendPoint(e, 1.0, 0.3)], brep.BlendVariation.Linear))
+    assert volume(c4) == pytest.approx(3. - 1.5 * (0.01 + 0.1 * 0.2 + 0.04 / 3.) / 2., abs=1e-9)
+    c5 = brep.chamfer_angle(m, box, [e], top, 0.3, math.pi / 6.)
+    assert volume(c5) == pytest.approx(3. - 1.5 * 0.3 * 0.3 * math.tan(math.pi / 6.) / 2., abs=1e-9)
+    g = brep.chamfer_geometry(m, box, e, top, brep.BlendLaw([brep.BlendPoint(e, 0., 0.2), brep.BlendPoint(e, 0.5, 0.4), brep.BlendPoint(e, 1., 0.25)],
+                                                            brep.RadiusVariation.Linear), brep.BlendLaw.constant(e, 0.2))
+    assert len(g.pieces) == 2 and len(g.creases) == 1
+    assert brep.RadiusLaw is brep.BlendLaw and brep.RadiusPoint(e, 0.5, 0.2).radius == 0.2
+    # the keywords of stage 5 still taken
+    assert brep.RadiusPoint(e, at=0.5, radius=0.2).value == 0.2
+    assert [p.value for p in brep.RadiusLaw.linear(e, r1=0.1, r2=0.3).points] == [0.1, 0.3]
+    assert [p.value for p in brep.BlendLaw.linear(e, v1=0.1, v2=0.3).points] == [0.1, 0.3]
+    # conic sections (stage 7, PR 2): rho of the circle gives the circle; rho = 0.5 the parabola,
+    # its area r^2 / 6 between it and the edge; a chord c at right angles: the radius c / sqrt(2)
+    o = brep.FilletOptions()
+    o.section = brep.BlendSection.conic(math.cos(math.pi / 4) / (1 + math.cos(math.pi / 4)))
+    assert volume(brep.fillet(m, box, [e], 0.3, o)) == pytest.approx(volume(brep.fillet(m, box, [e], 0.3)), abs=1e-9)
+    o.section = brep.BlendSection.conic(0.5)
+    assert volume(brep.fillet(m, box, [e], 0.3, o)) == pytest.approx(3. - 1.5 * 0.09 / 6., abs=1e-9)
+    assert not brep.fillet_geometry(m, box, e, 0.3, o).circular
+    c6 = brep.fillet_chordal(m, box, [e], 0.4)
+    # between two planes: the exact cylinder of radius c / (2 sin 45) (it was a rational B-spline on it)
+    g6 = brep.fillet_chordal_geometry(m, box, e, 0.4)
+    assert g6.exact and not g6.variable and type(g6.surface).__name__ == "CylindricalSurface"
+    assert volume(c6) == pytest.approx(3. - 1.5 * (1. - math.pi / 4.) * 0.08, abs=1e-7)
+    # the G2 section (stage 7, PR 3): the contacts at 1.305 r from the edge, the area of the
+    # quartic 0.232084 r^2 (the arc: 1 - pi / 4 = 0.2146); not with a constant chord
+    o.section = brep.BlendSection.g2()
+    assert o.section.kind == brep.SectionKind.G2
+    g2 = brep.fillet_geometry(m, box, e, 0.3, o)
+    assert g2.exact and not g2.circular
+    assert volume(brep.fillet(m, box, [e], 0.3, o)) == pytest.approx(3. - 1.5 * 0.09 * 0.23208374949396718, abs=1e-8)
+    with pytest.raises(brep.BRepError, match="constant chord with a G2 section"):
+        brep.fillet_chordal(m, box, [e], 0.4, o)
+
+
+def test_fillet_faces():
+    # stage 8, PR 1: the box 2 x 1.5 x 1, its top edge at x = 2 chamfered at 0.1; the fillet
+    # between the top and the side over the chamfer is that of the edge before the chamfer
+    m = brep.Model()
+    pts = [[0., 0., 0.], [2., 0., 0.], [2., 1.5, 0.], [0., 1.5, 0.]]
+    edges = [brep.make_edge(m, pts[i], pts[(i + 1) % 4]) for i in range(4)]
+    base = brep.make_face(m, gbs.Plane([[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]], [-5., 5., -5., 5.]), brep.make_wire(m, edges))
+    box = brep.explore_solids(m, brep.make_prism(m, base, [0., 0., 1.]).shape)[0]
+    e = next(e for e in brep.explore_edges(m, box)
+             if all(abs(m.edge(e).curve.value(t)[0] - 2.) < 1e-12 and abs(m.edge(e).curve.value(t)[2] - 1.) < 1e-12 for t in (m.edge(e).u1, m.edge(e).u2)))
+    ch = brep.chamfer(m, box, [e], 0.1)
+
+    def face(keep):
+        return next(f for f in brep.explore_faces(m, ch) if all(keep(m.vertex(v).pnt) for v in brep.explore_vertices(m, f)))
+
+    top = face(lambda p: abs(p[2] - 1.) < 1e-12)
+    side = face(lambda p: abs(p[0] - 2.) < 1e-12)
+    r = 0.3
+    f = brep.fillet_faces(m, ch, [top], [side], r)
+    assert brep.check(m, f).ok()
+    assert brep.signed_volume(m, m.solid(f).outer, 64) == pytest.approx(3. - 1.5 * (1. - math.pi / 4.) * r * r, abs=1e-9)
+    with pytest.raises(brep.BRepError, match="spills over"):
+        brep.fillet_faces(m, ch, [top], [side], 0.13)
+    with pytest.raises(brep.BRepError, match="on both sides"):
+        brep.fillet_faces(m, ch, [top], [top], 0.03)
+
+
+def test_fillet_full_round():
+    # stage 8, PR 3: a rib of width 0.4 and height 1 on a plate, along x over 3; its top replaced by
+    # the half cylinder of radius 0.2 tangent to it and to both flanks (no radius given); with a
+    # draft a, the radius is (w / 2) cos a / (1 - sin a)
+    def rib(m, w, h, a):
+        d = h * math.tan(a)
+        yz = [(-2., 0.), (2., 0.), (2., 1.), (w / 2. + d, 1.), (w / 2., 1. + h), (-w / 2., 1. + h), (-w / 2. - d, 1.), (-2., 1.)]
+        s = brep.explore_solids(m, brep.make_prism(m, _planar(m, [[0., y, z] for y, z in yz]), [3., 0., 0.]).shape)[0]
+
+        def face(keep):
+            return next(f for f in brep.explore_faces(m, s) if all(keep(m.vertex(v).pnt) for v in brep.explore_vertices(m, f)))
+
+        top = face(lambda p: abs(p[2] - 1. - h) < 1e-12)
+        return s, face(lambda p: p[1] < 0. and p[2] > 1. - 1e-12 and p[1] > -1.), top, face(lambda p: p[1] > 0. and p[2] > 1. - 1e-12 and p[1] < 1.)
+
+    def volume(s):
+        return brep.signed_volume(m, m.solid(s).outer, 512)
+
+    m = brep.Model()
+    w = 0.4
+    s, f1, top, f2 = rib(m, w, 1., 0.)
+    r = brep.fillet_full_round(m, s, [f1], [top], [f2])
+    assert brep.check(m, r).ok() and len(brep.explore_faces(m, r)) == len(brep.explore_faces(m, s))
+    cyl = [f for f in brep.explore_faces(m, r) if type(m.face(f).surface).__name__ == "CylindricalSurface"]
+    assert len(cyl) == 1
+    assert volume(r) == pytest.approx(volume(s) - 3. * 2. * (1. - math.pi / 4.) * (w / 2.) ** 2, abs=1e-8)
+    g = brep.full_round_geometry(m, s, f1, top, f2)
+    assert g.exact
+    tm = 0.5 * (g.t1 + g.t2)
+    assert math.dist(g.spine.value(tm), g.contacts[0].curve.value(tm)) == pytest.approx(w / 2., abs=1e-12)
+    a = math.radians(10.)
+    s, f1, top, f2 = rib(m, w, 1., a)
+    g = brep.full_round_geometry(m, s, f1, top, f2)
+    tm = 0.5 * (g.t1 + g.t2)
+    assert math.dist(g.spine.value(tm), g.contacts[1].curve.value(tm)) == pytest.approx(
+        (w / 2.) * math.cos(a) / (1. - math.sin(a)), abs=1e-12)
+    assert brep.check(m, brep.fillet_full_round(m, s, [f1], [top], [f2])).ok()
+    # refusals: the bottom face of the plate is not next to the top; a rib lower than the radius
+    bottom = next(f for f in brep.explore_faces(m, s) if all(abs(m.vertex(v).pnt[2]) < 1e-12 for v in brep.explore_vertices(m, f)))
+    with pytest.raises(brep.BRepError, match="no edge with a side"):
+        brep.fillet_full_round(m, s, [f1], [top], [bottom])
+    with pytest.raises(brep.BRepError, match="no edge with a side"):
+        brep.full_round_geometry(m, s, f1, top, bottom)
+    s, f1, top, f2 = rib(m, 0.8, 0.3, 0.)
+    with pytest.raises(brep.BRepError, match="runs off"):
+        brep.fillet_full_round(m, s, [f1], [top], [f2])
+    with pytest.raises(brep.BRepError, match="runs off"):
+        brep.full_round_geometry(m, s, f1, top, f2)
+    assert "No radius is given" in brep.fillet_full_round.__doc__
+
+
+def _planar(m, pts):
+    """The planar face bounded by the polygon pts (counter-clockwise about its normal)."""
+    a, b, c = (pts[0], pts[1], pts[2])
+    u = [b[i] - a[i] for i in range(3)]
+    v = [c[i] - a[i] for i in range(3)]
+    n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    ln, lu = math.sqrt(sum(x * x for x in n)), math.sqrt(sum(x * x for x in u))
+    plane = gbs.Plane([list(a), [x / ln for x in n], [x / lu for x in u]], [-10., 10., -10., 10.])
+    edges = [brep.make_edge(m, list(pts[i]), list(pts[(i + 1) % len(pts)])) for i in range(len(pts))]
+    return brep.make_face(m, plane, brep.make_wire(m, edges))
+
+
+def _u_channel(m):
+    """The U of stage 8, PR 2: wall y = -0.6 and floor z = 0, along x over 2."""
+    yz = [(-1., -0.6), (1., -0.6), (1., 1.), (0.6, 1.), (0.6, 0.), (-0.6, 0.), (-0.6, 1.), (-1., 1.)]
+    return brep.explore_solids(m, brep.make_prism(m, _planar(m, [(0., y, z) for y, z in yz]), [2., 0., 0.]).shape)[0]
+
+
+def _tapered_u(m):
+    """The U with a face tapering from 0.12 wide at x = 0 to a point on the corner at x = 1."""
+    a, b, c, d = (0., -0.65, -0.05), (0., -0.65, 0.17), (0., -0.43, -0.05), (0.22 / 0.12, -0.65, -0.05)
+    faces = [_planar(m, q) for q in ((a, c, b), (a, b, d), (a, d, c), (b, c, d))]
+    tet = brep.make_solid(m, brep.sew(m, faces, 1e-9, 16).shells[0], [])
+    return brep.explore_solids(m, brep.fuse(m, _u_channel(m), tet).shape)[0]
+
+
+def _u_faces(m, s):
+    def face(keep):
+        return next(f for f in brep.explore_faces(m, s) if all(keep(m.vertex(v).pnt) for v in brep.explore_vertices(m, f)))
+    wall = face(lambda p: abs(p[1] + 0.6) < 1e-12 and p[2] > -1e-12)
+    floor = face(lambda p: abs(p[2]) < 1e-12 and abs(p[1]) < 0.6 + 1e-12)
+    return wall, floor
+
+
+def _corner(m, s):
+    return next(e for e in brep.explore_edges(m, s)
+                if all(abs(m.edge(e).curve.value(t)[1] + 0.6) < 1e-12 and abs(m.edge(e).curve.value(t)[2]) < 1e-12 for t in (m.edge(e).u1, m.edge(e).u2)))
+
+
+def test_fillet_faces_partial_strip():
+    # stage 8, PR 2: a U with a face tapering to a point on the corner of its wall and floor, which
+    # meet along the rest of it; the face is under the continuation of the corner (it touches both,
+    # its edges with them end on its tip, a vertex of the corner): swallowed, the fillet that of the
+    # corner of the sharp U; at r = 0.2 it spills over the face (0.085 wide from the corner, the arc
+    # 0.083 from it); fillet of the corner alone does not cross the face
+    m = brep.Model()
+    s = _tapered_u(m)
+    assert brep.check(m, s).ok() and len(brep.explore_faces(m, s)) == 11
+    wall, floor = _u_faces(m, s)
+    sharp = _u_channel(m)
+    for r in (0.3, 0.5):
+        f = brep.fillet_faces(m, s, [wall], [floor], r)
+        assert brep.check(m, f).ok()
+        ref = brep.fillet(m, sharp, [_corner(m, sharp)], r)
+        assert len(brep.explore_faces(m, f)) == len(brep.explore_faces(m, ref))
+        assert brep.signed_volume(m, m.solid(f).outer, 512) == pytest.approx(brep.signed_volume(m, m.solid(ref).outer, 512), abs=1e-9)
+    assert brep.signed_volume(m, m.solid(f).outer, 512) == pytest.approx(4.107300918992928, abs=1e-8)
+    with pytest.raises(brep.BRepError, match="spills over"):
+        brep.fillet_faces(m, s, [wall], [floor], 0.2)
+    with pytest.raises(brep.BRepError, match="fillet_faces swallows them"):
+        brep.fillet(m, s, [_corner(m, s)], 0.3)
+    assert "under the common edge" in brep.fillet_faces.__doc__
+
+
+def test_fillet_faces_law_by_position():
+    # stage 8, PR 2: a radius from 0.2 to 0.4 along the virtual edge of the tapered U, its points
+    # given by position: the solid of the same law on the corner of the sharp U
+    m = brep.Model()
+    s = _tapered_u(m)
+    wall, floor = _u_faces(m, s)
+    p = brep.BlendPoint.at_point([0., -0.55, 0.05], 0.4)
+    assert p.where is not None and p.value == 0.4
+    law = brep.RadiusLaw([p, brep.BlendPoint.at_point([2.1, -0.6, 0.], 0.5)], brep.BlendVariation.Linear)
+    f = brep.fillet_faces(m, s, [wall], [floor], law)
+    assert brep.check(m, f).ok()
+    sharp = _u_channel(m)
+    e = _corner(m, sharp)
+    at0 = 0. if m.edge(e).curve.value(m.edge(e).u1)[0] < 1. else 1.
+    ref = brep.fillet(m, sharp, [e], brep.RadiusLaw([brep.BlendPoint(e, at0, 0.4), brep.BlendPoint(e, 1. - at0, 0.5)], brep.BlendVariation.Linear))
+    assert brep.signed_volume(m, m.solid(f).outer, 512) == pytest.approx(brep.signed_volume(m, m.solid(ref).outer, 512), abs=1e-9)
+    with pytest.raises(brep.BRepError, match="away from the edges"):
+        brep.fillet_faces(m, s, [wall], [floor], brep.RadiusLaw([brep.BlendPoint.at_point([1., 20., 20.], 0.4)]))
+    # the geometry of the corner alone with a law of one value given by position: that of the value
+    g = brep.fillet_geometry(m, sharp, e, brep.RadiusLaw([brep.BlendPoint.at_point([1., -0.55, 0.05], 0.3)]))
+    g0 = brep.fillet_geometry(m, sharp, e, 0.3)
+    for k in range(2):
+        for w in (0.1, 0.5, 0.9):
+            t = g.a + (g.b - g.a) * w
+            p, q = g.contacts[k].curve.value(t), g0.contacts[k].curve.value(t)
+            assert math.dist(p, q) < 1e-12
 
 
 def test_fillet_setbacks_option():
@@ -260,3 +470,31 @@ def test_variable_fillet():
     # a point on an edge not filleted
     with pytest.raises(brep.BRepError):
         brep.fillet(m, s, [e], brep.RadiusLaw([brep.RadiusPoint(ex.edge_near(m, s, (1.0, 1.0, 1.0)), 0.0, 0.1)]))
+
+
+def test_fillet_faces_far_side():
+    # the flanks of a rib in undercut (-10 degrees: wider at its top) meet, once continued, below
+    # it, inside the plate: fillet_faces of them is refused (it swallowed the plate before), the
+    # model as it was; with a draft of +10 degrees they meet above the top, which is swallowed
+    def rib(m, a):
+        w, h = 0.6, 1.
+        d = h * math.tan(a)
+        yz = [(-2., 0.), (2., 0.), (2., 1.), (w / 2. + d, 1.), (w / 2., 1. + h), (-w / 2., 1. + h), (-w / 2. - d, 1.), (-2., 1.)]
+        s = brep.explore_solids(m, brep.make_prism(m, _planar(m, [[0., y, z] for y, z in yz]), [2., 0., 0.]).shape)[0]
+
+        def flank(sign):
+            return next(f for f in brep.explore_faces(m, s)
+                        if all(sign * m.vertex(v).pnt[1] > 0. and abs(m.vertex(v).pnt[1]) < 1. and m.vertex(v).pnt[2] > 1. - 1e-12
+                               for v in brep.explore_vertices(m, f)))
+
+        return s, flank(-1.), flank(1.)
+
+    m = brep.Model()
+    s, f1, f2 = rib(m, math.radians(-10.))
+    n = len(brep.explore_faces(m, s))
+    with pytest.raises(brep.BRepError, match="on the far side"):
+        brep.fillet_faces(m, s, [f1], [f2], 0.25)
+    assert len(brep.explore_faces(m, s)) == n
+    s, f1, f2 = rib(m, math.radians(10.))
+    f = brep.fillet_faces(m, s, [f1], [f2], 0.4)
+    assert brep.check(m, f).ok() and len(brep.explore_faces(m, f)) == len(brep.explore_faces(m, s))

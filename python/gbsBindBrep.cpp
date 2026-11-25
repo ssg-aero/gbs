@@ -1,6 +1,7 @@
 // Python bindings of the native BREP core (gbs-brep), sub-module gbs.brep.
 // Design: docs/sources/design/brep_core.md § 8.2; architecture notes
-// docs/sources/design/brep_pr10_python.md and step_pr10_python.md (STEP reader).
+// docs/sources/design/brep_pr10_python.md and step_pr10_python.md (STEP reader); exact files of a
+// model: io_brep_json.md.
 #include <pybind11/pybind11.h>
 #include <cstdint>
 #include <pybind11/stl.h>
@@ -10,6 +11,8 @@
 #include <gbs-brep/brep>
 #include <gbs-io/step/reader.h>
 #include <gbs-io/step/writer.h>
+#include <gbs-io/brep_json.h>
+#include <gbs-brep/equal.h>
 #include "gbsBindBrep.h"
 
 #include <algorithm>
@@ -45,7 +48,7 @@ namespace
             const auto type = py::reinterpret_borrow<py::object>(brep_error_type);
             py::object err = type(e.what());
             err.attr("code") = py::cast(e.error().code);
-            err.attr("shapes") = py::cast(e.error().shapes);
+            err.attr("shapes") = py::tuple(py::cast(e.error().shapes)); // a tuple, as the class default
             PyErr_SetObject(type.ptr(), err.ptr());
         }
     }
@@ -87,6 +90,24 @@ namespace
     std::string type_of(const std::shared_ptr<G> &g)
     {
         return g ? py::type::of(py::cast(g)).attr("__name__").template cast<std::string>() : std::string("None");
+    }
+
+    // a list member of an entity as a tuple, set by assigning a sequence: assigning an item of a
+    // list converted from the vector would change a copy, silently
+    template <typename C, typename V, typename... Opts>
+    void def_tuple(py::class_<C, Opts...> &c, const char *name, std::vector<V> C::*member)
+    {
+        c.def_property(
+            name,
+            [member](const C &x) {
+                py::tuple t((x.*member).size());
+                for (std::size_t i = 0; i < (x.*member).size(); ++i)
+                    t[i] = py::cast((x.*member)[i]);
+                return t;
+            },
+            [member](C &x, std::vector<V> v) { x.*member = std::move(v); },
+            "a tuple of copies, set by assigning a whole sequence (an item changed in place, or an attribute of one, is a copy "
+            "changed: change a copy of the item, then assign the sequence)");
     }
 
     template <typename Id>
@@ -160,14 +181,14 @@ void gbs_bind_brep(py::module &parent)
                    ", pcurve=" + type_of(c.pcurve) + ")";
         });
     py::class_<Wire<T>> wire(m, "Wire");
-    wire.def_readwrite("coedges", &Wire<T>::coedges)
-        .def_readwrite("closed", &Wire<T>::closed)
+    def_tuple(wire, "coedges", &Wire<T>::coedges);
+    wire.def_readwrite("closed", &Wire<T>::closed)
         .def("__repr__", [](const Wire<T> &w) {
             return "Wire(coedges=" + std::to_string(w.coedges.size()) + ", closed=" + (w.closed ? "True" : "False") + ")";
         });
     py::class_<Face<T>> face(m, "Face");
+    def_tuple(face, "wires", &Face<T>::wires);
     face.def_readwrite("surface", &Face<T>::surface)
-        .def_readwrite("wires", &Face<T>::wires)
         .def_readwrite("tol", &Face<T>::tol)
         .def_readwrite("natural_bounds", &Face<T>::natural_bounds)
         .def_property_readonly(
@@ -185,18 +206,18 @@ void gbs_bind_brep(py::module &parent)
             return "FaceUse(face=" + repr_of(u.face) + ", orient=" + std::string(u.orient == Orientation::Forward ? "Forward" : "Reversed") + ")";
         });
     py::class_<Shell> shell(m, "Shell");
-    shell.def_readwrite("faces", &Shell::faces)
-        .def_readwrite("closed", &Shell::closed)
+    def_tuple(shell, "faces", &Shell::faces);
+    shell.def_readwrite("closed", &Shell::closed)
         .def("__repr__", [](const Shell &s) {
             return "Shell(faces=" + std::to_string(s.faces.size()) + ", closed=" + (s.closed ? "True" : "False") + ")";
         });
     py::class_<Solid> solid(m, "Solid");
+    def_tuple(solid, "voids", &Solid::voids);
     solid.def_readwrite("outer", &Solid::outer)
-        .def_readwrite("voids", &Solid::voids)
         .def("__repr__", [](const Solid &s) { return "Solid(outer=" + repr_of(s.outer) + ", voids=" + repr_of(s.voids) + ")"; });
     py::class_<Compound> compound(m, "Compound");
-    compound.def_readwrite("shapes", &Compound::shapes)
-        .def("__repr__", [](const Compound &c) { return "Compound(shapes=" + repr_of(c.shapes) + ")"; });
+    def_tuple(compound, "shapes", &Compound::shapes);
+    compound.def("__repr__", [](const Compound &c) { return "Compound(shapes=" + repr_of(c.shapes) + ")"; });
     def_copies(vertex);
     def_copies(edge);
     def_copies(coedge);
@@ -264,6 +285,9 @@ void gbs_bind_brep(py::module &parent)
         .def("erase", [](M &x, const ShapeId &s) { x.erase(s); }, py::arg("shape"))
         .def("compact", &M::compact)
         .def("append", &M::append, py::arg("other"))
+        // pickled as its exact JSON text (read_brep_text): the same entities, ids and bits
+        .def(py::pickle([](const M &x) { return py::bytes(value_or_raise(io::write_brep(x))); },
+                        [](const py::bytes &b) { return value_or_raise(io::read_brep<T>(std::string{b}, "pickled Model")); }))
         .def("__repr__", [](const M &mdl) {
             std::ostringstream os;
             os << "Model(vertices=" << mdl.count(ShapeType::Vertex) << ", edges=" << mdl.count(ShapeType::Edge)
@@ -303,7 +327,11 @@ void gbs_bind_brep(py::module &parent)
     m.def("bounding_box", [](const M &mdl, const ShapeId &s, std::size_t n) {
         auto b = bounding_box(mdl, s, n);
         return std::make_pair(b.min, b.max); }, py::arg("model"), py::arg("shape"), py::arg("n_samples") = 10,
-          "(min, max) corners, tolerances included");
+          "(min, max) corners of the sampled box, tolerances included (it may be a little smaller than the shape)");
+    m.def("exact_bounding_box", [](const M &mdl, const ShapeId &s, T tol) {
+        auto b = exact_bounding_box(mdl, s, tol);
+        return std::make_pair(b.min, b.max); }, py::arg("model"), py::arg("shape"), py::arg("tol") = brep_default_tolerance<T>,
+          "(min, max) corners of the exact box: the extrema of the coordinates on the edges and inside the faces (the default deflection of mesh is 1e-3 of its diagonal)");
     m.def("signed_volume", &signed_volume<T>, py::arg("model"), py::arg("shell"), py::arg("n") = 64);
     m.def("uv_signed_area", py::overload_cast<const M &, WireId, std::size_t>(&uv_signed_area<T>),
           py::arg("model"), py::arg("wire"), py::arg("n_per_coedge") = 16);
@@ -412,7 +440,7 @@ void gbs_bind_brep(py::module &parent)
           py::arg("model"), py::arg("shapes"));
 
     py::enum_<BuildErrc> errc(m, "BuildErrc", "Reason of a failure: BRepError.code");
-    for (int i = 0; i <= static_cast<int>(BuildErrc::InvalidOptions); ++i)
+    for (int i = 0; i <= static_cast<int>(BuildErrc::UnsupportedVersion); ++i)
     {
         std::string n = to_string(static_cast<BuildErrc>(i));
         std::ranges::replace(n, ' ', '_');
@@ -433,7 +461,7 @@ void gbs_bind_brep(py::module &parent)
         .def_readonly("shape", &CheckEntry::shape)
         .def_readonly("issue", &CheckEntry::issue)
         .def_readonly("detail", &CheckEntry::detail)
-        .def("__repr__", [](const CheckEntry &e) { return std::string(to_string(e.issue)) + " on #" + std::to_string(shape_index(e.shape)) + (e.detail.empty() ? "" : " (" + e.detail + ")"); });
+        .def("__repr__", [](const CheckEntry &e) { return std::string(to_string(e.issue)) + " on " + repr_of(e.shape) + (e.detail.empty() ? "" : " (" + e.detail + ")"); });
     py::class_<CheckReport>(m, "CheckReport")
         .def_readonly("entries", &CheckReport::entries)
         .def("ok", &CheckReport::ok)
@@ -626,4 +654,40 @@ void gbs_bind_brep(py::module &parent)
           py::arg("model"), py::arg("shapes"), py::arg("schema") = "AP214", py::arg("approx_tol") = 1e-5, py::arg("pcurves") = true,
           py::arg("flatten") = false, py::arg("uncertainty") = std::nullopt, py::arg("product_name") = "", py::arg("author") = "",
           py::arg("organization") = "", py::arg("knot_tol") = std::nullopt, "Same as write_step, returning (text, report).");
+    // ---- exact files of a model (gbs-io/brep_json.h), exact equality (gbs-brep/equal.h) ----
+    m.def(
+        "write_brep",
+        [](const M &mdl, const std::filesystem::path &path, bool pretty) { value_or_raise(io::write_brep_file(mdl, path, {.pretty = pretty})); },
+        py::arg("model"), py::arg("path"), py::arg("pretty") = false,
+        "Writes the whole model to a JSON file that read_brep reads back exactly (brep.equal to it): the same entities at "
+        "the same ids, the dead ones too, the same sharing of geometry, every number bit for bit. Whole or not at all. "
+        "pretty: indented. Raises BRepError, naming the entity, for what the format cannot hold exactly (UnsupportedEntity: "
+        "a geometry of another class, a number not finite, a name not UTF-8, what the format bounds: geometry nested deeper "
+        "than 256 levels, a B-spline of degree above 24; InvalidId: an id beyond its table), "
+        "InvalidFile if the file cannot be written",
+        release_gil());
+    m.def(
+        "write_brep_text", [](const M &mdl, bool pretty) { return value_or_raise(io::write_brep(mdl, {.pretty = pretty})); }, py::arg("model"),
+        py::arg("pretty") = false, "Same as write_brep, returning the JSON text", release_gil());
+    m.def(
+        "write_brep_compact_text",
+        [](const M &mdl, bool pretty) {
+            auto r = value_or_raise(io::write_brep_compact(mdl, {.pretty = pretty}));
+            return std::make_pair(std::move(r.first), std::move(r.second));
+        },
+        py::arg("model"), py::arg("pretty") = false,
+        "The JSON text of the model as compact() makes it, and that IdRemap (the model is not modified): (text, remap)", release_gil());
+    m.def(
+        "read_brep", [](const std::filesystem::path &path) { return value_or_raise(io::read_brep_file<T>(path)); }, py::arg("path"),
+        "The model of a file written by write_brep, exactly as it was written. Raises BRepError: UnsupportedVersion for a "
+        "file of a newer version of the format, InvalidFile for one cut short, corrupt, or that cannot be read; the "
+        "message says where",
+        release_gil());
+    m.def(
+        "read_brep_text", [](const std::string &text) { return value_or_raise(io::read_brep<T>(text)); }, py::arg("text"),
+        "Same as read_brep, from the JSON text", release_gil());
+    m.def("equal", &brep::equal<T>, py::arg("a"), py::arg("b"),
+          "Whether two models are equal: the same tables and ids, fields, attributes, geometry bit for bit and sharing", release_gil());
+    m.def("first_difference", &brep::first_difference<T>, py::arg("a"), py::arg("b"),
+          "The first difference between two models (as 'edge 12: B-spline poles differ'), None if they are equal", release_gil());
 }

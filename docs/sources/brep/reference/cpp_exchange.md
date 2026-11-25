@@ -1,6 +1,6 @@
 # C++ reference: Data exchange
 
-The STEP reader (Part 21 syntax, units, geometry, topology), the STEP writer (Part 21, geometry, topology and assemblies), and the IGES export of shapes. See [the chapter of the guide](../guide/11_data_exchange.md).
+The STEP reader (Part 21 syntax, units, geometry, topology), the STEP writer (Part 21, geometry, topology and assemblies), the IGES export of shapes, and the exact JSON files of a model. See [the chapter of the guide](../guide/11_data_exchange.md).
 
 ## `reader.h`
 
@@ -56,3 +56,14 @@ The STEP reader (Part 21 syntax, units, geometry, topology), the STEP writer (Pa
 :project: GBS
 ```
 
+## `brep_json.h`
+
+Exact files of a BREP model: a `gbs::brep::Model<T>` written to JSON and read back exactly, the
+same entities at the same ids (the dead ones too), the same sharing of geometry, every number
+bit for bit; a versioned format, refused with a `BuildError` that says where when a file is of
+a newer version, cut short or corrupt. Design and specification of the format:
+`docs/sources/design/io_brep_json.md` (in French).
+
+```{doxygenfile} brep_json.h
+:project: GBS
+```
