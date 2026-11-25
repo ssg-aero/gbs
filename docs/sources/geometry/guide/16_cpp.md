@@ -104,7 +104,10 @@ with the libc++ of macOS.
 ```
 
 `CurveComposite` puts curves end to end as one curve, without converting them: its parameter runs
-over the first, then over the second. It holds its curves by shared pointers.
+over the first, then over the second. It holds its curves by shared pointers. A parameter rounded
+under its start is asked of the first curve, one past its end of the last curve, never of a curve
+outside its list; a curve throws for a parameter outside its own bounds. Each curve must have
+increasing bounds.
 
 ```{literalinclude} ../examples/cpp/curves.cpp
 :language: cpp

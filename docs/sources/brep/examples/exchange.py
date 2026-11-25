@@ -7,16 +7,20 @@
 STEP files of the test suite (`tests/in/step`) are read: a box, a plate in inches, a torus elbow
 without seam edge, a box with an unsupported face, an assembly. Shapes are written to STEP and
 read back, a face on a surface of revolution shows what the writer approximates, a B-spline with
-two knots 1e-13 apart shows the knot cleanup. Shapes are exported to IGES, and a polygon mesh is
-written to OBJ and read back.
+two knots 1e-13 apart shows the knot cleanup. Shapes are exported to IGES, a polygon mesh is
+written to OBJ and read back, and a model is written to an exact file of gbs and read back as it
+was.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import pathlib
+import pickle
 import re
 import tempfile
+from copy import deepcopy
 
 import pygbs.gbs as gbs
 
@@ -254,6 +258,56 @@ def obj(out: pathlib.Path):
     return dict(pyramid=pyramid, back=back, mesh=mesh, skipped=skipped)
 
 
+def brep_files(out: pathlib.Path):
+    """Exact files of a model: written and read back as it was."""
+    # [brep_write]
+    m = brep.Model()
+    box, _ = brep.read_step(m, STEP_DIR / "box.stp")
+    rounded = brep.fillet(m, box, brep.explore_edges(m, box)[:1], 0.5)
+    m.set_name(rounded, "rounded box")
+    m.erase(box)                                # the box given: dead, its id kept
+    brep.write_brep(m, out / "part.brep")       # JSON, written whole or not at all
+    back = brep.read_brep(out / "part.brep")
+    print(brep.equal(back, m))                  # True: the same model
+    print(back.alive(box), back.alive(rounded), back.name(rounded))
+    # False True rounded box: the same ids
+    # [/brep_write]
+
+    # [brep_text]
+    text = brep.write_brep_text(m)
+    doc = json.loads(text)                      # standard JSON
+    print(doc["format"], doc["version"], doc["real"])    # gbs-brep 1 double
+    print(doc["solids"][int(box)])              # None: a dead entity
+    print(brep.write_brep_text(brep.read_brep_text(text)) == text)   # True
+    # [/brep_text]
+
+    # [brep_compact]
+    compact_text, remap = brep.write_brep_compact_text(m)
+    print(remap.map(box).valid(), remap.map(rounded))   # False SolidId(0)
+    compacted = brep.read_brep_text(compact_text)
+    print(compacted.name(remap.map(rounded)))   # rounded box
+    # [/brep_compact]
+
+    # [brep_equal]
+    other = pickle.loads(pickle.dumps(m))       # a Model pickles exactly
+    print(brep.first_difference(m, other))      # None
+    other.set_name(rounded, "other")
+    print(brep.first_difference(m, other))      # solid 1: names differ
+    # [/brep_equal]
+
+    # [brep_refused]
+    for damaged in (text[: len(text) // 2], text.replace('"version":1', '"version":2')):
+        try:
+            brep.read_brep_text(damaged)
+        except brep.BRepError as error:
+            print(error.code)
+    # BuildErrc.invalid_file: cut short (the message says where)
+    # BuildErrc.unsupported_version: written by a newer gbs
+    # [/brep_refused]
+    return dict(m=m, box=box, rounded=rounded, back=back, text=text, doc=doc, remap=remap,
+                compacted=compacted, other=other, path=out / "part.brep")
+
+
 def verify():
     """Runs the chapter and checks every result it states."""
     T = brep.ShapeType
@@ -349,6 +403,133 @@ def verify():
     tm = brep.Model()
     root, rep = brep.read_step_text(tm, (STEP_DIR / "cylinder.stp").read_text())
     assert math.isclose(volume(tm, root), 250 * math.pi, rel_tol=1e-6)
+
+    # exact files of a model
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp)
+        b = brep_files(out)
+        m, back, box, rounded, text = b["m"], b["back"], b["box"], b["rounded"], b["text"]
+        assert brep.equal(back, m) and brep.first_difference(back, m) is None
+        assert not back.alive(box) and back.alive(rounded) and back.name(rounded) == "rounded box"
+        assert [back.count(t) for t in T.__members__.values()] == [m.count(t) for t in T.__members__.values()]
+        assert volume(back, rounded) == volume(m, rounded)        # bit for bit
+        assert b["path"].read_text() == text
+        # the members of the format, version 1, in the order written
+        assert list(b["doc"]) == ["format", "version", "real", "unit_scale", "next_part", "geometry", "vertices",
+                                  "edges", "wires", "faces", "shells", "solids", "compounds"]
+        assert b["doc"]["solids"][int(box)] is None and len(b["doc"]["solids"]) == 2
+        assert brep.write_brep_text(m) == text                     # deterministic
+        pretty = brep.write_brep_text(m, pretty=True)
+        assert pretty != text and brep.equal(brep.read_brep_text(pretty), m)
+        # compacted: the model as compact() makes it, m untouched
+        compacted = deepcopy(m)
+        assert compacted.compact().map(rounded) == b["remap"].map(rounded) == brep.SolidId(0)
+        assert brep.equal(b["compacted"], compacted) and not brep.equal(compacted, m)
+        assert m.alive(rounded) and not m.alive(box)
+        # pickling and deepcopy go through the same text
+        assert brep.equal(deepcopy(m), m) and brep.first_difference(m, b["other"]) == "solid 1: names differ"
+        # the part keys and the instances, the unit
+        k = brep.new_part(m)
+        brep.set_instance(m, rounded, brep.InstanceOf(k, brep.Placement.frame([1.0, 2.0, 3.0], [1.0, 0.0, 0.0],
+                                                                            [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])))
+        m.unit_scale = 25.4
+        again = brep.read_brep_text(brep.write_brep_text(m))
+        assert brep.equal(again, m) and again.unit_scale == 25.4
+        assert brep.instance(again, rounded).part == k and brep.new_part(again) == k + 1
+        # what the operations put in a model: the offset of a B-spline face, a thick solid
+        g = brep.Model()
+        box_g = brep.read_step(g, STEP_DIR / "box.stp")[0]
+        brep.offset_face(g, close_knots(g), 0.01)
+        brep.make_thick(g, box_g, [brep.explore_faces(g, box_g)[5]], 0.1)
+        g_text = brep.write_brep_text(g)
+        assert brep.equal(brep.read_brep_text(g_text), g)
+        assert {"offset_surface", "plane"} <= {x["type"] for x in json.loads(g_text)["geometry"]}
+        # 0 and -0 differ
+        z1, z2 = brep.Model(), brep.Model()
+        brep.make_vertex(z1, [0.0, 0.0, 0.0])
+        brep.make_vertex(z2, [-0.0, 0.0, 0.0])
+        assert brep.first_difference(z1, z2) == "vertex 0: points or tolerances differ"
+        # refusals at reading: the code, and where
+        def refused(text_read):
+            try:
+                brep.read_brep_text(text_read)
+            except brep.BRepError as error:
+                return error.code, str(error)
+            raise AssertionError("read")
+        code, msg = refused(text[: len(text) // 2])
+        assert code == brep.BuildErrc.invalid_file and "line 1, column" in msg
+        newer = dict(b["doc"], version=2, future=[])          # checked before anything else
+        code, msg = refused(json.dumps(newer))
+        assert code == brep.BuildErrc.unsupported_version
+        assert "/version: version 2 of the format, newer than this reader (version 1)" in msg
+        code, msg = refused(json.dumps(dict(b["doc"], colour="red")))
+        assert code == brep.BuildErrc.invalid_file and 'unknown member "colour"' in msg
+        wrong = json.loads(text)
+        wrong["edges"][0]["v"][0] = 10_000
+        code, msg = refused(json.dumps(wrong))
+        assert code == brep.BuildErrc.invalid_file and "/edges/0/v/0: a vertex index below" in msg
+        wrong = json.loads(text)
+        wrong["edges"][0]["curve"] = wrong["faces"][0]["surface"]      # a reference of the wrong kind
+        code, msg = refused(json.dumps(wrong))
+        assert code == brep.BuildErrc.invalid_file and "a 3D curve expected, geometry" in msg
+        code, msg = refused("[" * 1_000_000)                            # no recursion in the parser
+        assert code == brep.BuildErrc.invalid_file
+        empty = dict(b["doc"], geometry=[], vertices=[], edges=[], wires=[], faces=[], shells=[], solids=[], compounds=[])
+        chain = [{"type": "line", "dim": 3, "origin": [0.0, 0.0, 0.0], "vector": [1.0, 0.0, 0.0], "range": [0.0, 1.0]}]
+        chain += [{"type": "reversed_curve", "dim": 3, "basis": k} for k in range(256)]
+        brep.read_brep_text(json.dumps(dict(empty, geometry=chain[:256])))          # 256 levels
+        code, msg = refused(json.dumps(dict(empty, geometry=chain)))                # 257
+        assert code == brep.BuildErrc.invalid_file and "/geometry/256: a geometry nested at most 256" in msg
+        ahead = [{"type": "reversed_curve", "dim": 3, "basis": 1}, chain[0]]         # a geometry after it
+        code, msg = refused(json.dumps(dict(empty, geometry=ahead)))
+        assert code == brep.BuildErrc.invalid_file and "/geometry/0/basis: an index of a geometry below 0" in msg
+        # every finite double, subnormals and -0 included, bit for bit
+        sub = brep.Model()
+        brep.make_vertex(sub, [5e-324, -0.0, 1.0 / 3.0])
+        assert brep.equal(brep.read_brep_text(brep.write_brep_text(sub)), sub)
+        (out / "cut.brep").write_text(text[:5000])
+        try:
+            brep.read_brep(out / "cut.brep")
+            raise AssertionError("read")
+        except brep.BRepError as error:
+            assert error.code == brep.BuildErrc.invalid_file and "cut.brep: line 1, column 5001" in str(error)
+        # refusals at writing: the entity named, the file in place left as it was
+        before = b["path"].read_bytes()
+        wire = m.face(brep.explore_faces(m, rounded)[0]).wires[0]
+        w = m.wire(wire)
+        coedges = list(w.coedges)
+        coedges[0].pcurve = gbs.Circle2d(1.0, [0.0, 0.0])    # the old circle: not held exactly
+        w.coedges = coedges
+        m.set_wire(wire, w)
+        try:
+            brep.write_brep(m, b["path"])
+            raise AssertionError("written")
+        except brep.BRepError as error:
+            assert error.code == brep.BuildErrc.unsupported_entity and error.shapes == (wire,)
+        assert b["path"].read_bytes() == before
+        # the bounds of the format: a B-spline of degree 24 at most, geometry 256 levels deep at most
+        def edge_model(curve, t1, t2):
+            e = brep.Model()
+            brep.make_edge(e, curve, t1, t2, brep.make_vertex(e, list(curve.value(t1))),
+                           brep.make_vertex(e, list(curve.value(t2))))
+            return e
+        for degree, held in ((24, True), (25, False)):
+            poles = [[float(i), 0.1 * (i % 2), 0.0] for i in range(degree + 1)]
+            e = edge_model(gbs.BSCurve3d(poles, [0.0] * (degree + 1) + [1.0] * (degree + 1), degree), 0.0, 1.0)
+            try:
+                brep.write_brep_text(e)
+                assert held
+            except brep.BRepError as error:
+                assert not held and error.code == brep.BuildErrc.unsupported_entity and "degree 25" in str(error)
+        for turns, held in ((255, True), (256, False)):       # a line and its reversals
+            c = gbs.LineCurve([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0.0, 1.0)
+            for _ in range(turns):
+                c = gbs.CurveReversed3d(c)
+            try:
+                brep.write_brep_text(edge_model(c, *c.bounds()))
+                assert held
+            except brep.BRepError as error:
+                assert not held and "deeper than 256 levels" in str(error)
 
     with tempfile.TemporaryDirectory() as tmp:
         out = pathlib.Path(tmp)

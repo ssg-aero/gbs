@@ -1,7 +1,7 @@
 # How data exchange works
 
-This page describes the STEP reader, the STEP writer and the IGES export of the BREP kernel: their
-steps, their decisions and the reasons for them. The user's side is in the chapter
+This page describes the STEP reader, the STEP writer, the IGES export and the exact files of a
+model of the BREP kernel: their steps, their decisions and the reasons for them. The user's side is in the chapter
 [Data exchange](../guide/11_data_exchange.md).
 
 The code lives in `gbs-io/`, header-only:
@@ -18,8 +18,9 @@ The code lives in `gbs-io/`, header-only:
 | `to_nurbs.h` | the approximation of any curve or surface by a B-spline, shared by STEP and IGES |
 | `knot_cleanup.h` | the removal of short knot spans, shared by STEP and IGES |
 | `iges.h`, `iges_brep.h` | the IGES writer, through libIGES |
+| `brep_json.h` | the exact files of a model: `write_brep`, `read_brep` and their variants |
 
-The STEP reader and writer depend on nothing but gbs. The IGES export depends on libIGES. The
+The STEP reader and writer, and the exact files, depend on nothing but gbs (RapidJSON, header-only, for the files). The IGES export depends on libIGES. The
 conversion to NURBS, the knot cleanup and the files of curves and surfaces alone are described
 with the geometry: [Export](../../geometry/algorithms/export.md).
 
@@ -447,6 +448,127 @@ The decisions:
   units flag, millimetres by default), then multiplied by `scale`; parameters and pcurves never
   are (same note, § 7, comment 1).
 
+## Exact files of a model
+
+`gbs-io/brep_json.h` saves a `Model` and reads it back as it was, for an application that keeps
+identifiers of entities in its own document (design note
+[`io_brep_json.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/io_brep_json.md), in French). STEP
+cannot: its writer writes roots only and renumbers, its reader orders the shapes, splits edges
+at seams and recomputes the pcurves. STEP is for exchange, this format for the document of a gbs
+application.
+
+### JSON rather than a binary format
+
+The note measured three models (Release, the best of five runs): the JSON is 0.6 to 0.9 times
+the size of the STEP file, and is written and read at 0.35 to 0.55 GB/s, a part of 50,000 faces
+in less than a hundred milliseconds each way; reading it costs 100 to 400 times less than reading
+the STEP file of the same part. A binary format would be 2.5 times smaller, but the JSON
+compressed by the application is smaller still. JSON gives a text that one reads and compares, that
+Python's `json` opens (standard JSON: no NaN or infinity, UTF-8 checked), a version and explicit
+keys, and a parser without recursion; a binary format would be a second format to specify and to
+check against hostile input.
+
+### The format, version 1
+
+An object with these members, all required, no other:
+
+| Member | Value |
+|---|---|
+| `format` | `"gbs-brep"` |
+| `version` | 1 |
+| `real` | `"double"` or `"float"`, the `T` of the model; a model is read in its own type only |
+| `unit_scale` | millimetres per unit of the model, finite and > 0 |
+| `next_part` | the key `newPart()` gives next, from 1 to 2⁶³ |
+| `geometry` | the curves and surfaces, each once; a geometry cites only geometries before it |
+| `vertices`, `edges`, `wires`, `faces`, `shells`, `solids`, `compounds` | one array per table, at the index of each entity: its object, or `null` for a dead one |
+
+An identifier is the index of an entity in its table, alive or dead, or `null` for an invalid
+one; an orientation is `"F"` or `"R"`. A live entity carries its `name`, `external_id` and
+`instance` (a part key and a placement) only when it has them. A geometry is an object
+`{"type", "dim", …}`: B-spline and NURBS curves and surfaces (rational poles written homogeneous,
+as gbs holds them), `line`, `ellipse`, the five elementary surfaces, trimmed, composite, reversed,
+reparametrized, extended and offset curves, curves on surfaces, moved curves and surfaces,
+surfaces of revolution, offset surfaces and the seamless view of a closed face. Reals are written
+in the shortest decimal form that reads back to the same bits. Any change of the format takes a
+new version; a newer reader reads every older version.
+
+### Exactness
+
+- **Identifiers.** The tables keep their sizes and their holes: a dead entity is read back dead,
+  so every identifier is that of the model written, without renumbering. The identifiers stored
+  in the entities are written as they are, also towards a dead entity (`erase` does not
+  cascade); one beyond its table is refused at writing (`InvalidId`). `write_brep_compact` writes
+  the model as `compact()` makes it, and returns its `IdRemap`.
+- **Sharing.** A geometry is identified by the address of its object: an object held by several
+  entities, or cited by another geometry, is written once and read back as one `shared_ptr`. Two
+  equal objects that are distinct stay distinct.
+- **Classes.** The exact dynamic type is recognized, not a base: a class derived from a B-spline
+  is not written as a B-spline. Where a constructor would not give back what it is given, the
+  data are written as gbs holds them: homogeneous poles, the four vectors of the frame of a
+  primitive (that of a moved primitive is not exactly orthonormal), the box of a primitive set
+  after its construction, the direction of a 3D offset curve (taken as it is by the constructor
+  `CurveOffset3D(…, gbs::unit_direction)`: normalizing a unit vector again changes it by an ulp
+  for a third of the directions). The old `Line` and `Circle`, whose constructors normalize, a
+  class of an application and the internal classes of computation are refused
+  (`UnsupportedEntity`).
+- **Reals.** Bit for bit for every finite double, subnormals and −0 included; a number that is
+  not finite is refused at writing, with the entity that holds it.
+- **Determinism.** The same model gives the same text, byte for byte: entities in the order of
+  the tables, geometries in the order the entities meet them, never by address. Writing is a
+  function of the `const` model alone: several threads can write one model at once.
+
+### Reading a hostile file
+
+Nothing is believed before it is checked:
+
+- the parser is iterative (a million nested brackets is a syntax error, not a stack overflow),
+  checks UTF-8 and refuses a NUL byte;
+- the schema is strict: each object has its members only, each once, the required ones present,
+  each of its JSON type; an unknown member is an error, so a typing error does not lose a name in
+  silence;
+- an identifier is `null` or below the size of its table (the sizes are read before the
+  entities); a geometry cites only a geometry before it, never itself: no cycle, no recursion at
+  reading; a reference is of the right kind ("a 3D curve expected, geometry 36 is a 3D surface");
+- geometry is nested 256 levels deep at most (`brep_json_max_depth`): what goes through a
+  geometry recurses once per level (the writer, `equal`, evaluation, destruction), and a chain of
+  2,000 reversed curves, a file of 93 kB, overflowed the stack of a thread when written again;
+- a B-spline has degree 24 at most (`brep_json_max_degree`): above it gbs evaluates by a
+  recursion whose cost doubles with each degree, hours per point at degree 40; its knots are
+  finite and in order, in the right number, checked before the constructor;
+- each piece of a composite curve has increasing bounds (`CurveComposite` looks its piece up in
+  increasing parameters); `CurveComposite::value` also keeps the index of its piece inside its
+  list for a parameter rounded under its start;
+- the reals of a `float` model are checked in the range of `float` before conversion; a name is
+  non-empty UTF-8 (checked here too: `read_brep_value` may get a document parsed without that
+  check); a part key lies between 1 and `next_part − 1`;
+- the other invariants are checked by the constructors of gbs, whose refusal becomes an
+  `InvalidFile` at that geometry.
+
+The bounds hold at writing too: a model that the reader would refuse is not written. The version
+is checked before anything else, since a newer file may hold what this reader does not know
+(`UnsupportedVersion`). The model read is one that the API of `Model` could have built, not a
+valid solid: the reading does not run `check`, as `Model::add` does not. The tests run 3,000
+randomly damaged texts (read, or refused by a `BuildError`, never an exception), every prefix of a
+text, 22 corrupt values each at its place, and run under AddressSanitizer and
+UndefinedBehaviorSanitizer by hand (not in the continuous integration).
+
+### Equality
+
+`gbs::brep::equal(a, b)` and `first_difference(a, b)` (`gbs-brep/equal.h`) compare two models
+without going through the writer: the tables (sizes, live entries, every field, every real bit for
+bit), the attributes, the next part key, the unit, the geometry (the same exact class, its
+defining data bit for bit, and its values and derivatives at sample parameters), and the sharing
+(the pairs of objects met form a bijection). A model and its copy are equal; a model read back
+is equal to the model written. A mutation of the reader that forgets the bounds of a curve makes
+two tests fail: the equality sees what the writer and the reader would lose together.
+
+### Not covered
+
+Writing a part of a model (copy the shapes into a new model with `copy_shape`), saving by
+increments, compression, `long double`, and the classes refused above. The points where a
+cooperative stop will be checked are in place (each entity, each geometry); the mechanism is not
+there yet.
+
 ## Entities
 
 ### Read
@@ -514,6 +636,7 @@ The schema of the file is not checked: AP203 (`CONFIG_CONTROL_DESIGN`), AP214
 | IGES: no BREP entities, the sense of the faces is not written, no IGES reader, labels of 8 characters | below the target | design note `brep_pr09_iges.md` § 3.1 and § 4 |
 | Knot cleanup: an unclamped knot vector is left as it is; the deviation of a pcurve is an estimate; a pcurve along which the surface does not move in one direction is left as it is | below the target | design note `export_knot_cleanup.md` § 3, points 5 and 6 |
 | STEP and IGES files are written in place, not through a temporary file | below the target | design note `base_utilities.md` § 7 |
+| Exact files: read by gbs only, the whole model at once, no compression; a B-spline above degree 24 or geometry deeper than 256 levels is refused | by design | design note `io_brep_json.md` § 11, § 13 |
 
 ## Comparison with OpenCascade
 
@@ -568,6 +691,7 @@ target is the quality of CATIA and SolidWorks.
   [step_wpr04_occt_python.md](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/step_wpr04_occt_python.md).
 - IGES and knots: [brep_pr09_iges.md](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_pr09_iges.md),
   [export_knot_cleanup.md](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/export_knot_cleanup.md).
+- Exact files: [io_brep_json.md](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/io_brep_json.md).
 
 ## See also
 

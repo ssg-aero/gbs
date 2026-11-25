@@ -1,7 +1,8 @@
 # Data exchange
 
 This chapter moves shapes in and out of gbs. STEP files are read into a model and written from
-it, shapes are exported to IGES, and polygon meshes go through OBJ files.
+it, shapes are exported to IGES, polygon meshes go through OBJ files, and a whole model is saved
+to an exact file of gbs and read back as it was.
 
 | Format | Read | Written | Functions |
 |---|---|---|---|
@@ -9,6 +10,7 @@ it, shapes are exported to IGES, and polygon meshes go through OBJ files.
 | IGES | no | faces as trimmed surfaces | `gbs.IgesWriter`, its method `add_brep` |
 | OBJ of a polygon mesh | yes | yes | `brep.read_obj`, `brep.read_obj_text`, `brep.write_obj`, `brep.write_obj_text` |
 | STL and OBJ of the mesh of a shape | no | yes | `brep.write_stl`, `brep.write_obj`: see [Meshing](10_meshing.md) |
+| Exact file of a model (JSON, gbs only) | yes | yes | `brep.write_brep`, `brep.write_brep_text`, `brep.write_brep_compact_text`, `brep.read_brep`, `brep.read_brep_text` |
 
 ```{image} ../images/dx_assembly.png
 :alt: The three solids of a STEP assembly: the two instances of the part BOX in blue, the cylinder in orange
@@ -476,6 +478,98 @@ non-finite coordinate. `write_obj` raises `ValueError` on what the reader would 
 writing anything; a file that cannot be read or written raises `OSError`. `read_obj_text` and
 `write_obj_text` work on text.
 
+## Exact files of a model
+
+STEP is a format of **exchange**: the writer writes the roots only, numbers the entities its own
+way and approximates what AP214 does not hold; the reader orders the shapes, splits edges at
+seams and computes the pcurves again. A model read from STEP is a copy of the shapes, not the
+model that was written. `brep.write_brep` and `brep.read_brep` save the model itself, for an
+application that keeps identifiers of entities in its own document: the same entities at the
+same identifiers, the dead ones too, the same geometry bit for bit, the same sharing. The file
+is JSON in a format of gbs, specified and versioned (design note
+[`io_brep_json.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/io_brep_json.md), in French); no other software reads it. Use STEP to exchange shapes,
+this format to save the work of a gbs application.
+
+The box of the first section, filleted along one edge, then erased: its solid is dead, the
+rounded box alive. The model is written and read back:
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [brep_write]"
+:end-before: "# [/brep_write]"
+:dedent: 4
+```
+
+`brep.equal(a, b)` tells whether two models are the same: the same tables with the same live
+and dead entries, every field, every number bit for bit (0 and −0 differ), the names, external
+ids, instances and their placements, the next part key, the unit, the same class of each
+geometry with the same data, and the same sharing of geometry (an object held by two entities is
+held by two entities on the other side too). `brep.first_difference(a, b)` says where the first
+difference is, `None` when there is none. Nothing is renumbered: an identifier kept by the
+application designates the same entity once the file is read. `write_brep` writes the file whole
+or not at all: when the writing is refused, the file in place is left as it was.
+
+The text is standard JSON: no NaN or infinity, UTF-8, an object whose members are the format, its
+version, the type of the reals, the unit, the next part key, the geometry once, and one array per
+table of the model, `null` at a dead entry. The same model always gives the same text, byte for
+byte; `pretty=True` indents it.
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [brep_text]"
+:end-before: "# [/brep_text]"
+:dedent: 4
+```
+
+`brep.write_brep_compact_text` writes the model as `compact()` would make it, without changing
+it, and returns the `IdRemap` with the text, to translate in the same pass the identifiers held
+outside the model:
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [brep_compact]"
+:end-before: "# [/brep_compact]"
+:dedent: 4
+```
+
+A `Model` is pickled through this text, and `copy.deepcopy` gives an equal model:
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [brep_equal]"
+:end-before: "# [/brep_equal]"
+:dedent: 4
+```
+
+A file is read whole or refused, with a `BRepError` whose message says where: the line and
+column of a syntax error, a JSON pointer otherwise (`part.brep: /edges/0/v/0: a vertex index
+below 28 or null expected`). A file of a newer version of the format is refused before anything
+else is looked at, with `unsupported_version`; a file cut short, corrupt, or with a member the
+format does not know, with `invalid_file`. Nothing in a file can make the reader crash or hang:
+the bounds below hold at reading as at writing.
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [brep_refused]"
+:end-before: "# [/brep_refused]"
+:dedent: 4
+```
+
+At writing, `unsupported_entity` names the entity whose geometry the format cannot give back
+exactly: an old `gbs.Line*` or `gbs.Circle*` (their constructors normalize what they are given),
+a class of the application, a B-spline of degree above 24, geometry nested deeper than 256
+levels, a number that is not finite, a name that is not UTF-8. What the operations of gbs put in
+a model is held: B-splines and NURBS, lines, ellipses and the elementary surfaces, curves on
+surfaces, offset surfaces, the seamless view of a closed face that a fillet across its seam
+leaves in its contacts (the root of the blade in
+[Fillets and chamfers](08_fillets_and_chamfers.md#a-blade-on-its-hub)). `invalid_id` names an identifier beyond its
+table.
+
+Not covered: a part of a model only (copy the shapes into a new model with `copy_shape` first),
+saving by increments, compression (compress the file, or the document of the application that
+holds it), `float` models from Python, and the contents of a dead entity, which no function of
+the model can see. In C++, `gbs::io::write_brep_value` and `read_brep_value` place the model in
+a JSON document of the application
+([C++ reference](../reference/cpp_exchange.md#brep-json-h)).
+
+The format, its bounds and the reading of a hostile file are in
+[the architecture](../architecture/data_exchange.md#exact-files-of-a-model).
+
 ## Limits
 
 | Limit | Status |
@@ -495,6 +589,7 @@ writing anything; a file that cannot be read or written raises `OSError`. `read_
 | Free wires, edges and vertices are not written to STEP | below the target |
 | IGES: no BREP entities, the sense of the faces is not written, no IGES reader | below the target |
 | STEP, IGES, STL and the OBJ of a shape's mesh are written in place, not through a temporary file | below the target |
+| The exact files of a model are read by gbs only, in one piece; no partial or incremental saving, no compression | by design |
 
 The [Known limits](../limits.md) page gathers the limits of every chapter.
 

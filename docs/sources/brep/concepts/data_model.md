@@ -169,7 +169,29 @@ above, `a` (index 0) names the vertex that was `b`.
 identifiers of `other` to those of `m`. The geometry is shared, not duplicated; names, external
 identifiers and instances follow. Two models of different units are refused: `append` raises
 `BRepError` (with no code). `copy.copy(m)` and `copy.deepcopy(m)` give another model with the same
-entities and the same geometry objects; erasing in one leaves the other unchanged.
+entities and the same geometry objects; erasing in one leaves the other unchanged. `pickle` goes
+through the exact file of the model ([Data exchange](../guide/11_data_exchange.md#exact-files-of-a-model)):
+the model unpickled is equal to it, with geometry objects of its own.
+
+## Comparing two models
+
+`brep.equal(a, b)` tells whether two models are exactly the same, and `brep.first_difference(a,
+b)` describes the first difference, `None` when there is none:
+
+```{literalinclude} ../examples/concepts.py
+:start-after: "# [equal]"
+:end-before: "# [/equal]"
+:dedent: 4
+```
+
+They compare the tables (the same sizes, the same live and dead entries, every field, every
+number bit for bit: 0 and −0 differ, the identifiers stored), the attributes (names, external
+identifiers, instances and their placements), the next part key and the unit; the geometry, of
+the same exact class with the same defining data, bit for bit, and the same values and
+derivatives at sample parameters; and the sharing: an object held by two entities on one side is
+held by the two matching entities on the other. A model and its copy are equal, and so are a
+model and the model read back from its exact file. In C++: `gbs::brep::equal` and
+`gbs::brep::first_difference`, in `gbs-brep/equal.h` (design note `io_brep_json.md` § 7).
 
 ## Attributes
 
@@ -217,6 +239,12 @@ so that a writer can write the part once with the placements of its instances. `
 composes the placement of an instance it copies; `append` shifts the part keys of the appended
 model after those of the target (`step_p2_instances.md` § 3). Unlike `set_name`, these three are
 functions of `gbs.brep`, not methods of `Model`.
+
+Every key below the next key `new_part` will give has been given. The model keeps that next key,
+and so does its exact file: a model read back gives new keys after those of its instances. In
+C++, `Model::nextPart()` reads it and `Model::reservePartKeys(next)` marks every key below `next`
+as given, as the reader of the exact files does (it never lowers the next key); they are not in
+Python.
 
 ## Limits
 

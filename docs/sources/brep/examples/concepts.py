@@ -232,6 +232,15 @@ def data_model():
     twin = copy.copy(m)           # another model; the geometry is shared
     # [/append]
 
+    # [equal]
+    same = brep.equal(twin, m)
+    print(same, brep.first_difference(twin, m))  # True None
+    third = copy.copy(m)
+    third.erase(moved)
+    difference = brep.first_difference(third, m)
+    print(difference)                     # edge 28: alive on one side only
+    # [/equal]
+
     # [attributes]
     m.set_name(s, "block")
     m.set_external_id(s, 1042)    # e.g. the #id of a STEP entity
@@ -250,6 +259,7 @@ def data_model():
 
     return dict(m=m, s=s, solid=solid, shell=shell, use=use, face=face, wire=wire, coedge=coedge, edge=edge,
                 vertex=vertex, index=index, other=other, a=a, b=b, c=c, e=e, remap=remap, added=added, moved=moved, twin=twin,
+                third_difference=difference, same=same,
                 part=part, place=place)
 
 
@@ -547,6 +557,9 @@ def verify():
     assert [k for k in range(20) if not m.alive(brep.EdgeId(k))] == [9, 13, 17, 18]
     # a stale id names another entity after compact: c was VertexId(2), its index now names nothing
     assert not other.alive(r["c"])
+    # equality: a copy is equal, the first difference described
+    assert r["same"]          # (m has changed since: its unit, its names)
+    assert r["third_difference"] == f"edge {int(r['moved'])}: alive on one side only" == "edge 28: alive on one side only"
     # the twin is another model: changing it leaves m as it was
     twin = r["twin"]
     twin.erase(s)

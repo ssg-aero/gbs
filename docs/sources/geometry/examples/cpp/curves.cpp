@@ -86,6 +86,12 @@ TEST_CASE("curves end to end as one curve")
     CHECK(bounds[1] == 3.);
     CHECK(distance(chain.value(0.4), first->value(0.4)) < 1e-14);
     CHECK(distance(chain.value(2.), second->value(1.)) < 1e-14);
+    // a parameter rounded under its start is asked of the first curve, past its end of the last
+    // one; outside their own bounds, they throw
+    CHECK(distance(chain.value(-1e-16), first->value(0.)) < 1e-14);
+    CHECK(distance(chain.value(3. + 1e-16), second->value(2.)) < 1e-14);
+    CHECK_THROWS(chain.value(-0.5));
+    CHECK_THROWS(chain.value(3.5));
 }
 
 TEST_CASE("a curve continued by its own polynomials")
