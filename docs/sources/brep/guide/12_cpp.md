@@ -109,7 +109,10 @@ entity is not erased and the model not compacted.
 ```
 
 `m.vertex(v)`, `m.edge(e)`, `m.face(f)`... give a reference to the entity, constant when the
-model is: in C++ the entities are read and written in place, where Python returns copies. The
+model is: in C++ the entities are read and written in place, where Python returns copies. A
+reference, a pointer, an iterator or a `span` taken on an entity does not survive an addition to
+the model: `m.add` may reallocate the table of that kind of entity. Copy what you need before
+adding, or take the entity again by its identifier after. The
 entities are plain structures: `Vertex` (`pnt`, `tol`), `Edge` (`curve`, `u1`, `u2`, `v1`, `v2`,
 `tol`, `degenerate`, `same_parameter`), `Wire` (`coedges`, `closed`), `Face` (`surface`, `wires`,
 `tol`, `natural_bounds`), `Shell` (`faces`, `closed`), `Solid` (`outer`, `voids`), `Compound`
