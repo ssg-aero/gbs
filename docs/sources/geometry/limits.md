@@ -30,7 +30,7 @@ The defects found while writing this guide, by running its examples, were fixed 
 |---|---|---|
 | Knots are compared with an absolute tolerance (`knot_eps`, 2.2e-14): with parameters of a few hundreds, one rounding error exceeds it. | Below target | [Tolerances](concepts/tolerances.md) |
 | No periodic B-spline: closed curves and surfaces are clamped, with a seam. | Below target | [Basis functions and knots](concepts/basis_and_knots.md) |
-| A degree above 24 falls back on an evaluation of exponential cost, which no test covers. | By design | [Evaluation and knots](algorithms/evaluation_and_knots.md) |
+| Above the degree 24 each evaluation allocates its working arrays; `basis_function`, the recurrence of one basis function, doubles its cost with each degree. | By design | [Evaluation and knots](algorithms/evaluation_and_knots.md) |
 | Degree reduction for polynomial B-splines only. | Below target | [Curves](guide/02_curves.md) |
 | The functions that evaluate from raw arrays check nothing. | By design | [Errors and execution](concepts/errors_and_execution.md) |
 | No parabola, no hyperbola, as a primitive or as a NURBS builder. | Below target | [Conics and primitives](guide/04_conics_and_primitives.md) |

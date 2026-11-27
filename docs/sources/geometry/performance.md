@@ -220,7 +220,8 @@ an approximation of 800 points; neither is claimed here.
   hundred times the time of a hundred thousand ([How the meshing works](algorithms/meshing.md)).
 - The approximation to a tolerance fits again from scratch at each knot it inserts
   ([Interpolation and approximation](algorithms/interpolation_and_approximation.md)).
-- A degree above 24 falls back on an evaluation whose cost doubles with each degree.
+- Above the degree 24 each evaluation allocates its working arrays (0.33 µs a point at the degree
+  25, 0.24 µs at 24, on the machine of the design note).
 
 ## Measuring again
 

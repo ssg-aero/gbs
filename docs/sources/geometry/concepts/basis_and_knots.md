@@ -119,7 +119,16 @@ Two knots, or a parameter and a knot, closer than `knot_eps` are taken as equal
 
 ## Degree
 
-The evaluation works without allocating memory up to the degree 24
-(`gbs::bspline_stack_max_degree`). Above it, gbs falls back on the recurrence that defines the
-basis functions, which is correct but whose cost doubles with each degree; no test covers that
-path.
+Every degree is evaluated by the same algorithm, in O(p²) operations for a point of a curve of
+degree p. Its working arrays are on the stack up to the degree 24
+(`gbs::bspline_stack_max_degree`), on the heap above: no memory is allocated up to that degree.
+A curve of degree 40, whose poles at the Greville abscissae make x its parameter:
+
+```{literalinclude} ../examples/concepts.py
+:start-after: "# [high_degree]"
+:end-before: "# [/high_degree]"
+:dedent: 4
+```
+
+`gbs.basis_function`, one basis function by the recurrence that defines it (each function of
+degree p calls two of degree p − 1), is kept as a reference: its cost doubles with each degree.

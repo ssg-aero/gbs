@@ -26,10 +26,17 @@ repository, and is marked (audit).
 A point costs O(p²) operations for a curve of degree p, whatever its number of poles: the span is
 found by bisection, then only p + 1 poles are combined.
 
-**No allocation.** The working arrays of A2.2 and A2.3 are on the stack, sized for the degree 24
-(`bspline_stack_max_degree`). Above that degree the evaluation falls back on the recurrence of
-Cox and de Boor (equation 2.5 of the book), function by function: correct, but exponential in the
-degree, and not covered by a test.
+**No allocation up to the degree 24.** The working arrays of A2.2 and A2.3 are on the stack, sized
+for the degree 24 (`bspline_stack_max_degree`). Above it, the same algorithm runs on arrays on the
+heap: the algorithm is written once, on a type of working storage given as a template parameter
+(`gbs::basis_detail`, `stack_scratch` and `heap_scratch`), and the evaluators choose by the degree;
+the heap versions are kept out of line, so that the evaluation up to the degree 24 is compiled as
+before. A point of degree 40 costs about 0.7 µs; the recurrence of Cox and de Boor (equation 2.5 of
+the book), function by function, that served above 24 before, doubled its cost with each degree:
+0.4 s at the degree 25, hours at 40. The interpolations, approximations and shaping functions take
+the same path. Against the recurrence and the algorithm of de Boor, up to the degree 40, the values
+and the derivatives agree within 3e-14 relative (design note
+[`bspline_high_degree_eval.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/bspline_high_degree_eval.md)).
 
 **One pass for all the orders.** The derivatives of all orders at a parameter come from a single
 A2.3 pass, not from one evaluation per order. `Curve::derivatives` and `Surface::derivatives`
@@ -131,8 +138,10 @@ serves instead). None is needed by the rest of the library.
 
 ## Known limits
 
-- Degree above 24: exponential cost, untested path. The low-level functions `basis_funcs(...,
-  T*)`, `ders_basis_funs` and `basis_ders`, called directly with a higher degree, write beyond
-  their stack arrays; the classes never do.
+- Above the degree 24 each evaluation allocates its working arrays. The band LU solver of the
+  interpolations (`band_lu`) still refuses those degrees and hands over to the pivoted sparse LU:
+  the collocation matrix is ill conditioned there.
+- `gbs.basis_function` (and `basis_function` in C++), the recurrence that defines one basis
+  function, keeps its cost, doubling with each degree: a reference, not an evaluator.
 - Three functions are named `remove_knot`, with close argument lists; and `multiplicity` has two
   forms with the arguments in opposite orders, one within `knot_eps` and one by exact equality.

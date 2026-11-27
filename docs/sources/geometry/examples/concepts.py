@@ -13,6 +13,7 @@ import argparse
 import math
 import pathlib
 import sys
+import time
 
 import numpy as np
 
@@ -73,6 +74,21 @@ def knot_insertion():
     print(len(curve.poles()), len(refined.poles()))     # 8 9
     # [/insert]
     return curve, refined
+
+
+def high_degree():
+    """A curve of degree 40 whose x is its parameter: the poles at the Greville abscissae."""
+    # [high_degree]
+    p = 40
+    knots = [0.0] * (p + 1) + [0.25, 0.5, 0.75] + [1.0] * (p + 1)
+    n = len(knots) - p - 1                  # 44 poles
+    greville = [sum(knots[i + 1:i + p + 1]) / p for i in range(n)]
+    curve = gbs.BSCurve2d([[g, 0.0] for g in greville], knots, p)
+    start = time.perf_counter()
+    x = curve.value(0.3)[0]                 # 0.3: x(u) = u
+    elapsed = time.perf_counter() - start   # microseconds, not hours
+    # [/high_degree]
+    return curve, x, elapsed
 
 
 # ---------------------------------------------------------------------------------------------
@@ -216,6 +232,21 @@ def verify():
     assert (len(curve.poles()), len(refined.poles())) == (8, 9)
     assert refined.mults() == [4, 1, 1, 2, 1, 4]
     assert max(math.dist(curve.value(u), refined.value(u)) for u in np.linspace(0.0, 4.0, 41)) < 1e-14
+
+    # degree 40: x(u) = u and x'(u) = 1 (the poles at the Greville abscissae), the basis a partition
+    # of unity, each point in well under a millisecond (the recursion it replaced took hours)
+    curve, x, elapsed = high_degree()
+    assert abs(x - 0.3) < 1e-12 and elapsed < 1e-2
+    for u in np.linspace(0.0, 1.0, 41):
+        assert abs(curve.value(float(u))[0] - u) < 1e-12 and abs(curve.value(float(u), 1)[0] - 1.0) < 1e-10
+    # (not with `basis` above: gbs.basis_function is the recursion itself, its cost doubling with
+    # each degree) all the poles at one point: the curve stays there
+    one = gbs.BSCurve2d([[1.0, 1.0]] * len(curve.poles()), curve.knotsFlats(), 40)
+    assert all(math.dist(one.value(float(u)), [1.0, 1.0]) < 1e-13 for u in np.linspace(0.0, 1.0, 41))
+    start = time.perf_counter()
+    for u in np.linspace(0.0, 1.0, 1000):
+        curve.value(float(u), 3)
+    assert time.perf_counter() - start < 0.5
 
     # the rational quarter circle is on the circle, the polynomial curve is not
     arc, parabola, poles, weights = quarter_circle()

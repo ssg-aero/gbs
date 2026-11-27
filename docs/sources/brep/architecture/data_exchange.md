@@ -532,9 +532,13 @@ Nothing is believed before it is checked:
 - geometry is nested 256 levels deep at most (`brep_json_max_depth`): what goes through a
   geometry recurses once per level (the writer, `equal`, evaluation, destruction), and a chain of
   2,000 reversed curves, a file of 93 kB, overflowed the stack of a thread when written again;
-- a B-spline has degree 24 at most (`brep_json_max_degree`): above it gbs evaluates by a
-  recursion whose cost doubles with each degree, hours per point at degree 40; its knots are
-  finite and in order, in the right number, checked before the constructor;
+- a B-spline has degree 24 at most (`brep_json_max_degree`, the bound of version 1 of the
+  format); its knots are finite and in order, in the right number, checked before the
+  constructor. The bound was set when gbs evaluated a degree above 24 by a recursion whose cost
+  doubled with each degree, hours per point at degree 40; the evaluation is now O(p²) at every
+  degree (0.7 µs a point at degree 40, see [Evaluation and knots](../../geometry/algorithms/evaluation_and_knots.md)),
+  and the messages of the refusal still give the old reason. Raising the bound is a decision of
+  its own (design note `bspline_high_degree_eval.md` § 10, point 4);
 - each piece of a composite curve has increasing bounds (`CurveComposite` looks its piece up in
   increasing parameters); `CurveComposite::value` also keeps the index of its piece inside its
   list for a parameter rounded under its start;
