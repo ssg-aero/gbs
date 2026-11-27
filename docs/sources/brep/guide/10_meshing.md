@@ -31,9 +31,9 @@ The sphere of this chapter is a half disk turned around its diameter:
 :dedent: 4
 ```
 
-At a deflection of 1e-2 the sphere has 1222 triangles and no open side. The triangles are inscribed
+At a deflection of 1e-2 the sphere has 1162 triangles and no open side. The triangles are inscribed
 in the sphere: the volume of the mesh is below that of the sphere. The figure at the top shows the
-same sphere at 1e-1, 1e-2 and 1e-3 (288, 1222 and 13180 triangles). The mesh is computed without
+same sphere at 1e-1, 1e-2 and 1e-3 (252, 1162 and 12460 triangles). The mesh is computed without
 the Python GIL.
 
 The counts of triangles in this chapter come from the platform that rendered it (macOS on Apple
@@ -78,8 +78,10 @@ triangles against the surface; a face stopped at `max_points` is listed in `inco
 not in `folded`.
 
 `min_angle` keeps the triangles from getting too thin. It costs triangles on the faces that need
-few: a cone at a deflection of 1e-2 has 932 triangles with the default 20°, and 64 without it,
-where its side is the exact fan from its apex to its base circle.
+few: a cone at a deflection of 1e-2 has 2568 triangles with the default 20°, and 64 without it,
+where its side is the exact fan from its apex to its base circle. Most of the 2568 are on its
+base, a disc of revolution with its pole at the centre; at a deflection of 6e-3 the same cone has
+524 triangles (see [Limits](#limits)).
 
 ```{literalinclude} ../examples/meshing.py
 :pyobject: cone
@@ -240,12 +242,12 @@ goes down:
 
 | Deflection | Triangles | Volume | Exact − volume | (Exact − volume) / (area × deflection) |
 |---|---|---|---|---|
-| 1e-1 | 288 | 3.98609 | 2.03e-1 | 0.17 |
-| 1e-2 | 1222 | 4.13963 | 4.92e-2 | 0.39 |
-| 1e-3 | 13180 | 4.18397 | 4.82e-3 | 0.38 |
-| 1e-4 | 134254 | 4.18831 | 4.79e-4 | 0.38 |
+| 1e-1 | 252 | 3.96130 | 2.27e-1 | 0.19 |
+| 1e-2 | 1162 | 4.13736 | 5.14e-2 | 0.41 |
+| 1e-3 | 12460 | 4.18375 | 5.04e-3 | 0.40 |
+| 1e-4 | 126334 | 4.18828 | 5.08e-4 | 0.40 |
 
-The error of the volume goes down like the deflection, at about 0.38 times the area times the
+The error of the volume goes down like the deflection, at about 0.40 times the area times the
 deflection; the number of triangles goes up like the inverse of the deflection. The volume of the
 mesh stays below that of the sphere at every deflection.
 
@@ -276,13 +278,19 @@ check it first (see [Checking and editing](04_checking_and_editing.md)).
 
 - **The deflection is checked at four points per triangle** (the middles of its inner sides and
   its centroid): the deviation measured densely exceeds the deflection by 4 % at most on the test
-  faces.
+  faces, by 29 % on a large B-spline face of a propeller blade, where the triangles are long.
 - **One scaling per face.** A face whose curvature varies a lot (a widening fillet, an uneven
   B-spline) is refined as finely as its mean curvature asks, where its curvature differs from the
   mean.
 - **Near a pole**, triangles of 20° in the scaled parameter space are narrow in 3D.
-- **The boundary of a face is never refined by its triangulation**: a face much more curved than
-  its edges keeps, along them, the fineness of the edges.
+- **The boundary of a face is never refined by its triangulation**: each edge is cut beforehand
+  until every face along it accepts its segments as sides of its triangles (see
+  [the architecture](../architecture/meshing.md#edges-cut-once-shared)). A face that narrows
+  between two of its own edges (a thin slot) can still see the chord of one edge cross the other.
+- **The count of triangles is not always monotone in the deflection**: the cone of
+  [Options](#options), meshed at 25 deflections from 2e-3 to 3e-2, has 524 triangles at 6e-3 and
+  2658 at 7e-3, most of them on its flat base of revolution, the mesh complete and not folded each
+  time.
 - **`min_angle` costs triangles**: on a cylinder and a cone, the default 20° gives two to three
   times the triangles of OpenCascade at the same deflection (424 against 212 on a cylinder; 252
   without it).

@@ -51,11 +51,23 @@ shared edges by construction (design note `brep_palier3_mesh.md` § 0, § 3).
    their junctions included, still hold. The length of a run is doubled while it holds, then
    bisected: O(k log k) tests of poles for a run of k pieces. A curve of intersection with hundreds
    of knots gets no more points than its shape asks for. A sampled piece is not merged.
-4. **Refine on the faces.** Each segment is halved, to a depth of 16, while on a face of the edge
-   the surface at the quarters or the middle of the chord of the pcurve is farther from the 3D
-   chord than the deflection. The gap between the pcurve and the edge, measured at the ends, the
-   quarters and the middle at the same parameters, is added to the deflection: a pcurve follows its
-   surface only within its approximation.
+4. **Refine on the faces** (`MeshBuilder::edge`). Each segment is halved, to a depth of 16, while
+   on one of the faces of the edge:
+   - the surface at the quarters or the middle of the chord of the pcurve is farther from the 3D
+     chord than the deflection. The gap between the pcurve and the edge, measured at the ends, the
+     quarters and the middle at the same parameters, is added to the deflection: a pcurve follows
+     its surface only within its approximation;
+   - the segment is longer than 1 in the [scaled space](#the-scaled-space) of the face: the
+     boundary is cut to the size of the triangles the face wants against it;
+   - the normals of the surface at its ends turn by more than the angle (a negligible normal, at a
+     pole, counts as none);
+   - its chord is farther from the surface than tan(angle / 2) times the spacing the face asks for
+     there, from the curvature at the middle of the segment (the largest turn of the normal along u
+     or v over a thousandth of the segment): a triangle that wide leans on the surface by half the
+     angle at most, far from folding.
+
+   The boundary of a face is never refined by its triangulation: it must already be what the
+   triangulation asks of its sides (design note `brep3_mesh_convergence.md` § 4.1).
 5. **Vertices.** The end vertices are those of the vertices of the model; the inner points are new
    vertices on the 3D curve of the edge.
 
@@ -86,9 +98,18 @@ $$
 
 and likewise for b along v, with δ the deflection, α the angle and L the size of the face. $h_u$
 is the spacing the chord of a curve of curvature $k_u$ needs to stay within the deflection and to
-turn by less than the angle. The curvature is the total turn of the normals between neighbouring
+turn by less than the angle. The stretching is then bounded: $h_u$ is reduced until the sag of
+its chord along the iso line, $k h_u^2 / 8$, stays under $\tan(\alpha / 2)\,h_v$, and likewise
+along v, with k the curvature of the iso line in 3D (the turn of $S_u$, its geodesic curvature
+included, or of the normals if larger). Otherwise a narrow strip curved along its length (the
+rounded edge of a blade) got triangles 300 times longer than wide, whose chords stood up against
+the surface and folded. The bound only acts where the deflection is large against the radius
+across: on a cylinder or a sphere of ordinary size nothing changes. The grid is taken on the box
+of the pcurves of the face, and the same scales serve to cut its edges (step 4 above). The curvature is the total turn of the normals between neighbouring
 samples over the total length between them: a pole, where the normals turn over no length, weighs
-nothing. A sphere gets triangles about isotropic in 3D; a cylinder gets triangles long along its
+nothing. A normal or a tangent under 1e-6 of the mean lengths is taken as zero: at the apex of a
+cone, rounding left a reversed normal 3e-17 long, which made the cone look curved along its
+generatrices. A sphere gets triangles about isotropic in 3D; a cylinder gets triangles long along its
 generatrices, where nothing curves (design note `brep3_pr04_shapes.md` § 3.1).
 
 ```{image} ../images/me_uv.png
@@ -133,12 +154,14 @@ order of the code (`MeshBuilder::triangulate`):
 1. **Too small**: a triangle whose longest side is under 1e-9 of the scaled box is left as it is.
 2. **Pole**: two corners at the same vertex (along a pole) — nothing to do; the triangle has no
    area and is left out of the mesh at the end.
-3. **Folded**: the normal of the 3D triangle against $S_u \times S_v$ at its centroid.
+3. **Folded**: the normal of the 3D triangle against $S_u \times S_v$ at its centroid, or, for a
+   triangle with no side on the boundary, at one of its corners (more than 90°).
 4. **Each inner side** (not a constrained boundary segment): longer than `max_edge` in 3D, or the
    surface at its middle farther than the deflection from the 3D triangle.
 5. **Centroid**: the surface there farther than the deflection from the 3D triangle.
-6. **Angle**: the normals of the surface at two corners turning by more than the angle (an unknown
-   normal, at a pole, counts as none).
+6. **Angle**: the normals of the surface at the two ends of a side turning by more than the angle
+   (an unknown normal, at a pole, counts as none), except along a side of the boundary, which no
+   inner point changes and step 4 of the edges holds.
 7. **Quality**: the smallest angle of the triangle, in the scaled space, under `min_angle`.
 
 Criteria 3 to 6 are defects of geometry, 7 of quality. The point given to a triangle:
@@ -191,8 +214,8 @@ It does not guarantee:
 - the deflection everywhere on a triangle: it is tested at four points (up to 4 % above it,
   measured);
 - triangles of good shape in 3D near a pole (they are judged in the scaled space);
-- a boundary refined for its faces beyond what step 4 of the edges gives: the triangulation never
-  inserts a point on the boundary;
+- a boundary refined for its faces beyond what step 4 of the edges gives (16 halvings at most):
+  the triangulation never inserts a point on the boundary;
 - anything on an invalid model: a missing pcurve, an edge not same-parameter, a boundary crossing
   itself in (u, v) are refused, not repaired.
 
@@ -220,6 +243,12 @@ angle (0.5); the deviation measured by `BRepExtrema` at the centroids of 300 tri
 Both meshes are closed. OpenCascade exceeds the deflection on the torus (1.69), and on the sphere
 at 1e-2 of the diagonal (1.41); gbs stays under it (0.98 at most). gbs makes more triangles on the
 cylinder and the cone because of the smallest angle of 20° (without it: 252 and 1 260).
+
+These measures predate the convergence of the refinement on narrow curved faces: it leaves the
+counts of planes, cylinders, tori and B-splines of the tests as they were, gives cones about 9
+times fewer triangles (1 872 → 206 for the cone of the STEP tests at its default deflection, its
+deviation 0.36 times the deflection) and spheres 5 to 30 % fewer. The rows of the cone and the
+sphere are to be measured again (design note `brep3_mesh_convergence.md` § 5.4, § 7, point 4).
 
 ## Decisions
 
@@ -257,6 +286,16 @@ cylinder and the cone because of the smallest angle of 20° (without it: 252 and
   folded new triangles ever closer to the corner. `cone.stp` at its default deflection gave 1 948
   triangles, and 196 414 at that deflection times 1 + 2e-7. Measured in 3D, a sweep of 1 162
   deflections on four test files finds no bad mesh (`brep_palier3_mesh.md` § 10).
+- **Edges cut until every face accepts them, and stretching bounded.** On narrow strips very
+  curved across (the rounded edges of a propeller blade and of NASA Rotor 37), the chord of an edge
+  stood off the surface by more than the width of the triangles: a triangle folded against it got
+  its centroid, closer still to the boundary, and the points piled up to `max_points`, about
+  400 000 triangles and 4 s per face, at the default deflection when a deflection four times finer
+  converged. After the fix, the whole of Rotor 37 has 2 835 triangles in 9 ms. Raising `max_points`,
+  refusing points that fold a triangle on a boundary side, and a mean rather than local spacing did
+  not converge. Over 4 100 meshes (41 deflections, four sets of options, 25 files), the meshes
+  stopped at `max_points` went from 316 to 0, the incomplete ones from 591 to 2 (design note
+  `brep3_mesh_convergence.md` § 3 to § 5).
 - **A folded normal is reported, not hidden.** The normal of the triangle used to replace that of
   the surface wherever they disagreed, which let a folded triangle pass; it now replaces it only
   where $S_u \times S_v$ vanishes, and `Mesh::folded` reports the rest (`brep3_pr04_shapes.md`
@@ -274,10 +313,12 @@ cylinder and the cone because of the smallest angle of 20° (without it: 252 and
 
 | Limit | Status | Source |
 |---|---|---|
-| The deflection is tested at four points per triangle: up to 4 % above it, measured | above OpenCascade (1.69 on a torus), below the target | design notes `brep_palier3_mesh.md` § 9.2, § 9.5; `brep3_pr03_faces.md` § 5, point 2 |
+| The deflection is tested at four points per triangle: up to 4 % above it on the test faces, 29 % on a large B-spline face of a blade with long triangles | above OpenCascade (1.69 on a torus), below the target | design notes `brep_palier3_mesh.md` § 9.2, § 9.5; `brep3_pr03_faces.md` § 5, point 2 |
 | One scaling per face: a face of very uneven curvature (a widening fillet, an uneven B-spline) is refined isotropically where its curvature differs from the mean; an anisotropic Delaunay (a metric per point) would fix it | below the target | `brep_palier3_mesh.md` § 9.5 |
 | Quality judged in the globally scaled space: near a pole, triangles of 20° in (u, v) are narrow in 3D | below the target | `brep3_pr03_faces.md` § 2.3, § 5, point 3 |
-| The boundary is never refined by the triangulation: a face much more curved than an edge along it keeps the fineness of the edge there | below the target | `brep3_pr03_faces.md` § 5, point 1 |
+| The boundary is never refined by the triangulation; the edges are cut beforehand for each of their faces, but a face thin between two of its own edges (a slot in the hub of Rotor 37, at 4 and 6.3 times the default deflection) can see the chord of one edge cross the other, and stays incomplete | below the target | `brep3_pr03_faces.md` § 5, point 1; `brep3_mesh_convergence.md` § 7, point 1 |
+| The count of triangles is not always monotone in the deflection: 2.21 times more at a coarser deflection on Rotor 37 at worst over the sweep of the design note; 5 times on the cone of the guide, between 6e-3 and 7e-3 (its flat base of revolution) | below the target | `brep3_mesh_convergence.md` § 5.3; the guide, [Limits](../guide/10_meshing.md#limits) |
+| A few meshes of Rotor 37 and of a blade (6 of 4 100) fold a triangle resting on a side of the boundary, at one corner (90.1° to 91.4°) | below the target | `brep3_mesh_convergence.md` § 7, point 2 |
 | The default `min_angle` of 20° gives 2 to 3 times the triangles of OpenCascade on cylinders and cones (424 against 212; 252 without it) | OpenCascade has no such criterion | `brep_palier3_mesh.md` § 9.2; `brep3_pr04_shapes.md` § 7, point 3 |
 | With `angle` at 0.35 and a deflection looser than 1.8 times the default one, the refinement can stop on a folded triangle; with `min_angle` at 30° (beyond the 20.7° that guarantee Ruppert's refinement stops), a few deflections of a sweep give a defective mesh of a cone | below the target | `brep_palier3_mesh.md` § 10, last row |
 | A million points inserted in random order take 42 s (a walk of √n triangles per point); a Hilbert sort would fix a batch insertion | below the target | `brep3_pr02_cdt.md` § 4, § 5, point 3 |
@@ -300,6 +341,9 @@ cylinder and the cone because of the smallest angle of 20° (without it: 252 and
   `brep_palier3_mesh.md` § 10).
 - [`brep3_pr04_shapes.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep3_pr04_shapes.md):
   the mesh of a shape, the files, the comparison with OpenCascade.
+- [`brep3_mesh_convergence.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep3_mesh_convergence.md):
+  the convergence of the refinement on narrow curved faces: edges cut for their faces, stretching
+  bounded.
 
 ## See also
 

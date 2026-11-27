@@ -103,8 +103,8 @@ def tutorial(out: pathlib.Path):
     m = brep.Model()
     s = sphere(m, 1.0)
     mesh = brep.mesh(m, s, brep.MeshOptions(deflection=1e-2))
-    print(len(mesh.triangles), mesh.open_sides())   # 1222 0
-    print(mesh.volume(), 4 / 3 * math.pi)           # 4.13963... 4.18879...
+    print(len(mesh.triangles), mesh.open_sides())   # 1162 0
+    print(mesh.volume(), 4 / 3 * math.pi)           # 4.13736... 4.18879...
     # [/mesh]
     r.update(model=m, sphere=s, mesh=mesh)
 
@@ -115,7 +115,7 @@ def tutorial(out: pathlib.Path):
     lo, hi = brep.exact_bounding_box(m, s)          # [-1, 1]^3 for the unit sphere
     d0 = 1e-3 * np.linalg.norm(np.subtract(hi, lo))
     same = brep.mesh(m, s, brep.MeshOptions(deflection=d0))
-    print(len(brep.mesh(m, s).triangles), len(same.triangles))  # 3648 3648
+    print(len(brep.mesh(m, s).triangles), len(same.triangles))  # 3468 3468
     # [/default]
     r.update(d0=d0)
 
@@ -160,7 +160,7 @@ def tutorial(out: pathlib.Path):
     fine = brep.mesh(m, b, brep.MeshOptions(max_edge=0.5))
     v, t = fine.vertices, fine.triangles
     sides = np.linalg.norm(v[t[:, [1, 2, 0]]] - v[t], axis=2)
-    print(len(t), sides.max())                # 296 0.5
+    print(len(t), sides.max())                # 274 0.5
     limited = brep.mesh(m, s, brep.MeshOptions(deflection=1e-4,
                                                max_points=300))
     print(limited.incomplete, limited.open_sides())  # [FaceId(..)] 0
@@ -172,7 +172,7 @@ def tutorial(out: pathlib.Path):
     for a in (math.radians(20.0), 0.0):
         o = brep.MeshOptions(deflection=1e-2, min_angle=a)
         km = brep.mesh(m, k, o)
-        print(len(km.triangles), km.open_sides())    # 932 0, then 64 0
+        print(len(km.triangles), km.open_sides())    # 2568 0, then 64 0
     # [/min_angle]
     r.update(cone=k)
 
@@ -192,7 +192,7 @@ def tutorial(out: pathlib.Path):
     ball = sphere(m, 1.5, (2.0, 3.0, 4.0))    # centred on a corner
     cut = brep.cut(m, cube, ball).shape
     bm = brep.mesh(m, cut, brep.MeshOptions(deflection=1e-3))
-    print(len(bm.faces), len(bm.triangles), bm.open_sides())  # 7 1914 0
+    print(len(bm.faces), len(bm.triangles), bm.open_sides())  # 7 1930 0
     exact = 24.0 - math.pi * 1.5 ** 3 / 6     # minus an eighth of a ball
     print(bm.volume() - exact)                # 0.00172...
     # [/boolean]
@@ -203,7 +203,7 @@ def tutorial(out: pathlib.Path):
     brep.write_stl(sm, out / "sphere.stl")                 # binary
     brep.write_stl(sm, out / "sphere_ascii.stl", binary=False)
     brep.write_obj(sm, out / "sphere.obj")
-    print((out / "sphere.stl").stat().st_size)  # 84 + 50 x 1222 = 61184
+    print((out / "sphere.stl").stat().st_size)  # 84 + 50 x 1162 = 58184
     # [/files]
 
     # [numpy]
@@ -217,7 +217,7 @@ def tutorial(out: pathlib.Path):
 
     cells = np.hstack([np.full((len(t), 1), 3), t]).ravel()
     poly = pv.PolyData(v, cells)
-    print(poly.n_cells, poly.volume)          # 1222 4.13963...
+    print(poly.n_cells, poly.volume)          # 1162 4.13736...
     # [/pyvista]
     r.update(poly=poly)
 
@@ -240,7 +240,7 @@ def verify():
         sm = r["mesh"]
         n = len(sm.triangles)
         # the files
-        assert (out / "sphere.stl").stat().st_size == 84 + 50 * n and near(n, 1222)
+        assert (out / "sphere.stl").stat().st_size == 84 + 50 * n and near(n, 1162)
         head = (out / "sphere.stl").read_bytes()[:80]
         assert head.startswith(b"binary STL sphere") and not head.startswith(b"solid")
         data = np.frombuffer((out / "sphere.stl").read_bytes()[84:],
@@ -257,8 +257,8 @@ def verify():
     exact = 4 / 3 * math.pi
 
     # the sphere at 1e-2
-    assert near(n, 1222) and sm.open_sides() == 0 and sm.folded == [] and sm.incomplete == []
-    assert math.isclose(sm.volume(), 4.13963, abs_tol=2e-3) and sm.volume() < exact
+    assert near(n, 1162) and sm.open_sides() == 0 and sm.folded == [] and sm.incomplete == []
+    assert math.isclose(sm.volume(), 4.13736, abs_tol=2e-3) and sm.volume() < exact
     assert math.isclose(r["poly"].volume, sm.volume(), rel_tol=1e-12)
     from pygbs.vistaplot import mesh_to_polydata
     shaded = mesh_to_polydata(sm)
@@ -283,7 +283,7 @@ def verify():
     same = brep.mesh(m, s, brep.MeshOptions(deflection=d0))
     assert len(default.triangles) == len(same.triangles)
     assert np.array_equal(default.triangles, same.triangles)
-    assert near(len(same.triangles), 3648)
+    assert near(len(same.triangles), 3468)
 
     # the arrays of the cylinder
     cm = r["cyl_mesh"]
@@ -321,14 +321,18 @@ def verify():
     # options
     fine = r["fine"]
     sides = np.linalg.norm(fine.vertices[fine.triangles[:, [1, 2, 0]]] - fine.vertices[fine.triangles], axis=2)
-    assert near(len(fine.triangles), 296) and sides.max() <= 0.5 + 1e-12
+    assert near(len(fine.triangles), 274) and sides.max() <= 0.5 + 1e-12
     limited = r["limited"]
     assert len(limited.incomplete) == 1 and limited.open_sides() == 0
     assert limited.folded == []          # stopped early: listed in incomplete only
     cone_meshes = [brep.mesh(m, r["cone"], brep.MeshOptions(deflection=1e-2, min_angle=a))
                    for a in (math.radians(20.0), 0.0)]
-    assert all(near(len(x.triangles), e) for x, e in zip(cone_meshes, (932, 64)))
+    assert all(near(len(x.triangles), e) for x, e in zip(cone_meshes, (2568, 64)))
     assert all(x.open_sides() == 0 and x.folded == [] for x in cone_meshes)
+    # not monotone in the deflection (Limits): 524 triangles at 6e-3, 2658 at 7e-3, complete each time
+    finer, coarser = (brep.mesh(m, r["cone"], brep.MeshOptions(deflection=d)) for d in (6e-3, 7e-3))
+    assert near(len(finer.triangles), 524) and near(len(coarser.triangles), 2658)
+    assert finer.incomplete == coarser.incomplete == [] and finer.folded == coarser.folded == []
     for bad, code in (((-1.0, 0.5, 0.0, 0.0), brep.BuildErrc.invalid_tolerance),
                       ((0.0, 0.5, -1.0, 0.0), brep.BuildErrc.invalid_tolerance),
                       ((0.0, 0.0, 0.0, 0.0), brep.BuildErrc.invalid_options),
@@ -347,19 +351,19 @@ def verify():
 
     # the boolean result
     bm = r["cut_mesh"]
-    assert len(bm.faces) == 7 and near(len(bm.triangles), 1914) and bm.open_sides() == 0 and bm.folded == []
+    assert len(bm.faces) == 7 and near(len(bm.triangles), 1930) and bm.open_sides() == 0 and bm.folded == []
     assert 0.0 < bm.volume() - r["cut_exact"] < 2e-3
 
-    # convergence of the volume of the sphere: the error goes down with the deflection, near 0.39 area x deflection
+    # convergence of the volume of the sphere: the error goes down with the deflection, near 0.40 area x deflection
     rows = r["rows"]
-    assert all(near(row[1], e) for row, e in zip(rows, (288, 1222, 13180, 134254)))
+    assert all(near(row[1], e) for row, e in zip(rows, (252, 1162, 12460, 126334)))
     assert all(row[3] > 0 for row in rows)                 # inscribed: below the volume of the sphere
-    assert all(0.37 < row[4] < 0.40 for row in rows[1:])   # error / (area x deflection)
+    assert all(0.39 < row[4] < 0.42 for row in rows[1:])   # error / (area x deflection)
     assert rows[0][4] < 0.2
     # the table of the chapter (on the platform that rendered it: counts within a few percent,
     # volumes within a few percent of their error, ratios within 0.02 elsewhere)
-    table = [(288, 3.98609, 2.03e-1, 0.17), (1222, 4.13963, 4.92e-2, 0.39),
-             (13180, 4.18397, 4.82e-3, 0.38), (134254, 4.18831, 4.79e-4, 0.38)]
+    table = [(252, 3.96130, 2.27e-1, 0.19), (1162, 4.13736, 5.14e-2, 0.41),
+             (12460, 4.18375, 5.04e-3, 0.40), (126334, 4.18828, 5.08e-4, 0.40)]
     for (d, count, vol, err, ratio), (c, v, e, q) in zip(rows, table):
         assert near(count, c) and abs(vol - v) <= 0.05 * e and abs(err - e) <= 0.05 * e and abs(ratio - q) <= 0.02
 
