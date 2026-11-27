@@ -657,18 +657,23 @@ Pull request #251 (design note
 [`brep8_pr03_full_round.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr03_full_round.md),
 in French, and the summary of stage 8 in
 [`brep_palier8_face_blends.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_palier8_face_blends.md)
-§ 9). `fillet_full_round` (`gbs-brep/full_round.h`) replaces a
+§ 9), then pull requests #256 (loops and exact surfaces, [`brep8_pr04_full_round_loops.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr04_full_round_loops.md)) and #258 (loops in either order
+of the sides, [`brep8_full_round_loop_order.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_full_round_loop_order.md)). `fillet_full_round` (`gbs-brep/full_round.h`) replaces a
 face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida, Martin and Várady,
 1994, § 5, for blends of three surfaces).
 
 1. **The station.** The guide is the edge g = M ∩ F₁; a station lies in the plane normal to g
    at g(t). Ten unknowns: the parameters of the three contacts, the centre c and the radius r.
    Ten equations: c on the offset of each surface by r, and (c − g(t)) · g′(t) = 0. Solved by
-   Gauss-Newton from the station next to it; the first one, and any one that jumps to another
-   root, starts from the circle inscribed in the tangents of the three faces. The stations march
-   from the middle of the guide to its ends and beyond them, by `extension` r plus the length by
-   which the other edge M ∩ F₂ passes the ends of the guide (an oblique end), as long as a ball
-   exists.
+   Gauss-Newton, by the march of the [radius laws](#radius-laws): 512 steps along the edge, 256
+   on each side of its middle, each halved (up to 10 times) where Gauss-Newton fails or the ball
+   jumps; a contact must not move by more than 4 times what the guide makes it run over the step.
+   The first station, and any one where Gauss-Newton fails from the previous one, starts from the
+   circle inscribed in the tangents of the three faces. Beyond the vertices of an open guide, 32
+   steps carry it by `extension` r plus the length by which the other edge M ∩ F₂ passes the ends
+   of the guide (an oblique end), as long as a ball exists. A guide whose tangent turns at a knot
+   (a polyline) is refused before the march: from the inscribed circle, the march could step over
+   the kink.
 2. **The side of the ball.** Inside the matter where M is convex along both its edges with the
    sides (a rib), outside where it is concave along both (a groove); one of each is refused.
 3. **The section** is the arc of the **characteristic circle**, the circle through the three
@@ -678,24 +683,50 @@ face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida,
    close in: `arc_through(c, p1, p2, via)` of `fillet.h` builds the rational quadratic arc in
    two segments through a point, up to 300°, and `Station::via` makes `skinned` use it. The
    fillets of edges do not set `via` and are unchanged.
-4. **The surface.** A `CylindricalSurface` where the guide is straight, the radius constant
-   and the centres and contacts on lines (the faces need not be planes); a `ConicalSurface`
-   between three planes meeting at a point; the Hermite skin of the sections otherwise, within
-   `approx_tol` and `angular_tol`, which is also the case of the torus of a curved rib (its edges
-   are curves on surfaces whose parameter is not the angle). Between two stations, |Δr| ≥ |Δc|
-   means a ball inside the other, no envelope: refused.
-5. **The topology.** On a copy, M is collapsed onto its guide: taken off its shell, the edge
-   M ∩ F₂ replaced by the guide in F₂, the edges of M with its end faces reduced to the vertices
+4. **The surface.** Read on the centres and the radii of 17 stations, whatever the faces: on a
+   line with a constant radius, a `CylindricalSurface`; on a line with a radius linear along it,
+   a `ConicalSurface`; on a circle through three centres with a constant radius, a
+   `ToroidalSurface` (the envelopes of balls). The primitive is kept only if, at 129 stations, the
+   9 points of the exact arc are on it within `approx_tol` / 2 and its normal within
+   `angular_tol` / 2 of that of the ball, the contacts within `tol` at 257 points, the line of the
+   centres within `tol`. The pcurves of the contacts are interpolated by pieces, between the knots
+   of the guide below C³ and where a guide on a surface crosses its knots (the speed of a rational
+   circle breaks there). Otherwise the Hermite skin of the sections, within `approx_tol` and
+   `angular_tol`, which creases (its derivatives one-sided) where the curvature truly jumps: at a
+   knot of the guide below C², where a guide crosses a knot of its surface or a contact a knot of
+   its face; a knot where only the parameter breaks leaves it smooth. Between two stations,
+   |Δr| ≥ |Δc| means a ball inside the other, no envelope: refused.
+5. **Folds.** At the contacts of the 129 stations, the largest principal curvature of each face
+   on the side of the ball is compared with 1/r: across, the arc would leave the face; along, the
+   line of the centres would fold back. When the march stops, the fold along is looked for first
+   on the edges of the three faces within 4 radii (plus the step) of the station that fails, at
+   the radius of the nearest ball solved: the message names the face and its radius of curvature
+   rather than saying that no ball exists. (The check of `fillet_law`, on the offset of the whole
+   face, was tried and dropped: on a U of one smooth face it saw the fold of the bottom of the U,
+   far from the fillet.)
+6. **Loops.** M may go round with no end face: its two edges with the sides are closed, M a ring
+   of two wires (the end of a tube) or closed by its seams (the rim of a disc, the floor of a
+   groove). The geometry is not extended; the loop starts at the vertex of the guide and closes,
+   the balls at both ends compared within 10 `tol`. Where the contact of a side closed by a seam
+   (a B-spline closed but not periodic) crosses it, the loop starts there, the guide read beyond
+   its vertex; two sides whose contacts cross their seams at different stations are refused.
+   The topology is that of a closed edge on the reduced copy. The use of the guide by F₂ on the
+   copy is the use of F₂ for its edge with M, reversed if the guide runs against it, not the use
+   by M: the bottom of a disc is reversed in its shell and its rim is not, and taken from M the
+   guide was given backwards when the top came first (design note `brep8_full_round_loop_order.md` § 2).
+7. **The topology.** On a copy, M is collapsed onto its guide: taken off its shell, the edge
+   M ∩ F₂ replaced by the guide in F₂ (its pcurve built where the plane normal to the guide
+   meets that edge), the edges of M with its end faces reduced to the vertices
    of the guide. The copy then has the topology of a sharp edge between F₁ and F₂, and the
    machinery of the fillets of edges does the rest with the geometry computed on the solid
    given: the sides cut along the contacts, a free end on each end face, the check. Nothing
    reads the geometry of the copy between F₂ and the guide.
-6. **The same face on both sides** (a blade of one patch): reducing M would put the guide twice
+8. **The same face on both sides** (a blade of one patch): reducing M would put the guide twice
    in that face, a seam. On the copy the face is first cut (`split_face`) along the
    isoparametric line halfway between its two edges with M (judged isoparametric within `tol`
    in space, at 17 points), from one crossing of its contour to the other; after the fillet the two pieces are merged (`merge_faces`) and the edges of the
    end faces joined again at the ends of the cut only (`join_edges`).
-7. **The orientation of the face of a blend** (`blend.h`, all blends) is read at each
+9. **The orientation of the face of a blend** (`blend.h`, all blends) is read at each
    contact, where the normal of the blend is that of the face it touches. The sum of the normals
    of the two faces, used before this pull request, vanishes between parallel flanks and points the wrong way
    beyond 180°; under 180° both rules agree.
@@ -712,6 +743,13 @@ under it, and beyond it a volume that tends to that of the full round, linearly.
 fillet: the rib lowered to the contacts and fused with the tangent cylinder gives the same
 faces and the same volume within 1e-9.
 
+Loops (#256, #258, 42 cases): the rim of a disc (R = 1, 0.3 thick), exact half torus, the volume
+within 5.4e-10 of Pappus in 16 orientations of its faces in the shell and both orders of the
+sides; the end of a tube within 2e-10; the groove of a shaft within 1.4e-10 (1.6e-11 with the
+sides swapped); a curved rib, exact torus, within 2.7e-15; a hairpin narrowing to 0.004 accepted;
+the edge of a fin 0.004 thick round the seam of its trailing edge, a smooth skin 4.8e-6 from
+the sections. The straight rib takes 6 to 9 ms with the new march instead of 2.
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -725,10 +763,10 @@ that target.
 | An overflow (a fillet rolling over a sharp edge next to it) is refused | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
 | Pockets (pull request #244): no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | Fillets between two faces: strips on both sides of a common edge refused; over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8, `brep8_pr02_partial_strips_laws.md` § 10 |
-| Full round fillets, to come: several faces on a side or in the middle (a chain of guides); a middle face closed on itself (the rim of a disc or of a flange, the leading edge of a blade: a loop without end faces); the rounded end of a rib, its end face tangent to the flanks | Below the target: CATIA and SolidWorks take sets of faces and closed faces, and end a rounded rib in a quarter of a sphere | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
+| Full round fillets, to come: several faces on a side or in the middle (a chain of guides); the rounded end of a rib, its end face tangent to the flanks | Below the target: CATIA and SolidWorks take sets of faces, and end a rounded rib in a quarter of a sphere | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
 | Full round fillets, refused by nature: a middle face ending in a point or in a prow (several faces at an end), where the radius tends to zero | `fillet_faces` takes a face ending in a point | `brep8_pr03_full_round.md` § 9 point 4 |
 | Full round fillets, refused for now and worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides whose edges with the middle face are not isoparametric in one direction, whose cut does not cross its contour exactly twice, or that closes across a seam | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 10 |
-| Full round fillets: the arc of circle only (no conic or G2 section); the torus of a curved rib approximated (1.4e-6), not exact | Below the target | `brep8_pr03_full_round.md` § 9 point 12 |
+| Full round fillets: the arc of circle only (no conic or G2 section); a guide that kinks refused (round the kink or split the middle face first); two closed sides whose seams the contacts of a loop cross at different stations refused (align the seams) | Below the target | `brep8_pr03_full_round.md` § 9 point 12; `brep8_pr04_full_round_loops.md` § 3.1, § 3.2 |
 | `fillet_faces` over a strip on the far side: a dovetail groove is refused with the message of an invalid copy, which does not name the cause | The message below the target | `brep_face_blend_far_side.md` § 1, § 5 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |

@@ -134,6 +134,96 @@ def blunt_blade_one_face(m):
     return s, sides, trailing
 
 
+def kind(m, f):
+    """The type name of the surface of the face f."""
+    return type(m.face(f).surface).__name__
+
+
+def circle_wire(m, radius, z=0.0):
+    """The wire of one closed edge on the circle of axis z, at the height z, its seam at x > 0."""
+    frame = [[0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
+    circle = gbs.EllipseCurve(radius, radius, frame, 0.0, 2.0 * math.pi)
+    v = brep.make_vertex(m, list(circle.value(0.0)))
+    return brep.make_wire(m, [brep.make_edge(m, circle, 0.0, 2.0 * math.pi, v, v)])
+
+
+def revolved(m, points, angle=2.0 * math.pi):
+    """The polygon `points` (x, z) of the plane y = 0 revolved about z by `angle`."""
+    xz = [[0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]]
+    vertices = [brep.make_vertex(m, [x, 0.0, z]) for x, z in points]
+    n = len(vertices)
+    wire = brep.make_wire(m, [brep.make_edge(m, vertices[i], vertices[(i + 1) % n]) for i in range(n)])
+    face = brep.make_face(m, gbs.Plane(xz), wire)
+    return brep.explore_solids(m, brep.make_revolution(m, face, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle).shape)[0]
+
+
+def disc(m, radius, thickness):
+    """A disc of axis z on z = 0. Returns the solid, its bottom, its rim and its top."""
+    face = brep.make_face(m, gbs.Plane(), circle_wire(m, radius))
+    s = brep.explore_solids(m, brep.make_prism(m, face, [0.0, 0.0, thickness]).shape)[0]
+    rim = next(f for f in brep.explore_faces(m, s) if kind(m, f) == "CylindricalSurface")
+    flat = lambda z: face_where(m, s, lambda p: abs(p[2] - z) < 1e-12)
+    return s, flat(0.0), rim, flat(thickness)
+
+
+def tube(m, outer, inner, height):
+    """A tube of axis z on z = 0. Returns the solid, its outer wall, its end at z = `height` (a
+    ring of two wires) and its inner wall."""
+    ring = brep.make_face(m, gbs.Plane(), circle_wire(m, outer), [circle_wire(m, inner)])
+    s = brep.explore_solids(m, brep.make_prism(m, ring, [0.0, 0.0, height]).shape)[0]
+    wall = lambda r: next(f for f in brep.explore_faces(m, s) if kind(m, f) == "CylindricalSurface"
+                          and abs(m.face(f).surface.radius() - r) < 1e-12)
+    return s, wall(outer), face_where(m, s, lambda p: abs(p[2] - height) < 1e-12), wall(inner)
+
+
+def grooved_shaft(m):
+    """A shaft of radius 1 and length 2.4 along z, a groove 0.4 wide and 0.3 deep round it.
+    Returns the solid, the lower wall of the groove, its floor and its upper wall."""
+    s = revolved(m, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.7, 1.0), (0.7, 1.4), (1.0, 1.4), (1.0, 2.4),
+                     (0.0, 2.4)])
+    floor_ = next(f for f in brep.explore_faces(m, s) if kind(m, f) == "CylindricalSurface"
+                  and abs(m.face(f).surface.radius() - 0.7) < 1e-12)
+    wall = lambda z: next(f for f in brep.explore_faces(m, s) if kind(m, f) != "CylindricalSurface"
+                          and all(abs(m.vertex(v).pnt[2] - z) < 1e-12 for v in brep.explore_vertices(m, f)))
+    return s, wall(1.0), floor_, wall(1.4)
+
+
+def curved_rib(m, angle):
+    """A rib 0.4 wide and 1 high on an arc of radius 2 about z, over `angle`. Returns the solid, its
+    inner flank, its top and its outer flank."""
+    s = revolved(m, [(1.8, 0.0), (2.2, 0.0), (2.2, 1.0), (1.8, 1.0)], angle)
+    flank = lambda r: next(f for f in brep.explore_faces(m, s) if kind(m, f) == "CylindricalSurface"
+                           and abs(m.face(f).surface.radius() - r) < 1e-12)
+    return s, flank(1.8), face_where(m, s, lambda p: abs(p[2] - 1.0) < 1e-12), flank(2.2)
+
+
+def kinked_rib(m, degrees):
+    """A rib 0.4 wide and 1 high whose flanks are each one face along a polyline (a B-spline of
+    degree 1) turning by `degrees` at x = 1. Returns the solid, a flank, the top and the other."""
+    k = math.tan(math.radians(degrees))
+    corners = [[0.0, -0.2, 0.0], [2.0, -0.2 + k, 0.0], [2.0, 0.2 + k, 0.0], [0.0, 0.2, 0.0]]
+    v = [brep.make_vertex(m, p) for p in corners]
+
+    def polyline(y, a, b):
+        points = [[0.0, y, 0.0], [1.0, y, 0.0], [2.0, y + k, 0.0]]
+        if a == v[2]:
+            points = points[::-1]
+        return brep.make_edge(m, gbs.BSCurve3d(points, [0.0, 0.0, 1.0, 2.0, 2.0], 1), 0.0, 2.0, a, b)
+
+    wire = brep.make_wire(m, [polyline(-0.2, v[0], v[1]), brep.make_edge(m, v[1], v[2]),
+                              polyline(0.2, v[2], v[3]), brep.make_edge(m, v[3], v[0])])
+    s = brep.explore_solids(m, brep.make_prism(m, brep.make_face(m, gbs.Plane(), wire), [0.0, 0.0, 1.0]).shape)[0]
+    flank = lambda sign: next(f for f in brep.explore_faces(m, s) if kind(m, f) == "BSSurface3d"
+                              and sign * m.vertex(brep.explore_vertices(m, f)[0]).pnt[1] > 0.0)
+    return s, flank(-1.0), face_where(m, s, lambda p: abs(p[2] - 1.0) < 1e-12), flank(1.0)
+
+
+def spandrel(r):
+    """The area between a quarter circle of radius r and the corner of its square, and the distance
+    from that corner to its centroid along each side."""
+    return (1.0 - math.pi / 4.0) * r * r, r * (10.0 - 3.0 * math.pi) / (12.0 - 3.0 * math.pi)
+
+
 def radius_at(g, t):
     """The radius of a full round at the parameter t of its guide: from its centre to a contact."""
     return math.dist(g.spine.value(t), g.contacts[0].curve.value(t))
@@ -215,6 +305,42 @@ def chapter():
     print(abs(volume(m, same) - volume(m, rounded)) < 1e-8)       # True
     # [/one_face]
 
+    # [disc]
+    dc, under, rim, over = disc(m, 1.0, 0.3)         # radius 1, 0.3 thick
+    rounded_disc = brep.fillet_full_round(m, dc, [under], [rim], [over])
+    print(surfaces(m, rounded_disc))
+    # ['Plane', 'Plane', 'ToroidalSurface']: half a torus, radii 0.85 and 0.15
+    other_order = brep.fillet_full_round(m, dc, [over], [rim], [under])
+    print(surfaces(m, other_order) == surfaces(m, rounded_disc))       # True
+    # [/disc]
+
+    # [tube]
+    tb, outer, end, inner = tube(m, 1.0, 0.7, 1.0)  # the end a ring of two wires
+    tube_end = brep.fillet_full_round(m, tb, [outer], [end], [inner])
+    print(surfaces(m, tube_end).count("ToroidalSurface"))             # 1
+    # [/tube]
+
+    # [shaft]
+    sh, low_wall, groove_floor, high_wall = grooved_shaft(m)
+    shaft = brep.fillet_full_round(m, sh, [low_wall], [groove_floor], [high_wall])
+    print(volume(m, shaft) > volume(m, sh))         # True: concave, matter added
+    # [/shaft]
+
+    # [curved_rib]
+    cr, inside, cr_top, outside = curved_rib(m, math.radians(120.0))
+    g = brep.full_round_geometry(m, cr, inside, cr_top, outside)
+    print(g.exact, type(g.surface).__name__)        # True ToroidalSurface
+    curved = brep.fillet_full_round(m, cr, [inside], [cr_top], [outside])
+    # [/curved_rib]
+
+    # [kinked]
+    kr, k1, kt, k2 = kinked_rib(m, 10.0)            # the flanks turn by 10 degrees at x = 1
+    try:
+        brep.fillet_full_round(m, kr, [k1], [kt], [k2])
+    except brep.BRepError as error:
+        print(error.code)       # BuildErrc.non_generic_configuration: "... the guide kinks ..."
+    # [/kinked]
+
     # [refused]
     low, a1, t, a2 = rib(m, 0.8, 0.3)       # lower than the radius, 0.4
     conic = brep.FilletOptions()
@@ -230,7 +356,11 @@ def chapter():
 
     return dict(m=m, s=s, sides=(flank1, top, flank2), f=f, drafted=drafted, d=d, u=u, filled=filled,
                 n=n, n_faces=n_faces, cone=cone, o=o, o_faces=o_faces, cut=cut, blade=blade, blade_faces=(suction, trailing, pressure),
-                rounded=rounded, one=one, same=same, low=(low, a1, t, a2))
+                rounded=rounded, one=one, same=same, low=(low, a1, t, a2),
+                disc=dc, disc_faces=(under, rim, over), rounded_disc=rounded_disc, other_order=other_order,
+                tube=tb, tube_faces=(outer, end, inner), tube_end=tube_end, shaft0=sh,
+                shaft_faces=(low_wall, groove_floor, high_wall), shaft=shaft, cr=cr, cr_faces=(inside, cr_top, outside),
+                curved=curved, kinked=(kr, k1, kt, k2))
 
 
 def corner(r, a=0.0):
@@ -305,6 +435,49 @@ def verify():
     assert abs(volume(m, r["one"]) - volume(m, blade)) < 1e-12
     assert brep.check(m, r["same"]).ok() and faces(m, r["same"]) == faces(m, r["one"]) == 4
     assert abs(volume(m, r["same"]) - volume(m, r["rounded"])) < 1e-8
+    # loops. Volumes by Pappus: each corner a spandrel of area a, its centroid c from its corner
+    # the rim of a disc, R = 1, t = 0.3: half a torus of radii 0.85 and 0.15, exact, both orders
+    a, c = spandrel(0.15)
+    expected = math.pi * 0.3 - 2.0 * math.pi * 2.0 * a * (1.0 - c)
+    for f in (r["rounded_disc"], r["other_order"]):
+        assert brep.check(m, f).ok() and faces(m, f) == 3
+        assert sorted(surfaces(m, f)) == ["Plane", "Plane", "ToroidalSurface"]
+        assert abs(volume(m, f) - expected) < 1e-9
+    assert abs(volume(m, r["rounded_disc"]) - volume(m, r["other_order"])) < 1e-12
+    for args in (r["disc_faces"], r["disc_faces"][::-1]):
+        g = brep.full_round_geometry(m, r["disc"], *args)
+        torus = g.surface
+        assert g.exact and type(torus).__name__ == "ToroidalSurface"
+        assert abs(radius_at(g, g.t1) - 0.15) < 1e-12 and abs(math.hypot(*g.spine.value(g.t1)[:2]) - 0.85) < 1e-12
+    # the end of a tube, 1 and 0.7: the ring of two wires, the torus exact
+    a, c = spandrel(0.15)
+    expected = math.pi * (1.0 - 0.49) - 2.0 * math.pi * a * ((1.0 - c) + (0.7 + c))
+    f = r["tube_end"]
+    assert brep.check(m, f).ok() and faces(m, f) == faces(m, r["tube"]) == 4
+    assert surfaces(m, f).count("ToroidalSurface") == 1 and abs(volume(m, f) - expected) < 1e-9
+    o, e, i = r["tube_faces"]
+    # the other order: the same solid, within the tolerance of the volume (4.5e-10 apart)
+    assert abs(volume(m, brep.fillet_full_round(m, r["tube"], [i], [e], [o])) - volume(m, f)) < 1e-9
+    # the groove of a shaft: concave, matter added on the floor of radius 0.7, both orders
+    a, c = spandrel(0.2)
+    expected = volume(m, r["shaft0"]) + 2.0 * math.pi * 2.0 * a * (0.7 + c)
+    w1, fl, w2 = r["shaft_faces"]
+    for f in (r["shaft"], brep.fillet_full_round(m, r["shaft0"], [w2], [fl], [w1])):
+        assert brep.check(m, f).ok() and surfaces(m, f).count("ToroidalSurface") == 1
+        assert abs(volume(m, f) - expected) < 1e-9
+    # the curved rib over 120 degrees: the torus exact, now (an approximated skin before)
+    a, c = spandrel(0.2)
+    expected = volume(m, r["cr"]) - math.radians(120.0) * a * ((2.2 - c) + (1.8 + c))
+    f = r["curved"]
+    assert brep.check(m, f).ok() and faces(m, f) == faces(m, r["cr"]) == 6
+    assert surfaces(m, f).count("ToroidalSurface") == 1 and abs(volume(m, f) - expected) < 1e-9
+    # the kinked guide: refused, the kink named, the model left as it was (2, 10 and 30 degrees)
+    for degrees in (2.0, 10.0, 30.0):
+        kr, k1, kt, k2 = kinked_rib(m, degrees)
+        before = count()
+        code, message = refusal(brep.fillet_full_round, m, kr, [k1], [kt], [k2])
+        assert code == brep.BuildErrc.non_generic_configuration and "the guide kinks" in message, message
+        assert f"turns by {degrees:.6f} degrees" in message and count() == before
     # refusals, the model left as it was
     before = count()
     low, a1, t, a2 = r["low"]
@@ -373,6 +546,11 @@ def render(out=None):
     pair("fr_oblique.png", r["o"], r["cut"], (0.0, 1.2, 0.0), [(6.2, -3.4, 2.6), (1.4, 0.6, 0.5), (0.0, 0.0, 1.0)], 1.2)
     # from behind the trailing edge and below the root, where its section shows
     pair("fr_blade.png", r["blade"], r["rounded"], (0.29, 0.52, 0.0), [(1.9, -0.5, -0.9), (1.15, 0.26, 0.3), (0.0, 0.0, 1.0)], 1.2)
+    # loops: the middle face goes all the way round
+    pair("fr_disc.png", r["disc"], r["rounded_disc"], (2.6, 0.0, 0.0), [(1.3, -4.5, 2.6), (1.3, 0.0, 0.15), (0.0, 0.0, 1.0)], 1.3)
+    pair("fr_tube.png", r["tube"], r["tube_end"], (2.6, 0.0, 0.0), [(1.3, -4.5, 3.6), (1.3, 0.0, 0.5), (0.0, 0.0, 1.0)], 1.3)
+    pair("fr_shaft.png", r["shaft0"], r["shaft"], (2.6, 0.0, 0.0), [(1.3, -5.5, 2.4), (1.3, 0.0, 1.2), (0.0, 0.0, 1.0)], 1.3)
+    pair("fr_curved_rib.png", r["cr"], r["curved"], (3.8, 0.0, 0.0), [(2.4, -6.0, 6.0), (2.4, 1.1, 0.5), (0.0, 0.0, 1.0)], 1.25)
 
     # the rib in section, for three drafts: the ball that touches the top and both flanks
     fig, axes = plt.subplots(1, 3, figsize=(12, 5), sharey=True)

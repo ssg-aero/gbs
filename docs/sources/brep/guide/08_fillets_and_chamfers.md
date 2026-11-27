@@ -975,9 +975,69 @@ apex. A rib whose top goes from 0.6 to 0.2 over a length of 2:
 :alt: Left, a block narrowing along its length, with a flat top; right, the same block with its top replaced by a cone tangent to both sides, wide at the near end and narrow at the far end
 ```
 
+**Round a loop.** The middle face may go all the way round, with no face at its ends: its two
+edges with the sides are closed. The rim of a disc, between its bottom and its top, becomes half a
+torus, exact; the result is the same whichever side is given first:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [disc]"
+:end-before: "# [/disc]"
+:dedent: 4
+```
+
+```{image} ../images/fr_disc.png
+:alt: Left, a disc with a flat rim; right, the same disc with its rim replaced by half a torus tangent to the bottom and the top
+```
+
+The middle face may be a ring of two wires, the end of a tube between its outer and inner walls,
+or concave, the floor of a groove round a shaft, where the fillet adds matter:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [tube]"
+:end-before: "# [/tube]"
+:dedent: 4
+```
+
+```{image} ../images/fr_tube.png
+:alt: Left, a tube with a flat end; right, the same tube with its end replaced by half a torus tangent to the outer and the inner walls
+```
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [shaft]"
+:end-before: "# [/shaft]"
+:dedent: 4
+```
+
+```{image} ../images/fr_shaft.png
+:alt: Left, a shaft with a square groove round it; right, the same shaft with the floor of the groove replaced by half a torus tangent to both walls
+```
+
+The loop starts at the vertex of the guide, or where a contact crosses the seam of a closed side
+(a B-spline closed but not periodic); two sides whose contacts cross their seams at different
+places of the loop are refused, with a message that says to align their seams. The edge of a thin
+fin, whose middle face is the closed B-spline face round a blade profile, is filleted round its
+loop the same way.
+
+**Exact surfaces.** Whatever the faces, the centres and the radii of the balls are read at 17
+stations: on a line with a constant radius, the fillet is a cylinder; on a line with a radius
+linear along it, a cone; on a circle with a constant radius, a torus. The primitive is kept only
+if the arcs, the contacts and the line of the centres lie on it within the tolerances, checked
+at 129 and 257 points. The top of a rib curved on an arc of radius 2 is an exact torus:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [curved_rib]"
+:end-before: "# [/curved_rib]"
+:dedent: 4
+```
+
+```{image} ../images/fr_curved_rib.png
+:alt: Left, a rib curved on a third of a circle, with a flat top; right, the same rib with its top replaced by a quarter of a torus tangent to both flanks
+```
+
 Otherwise the surface is a rational B-spline through the sections, within `approx_tol` and
 `angular_tol` as a [variable fillet](#radius-laws): the blunt trailing edge of a blade between
-its B-spline sides, or the torus of a curved rib (approximated, not exact). The face of the
+its B-spline sides. Along a guide that is only tangent continuous (a line then an arc), the skin
+creases where the curvature jumps, and there only. The face of the
 trailing edge of this blade is 0.08 wide at the root and 0.044 at the tip; the radius goes from
 0.044 to 0.024, a little more than half the width since the sides close in toward the trailing
 edge.
@@ -1020,6 +1080,16 @@ from the square end in the tests), and the result does not depend on which side 
 :alt: Left, a block whose near end is cut at 60 degrees, with a flat top; right, the same block with its top replaced by a half cylinder, the oblique end face cutting it along an arc of ellipse
 ```
 
+A guide that kinks, its tangent turning at a knot of its curve (the flanks along a polyline), is
+refused before any ball is looked for: no ball rolls round a kink. Round the kink first, or split
+the middle face there:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [kinked]"
+:end-before: "# [/kinked]"
+:dedent: 4
+```
+
 Refused, the model left as it was:
 
 ```{literalinclude} ../examples/full_round.py
@@ -1031,13 +1101,17 @@ Refused, the model left as it was:
 - `non_generic_configuration`:
   - no ball touches the three faces, or the balls nest (a middle face that narrows faster than
     the ball moves): the message says to fillet the two edges of the middle face instead;
+  - a face that bends along the guide more than the ball (the nose of a fin tighter than half its
+    thickness, a corner of a side tighter than the ball): the line of the centres would fold back;
+    the message gives the radius of curvature found and names the face;
+  - a guide that kinks, as above; two closed sides whose seams the contacts cross at different
+    places of a loop;
   - a contact off its face: a rib lower than the radius, as above;
   - the **rounded end** of a rib, its end face tangent to the flanks: CATIA and SolidWorks end
     the fillet there in a quarter of a sphere, gbs does not build it yet;
   - a middle face too narrow at an end for the fillet to meet the end face;
   - shapes of the middle face not handled, in three ranks (see [Limits](#limits)): several
-    faces on a side or in the middle, a middle face closed on itself (the rim of a disc) and
-    the rounded end, to come; a middle face narrowing to a point (`fillet_faces` takes such a
+    faces on a side or in the middle and the rounded end, to come; a middle face narrowing to a point (`fillet_faces` takes such a
     face) or ending on several faces (a prow), refused by nature; a middle face with a hole or
     meeting a side along several edges, refused for now, to be split first;
   - the same face on both sides whose edges with the middle face are not isoparametric in one
@@ -1146,15 +1220,14 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   refused.
 - Full round fillets leave three ranks of shapes refused, each with a message that names the
   case:
-  - to come: several faces on a side or in the middle, joined tangentially; a middle face
-    closed on itself (the rim of a disc or of a flange, the leading edge of a blade); the
-    rounded end of a rib, which CATIA and SolidWorks end in a quarter of a sphere;
+  - to come: several faces on a side or in the middle, joined tangentially; the rounded end
+    of a rib, which CATIA and SolidWorks end in a quarter of a sphere;
   - refused by nature: a middle face ending in a point or in a prow, where the radius tends
     to zero;
   - refused for now, worked round by splitting the face first: a middle face with a hole, or
-    meeting a side along several edges.
+    meeting a side along several edges; a guide that kinks.
 
-  The torus of a curved rib is approximated, not exact.
+  A middle face that goes round a loop, the rim of a disc or the end of a tube, is filleted.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.
