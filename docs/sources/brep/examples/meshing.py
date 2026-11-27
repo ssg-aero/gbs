@@ -393,14 +393,15 @@ def render(out=None):
     p.camera.zoom(1.45)
     rd.save(p, out / "me_sphere.png")
 
-    # the cone with (left) and without (right) the smallest angle
+    # the cone with (left) and without (right) the smallest angle, seen from below: its side is the
+    # same fan from the apex in both, its base differs
     p = rd.plotter()
     for k, a in enumerate((math.radians(20.0), 0.0)):
         c = cone(m, 1.0, 2.0, (2.6 * k, 0.0, 0.0))
         o = brep.MeshOptions(deflection=1e-2, min_angle=a)
         rd.add_mesh_triangles(p, m, c, o)
     p.view_xz()
-    p.camera.elevation = 25
+    p.camera.elevation = -35
     p.reset_camera()
     p.camera.zoom(1.3)
     rd.save(p, out / "me_cone.png")

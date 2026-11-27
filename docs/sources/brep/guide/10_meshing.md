@@ -78,10 +78,10 @@ triangles against the surface; a face stopped at `max_points` is listed in `inco
 not in `folded`.
 
 `min_angle` keeps the triangles from getting too thin. It costs triangles on the faces that need
-few: a cone at a deflection of 1e-2 has 2568 triangles with the default 20°, and 64 without it,
-where its side is the exact fan from its apex to its base circle. Most of the 2568 are on its
-base, a disc of revolution with its pole at the centre; at a deflection of 6e-3 the same cone has
-524 triangles (see [Limits](#limits)).
+few: a cone at a deflection of 1e-2 has 2568 triangles with the default 20°, and 64 without it. Its
+side is the exact fan from its apex to its base circle either way (32 triangles); the rest is on
+its base, a disc of revolution with its pole at the centre, filled with triangles of 20° or more
+instead of a fan. At a deflection of 6e-3 the same cone has 524 triangles (see [Limits](#limits)).
 
 ```{literalinclude} ../examples/meshing.py
 :pyobject: cone
@@ -94,7 +94,7 @@ base, a disc of revolution with its pole at the centre; at a deflection of 6e-3 
 ```
 
 ```{image} ../images/me_cone.png
-:alt: Two cones at a deflection of 1e-2: on the left with the smallest angle of 20 degrees, on the right without it, a fan of long triangles from the apex
+:alt: Two cones at a deflection of 1e-2 seen from below: on the left, with the smallest angle of 20 degrees, the base filled with small triangles, crowded along the radius of its seam; on the right, without it, the base a fan from its centre; the side a fan from the apex in both
 ```
 
 ## The mesh
