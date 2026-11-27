@@ -27,6 +27,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | `TopologyIndex` is not updated when the model changes. | As OCCT, below target | `brep_pr02_explore.md` § 3.2 |
 | `bounding_box` samples the shape (10 points per edge): the box can be smaller than the shape (4.0603 instead of 4.0 on a cylinder of radius 1). | Below target | `brep_pr02_explore.md` § 3.4; [Exploring](guide/03_exploring.md) |
 | An edge or a wire going round the seam of a closed surface is refused. | Below target | `brep_pr05_face_wire.md` § 3.3, § 4 |
+| A face whose wires go beyond the box of a plane, a cylinder or a cone (along its axis) holds a copy of the surface with a larger box, not the surface given; two such faces write two surfaces to the files. The other surfaces, and the closed directions, stay bounded by their box. | By design | `brep_pcurve_unbounded_primitives.md` § 3, § 5; [Building shapes](guide/02_building_shapes.md#the-box-of-the-surface) |
 | Exact pcurves only for a `CurveOnSurface` on the same surface and for a B-spline on a plane. A circle on a plane gets a projected pcurve (edge tolerance about 1.6e-6), which bounds `signed_volume` of a cylinder to about 6e-8. | Below target | `pcurve.h`; `brep_volume_faces_with_holes.md` § 6; [Curves on faces](concepts/pcurves.md) |
 | `make_face` does not test holes that overlap; `make_solid` does not test that cavities are inside the outer shell or apart. | Below target | `brep_pr05_face_wire.md` § 3.5; `brep_pr08_solid.md` § 3.3, § 7 |
 | Sewing never splits an edge (T junction, vertex on an edge, partial overlap). | As OCCT, below target | `brep_pr07_sew.md` § 4 |
@@ -49,6 +50,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Grazing crossings: the end of a section edge is off by the deviation over the angle. Circles of the closed forms on a plane get interpolated pcurves. | Below target | `brep2b_pr06_exact_restriction.md` § 4; `brep2b_pr08_exact_plane_pcurves.md` § 5 |
 | A tangency on a surface without second derivatives (`OffsetSurface`) is not followed (`singular`). A contact of order 3 is taken for an overlap. | Below target | `brep2b_pr11_tangent_curves.md` § 7; `brep2_pr01_intersect_curves.md` § 7 |
 | Classification is about 15 % of a fusion of 880 faces; the 3D boxes are computed again at each call. | Below target | `brep2_pr05_classify.md` § 7 |
+| A face read from an exact file written before #263 (November 2026), on a plane whose box does not cover its wires: a boolean through it ignores the curve of intersection beyond the box, and the wrong result passes `check`. | Below target | review of #263; [Data exchange](guide/11_data_exchange.md#limits) |
 | Unification keeps faces a few tolerances apart (OCCT merges them by raising tolerances), distinct non-planar B-splines of the same geometry, rational surfaces, T junctions; it keeps the seam of a face going round, the poles of a sphere, the pole of a cap larger than a hemisphere. | Below target (the first by design) | `brep4_pr01_unify.md` § 2.1, § 4; `brep4_pr01ter_join_bsplines.md` § 5 |
 | gbs splits a NURBS face along a tangency where OCCT does not (`tangent_slivers_nurbs`), and gives fewer faces than OCCT (face under a line of contact, Viviani's curve). | Above OCCT | `brep_palier2bis.md` § 12.2; `brep4_pr01_unify.md` § 3.2 |
 
@@ -99,8 +101,9 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 
 | Limit | Status | Source |
 |---|---|---|
-| The deflection is tested at 4 points per triangle: up to 4 % over it (OpenCascade: 69 % over on the torus). | Below target; above OCCT | `brep_palier3_mesh.md` § 9.2, § 9.5 |
-| One scaling of the parameter space per face; quality judged in the scaled space (narrow triangles in 3D near the poles); the boundary is never refined by the triangulation. | Below target | `brep_palier3_mesh.md` § 9.5; `brep3_pr03_faces.md` § 2.3, § 5.1 |
+| The deflection is tested at 4 points per triangle: up to 4 % over it on the test faces, 29 % on a large B-spline face with long triangles (OpenCascade: 69 % over on the torus). | Below target; above OCCT | `brep_palier3_mesh.md` § 9.2, § 9.5 |
+| One scaling of the parameter space per face; quality judged in the scaled space (narrow triangles in 3D near the poles); the boundary is never refined by the triangulation, only cut beforehand for each face along it, which leaves a face thin between two of its own edges incomplete at loose deflections. | Below target | `brep_palier3_mesh.md` § 9.5; `brep3_pr03_faces.md` § 2.3, § 5.1; `brep3_mesh_convergence.md` § 7 |
+| The count of triangles is not always monotone in the deflection: 5 times more on the cone of the guide at 7e-3 than at 6e-3. | Below target | [Meshing](guide/10_meshing.md#limits); `brep3_mesh_convergence.md` § 5.3 |
 | `min_angle` is not guaranteed (a triangle whose circumcentre falls on the boundary is left) and its face is not reported. | Below target | `mesh.h`; [Meshing](guide/10_meshing.md) |
 | `min_angle` 20°: 2 to 3 times the triangles of OpenCascade on cylinders and cones (it has no such criterion). An angle of 0.35 with a loose deflection can fold a triangle; `min_angle` 30° gives defective meshes. | Below target | `brep_palier3_mesh.md` § 9.2, § 10 |
 | No volume mesh, quadrangles, remeshing or repair; no adjacency. | Below target | `brep_palier3_mesh.md` § 1.2 |
@@ -121,6 +124,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Free wires, edges and vertices are not written (`skipped`). | Below target | `step_writer.md`, question 8 |
 | IGES: no BREP entities (186), no face sense, no IGES reader, 8-character labels; pcurves on non-planar primitives approximated. | Below target | `brep_pr09_iges.md` § 3.1, § 4, § 7 |
 | STEP, IGES, STL and OBJ files are written in place, not atomically. | Below target | `base_utilities.md` § 7 |
+| Exact files written before #263: their planes keep boxes that may not cover the wires of their faces; `read_brep` does not grow them (booleans then go wrong, see above). | Below target | review of #263 |
 | Files written by OpenCascade with loops against their `same_sense` (repaired there by ShapeFix) are read valid without repair. | Above OCCT | `step_pr08_occt_compare.md` § 3.4 |
 
 ## C++ API and packaging
@@ -138,7 +142,8 @@ The defects found while running the examples of this guide were fixed by pull re
 (the entities named by a failure, the IGES boundaries of natural faces, the codes of the STEP
 reader and writer, the message of a fillet refused for its `angular_tol`, the constant chord
 between planes, the default deflection of the mesh, the tuples of the Python accessors) and #253
-(`fillet_faces` over a strip on the far side of the faces given). They are listed, with their
+(`fillet_faces` over a strip on the far side of the faces given), then #258 (the full round of
+the rim of a disc, refused when the top was given first). They are listed, with their
 measures, in the notes
 [`brep_doc_defects.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_doc_defects.md)
 and

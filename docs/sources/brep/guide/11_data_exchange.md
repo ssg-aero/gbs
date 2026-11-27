@@ -590,6 +590,7 @@ The format, its bounds and the reading of a hostile file are in
 | IGES: no BREP entities, the sense of the faces is not written, no IGES reader | below the target |
 | STEP, IGES, STL and the OBJ of a shape's mesh are written in place, not through a temporary file | below the target |
 | The exact files of a model are read by gbs only, in one piece; no partial or incremental saving, no compression | by design |
+| A model written before the elementary surfaces were unbounded (pull request #263, November 2026) keeps planar faces whose box does not cover their wires: `read_brep` adds them as they are. A boolean through such a face ignores a curve of intersection beyond its box instead of refusing: a slab 2 × 1 × 1 on a plane of box [0, 1]², cut by a cylinder at x = 1.5, keeps its volume of 2 and passes `check`. Build the model again, or write it again from a model built since | below the target |
 
 The [Known limits](../limits.md) page gathers the limits of every chapter.
 

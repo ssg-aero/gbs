@@ -291,6 +291,7 @@ without pcurve, `disconnected` when the cuts and the boundary do not form closed
 | A solid split by a surface stays one solid | OCCT does the same (`BOPAlgo_Splitter`) |
 | A tangency is not followed on a surface without second derivatives (`OffsetSurface`): the operation is refused | below the target |
 | Unification does not merge two faces a few tolerances apart | by design: OCCT merges them by raising the tolerances |
+| A face read from an exact file written before the elementary surfaces were unbounded (#263), on a plane whose box does not cover its wires: a boolean through it ignores the curve of intersection beyond the box, and the wrong result passes `check` (see [Data exchange](11_data_exchange.md#limits)) | below the target |
 
 The full list is on the page [Limits](../limits.md).
 

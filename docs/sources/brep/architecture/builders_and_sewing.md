@@ -119,11 +119,23 @@ The result, for the elementary surfaces, is the table of
 1. **Validate**: the options, the bounds of the surface, each wire alive, closed (its flag and
    `is_closed`), without pcurves, bounding no face, without degenerate edges, given once.
 2. **Closure** of the surface, at `max(tol, pcurve_tol)`.
-3. **Pcurves**, computed on copies of the co-edges, the wires left untouched:
+3. **The box.** The open directions of the elementary surfaces are not bounded: a `Plane` in u
+   and v, a cylinder and a cone in v. `detail::unbounded_box` measures the parameters of the wires
+   on the surface (64 points per edge, those on the surface within `max(tol, pcurve_tol)`); if
+   they leave the box in an open direction, the face is built on a copy of the surface
+   (`with_box`) whose box covers them, a tenth of their extent wider on each side (as the box of a
+   face read from STEP), never past the apex of a cone. Otherwise the surface given is shared. The
+   surface given is never changed. The closed directions (the angle of a cylinder, a cone, a
+   sphere, a torus) and the other surfaces (B-spline, revolution, offset) stay bounded: a pcurve
+   beyond their box is `edge_off_surface`, "edge beyond the bounds of the surface"
+   (`PCurveErrc::BeyondBounds`). This path is that of `make_face`, `make_face_use` and
+   `make_face_from_pcurves` (design note `brep_pcurve_unbounded_primitives.md` § 3, § 4).
+4. **Pcurves**, computed on copies of the co-edges, the wires left untouched:
    - *extraction*: when the 3D curve of the edge is a `CurveOnSurface` on this very surface
      object, its 2D curve is the pcurve, exact;
    - *plane*: when the surface is a `Plane` and the curve a B-spline, the poles of the curve
-     mapped into the plane give an exact pcurve (`plane_pcurve`);
+     mapped into the plane give an exact pcurve (`plane_pcurve`), checked within the box at 257
+     points;
    - *projection*: otherwise the edge is sampled (`n_samples_min` points), the samples are
      projected on the surface, made continuous across the seams and at the poles, and
      interpolated at the parameters of the edge. The deviation is measured at the middles, the
@@ -131,27 +143,34 @@ The result, for the elementary surfaces, is the table of
      sampling is doubled (`n ← 2n − 1`) up to `n_samples_max`. A sample farther than
      `pcurve_tol` from the surface is `edge_off_surface`; a jump across the seam is
      `crosses_seam`.
-4. **Sides of the seam.** A co-edge lying on the seam of a closed direction can be on either
+5. **Sides of the seam.** A co-edge lying on the seam of a closed direction can be on either
    side. It takes the side of the neighbour it touches, unless that junction is a pole; it is
    repeated until nothing changes. A co-edge left undecided goes opposite to the other use of its
    edge; else an exact pcurve stays where it is; else the side follows `sense`. An exact pcurve
    moved to the other side is shifted by one period and stays exact.
-5. **Poles.** Where two consecutive co-edges meet at the same vertex but not at the same (u, v),
+6. **Poles.** Where two consecutive co-edges meet at the same vertex but not at the same (u, v),
    differing in one coordinate where the surface is singular (a pole, an apex), a degenerate
    co-edge is inserted between them.
-6. **Continuity and sense.** Consecutive pcurves must meet: a jump of more than half the range
+7. **Continuity and sense.** Consecutive pcurves must meet: a jump of more than half the range
    is `crosses_seam` in a closed direction, `pcurve_approximation` in an open one. The signed area
    of each wire in (u, v) decides its sense: the outer wire is turned counter-clockwise, the holes
    clockwise, by reversing the order and the senses of their co-edges. A wire of no area is
    `degenerate_wire`.
-7. **Holes inside.** The points of each hole must lie inside the outer wire (`UVRegion`), else
+8. **Holes inside.** The points of each hole must lie inside the outer wire (`UVRegion`), else
    `hole_outside_outer`.
-8. **Write**: the co-edges of the wires receive their pcurves (and their new order); each edge
+9. **Write**: the co-edges of the wires receive their pcurves (and their new order); each edge
    tolerance becomes `max(tol, deviation, options.tol)`, the vertices follow; the face is added,
-   `natural_bounds = false`. The degenerate edges inserted at step 5 are erased if a later step
+   `natural_bounds = false`. The degenerate edges inserted at step 6 are erased if a later step
    fails.
 
 Decisions (`brep_pr05_face_wire.md` unless stated):
+
+- **Planes unbounded, as in CATIA, SolidWorks and OpenCascade** (issue #260): a `Plane` accepted
+  a B-spline edge beyond its box and refused a circle there. A copy with a larger box keeps the
+  invariant that the pcurves of a face lie in the rectangle of its surface; the cost is a face
+  that no longer shares the surface object, so that two faces beyond the box of one plane write
+  two planes (`brep_pcurve_unbounded_primitives.md` § 5). `unify_faces` still recognizes two
+  copies of a plane as one surface, by their geometry.
 
 - **Identity of the surface by pointer** for the exact extraction: two equal but distinct
   surfaces go through the projection. A `CurveOnSurface` wrapped in a `CurveTrimmed` or

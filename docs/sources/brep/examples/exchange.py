@@ -685,6 +685,35 @@ def verify():
         except OSError:
             pass
 
+    # a known limit (Limits): a model written before the elementary surfaces were unbounded keeps
+    # planar faces whose box does not cover their wires. read_brep does not grow them, and a cut
+    # through such a face ignores the curve of intersection beyond the box: a wrong result, accepted
+    # by check. Written here by turning the boxes back to [0, 1]^2, as gbs wrote them then.
+    # When this is fixed, these lines fail: the limit is then to be taken off the guide.
+    sm = brep.Model()
+    corners = [brep.make_vertex(sm, q) for q in ([0, 0, 0], [2, 0, 0], [2, 1, 0], [0, 1, 0])]
+    outline = brep.make_wire(sm, [brep.make_edge(sm, corners[i], corners[(i + 1) % 4]) for i in range(4)])
+    floor_ = brep.make_face(sm, gbs.Plane([[0, 0, 0], [0, 0, 1], [1, 0, 0]]), outline)
+    slab = brep.explore_solids(sm, brep.make_prism(sm, floor_, [0, 0, 1]).shape)[0]
+    text = brep.write_brep_text(sm)
+    assert text.count('"box":[-0.2,2.2,0.0,1.0]') == 3          # three planes grown beyond [0, 1]^2
+    legacy = brep.read_brep_text(text.replace('"box":[-0.2,2.2,0.0,1.0]', '"box":[0.0,1.0,0.0,1.0]'))
+    old_slab = legacy.ids(brep.ShapeType.Solid)[0]
+    assert brep.check(legacy, old_slab).ok()
+
+    def holed(mm, s):
+        frame = [[1.5, 0.5, -0.5], [0, 0, 1], [1, 0, 0]]
+        disk = brep.make_face(mm, gbs.Plane(frame), brep.make_wire(mm, [brep.make_edge(mm, gbs.EllipseCurve(0.2, 0.2, frame))]))
+        pin = brep.explore_solids(mm, brep.make_prism(mm, disk, [0, 0, 2]).shape)[0]
+        result = brep.explore_solids(mm, brep.cut(mm, s, pin).shape)
+        return sum(brep.signed_volume(mm, mm.solid(x).outer, 128) for x in result), all(brep.check(mm, x).ok() for x in result)
+
+    exact = 2.0 - math.pi * 0.04
+    vol, ok = holed(sm, slab)
+    assert ok and abs(vol - exact) < 1e-7                      # built now: the hole is cut
+    vol, ok = holed(legacy, old_slab)
+    assert ok and abs(vol - 2.0) < 1e-12                       # read from before: no hole, no refusal
+
 
 def render(out=None):
     """Renders the figures of the chapter into `out` (the images folder of the guide by default)."""

@@ -189,7 +189,7 @@ For every co-edge, `make_face` computes the pcurve:
 - when the 3D curve of the edge is a `CurveOnSurface` on this very surface object, its 2D curve is
   the pcurve, exact;
 - when the surface is a `gbs.Plane` and the curve a B-spline (a straight edge is one), the pcurve
-  is exact too: its poles are mapped into the plane;
+  is exact too: its poles are mapped into the plane (and checked within the box of the plane);
 - otherwise the edge is sampled, the samples are projected on the surface and interpolated at the
   parameters of the edge, until the pcurve is within `pcurve_tol` (1e-5) of the edge. The
   tolerance of the edge is raised to the deviation measured.
@@ -203,6 +203,28 @@ On a closed surface the pcurves are made continuous across the seam. An edge or 
 around the seam is refused (`crosses_seam`): split it at the seam first. At a pole or an apex,
 where two consecutive co-edges meet in 3D but not in (u, v), `make_face` inserts a degenerate edge
 between them.
+
+### The box of the surface
+
+The elementary surfaces are not bounded in their **open directions**: a `gbs.Plane` in u and v, a
+cylinder and a cone along their axis (v). Their box is only a working rectangle. When the wires
+go beyond it, `make_face` builds the face on a copy of the surface whose box covers them, with a
+tenth of their extent on each side; the surface given is never changed. Within the box, the face
+shares the surface given. As in CATIA, SolidWorks or OpenCascade, a plane is bounded by the wires
+of its face only:
+
+```{literalinclude} ../examples/building.py
+:start-after: "# [beyond]"
+:end-before: "# [/beyond]"
+:dedent: 4
+```
+
+So `face.surface is plane` holds only when the wires fit in the box of the plane. The **closed
+directions** stay bounded by the box: the angle of a cylinder, a cone, a sphere or a torus (a
+cylinder whose box covers half a turn takes no wire beyond it). A cone is not continued past its
+apex, where it would go on into its second sheet. The other surfaces, B-splines, surfaces of
+revolution and offset surfaces, are bounded by their box. A wire beyond a bound is refused
+(`edge_off_surface`) with the message "edge beyond the bounds of the surface", whatever its curves.
 
 ### From loops of 2D curves
 
@@ -439,7 +461,7 @@ The codes of `BuildErrc` raised by the builders of this chapter:
 | `null_surface` | no surface |
 | `wire_not_closed` | a face bounded by an open wire |
 | `wire_in_use` | a wire that bounds a face already, or given twice |
-| `edge_off_surface` | an edge farther than `pcurve_tol` from the surface |
+| `edge_off_surface` | an edge farther than `pcurve_tol` from the surface, or beyond the bounds of the surface (a closed direction, a cone past its apex, a B-spline, revolution or offset surface) |
 | `crosses_seam` | an edge or a wire that goes around the seam of a closed surface |
 | `pcurve_approximation` | a pcurve not within `pcurve_tol` after `n_samples_max` samples |
 | `degenerate_wire` | a boundary that encloses no area in (u, v) |
@@ -466,6 +488,8 @@ The codes of `BuildErrc` raised by the builders of this chapter:
 | `make_solid` does not check that the cavities lie inside the outer shell, nor that they do not intersect | below the target; `check` reports a cavity outside | design note `brep_pr08_solid.md` § 3.3, § 7 |
 | `make_wire` merges in O(s²) on the vertices of the wire and redirects every edge of the model at each merge; `make_face` looks for its wires in every face of the model | accepted cost | design notes `brep_pr03_builders_wire.md` § 8, `brep_pr05_face_wire.md` § 8 |
 | No `make_box`, `make_cylinder`… : the elementary solids are built by sweeps | by design | this chapter |
+| A face whose wires go beyond the box of an elementary surface holds its own copy of it: two such faces on one plane write two planes in STEP and in the exact files | by design | design note `brep_pcurve_unbounded_primitives.md` § 5 |
+| A model written by gbs before the elementary surfaces were unbounded (November 2026) keeps planar faces whose box does not cover their wires: `read_brep` does not grow them, and a boolean on such a face ignores a curve of intersection beyond the box instead of refusing (see [Data exchange](11_data_exchange.md#limits)) | below the target | review of pull request #263 |
 
 ## See also
 

@@ -15,6 +15,8 @@ import math
 import pathlib
 from collections import Counter
 
+import numpy as np
+
 # [setup]
 import pygbs.gbs as gbs
 
@@ -51,6 +53,19 @@ def circle_wire(m, radius, frame):
     [centre, normal, x direction]."""
     circle = gbs.EllipseCurve(radius, radius, frame)
     return brep.make_wire(m, [brep.make_edge(m, circle)])
+
+
+def polygon_on_cylinder(m, radius, z1, z2, a1=0.5, a2=2.0):
+    """The closed wire of the patch of the cylinder of axis z between the angles a1 and a2 and the
+    heights z1 and z2: two arcs and two straight edges."""
+    def arc(z, start, end):
+        frame = [[0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
+        return gbs.EllipseCurve(radius, radius, frame, min(start, end), max(start, end))
+    p = lambda a, z: [radius * math.cos(a), radius * math.sin(a), z]
+    v = [brep.make_vertex(m, q) for q in (p(a1, z1), p(a2, z1), p(a2, z2), p(a1, z2))]
+    edges = [brep.make_edge(m, arc(z1, a1, a2), a1, a2, v[0], v[1]), brep.make_edge(m, v[1], v[2]),
+             brep.make_edge(m, arc(z2, a1, a2), a1, a2, v[3], v[2]), brep.make_edge(m, v[3], v[0])]
+    return brep.make_wire(m, edges)
 
 
 def topology(m, face):
@@ -313,9 +328,29 @@ def trimmed_faces():
 
     # the wires of a failed build carry no pcurve: they can be used again
     rim_free = all(ce.pcurve is None for ce in m.wire(rim).coedges)
+
+    # [beyond]
+    unit = gbs.Plane(Z_UP)                  # its box [0, 1] x [0, 1]: a working rectangle
+    big = brep.make_face(m, unit, polygon_wire(m, [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0],
+                                                   [4.0, 3.0, 0.0], [0.0, 3.0, 0.0]]))
+    print(m.face(big).surface is unit)       # False: a copy, its box grown to the wire
+    print(m.face(big).surface.bounds())      # [-0.4, 4.4, -0.3, 3.3]: and a tenth on each side
+    print(unit.bounds())                     # [0.0, 1.0, 0.0, 1.0]: the plane given is unchanged
+    small = brep.make_face(m, unit, circle_wire(m, 0.2, [[0.5, 0.5, 0.0], [0.0, 0.0, 1.0],
+                                                         [1.0, 0.0, 0.0]]))
+    print(m.face(small).surface is unit)     # True: within the box, the plane is shared
+    patch = gbs.BSSurface3d(  # the square [0, 1]^2 of z = 0 as a bilinear patch
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
+        [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], 1, 1)
+    try:
+        brep.make_face(m, patch, circle_wire(m, 0.2, [[1.0, 0.5, 0.0], [0.0, 0.0, 1.0],
+                                                      [1.0, 0.0, 0.0]]))
+    except brep.BRepError as error:
+        print(error.code)       # BuildErrc.edge_off_surface: "edge beyond the bounds of the surface"
+    # [/beyond]
     return dict(m=m, plane=plane, outer=outer, disk=disk, triangle=triangle, plate=plate, surface=surface,
                 window=window, clockwise=clockwise, use=use, loose=loose, tight=tight, rim_free=rim_free,
-                far=far)
+                far=far, unit=unit, big=big, small=small, patch=patch)
 
 
 def sewing():
@@ -528,6 +563,25 @@ def verify():
     assert 2.6e-6 < loose < 2.7e-6, loose
     assert m.edge(m.wire(r["tight"]).coedges[0].edge).tol == 1e-6
     assert r["rim_free"]
+    # the open directions of the elementary surfaces are not bounded: a plane, a cylinder and a
+    # cone along v grow a copy of their box to the wire, a tenth of its extent on each side
+    unit, big, small = r["unit"], m.face(r["big"]), m.face(r["small"])
+    assert big.surface is not unit and small.surface is unit and unit.bounds() == [0.0, 1.0, 0.0, 1.0]
+    assert np.allclose(big.surface.bounds(), [-0.4, 4.4, -0.3, 3.3], atol=1e-12)
+    assert brep.check(m, r["big"]).ok() and abs(brep.uv_signed_area(m, big.wires[0]) - 12.0) < 1e-9
+    message = lambda call, *args: str(raises(BE.edge_off_surface, call, *args))
+    text = "edge beyond the bounds of the surface"
+    assert text in message(brep.make_face, m, r["patch"], circle_wire(m, 0.2, [[1.0, 0.5, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]))
+    cyl = gbs.CylindricalSurface(1.0, Z_UP)               # v in [0, 1]
+    ring = brep.make_face(m, cyl, polygon_on_cylinder(m, 1.0, 0.5, 1.5))
+    assert m.face(ring).surface is not cyl and brep.check(m, ring).ok()
+    assert m.face(ring).surface.bounds()[3] > 1.5 and cyl.bounds() == [0.0, 2 * PI, 0.0, 1.0]
+    half = gbs.CylindricalSurface(1.0, Z_UP, [0.0, PI, 0.0, 1.0])   # an angle bounded: closed direction
+    assert text in message(brep.make_face, m, half, polygon_on_cylinder(m, 1.0, 0.2, 0.8, 4.0, 5.0))
+    cone = gbs.ConicalSurface(1.0, math.radians(30.0), Z_UP)        # its apex at v = -1.73
+    z = -2.5                                                        # beyond the apex
+    rr = abs(1.0 + z * math.tan(math.radians(30.0)))
+    assert text in message(brep.make_face, m, cone, circle_wire(m, rr, [[0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]))
     # options out of their range
     w = circle_wire(m, 0.5, Z_UP)
     raises(BE.invalid_options, brep.make_face, m, r["plane"], w, options=brep.MakeFaceOptions(pcurve_degree=0))
