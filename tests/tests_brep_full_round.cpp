@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -1751,6 +1752,11 @@ TEST(tests_brep_full_round, tube_seams)
             ASSERT_TRUE(r.has_value());
             expect_valid(m, *r);
             ASSERT_EQ(n_faces(m, *r), n_faces(m, tb.s));
+            // (the edges and vertices of aligned seams: the edge with the top gone, the seam of the
+            // fillet and its two contacts come; the other edge of a moved side restarted, not cut:
+            // 6 -> 7 edges, 4 vertices)
+            ASSERT_EQ(explore<EdgeId>(m, ShapeId{*r}).size(), explore<EdgeId>(m, ShapeId{tb.s}).size() + 1);
+            ASSERT_EQ(explore<VertexId>(m, ShapeId{*r}).size(), explore<VertexId>(m, ShapeId{tb.s}).size());
             T edge_tol{}, gap{};
             for (auto e : explore<EdgeId>(m, ShapeId{*r}))
                 edge_tol = std::max(edge_tol, m.edge(e).tol);
@@ -2180,5 +2186,262 @@ TEST(tests_brep_full_round, disc_cavity)
         const T added = volume_with_voids(m, *x) - (4. * 4. * 2.3 - pi * R * R * t), gap = added - pappus(R - r, r, 1., 1.);
         MESSAGE("disc cavity" << std::string(top_first ? ", top first" : ", bottom first") << ": material added " << added << ", gap " << gap);
         ASSERT_NEAR(gap, 0., 1e-9);
+    }
+}
+
+namespace
+{
+    /// The end of a round tube (radii 1 and 0.7, height 1), its walls rational circles extruded from the angles a_out and a_in.
+    Tube round_tube(Model<T> &m, T a_out, T a_in)
+    {
+        auto loop = [&](T R, T a0, bool reversed) {
+            auto c = std::make_shared<BSCurveRational<T, 3>>(build_circle_arc<T>(R, a0, a0 + 2. * pi, ax2<T, 3>{{{0., 0., 0.}, Z, X}}));
+            if (reversed)
+                c->reverse();
+            const auto [u1, u2] = c->bounds();
+            const auto v = unwrap(make_vertex(m, c->value(u1)));
+            return unwrap(make_wire(m, std::vector<EdgeId>{unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{c}, u1, u2, v, v))}));
+        };
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2., 2., -2., 2.}), loop(1., a_out, false),
+                                        std::vector<WireId>{loop(0.7, a_in, true)}));
+        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
+        return {s, face_near(m, s, {-0.7 * std::cos(0.1), 0.7 * std::sin(0.1), 0.5}), face_near(m, s, {0., -0.85, 1.}), face_near(m, s, {-std::cos(0.1), std::sin(0.1), 0.5})};
+    }
+
+    T shortest_edge(const Model<T> &m, SolidId s)
+    {
+        T l = std::numeric_limits<T>::infinity();
+        for (auto e : explore<EdgeId>(m, ShapeId{s}))
+            if (const auto &ed = m.edge(e); !ed.degenerate)
+                l = std::min(l, norm(ed.curve->value(ed.u2) - ed.curve->value(ed.u1)) + norm(ed.curve->value(0.5 * (ed.u1 + ed.u2)) - ed.curve->value(ed.u1)));
+        return l;
+    }
+}
+
+TEST(tests_brep_full_round, tube_seams_within_tolerance)
+{
+    // code review of PR 5: the seams 1e-7 rad apart (a contact 7e-8 from the other seam, under
+    // tol): the path of aligned seams, no edge 1e-7 long; the same edges and vertices as aligned
+    for (const T da : {0., 1e-7})
+    {
+        Model<T> m;
+        const auto tb = round_tube(m, 0., da);
+        const auto r = unwrap(fillet_full_round(m, tb.s, std::vector<FaceId>{tb.outer}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.inner}, tight()));
+        expect_valid(m, r);
+        MESSAGE("seams " << da << " rad apart: edges " << explore<EdgeId>(m, ShapeId{r}).size() << ", vertices " << explore<VertexId>(m, ShapeId{r}).size() << ", shortest edge "
+                         << shortest_edge(m, r));
+        ASSERT_EQ(explore<EdgeId>(m, ShapeId{r}).size(), 7u);
+        ASSERT_EQ(explore<VertexId>(m, ShapeId{r}).size(), 4u);
+        ASSERT_GT(shortest_edge(m, r), 0.1);
+    }
+}
+
+TEST(tests_brep_full_round, tube_rounded_at_both_ends)
+{
+    // code review of PR 5: the seams apart; the top rounded (the seam of one wall moved), then the
+    // bottom of the result, each end with either wall as F1: built, valid; the volume taken off
+    // twice that of one end (round: Pappus). The seam moved onto a knot of the other wall (the
+    // square, its seam at the joint of two lines; the round, a quarter of a turn apart, at the
+    // joint of two arcs) or between two (the round, 0.3 rad apart)
+    struct Case
+    {
+        bool square;
+        T a_in;
+    };
+    for (const auto &c : std::vector<Case>{{true, 0.}, {false, 0.5 * pi}, {false, 0.3}})
+        for (const bool outer1 : {true, false})
+            for (const bool outer2 : {true, false})
+            {
+                Model<T> m;
+                const auto tb = c.square ? square_tube(m, 0.4, 0.1, 1, 0, false) : round_tube(m, 0., c.a_in);
+                auto round_end = [&](SolidId s, FaceId mid, FaceId out, FaceId in, bool outer) {
+                    return outer ? fillet_full_round(m, s, std::vector<FaceId>{out}, std::vector<FaceId>{mid}, std::vector<FaceId>{in}, tight())
+                                 : fillet_full_round(m, s, std::vector<FaceId>{in}, std::vector<FaceId>{mid}, std::vector<FaceId>{out}, tight());
+                };
+                const auto r1 = unwrap(round_end(tb.s, tb.top, tb.outer, tb.inner, outer1));
+                expect_valid(m, r1);
+                auto wall = [&](T rad) {
+                    for (auto f : explore<FaceId>(m, ShapeId{r1}))
+                    {
+                        const auto y = extrema_surf_pnt(*m.face(f).surface, c.square ? point<T, 3>{-(rad < 0.85 ? 0.7 : 1.), 0.1, 0.3} : point<T, 3>{-rad * std::cos(0.1), rad * std::sin(0.1), 0.3},
+                                                        1e-12, std::array<std::size_t, 2>{20, 20});
+                        if (y[2] < 1e-7)
+                            return f;
+                    }
+                    return FaceId{};
+                };
+                const auto bottom = face_near(m, r1, {0., -0.85, 0.}), outer = wall(1.), inner = wall(0.7);
+                ASSERT_TRUE(bottom.valid() && outer.valid() && inner.valid());
+                const auto r2 = round_end(r1, bottom, outer, inner, outer2);
+                const std::string what = std::string(c.square ? "square" : "round") + (c.square ? std::string{} : ", inner seam at " + std::to_string(c.a_in)) +
+                                         (outer1 ? ", top from the outer wall" : ", top from the inner wall") + (outer2 ? ", bottom from the outer wall" : ", bottom from the inner wall");
+                INFO(what << ": " << (r2 ? std::string("built") : r2.error().message));
+                ASSERT_TRUE(r2.has_value());
+                expect_valid(m, *r2);
+                ASSERT_EQ(n_faces(m, *r2), n_faces(m, tb.s));
+                // (each end: the edge with the end face gone, the seam of the fillet and its two
+                // contacts come; no edge cut)
+                ASSERT_EQ(explore<EdgeId>(m, ShapeId{*r2}).size(), explore<EdgeId>(m, ShapeId{tb.s}).size() + 2);
+                ASSERT_EQ(explore<VertexId>(m, ShapeId{*r2}).size(), explore<VertexId>(m, ShapeId{tb.s}).size());
+                const T taken = volume(m, tb.s) - volume(m, *r2);
+                MESSAGE(what << ": taken " << taken);
+                if (!c.square)
+                {
+                    ASSERT_NEAR(taken, 2. * 2. * corner_area(0.15) * 2. * pi * 0.85, 1e-8);
+                    ASSERT_EQ(faces_on<ToroidalSurface<T>>(m, *r2).size(), 2u);
+                }
+            }
+}
+
+TEST(tests_brep_full_round, tube_seams_off_the_knots)
+{
+    // code review of PR 5: the round tube, its walls rational circles from angles whose joints do
+    // not face each other (0 and 0.3, 1 and 2), or whose seams face each other across the tube
+    // (0.3 and 0.3 + pi, the middle of the guide across the vertex of the other edge); either wall
+    // as F1: built, valid, the torus kept (the seam of the other wall, a joint of its circle, where
+    // the contact crosses it within the loop: a cut of its pcurve), Pappus within 1e-12
+    const T taken0 = 2. * corner_area(0.15) * 2. * pi * 0.85;
+    for (const auto &[a_out, a_in] : std::vector<std::pair<T, T>>{{0., 0.3}, {1., 2.}, {0.3, 0.3 + pi}})
+        for (const bool outer : {true, false})
+        {
+            Model<T> m;
+            const auto tb = round_tube(m, a_out, a_in);
+            const auto r = outer ? fillet_full_round(m, tb.s, std::vector<FaceId>{tb.outer}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.inner}, tight())
+                                 : fillet_full_round(m, tb.s, std::vector<FaceId>{tb.inner}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.outer}, tight());
+            const std::string what = "walls from " + std::to_string(a_out) + " and " + std::to_string(a_in) + (outer ? ", outer guide" : ", inner guide");
+            INFO(what << ": " << (r ? std::string("built") : r.error().message));
+            ASSERT_TRUE(r.has_value());
+            expect_valid(m, *r);
+            ASSERT_EQ(faces_on<ToroidalSurface<T>>(m, *r).size(), 1u);
+            const T taken = volume(m, tb.s) - volume(m, *r);
+            MESSAGE(what << ": taken - Pappus " << taken - taken0);
+            ASSERT_NEAR(taken, taken0, 1e-12);
+        }
+}
+
+namespace
+{
+    /// The pcurve pc with its coordinates swapped (a B-spline, rational or not).
+    std::shared_ptr<Curve<T, 2>> swapped(const std::shared_ptr<Curve<T, 2>> &pc)
+    {
+        if (const auto *b = dynamic_cast<const BSCurve<T, 2> *>(pc.get()))
+        {
+            auto p = b->poles();
+            for (auto &x : p)
+                std::swap(x[0], x[1]);
+            return std::make_shared<BSCurve<T, 2>>(p, b->knotsFlats(), b->degree());
+        }
+        if (const auto *b = dynamic_cast<const BSCurveRational<T, 2> *>(pc.get()))
+        {
+            auto p = b->polesProjected();
+            for (auto &x : p)
+                std::swap(x[0], x[1]);
+            return std::make_shared<BSCurveRational<T, 2>>(p, b->knotsFlats(), b->weights(), b->degree());
+        }
+        return nullptr;
+    }
+}
+
+TEST(tests_brep_full_round, tube_seam_moved_in_v)
+{
+    // code review of PR 5: the inner wall of the round tube closing in v (its surface transposed,
+    // its pcurves swapped), the seams a quarter of a turn apart: its seam moved in v; built,
+    // valid, the volume of the wall closing in u (Pappus)
+    Model<T> m;
+    const auto tb = round_tube(m, 0., 0.5 * pi);
+    {
+        auto &f = m.face(tb.inner);
+        const auto *bs = dynamic_cast<const BSSurfaceRational<T, 3> *>(f.surface.get());
+        ASSERT_NE(bs, nullptr);
+        const auto old = f.surface;
+        f.surface = std::make_shared<BSSurfaceRational<T, 3>>(full_round_detail::transposed(*bs));
+        // (its edges on curves on the old surface: on the new one, their 2D curves swapped)
+        for (auto w : f.wires)
+            for (const auto &ce : m.wire(w).coedges)
+                if (const auto *cs = dynamic_cast<const CurveOnSurface<T, 3> *>(m.edge(ce.edge).curve.get()); cs && cs->p_basisSurface() == old)
+                {
+                    auto pc = swapped(cs->p_basisCurve());
+                    ASSERT_TRUE(pc);
+                    m.edge(ce.edge).curve = std::make_shared<CurveOnSurface<T, 3>>(pc, f.surface);
+                }
+        // (u and v swapped: the winding of its wires in its parameters and its normal turn over;
+        // its wires reversed, its use in the shell too)
+        for (auto w : f.wires)
+        {
+            auto &ces = m.wire(w).coedges;
+            for (auto &ce : ces)
+            {
+                ce.pcurve = swapped(ce.pcurve);
+                ASSERT_TRUE(ce.pcurve);
+                ce.orient = ce.orient == Orientation::Forward ? Orientation::Reversed : Orientation::Forward;
+            }
+            std::ranges::reverse(ces);
+        }
+        for (auto &fu : m.shell(m.solid(tb.s).outer).faces)
+            if (fu.face == tb.inner)
+                fu.orient = fu.orient == Orientation::Forward ? Orientation::Reversed : Orientation::Forward;
+    }
+    expect_valid(m, tb.s);
+    const auto b = m.face(tb.inner).surface->bounds();
+    ASSERT_NEAR(b[3] - b[2], 2. * pi, 1e-12);
+    for (const bool outer : {true, false})
+    {
+        Model<T> mc = m;
+        const auto r = outer ? fillet_full_round(mc, tb.s, std::vector<FaceId>{tb.outer}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.inner}, tight())
+                             : fillet_full_round(mc, tb.s, std::vector<FaceId>{tb.inner}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.outer}, tight());
+        INFO(std::string(outer ? "outer guide: " : "inner guide: ") << (r ? std::string("built") : r.error().message));
+        ASSERT_TRUE(r.has_value());
+        expect_valid(mc, *r);
+        ASSERT_EQ(n_faces(mc, *r), n_faces(mc, tb.s));
+        const T taken = volume(mc, tb.s) - volume(mc, *r);
+        MESSAGE("inner wall closing in v" << std::string(outer ? ", outer guide" : ", inner guide") << ": taken " << taken);
+        ASSERT_NEAR(taken, 2. * corner_area(0.15) * 2. * pi * 0.85, 1e-8);
+        // (the inner wall F2: its seam moved in v, a quarter of a turn on; F1, its seam kept)
+        std::size_t moved = 0;
+        for (auto f : explore<FaceId>(mc, ShapeId{*r}))
+            if (const auto bf = mc.face(f).surface->bounds(); std::abs(bf[3] - bf[2] - 2. * pi) < 1e-9 && std::abs(bf[2] - b[2]) > 1e-6)
+                ++moved;
+        ASSERT_EQ(moved, outer ? 1u : 0u);
+    }
+}
+
+TEST(tests_brep_full_round, tube_with_a_sharp_inner_wall)
+{
+    // code review of PR 5: the inner wall a square of sharp corners (its pcurve, the seam to move,
+    // on an edge of the wall where its tangent turns), the seams aligned or apart: no ball rolls
+    // round the corners of the wall (it would touch them at a point, not tangent to a face): refused
+    // either way, the model unchanged
+    for (const int si : {0, 1})
+    {
+        Model<T> m;
+        auto loop = [&](std::shared_ptr<Curve<T, 3>> c) {
+            const auto [a, b] = c->bounds();
+            const auto v = unwrap(make_vertex(m, c->value(a)));
+            return unwrap(make_wire(m, std::vector<EdgeId>{unwrap(make_edge(m, c, a, b, v, v))}));
+        };
+        const auto wo = loop(std::make_shared<BSCurveRational<T, 3>>(rounded_square(1., 0.4, 1)));
+        // (the sharp square of half side 0.7: its sides joined, from the middle of the bottom side
+        // or of the right one)
+        const T h = 0.7;
+        std::vector<point<T, 3>> q{{0., -h, 0.}, {h, -h, 0.}, {h, h, 0.}, {-h, h, 0.}, {-h, -h, 0.}, {0., -h, 0.}};
+        if (si == 1)
+            q = {{h, 0., 0.}, {h, h, 0.}, {-h, h, 0.}, {-h, -h, 0.}, {h, -h, 0.}, {h, 0., 0.}};
+        auto sq = BSCurveRational<T, 3>(points_vector<T, 3>{q[0], q[1]}, std::vector<T>{0., 0., 1., 1.}, std::vector<T>{1., 1.}, 1);
+        for (std::size_t i = 1; i + 1 < q.size(); ++i)
+            sq = join(sq, BSCurveRational<T, 3>(points_vector<T, 3>{q[i], q[i + 1]}, std::vector<T>{0., 0., 1., 1.}, std::vector<T>{1., 1.}, 1));
+        sq.reverse();
+        const auto wi = loop(std::make_shared<BSCurveRational<T, 3>>(sq));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-5., 5., -5., 5.}), wo, std::vector<WireId>{wi}));
+        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
+        expect_valid(m, s);
+        const auto top = face_near(m, s, {0., -0.85, 1.}), outer = face_near(m, s, {-1., 0.1, 0.5}), inner = face_near(m, s, {-0.7, 0.1, 0.5});
+        ASSERT_TRUE(top.valid() && outer.valid() && inner.valid());
+        const auto before = census(m);
+        const auto r = fillet_full_round(m, s, std::vector<FaceId>{outer}, std::vector<FaceId>{top}, std::vector<FaceId>{inner}, tight());
+        const std::string what = si == 0 ? "seams apart" : "seams aligned";
+        INFO(what << ": " << (r ? std::string("built") : r.error().message));
+        ASSERT_FALSE(r.has_value());
+        MESSAGE("sharp inner wall, " << what << ": " << r.error().message);
+        ASSERT_EQ(census(m), before);
     }
 }

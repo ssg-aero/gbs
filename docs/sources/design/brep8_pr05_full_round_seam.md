@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-seam` (sur master 774653b) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3.5 et § 9 ; note de la PR 4, [brep8_pr04_full_round_loops.md](brep8_pr04_full_round_loops.md), § 9, point 4 (voie A) |
 | Fichiers | `gbs-brep/full_round.h` (`SeamMove`, `moved_surface`, `move_seam`), `tests/tests_brep_full_round.cpp`, `gbs-occt/tests/tests_brep2_occt.cpp`, `docs/sources/design/brep_palier8_face_blends.md` (bilan), `News.md`, cette note |
-| Statut | À valider (§ 9) |
+| Statut | À valider (§ 9) ; revue de code de 44e4d31 traitée (§ 10) |
 
 ## 1. Objectif
 
@@ -24,8 +24,11 @@ d'API.
 ### 2.1 Le plan, dans la géométrie
 
 `full_round_detail::geometry` relève, comme dans la PR 4, la station où le
-contact de chaque côté fermé croise sa couture. Quand elles diffèrent et qu'un
-plan lui est demandé (`SeamMove`, depuis `fillet_full_round`) :
+contact de chaque côté fermé croise sa couture. Quand elles diffèrent (deux
+stations dont les contacts sur un côté sont à plus de la tolérance l'un de
+l'autre ; plus près, les coutures sont alignées à la tolérance près et suivent
+le chemin de la PR 4) et qu'un plan lui est demandé (`SeamMove`, depuis
+`fillet_full_round`) :
 
 - la boucle part de la station où le contact de F₁ croise sa couture (au sommet
   du guide pour une paroi extrudée ou de révolution) ;
@@ -43,7 +46,11 @@ couture), le refus de la PR 4 reste.
 `moved_surface` : une primitive sur un autre tour de sa boîte (`with_box`) ;
 une B-spline fermée en u sans être périodique coupée en u₀ (`split_u`), ses deux
 morceaux recollés dans l'autre ordre (`join`), le premier décalé d'une période :
-mêmes points aux mêmes paramètres modulo la période, exacte.
+mêmes points aux mêmes paramètres modulo la période, exacte. Ses nœuds
+extrêmes posés exactement sur u₀ et u₀ + période (`join` additionne les
+étendues, à quelques unités du dernier rang près, et un contact sur la couture
+s'évaluerait hors des bornes). Une B-spline fermée en v : transposée, déplacée
+en u, transposée de nouveau.
 
 ### 2.3 Le côté rebâti sur la copie
 
@@ -55,10 +62,14 @@ mêmes points aux mêmes paramètres modulo la période, exacte.
 2. l'arête avec M remplacée par la même arête fermée partant de là où la
    nouvelle couture la rencontre, sur une courbe temporaire (`LoopCurve`) :
    l'arête disparaît quand M est réduite (elle est remplacée par le guide) ;
-3. l'autre arête fermée coupée là (`split_edge`, dans son autre face aussi) :
-   deux arêtes, un sommet sur la nouvelle couture à côté de l'ancien.
-   `join_edges` ne les recolle pas : il joint deux morceaux en leur sommet de
-   coupe, pas par-dessus le départ d'une courbe fermée ;
+3. l'autre arête fermée repartant de là (`restarted`) : sa courbe coupée en ce
+   point et ses deux morceaux recollés dans l'autre ordre, paramétrée sur
+   `[t, t + période]`, exacte (une B-spline ; une ellipse sur le tour qui part de
+   t ; une courbe sur surface, sa courbe 2D ainsi, sur la surface déplacée si
+   c'était celle du côté) ; ses pcourbes dans son autre face de même (une
+   pcourbe qui traverse la couture d'une surface fermée décalée d'une période) ;
+   son sommet déplacé sur la nouvelle couture : une arête, un sommet, comme
+   avant ;
 4. la nouvelle couture : le segment en u₀ sur la surface déplacée, une
    `CurveOnSurface` (sa pcourbe extraite exactement) ;
 5. le côté rebâti sur la surface déplacée (`make_wire_ordered`, les co-arêtes
@@ -77,16 +88,16 @@ Le congé suit alors le chemin des coutures alignées de la PR 4.
   parois B-splines), 1,8·10⁻⁶ (paroi intérieure cylindrique) — les mêmes que
   pour les coutures alignées ; les tolérances d'arêtes ne changent pas (10⁻⁶ ;
   1,8·10⁻⁶ avec le cylindre, alignées ou non).
-- **Couture déplacée et sommet ajouté dans le résultat** : le côté déplacé a sa
-  couture en u₀ ; son autre arête fermée (le fond d'un tube) est coupée en deux
-  arêtes, un sommet sur la nouvelle couture à côté de l'ancien (le tube carré :
-  8 arêtes et 5 sommets au lieu de 7 et 4 avec les coutures alignées), et ses
-  pcourbes dans l'autre face sont celles de `split_edge`, exactes. Recoller les
-  deux arêtes demanderait de reparamétrer la courbe et ses pcourbes à partir du
-  nouveau sommet (§ 9, point 3).
+- **Couture déplacée dans le résultat** : le côté déplacé a sa couture en u₀ ;
+  son autre arête fermée (le fond d'un tube) repart de la nouvelle couture, sa
+  courbe et ses pcourbes reparamétrées, exactes, son sommet sur la nouvelle
+  couture : les mêmes nombres d'arêtes et de sommets qu'avec les coutures
+  alignées (le tube carré : 7 arêtes et 4 sommets ; revue de code, § 10).
 - **Refus maintenu** quand l'autre bord du côté n'est pas une seule arête
-  fermée (§ 4), et pour une B-spline dont la couture à déplacer n'est pas en u,
-  ou une surface ni primitive ni B-spline.
+  fermée (§ 4), pour une B-spline qui ne se ferme pas sur ses bornes, une
+  surface ni primitive ni B-spline, une autre arête fermée sur une courbe qui ne
+  sait pas repartir d'ailleurs (ni B-spline, ni ellipse, ni courbe sur surface
+  d'une B-spline ou d'une primitive). Ces trois refus ne sont pas testés.
 - **La géométrie seule** (`full_round_geometry`) refuse toujours ces coutures
   (§ 2.1).
 - La pcourbe du guide sur F₂ après la réduction de M (`guide_on_other`) ramène
@@ -110,13 +121,19 @@ l'ordre des côtés (#258) restent verts, sans changement de tolérance.
 
 ## 6. Tests
 
-`tests_brep_full_round` : 43 cas (42 avant), 9 805 assertions.
+`tests_brep_full_round` : 48 cas (42 avant la PR), 9 997 assertions.
 
 | Cas | Attendu | Mesuré |
 |---|---|---|
 | bout de tube, parois B-splines (carré à coins 0,4 / 0,1 ; rond 1 / 0,7) ou paroi intérieure cylindrique, coutures alignées ou tournées, deux ordres (`tube_seams`) | 16 construits ; valides, les faces du solide donné ; le rond par Pappus | coutures tournées (refusées par la PR 4) : construites ; rond à 10⁻⁸ (2·10⁻⁷ avec le cylindre, son intégration) |
 | les mêmes : écart des pcourbes, tolérances | écart sous les tolérances | les mêmes valeurs alignées ou déplacées (§ 3) |
+| les mêmes : arêtes et sommets | ceux des coutures alignées, une arête de plus que le solide donné | vérifié (le carré : 7 et 4) |
 | la paroi intérieure dont le fond est coupé en deux (`tube_seam_not_moved`) | refus nommé, modèle inchangé | vérifié |
+| tube rond, coutures à 10⁻⁷ rad (`tube_seams_within_tolerance`) | le chemin des coutures alignées : 7 arêtes, 4 sommets, aucune arête courte | vérifié (plus courte > 0,1) |
+| les deux bouts du tube arrondis (`tube_rounded_at_both_ends`) : carré, rond à un quart de tour (la couture déplacée sur un nœud de l'autre paroi) et à 0,3 rad (entre deux), chaque bout depuis l'une ou l'autre paroi | 12 construits, valides ; deux arêtes de plus, mêmes sommets ; le rond par Pappus, ses deux tores | vérifiés, à 10⁻⁸ |
+| tube rond, nœuds des parois décalés (0 et 0,3 ; 1 et 2) ou coutures face à face (0,3 et 0,3 + π), deux guides (`tube_seams_off_the_knots`) | valides, le tore gardé, Pappus | à 10⁻¹⁵ |
+| paroi intérieure fermée en v (surface transposée, pcourbes échangées ; `tube_seam_moved_in_v`) | construit, valide, Pappus ; la couture déplacée en v quand elle est F₂ | vérifiés, à 10⁻⁸ |
+| paroi intérieure carrée à coins vifs, coutures écartées ou alignées (`tube_with_a_sharp_inner_wall`) | refus « no ball », modèle inchangé | vérifié |
 | `full_round_geometry` sur des coutures tournées | refus de la PR 4 | vérifié |
 | un seul côté fermé (disque, gorge), couture inclinée, coutures alignées | inchangés | inchangés |
 
@@ -149,14 +166,34 @@ coutures en vert.
    importé construit.
 2. **Les pcourbes du côté déplacé reprojetées** (§ 3), écart mesuré identique
    aux coutures alignées. *Recommandé.*
-3. **La couture déplacée, l'autre arête fermée coupée en deux** dans le
-   résultat (§ 3) : un sommet de plus. *Recommandé* pour cette PR : la géométrie
-   est la même et le solide valide ; recoller l'arête (sa courbe et ses pcourbes
-   reparamétrées à partir du nouveau sommet, environ 2 h) se ferait à part si
-   l'arête en deux gêne (export, comparaison).
+3. **L'autre arête fermée repartant de la nouvelle couture** (§ 2.3, § 3) : sa
+   courbe et ses pcourbes reparamétrées, exactes ; les nombres d'arêtes et de
+   sommets des coutures alignées. *Recommandé* (revue de code, § 10 ; la coupe en
+   deux arêtes de 44e4d31 abandonnée).
 4. **Le refus maintenu** pour un côté qui n'est pas une bande entre deux arêtes
    fermées (§ 4). *Recommandé* : cas rare ; il demanderait de recoller plusieurs
    arêtes.
 5. **La géométrie seule refuse toujours** (§ 2.1). *Recommandé* : sans copie,
    pas de couture à déplacer ; ses contacts ne s'exprimeraient pas dans les
    paramètres de la face donnée.
+
+## 10. Revue de code de 44e4d31
+
+Aucun bloquant, un important, deux mineurs ; chacun corrigé avec son test. Les
+essais de ces tests ont montré quatre défauts de plus, corrigés aussi.
+
+| Point | Correction | Test |
+|---|---|---|
+| **Important** : l'autre arête fermée coupée (`split_edge`), une arête et un sommet de plus ; un écart des coutures sous la tolérance aurait laissé une arête de 10⁻⁷ | l'arête repart de la nouvelle couture (`restarted`, § 2.3) ; les coutures sont dites écartées seulement si les contacts de deux stations sur un côté sont à plus de la tolérance (§ 2.1) | `tube_seams` : une arête de plus que le solide donné, les mêmes sommets (le carré 7 et 4) ; `tube_seams_within_tolerance` (10⁻⁷ rad : 7 et 4, aucune arête courte) ; `tube_rounded_at_both_ends` |
+| Mineur : la géométrie calculée deux fois | calculée une fois, reprise quand les options du second calcul sont les mêmes | les cas existants |
+| Mineur : côté fermé en v, couture sur un nœud, sur une arête vive | fermé en v : transposé (§ 2.2) ; nœud : construit ; arête vive : refus | `tube_seam_moved_in_v` ; `tube_rounded_at_both_ends` (carré, rond à un quart de tour) ; `tube_with_a_sharp_inner_wall` |
+| Trouvé : nœuds extrêmes de la courbe repartie et de la surface déplacée à quelques unités du dernier rang de leurs bornes (une évaluation au bout lève) | posés exactement (§ 2.2, `restarted`) | `tube_rounded_at_both_ends` |
+| Trouvé : les contrôles de vrille, de vitesse et de courbure du guide évaluaient à u ± h au-delà des bornes près d'un bout ; celui de la vitesse d'une surface au-delà d'un nœud sur sa borne | modulo la période autour d'une boucle ou d'une face fermée, d'un seul côté sinon | `tube_rounded_at_both_ends` (les quatre ordres) |
+| Trouvé : la tangente du guide bornée à 10⁻⁹ de ses bouts même autour d'une boucle : le plan de la station de départ penché de 6·10⁻⁹ rad, ses contacts à 10⁻⁹ des coutures, la couture déplacée à 10⁻⁹ d'un nœud (un intervalle de 10⁻⁹ au bout de la surface, où Gauss-Newton calait au second bout) | autour d'une boucle, la tangente à ses bouts aussi | `tube_rounded_at_both_ends` (u₀ exactement sur le nœud) |
+| Trouvé : le départ d'une station pris sur l'autre bord du tube quand le milieu du guide fait face au sommet de l'autre arête (coutures face à face : refus « no ball ») | un point de l'autre arête dans le plan aux arrondis près compte comme une traversée | `tube_seams_off_the_knots` (0,3 et 0,3 + π) |
+| Trouvé : nœuds des parois décalés, le tore perdu pour une peau (volume à 9·10⁻⁷) : la couture de F₂, un raccord de son cercle, croisée dans la boucle sans y couper la pcourbe du contact | la couture d'un côté fermé ajoutée aux nœuds où une coupe est cherchée | `tube_seams_off_the_knots` (tore gardé, Pappus à 10⁻¹⁵) |
+
+Non corrigé : une couture qui tomberait par hasard à moins de 10⁻⁹ d'un nœud de
+F₂ sans y être laisserait le même petit intervalle au bout de la surface
+déplacée (aucun cas construit ; la couture y serait à recaler sur le nœud).
+

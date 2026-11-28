@@ -718,9 +718,11 @@ dernière :
     milieu **trouée**, ou qui touche un côté par **plusieurs arêtes** ;
   - **refusé pour l'instant** : une boucle dont le côté à la couture déplacée
     n'est pas une bande entre son arête avec la face du milieu et une autre
-    arête fermée, ou dont la couture n'est pas dans la direction où sa B-spline
-    se ferme (note de la PR 5 du déplacement de couture) ; les coutures des côtés
-    à des stations différentes, refusées par la PR 4, sont construites depuis ;
+    arête fermée, ou dont la B-spline ne se ferme pas sur ses bornes (note de la
+    PR 5 du déplacement de couture) ; les coutures des côtés à des stations
+    différentes, refusées par la PR 4, sont construites depuis, l'autre arête
+    fermée du côté repartant de la nouvelle couture (mêmes arêtes et sommets
+    qu'avec les coutures alignées) ;
   - la même face des deux côtés quand ses arêtes avec la face du milieu ne sont
     pas isoparamétriques dans une même direction, quand la ligne qui la coupe
     à mi-chemin croise son contour un autre nombre de fois que deux, ou quand elle se ferme
