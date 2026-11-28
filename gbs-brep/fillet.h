@@ -668,9 +668,15 @@ namespace gbs::brep
             return std::make_shared<BSCurve<T, 2>>(poles, bs->knotsFlats(), bs->degree());
         }
 
-        /// u and v of a pcurve point brought into the box of the face by its periods `per` (`periods_of`).
+        /**
+         * u and v of a pcurve point brought into the box of the face by its periods `per`
+         * (`periods_of`). Given its surface s and tol: a point still past the box by less than
+         * 1e-9 of a period and tol in space (its speed there times the step) brought onto it (a
+         * contact crossing the seam at a station, the parameter a rounding past the box, PR 5;
+         * not a contact off a partial face of large radius beyond tol, its code review).
+         */
         template <std::floating_point T>
-        auto into_face(const std::array<T, 2> &per, const std::array<T, 4> &fbox, point<T, 2> uv) -> point<T, 2>
+        auto into_face(const std::array<T, 2> &per, const std::array<T, 4> &fbox, point<T, 2> uv, const Surface<T, 3> *s = nullptr, T tol = T(0)) -> point<T, 2>
         {
             for (std::size_t k = 0; k < 2; ++k)
                 if (per[k] > T(0))
@@ -680,9 +686,14 @@ namespace gbs::brep
                         uv[k] += per[k];
                     while (uv[k] > fbox[2 * k + 1] + eps)
                         uv[k] -= per[k];
-                    // (within eps past the box: on its seam, brought onto it; left past it, a
-                    // contact crossing the seam at a station is classified out, PR 5)
-                    uv[k] = std::clamp(uv[k], lo, fbox[2 * k + 1]);
+                    if (s && (uv[k] < lo || uv[k] > fbox[2 * k + 1]))
+                    {
+                        auto c = uv;
+                        c[k] = std::clamp(uv[k], lo, fbox[2 * k + 1]);
+                        const T speed = norm(k == 0 ? s->value(c[0], c[1], 1, 0) : s->value(c[0], c[1], 0, 1));
+                        if (std::abs(uv[k] - c[k]) * speed <= tol)
+                            uv = c;
+                    }
                 }
             return uv;
         }
@@ -734,7 +745,7 @@ namespace gbs::brep
         {
             const auto fbox = classify_detail::face_uv_box(m, sd.face);
             const auto per = periods_of(*sd.surface, tol);
-            auto uv_at = [&](T t) { return into_face(per, fbox, pc.value(t)); };
+            auto uv_at = [&](T t) { return into_face(per, fbox, pc.value(t), sd.surface.get(), tol); };
             auto inside = [&](T t) { return classify(m, sd.face, uv_at(t), tol) != Location::Out; };
             auto off = [&] { refuse<T>(BuildErrc::NonGeneric, RefusalReason::TooLarge, op, "a contact runs off its face (beyond the width of the face)", {eid, sd.face}); };
             const T tm = (t1 + t2) / T(2);

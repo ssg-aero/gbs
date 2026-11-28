@@ -722,7 +722,13 @@ dernière :
     PR 5 du déplacement de couture) ; les coutures des côtés à des stations
     différentes, refusées par la PR 4, sont construites depuis, l'autre arête
     fermée du côté repartant de la nouvelle couture (mêmes arêtes et sommets
-    qu'avec les coutures alignées) ;
+    qu'avec les coutures alignées) ; refusé selon l'ordre des côtés quand le
+    second n'est pas une bande et le premier en est une (le message conseille
+    de les permuter ; PR 5, § 9, point 6) ;
+  - **constaté à la revue de la PR 5, antérieur (chemin de la PR 4)** : une paroi
+    B-spline fermée dont un nœud est à 10⁻¹⁰ de sa propre couture est refusée,
+    coutures alignées ou non (« no ball touches… », parfois le message d'une
+    exception interne « Surface U eval … out of bounds ») ; non corrigé ;
   - la même face des deux côtés quand ses arêtes avec la face du milieu ne sont
     pas isoparamétriques dans une même direction, quand la ligne qui la coupe
     à mi-chemin croise son contour un autre nombre de fois que deux, ou quand elle se ferme

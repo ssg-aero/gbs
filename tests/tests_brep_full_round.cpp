@@ -2519,7 +2519,7 @@ TEST(tests_brep_full_round, tube_in_two_bands)
                 {
                     const auto before = census(m);
                     expect_refused(fillet_full_round(m, s, std::vector<FaceId>{out1}, std::vector<FaceId>{top}, std::vector<FaceId>{in1}, tight()), BuildErrc::NonGeneric,
-                                   "is not a band between its edge with the middle face and one other closed edge");
+                                   "is not a band between its edge with the middle face and one other closed edge (not handled): give the other side first");
                     ASSERT_EQ(census(m), before);
                     continue;
                 }
@@ -2570,3 +2570,41 @@ TEST(tests_brep_full_round, tube_seam_near_a_knot)
             ASSERT_NEAR(taken, taken0, 1e-8);
         }
 }
+
+TEST(tests_brep_full_round, into_face_on_a_partial_face_of_large_radius)
+{
+    // code review of PR 5 (a93783a): `into_face` brings a parameter a little past the box of a
+    // face onto it only within tol in space: on a partial cylinder of radius R (an arc of length
+    // 1 extruded), a point past its box by `over` radians stays out beyond tol (R = 1000 and
+    // 10 000: 5e-6 and 5e-5 in space), comes on within it (5e-10)
+    const T tol = 1e-6;
+    struct Case
+    {
+        T R, over;
+        bool on;
+    };
+    for (const auto &c : std::vector<Case>{{1., 5e-10, true}, {1000., 5e-13, true}, {1000., 5e-9, false}, {10000., 5e-9, false}})
+    {
+        Model<T> m;
+        const T a = 1. / c.R;
+        auto arc = std::make_shared<EllipseCurve<T>>(c.R, c.R, ax2<T, 3>{{{0., 0., 0.}, Z, X}}, 0., a);
+        const auto p0 = arc->value(0.), p1 = arc->value(a);
+        const auto v0 = unwrap(make_vertex(m, p0)), v1 = unwrap(make_vertex(m, p1));
+        const auto e0 = unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{arc}, 0., a, v0, v1));
+        const auto e1 = unwrap(make_edge(m, p1, point<T, 3>{0., 0., 0.})), e2 = unwrap(make_edge(m, point<T, 3>{0., 0., 0.}, p0));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2. * c.R, 2. * c.R, -2. * c.R, 2. * c.R}),
+                                        unwrap(make_wire(m, std::vector<EdgeId>{e0, e1, e2}))));
+        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
+        const auto walls = faces_on<CylindricalSurface<T>>(m, s);
+        ASSERT_EQ(walls.size(), 1u);
+        const auto g = walls.front();
+        const auto &srf = *m.face(g).surface;
+        const auto fbox = classify_detail::face_uv_box(m, g);
+        const auto per = fillet_detail::periods_of(srf, tol);
+        const point<T, 2> uv{fbox[1] + c.over, (fbox[2] + fbox[3]) / 2.};
+        INFO("R " << c.R << ", " << c.over << " rad past the box (" << c.over * c.R << " in space)");
+        ASSERT_EQ(classify(m, g, uv, tol), Location::Out);
+        ASSERT_EQ(classify(m, g, fillet_detail::into_face(per, fbox, uv, &srf, tol), tol) == Location::Out, !c.on);
+    }
+}
+

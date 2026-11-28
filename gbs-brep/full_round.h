@@ -1881,7 +1881,7 @@ namespace gbs::brep
             auto not_a_band = [&] [[noreturn]] () {
                 blend_detail::refuse<T>(op,
                                         "a side whose seam would move is not a band between its edge with the middle face and one other closed edge "
-                                        "(not handled): align the seams of the sides",
+                                        "(not handled): give the other side first (its seam is then the one moved), or align the seams of the sides",
                                         {f});
             };
             if (m.face(f).wires.size() != 1)

@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-seam` (sur master 774653b) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3.5 et § 9 ; note de la PR 4, [brep8_pr04_full_round_loops.md](brep8_pr04_full_round_loops.md), § 9, point 4 (voie A) |
 | Fichiers | `gbs-brep/full_round.h` (`SeamMove`, `moved_surface`, `move_seam`), `tests/tests_brep_full_round.cpp`, `gbs-occt/tests/tests_brep2_occt.cpp`, `docs/sources/design/brep_palier8_face_blends.md` (bilan), `News.md`, cette note |
-| Statut | À valider (§ 9) ; revues de code de 44e4d31 et de de8ebcc traitées (§ 10) |
+| Statut | À valider (§ 9) ; revues de code de 44e4d31, de8ebcc et a93783a traitées (§ 10) |
 
 ## 1. Objectif
 
@@ -133,7 +133,7 @@ l'ordre des côtés (#258) restent verts, sans changement de tolérance.
 
 ## 6. Tests
 
-`tests_brep_full_round` : 50 cas (42 avant la PR), 10 221 assertions.
+`tests_brep_full_round` : 51 cas (42 avant la PR), 10 233 assertions.
 
 | Cas | Attendu | Mesuré |
 |---|---|---|
@@ -147,7 +147,8 @@ l'ordre des côtés (#258) restent verts, sans changement de tolérance.
 | paroi intérieure fermée en v (surface transposée, pcourbes échangées ; `tube_seam_moved_in_v`) | construit, valide, Pappus ; la couture déplacée en v quand elle est F₂ | vérifiés, à 10⁻⁸ |
 | paroi intérieure carrée à coins vifs, coutures écartées ou alignées (`tube_with_a_sharp_inner_wall`) | refus « no ball », modèle inchangé | vérifié |
 | tube en deux bandes empilées (bande du dessous cylindrique ou B-spline, deux ordres de fusion ; `tube_in_two_bands`) : paroi intérieure d'abord | le haut construit (l'arête entre les bandes coupée), puis le bas ; valides, Pappus | vérifiés, à 3·10⁻¹⁵ |
-| les mêmes, paroi extérieure d'abord | refus « not a band », modèle inchangé | vérifié |
+| les mêmes, paroi extérieure d'abord | refus « not a band » qui conseille de passer l'autre côté en premier, modèle inchangé | vérifié |
+| `into_face` sur un cylindre partiel de rayon 1, 1 000, 10 000 (`into_face_on_a_partial_face_of_large_radius`) | un point au-delà de la boîte : dehors au-delà de tol dans l'espace, sur le bord en deçà | vérifié |
 | couture à δ d'un nœud de F₂, δ de ±10⁻¹³ à 10⁻⁸ et ±10⁻⁶, deux guides (`tube_seam_near_a_knot`) | construits, valides, 7 arêtes et 4 sommets, Pappus à 10⁻⁸ | vérifiés (écart 8·10⁻¹⁰ au plus, à 10⁻⁸) |
 | `full_round_geometry` sur des coutures tournées | refus de la PR 4 | vérifié |
 | un seul côté fermé (disque, gorge), couture inclinée, coutures alignées | inchangés | inchangés |
@@ -191,6 +192,16 @@ coutures en vert.
 5. **La géométrie seule refuse toujours** (§ 2.1). *Recommandé* : sans copie,
    pas de couture à déplacer ; ses contacts ne s'exprimeraient pas dans les
    paramètres de la face donnée.
+6. **Le refus selon l'ordre des côtés** (à trancher) : seule la couture de F₂
+   est déplacée. Quand F₂ n'est pas une bande et que F₁ en est une (le haut
+   d'un tube en deux bandes, paroi extérieure d'abord : l'arête entre les
+   bandes de la paroi intérieure coupée par la fusion), le congé est refusé
+   alors que l'autre ordre le construit ; le message conseille de passer
+   l'autre côté en premier (testé). Déplacer dans ce cas la couture de F₁ (la
+   boucle partant de la traversée de F₂ ; `move_seam` prend déjà le côté en
+   paramètre, le plan de `geometry` est à faire dans les deux sens, plus les
+   tests) : environ 2 h. *Recommandé* : le refus avec ce conseil pour cette PR,
+   le déplacement de F₁ à part si le cas se présente.
 
 ## 10. Revue de code de 44e4d31
 
@@ -216,4 +227,18 @@ essais de ces tests ont montré quatre défauts de plus, corrigés aussi.
 | Mineur : couture juste après un nœud refusée de 10⁻¹³ à 5·10⁻⁹ (trois messages) | u₀ recalé sur le nœud de F₂ (ou sa couture) à moins de 10⁻⁸ de la période et de tol / 2 dans l'espace, les pôles de la pcourbe du contact qui en dépassent d'autant ramenés sur les bornes (§ 2.1). Et `into_face` (`fillet.h`) ramène sur la boîte un paramètre à moins de 10⁻⁹ d'une période au-delà : la pcourbe du contact passant par l'ancienne couture à une station, 10⁻¹¹ au-delà de la boîte, y était classée dehors (« a contact runs off its face ») | `tube_seam_near_a_knot` (13 valeurs de δ, deux guides) |
 | Mineur : refus « does not close over its bounds » inatteignable pour une B-spline | dit dans la note : un garde-fou (§ 3) | sans objet |
 | Mineur : la reprise de la géométrie ne comparait pas `o.intersect` | comparé, champ à champ (la géométrie ne lit pas d'autre option) | sans effet observable : `blend` ne change que `extension` ; les cas existants |
+
+Dans la plage recalée (une couture à moins de 10⁻⁸ de la période d'un nœud,
+jusqu'à environ 6·10⁻⁸ en paramètre sur le tube), le congé n'est plus exact à
+l'arrondi près : le contact est ramené de δ sur la couture, l'écart de volume
+croît comme δ (7,6·10⁻¹¹ à δ = 10⁻⁹, 1,5·10⁻⁹ au plus, à 2·10⁻⁸), très en deçà
+de la tolérance ; au-delà, sans recalage, il revient à 10⁻¹⁵.
+
+### Relecture de a93783a
+
+| Point | Correction | Test |
+|---|---|---|
+| Mineur : `into_face` ramenait sur la boîte tout point à moins de 10⁻⁹ d'une période au-delà, sur une face périodique partielle aussi : sur un cylindre de rayon 1 000 (10 000), un contact sorti de 5·10⁻⁶ (5·10⁻⁵) passait | le recalage, seulement pour `check_on_face`, limité aussi à tol dans l'espace (la vitesse de la surface au bord fois le pas) ; sans surface donnée, `into_face` ne recale pas (les autres appels, comme avant a93783a) | `into_face_on_a_partial_face_of_large_radius` (rayons 1, 1 000, 10 000 : dehors au-delà de tol, sur le bord en deçà) ; `tube_seam_near_a_knot` inchangé |
+| Mineur : le refus « not a band » des bandes empilées, paroi extérieure d'abord, ne disait pas que l'autre ordre construit | message : « give the other side first (its seam is then the one moved), or align the seams of the sides » ; la limite au § 9, point 6 | `tube_in_two_bands` (le message) |
+| Mineur : l'écart à l'exact dans la plage recalée | dit ci-dessus | `tube_seam_near_a_knot` (Pappus à 10⁻⁸) |
 
