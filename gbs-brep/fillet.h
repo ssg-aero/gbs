@@ -680,6 +680,9 @@ namespace gbs::brep
                         uv[k] += per[k];
                     while (uv[k] > fbox[2 * k + 1] + eps)
                         uv[k] -= per[k];
+                    // (within eps past the box: on its seam, brought onto it; left past it, a
+                    // contact crossing the seam at a station is classified out, PR 5)
+                    uv[k] = std::clamp(uv[k], lo, fbox[2 * k + 1]);
                 }
             return uv;
         }

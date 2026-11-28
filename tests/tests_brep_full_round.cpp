@@ -15,6 +15,7 @@
 #include <blade_fixture.h>
 
 #include <array>
+#include <sstream>
 #include <iomanip>
 #include <chrono>
 #include <cmath>
@@ -2444,4 +2445,128 @@ TEST(tests_brep_full_round, tube_with_a_sharp_inner_wall)
         MESSAGE("sharp inner wall, " << what << ": " << r.error().message);
         ASSERT_EQ(census(m), before);
     }
+}
+
+namespace
+{
+    /// A tube (radii 1 and 0.7, height 1) from z0, its walls cylinders from the angles a_out and a_in (edges on ellipses) or rational circles extruded (`bspline`).
+    SolidId tube_band(Model<T> &m, T a_out, T a_in, bool bspline, T z0)
+    {
+        auto loop = [&](T R, T a0, bool reversed) {
+            if (!bspline)
+            {
+                const ax2<T, 3> ax{{{0., 0., z0}, {0., 0., reversed ? -1. : 1.}, {std::cos(a0), std::sin(a0), 0.}}};
+                return unwrap(make_wire(m, std::vector<EdgeId>{unwrap(make_edge(m, std::make_shared<EllipseCurve<T>>(R, R, ax)))}));
+            }
+            auto c = std::make_shared<BSCurveRational<T, 3>>(build_circle_arc<T>(R, a0, a0 + 2. * pi, ax2<T, 3>{{{0., 0., z0}, Z, X}}));
+            if (reversed)
+                c->reverse();
+            const auto [u1, u2] = c->bounds();
+            const auto v = unwrap(make_vertex(m, c->value(u1)));
+            return unwrap(make_wire(m, std::vector<EdgeId>{unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{c}, u1, u2, v, v))}));
+        };
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z0}, Z, X}}, std::array<T, 4>{-2., 2., -2., 2.}), loop(1., a_out, false),
+                                        std::vector<WireId>{loop(0.7, a_in, true)}));
+        return solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
+    }
+}
+
+TEST(tests_brep_full_round, tube_in_two_bands)
+{
+    // code review of PR 5 (de8ebcc): a tube in two bands one on the other (fused), its outer wall
+    // from pi/2 in both, the inner wall of the upper band from 0: rounding the top with the inner
+    // wall as F1 moves the seam of the outer one, whose other closed edge, between the bands, ends
+    // the seam of the lower band. That edge is split at the new seam (its vertex kept for the
+    // lower band), not restarted. The lower band cylindrical or a B-spline, both orders of the
+    // fuse; then the bottom rounded too. Valid, Pappus. The outer wall first moves the seam of the
+    // inner wall of the upper band, whose edge between the bands the fuse cut in two (the
+    // vertices of both bands): refused, not a band (§ 4 of the note), the model unchanged
+    const T taken0 = 2. * corner_area(0.15) * 2. * pi * 0.85;
+    for (const bool lower_bspline : {false, true})
+        for (const bool fuse_order : {false, true})
+            for (const bool inner_first : {true, false})
+            {
+                Model<T> m;
+                const auto a = tube_band(m, 0.5 * pi, 0.5 * pi, lower_bspline, 0.), b = tube_band(m, 0.5 * pi, 0., true, 1.);
+                const auto fu = unwrap(fuse_order ? fuse(m, ShapeId{b}, ShapeId{a}) : fuse(m, ShapeId{a}, ShapeId{b}));
+                ASSERT_EQ(fu.solids.size(), 1u);
+                const SolidId s = fu.solids.front();
+                expect_valid(m, s);
+                auto walls = [&](SolidId x, bool upper) {
+                    std::array<FaceId, 3> r{}; // (the end face, the inner wall, the outer wall)
+                    for (auto g : explore<FaceId>(m, ShapeId{x}))
+                    {
+                        const auto &srf = *m.face(g).surface;
+                        if (dynamic_cast<const ToroidalSurface<T> *>(&srf))
+                            continue;
+                        const auto bx = classify_detail::face_uv_box(m, g);
+                        const auto p = srf.value((bx[0] + bx[1]) / 2., (bx[2] + bx[3]) / 2.);
+                        if (dynamic_cast<const Plane<T> *>(&srf))
+                        {
+                            if (upper ? p[2] > 1.5 : p[2] < 0.5)
+                                r[0] = g;
+                        }
+                        else if (upper ? p[2] > 1. : p[2] < 1.)
+                            r[std::hypot(p[0], p[1]) < 0.85 ? 1 : 2] = g;
+                    }
+                    return r;
+                };
+                const std::string what = std::string(lower_bspline ? "two B-spline bands" : "a cylindrical band under a B-spline one") + (fuse_order ? ", fused b, a" : ", fused a, b") +
+                                         (inner_first ? ", inner wall first" : ", outer wall first");
+                const auto [top, in1, out1] = walls(s, true);
+                ASSERT_TRUE(top.valid() && in1.valid() && out1.valid());
+                if (!inner_first)
+                {
+                    const auto before = census(m);
+                    expect_refused(fillet_full_round(m, s, std::vector<FaceId>{out1}, std::vector<FaceId>{top}, std::vector<FaceId>{in1}, tight()), BuildErrc::NonGeneric,
+                                   "is not a band between its edge with the middle face and one other closed edge");
+                    ASSERT_EQ(census(m), before);
+                    continue;
+                }
+                const auto r1 = inner_first ? fillet_full_round(m, s, std::vector<FaceId>{in1}, std::vector<FaceId>{top}, std::vector<FaceId>{out1}, tight())
+                                            : fillet_full_round(m, s, std::vector<FaceId>{out1}, std::vector<FaceId>{top}, std::vector<FaceId>{in1}, tight());
+                INFO(what << ", top: " << (r1 ? std::string("built") : r1.error().message));
+                ASSERT_TRUE(r1.has_value());
+                expect_valid(m, *r1);
+                ASSERT_NEAR(volume(m, s) - volume(m, *r1), taken0, lower_bspline ? 1e-8 : 1e-7);
+                const auto [bot, in2, out2] = walls(*r1, false);
+                ASSERT_TRUE(bot.valid() && in2.valid() && out2.valid());
+                const auto r2 = inner_first ? fillet_full_round(m, *r1, std::vector<FaceId>{in2}, std::vector<FaceId>{bot}, std::vector<FaceId>{out2}, tight())
+                                            : fillet_full_round(m, *r1, std::vector<FaceId>{out2}, std::vector<FaceId>{bot}, std::vector<FaceId>{in2}, tight());
+                INFO(what << ", bottom: " << (r2 ? std::string("built") : r2.error().message));
+                ASSERT_TRUE(r2.has_value());
+                expect_valid(m, *r2);
+                const T taken = volume(m, s) - volume(m, *r2);
+                MESSAGE(what << ": both ends, taken - 2 Pappus " << taken - 2. * taken0);
+                ASSERT_NEAR(taken, 2. * taken0, lower_bspline ? 1e-8 : 1e-7);
+            }
+}
+
+TEST(tests_brep_full_round, tube_seam_near_a_knot)
+{
+    // code review of PR 5 (de8ebcc): the inner wall from pi/2 + delta, its joints a quarter of a
+    // turn on: the seam to move falls delta away from a joint of the inner wall. Within 1e-8 of a
+    // period (and tol / 2 in space) it is put on the joint, not leaving a span of delta at the
+    // end of the moved surface (refused from 1e-13 to 5e-9 before). Both orders: built, valid,
+    // the edges and vertices of aligned seams, Pappus
+    const T taken0 = 2. * corner_area(0.15) * 2. * pi * 0.85;
+    for (const T delta : {1e-13, 1e-12, 1e-11, 1e-10, 1e-9, 2e-9, 5e-9, 1e-8, 1e-6, -1e-13, -1e-11, -2e-9, -1e-6})
+        for (const bool outer : {true, false})
+        {
+            Model<T> m;
+            const auto tb = round_tube(m, 0., 0.5 * pi + delta);
+            const auto r = outer ? fillet_full_round(m, tb.s, std::vector<FaceId>{tb.outer}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.inner}, tight())
+                                 : fillet_full_round(m, tb.s, std::vector<FaceId>{tb.inner}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.outer}, tight());
+            std::ostringstream what;
+            what << "delta " << delta << (outer ? ", outer guide" : ", inner guide");
+            INFO(what.str() << ": " << (r ? std::string("built") : r.error().message));
+            ASSERT_TRUE(r.has_value());
+            expect_valid(m, *r);
+            ASSERT_EQ(explore<EdgeId>(m, ShapeId{*r}).size(), 7u);
+            ASSERT_EQ(explore<VertexId>(m, ShapeId{*r}).size(), 4u);
+            ASSERT_GT(shortest_edge(m, *r), 0.1);
+            const T taken = volume(m, tb.s) - volume(m, *r);
+            MESSAGE(what.str() << ": taken - Pappus " << taken - taken0 << ", tori " << faces_on<ToroidalSurface<T>>(m, *r).size());
+            ASSERT_NEAR(taken, taken0, 1e-8);
+        }
 }

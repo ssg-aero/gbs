@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-seam` (sur master 774653b) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3.5 et § 9 ; note de la PR 4, [brep8_pr04_full_round_loops.md](brep8_pr04_full_round_loops.md), § 9, point 4 (voie A) |
 | Fichiers | `gbs-brep/full_round.h` (`SeamMove`, `moved_surface`, `move_seam`), `tests/tests_brep_full_round.cpp`, `gbs-occt/tests/tests_brep2_occt.cpp`, `docs/sources/design/brep_palier8_face_blends.md` (bilan), `News.md`, cette note |
-| Statut | À valider (§ 9) ; revue de code de 44e4d31 traitée (§ 10) |
+| Statut | À valider (§ 9) ; revues de code de 44e4d31 et de de8ebcc traitées (§ 10) |
 
 ## 1. Objectif
 
@@ -33,7 +33,8 @@ le chemin de la PR 4) et qu'un plan lui est demandé (`SeamMove`, depuis
 - la boucle part de la station où le contact de F₁ croise sa couture (au sommet
   du guide pour une paroi extrudée ou de révolution) ;
 - la couture de F₂ est à déplacer au paramètre u₀ qu'y a son contact, dans la
-  direction où il se ferme ;
+  direction où il se ferme ; recalée sur un nœud de F₂ (ou sa couture) à moins
+  de 10⁻⁸ de la période et de tol / 2 dans l'espace (§ 10) ;
 - le contact sur F₂ est donné dans les paramètres de F₂ une fois déplacée,
   `[u₀, u₀ + période]`, sa plus petite extrémité en u₀ (il parcourt la
   période dans un sens ou dans l'autre).
@@ -69,7 +70,10 @@ en u, transposée de nouveau.
    c'était celle du côté) ; ses pcourbes dans son autre face de même (une
    pcourbe qui traverse la couture d'une surface fermée décalée d'une période) ;
    son sommet déplacé sur la nouvelle couture : une arête, un sommet, comme
-   avant ;
+   avant. Si ce sommet finit une autre arête du solide que l'ancienne couture
+   (la couture d'une autre face fermée : une paroi en deux bandes empilées),
+   il reste, et l'arête est coupée à la nouvelle couture (`split_edge`, dans
+   ses deux faces) ;
 4. la nouvelle couture : le segment en u₀ sur la surface déplacée, une
    `CurveOnSurface` (sa pcourbe extraite exactement) ;
 5. le côté rebâti sur la surface déplacée (`make_wire_ordered`, les co-arêtes
@@ -92,12 +96,18 @@ Le congé suit alors le chemin des coutures alignées de la PR 4.
   son autre arête fermée (le fond d'un tube) repart de la nouvelle couture, sa
   courbe et ses pcourbes reparamétrées, exactes, son sommet sur la nouvelle
   couture : les mêmes nombres d'arêtes et de sommets qu'avec les coutures
-  alignées (le tube carré : 7 arêtes et 4 sommets ; revue de code, § 10).
+  alignées (le tube carré : 7 arêtes et 4 sommets ; revue de code, § 10). Une
+  paroi en deux bandes empilées dont la bande voisine se ferme par une couture
+  à ce sommet : l'arête entre les bandes coupée à la nouvelle couture, un
+  sommet de plus.
 - **Refus maintenu** quand l'autre bord du côté n'est pas une seule arête
   fermée (§ 4), pour une B-spline qui ne se ferme pas sur ses bornes, une
   surface ni primitive ni B-spline, une autre arête fermée sur une courbe qui ne
   sait pas repartir d'ailleurs (ni B-spline, ni ellipse, ni courbe sur surface
-  d'une B-spline ou d'une primitive). Ces trois refus ne sont pas testés.
+  d'une B-spline ou d'une primitive). Le premier est un garde-fou : la période
+  d'une B-spline vient de l'étendue de ses bornes (`periods_of`), il ne peut pas
+  être atteint. Les deux autres sont vérifiés par sonde à la revue (une
+  `OffsetSurface`, un fond en `CurveTrimmed`), pas par un test.
 - **La géométrie seule** (`full_round_geometry`) refuse toujours ces coutures
   (§ 2.1).
 - La pcourbe du guide sur F₂ après la réduction de M (`guide_on_other`) ramène
@@ -111,7 +121,9 @@ Le congé suit alors le chemin des coutures alignées de la PR 4.
 « a side whose seam would move is not a band between its edge with the middle
 face and one other closed edge (not handled): align the seams of the sides » :
 un côté à plusieurs fils, ou dont l'autre bord est coupé en plusieurs arêtes.
-Testé (le fond de la paroi intérieure coupé en deux), le modèle inchangé.
+Testé (le fond de la paroi intérieure coupé en deux ; la paroi intérieure du
+haut d'un tube en deux bandes, dont l'arête entre les bandes est coupée par la
+fusion), le modèle inchangé.
 
 ## 5. Ce qui ne change pas
 
@@ -121,7 +133,7 @@ l'ordre des côtés (#258) restent verts, sans changement de tolérance.
 
 ## 6. Tests
 
-`tests_brep_full_round` : 48 cas (42 avant la PR), 9 997 assertions.
+`tests_brep_full_round` : 50 cas (42 avant la PR), 10 221 assertions.
 
 | Cas | Attendu | Mesuré |
 |---|---|---|
@@ -134,6 +146,9 @@ l'ordre des côtés (#258) restent verts, sans changement de tolérance.
 | tube rond, nœuds des parois décalés (0 et 0,3 ; 1 et 2) ou coutures face à face (0,3 et 0,3 + π), deux guides (`tube_seams_off_the_knots`) | valides, le tore gardé, Pappus | à 10⁻¹⁵ |
 | paroi intérieure fermée en v (surface transposée, pcourbes échangées ; `tube_seam_moved_in_v`) | construit, valide, Pappus ; la couture déplacée en v quand elle est F₂ | vérifiés, à 10⁻⁸ |
 | paroi intérieure carrée à coins vifs, coutures écartées ou alignées (`tube_with_a_sharp_inner_wall`) | refus « no ball », modèle inchangé | vérifié |
+| tube en deux bandes empilées (bande du dessous cylindrique ou B-spline, deux ordres de fusion ; `tube_in_two_bands`) : paroi intérieure d'abord | le haut construit (l'arête entre les bandes coupée), puis le bas ; valides, Pappus | vérifiés, à 3·10⁻¹⁵ |
+| les mêmes, paroi extérieure d'abord | refus « not a band », modèle inchangé | vérifié |
+| couture à δ d'un nœud de F₂, δ de ±10⁻¹³ à 10⁻⁸ et ±10⁻⁶, deux guides (`tube_seam_near_a_knot`) | construits, valides, 7 arêtes et 4 sommets, Pappus à 10⁻⁸ | vérifiés (écart 8·10⁻¹⁰ au plus, à 10⁻⁸) |
 | `full_round_geometry` sur des coutures tournées | refus de la PR 4 | vérifié |
 | un seul côté fermé (disque, gorge), couture inclinée, coutures alignées | inchangés | inchangés |
 
@@ -193,7 +208,12 @@ essais de ces tests ont montré quatre défauts de plus, corrigés aussi.
 | Trouvé : le départ d'une station pris sur l'autre bord du tube quand le milieu du guide fait face au sommet de l'autre arête (coutures face à face : refus « no ball ») | un point de l'autre arête dans le plan aux arrondis près compte comme une traversée | `tube_seams_off_the_knots` (0,3 et 0,3 + π) |
 | Trouvé : nœuds des parois décalés, le tore perdu pour une peau (volume à 9·10⁻⁷) : la couture de F₂, un raccord de son cercle, croisée dans la boucle sans y couper la pcourbe du contact | la couture d'un côté fermé ajoutée aux nœuds où une coupe est cherchée | `tube_seams_off_the_knots` (tore gardé, Pappus à 10⁻¹⁵) |
 
-Non corrigé : une couture qui tomberait par hasard à moins de 10⁻⁹ d'un nœud de
-F₂ sans y être laisserait le même petit intervalle au bout de la surface
-déplacée (aucun cas construit ; la couture y serait à recaler sur le nœud).
+### Suivi de revue (de8ebcc)
+
+| Point | Correction | Test |
+|---|---|---|
+| **Important** : l'arête qui repart prend un nouveau sommet ; une autre face fermée dont la couture finit à l'ancien (paroi en deux bandes empilées) n'était pas corrigée : refus « wire not chained » (bande cylindrique), exception interne (deux B-splines) où 44e4d31 construisait | ce cas seul : l'ancien sommet gardé, l'arête coupée à la nouvelle couture comme en 44e4d31 (§ 2.3) ; ailleurs, l'arête repart (pas d'arête courte : le chemin aligné sous la tolérance) | `tube_in_two_bands` : les deux sondes de la revue, les deux ordres de fusion, puis le second bout |
+| Mineur : couture juste après un nœud refusée de 10⁻¹³ à 5·10⁻⁹ (trois messages) | u₀ recalé sur le nœud de F₂ (ou sa couture) à moins de 10⁻⁸ de la période et de tol / 2 dans l'espace, les pôles de la pcourbe du contact qui en dépassent d'autant ramenés sur les bornes (§ 2.1). Et `into_face` (`fillet.h`) ramène sur la boîte un paramètre à moins de 10⁻⁹ d'une période au-delà : la pcourbe du contact passant par l'ancienne couture à une station, 10⁻¹¹ au-delà de la boîte, y était classée dehors (« a contact runs off its face ») | `tube_seam_near_a_knot` (13 valeurs de δ, deux guides) |
+| Mineur : refus « does not close over its bounds » inatteignable pour une B-spline | dit dans la note : un garde-fou (§ 3) | sans objet |
+| Mineur : la reprise de la géométrie ne comparait pas `o.intersect` | comparé, champ à champ (la géométrie ne lit pas d'autre option) | sans effet observable : `blend` ne change que `extension` ; les cas existants |
 
