@@ -1716,46 +1716,91 @@ TEST(tests_brep_full_round, wall_along_a_g1_path)
 
 TEST(tests_brep_full_round, tube_seams)
 {
-    // I-3: the end of a tube, its sides closed B-splines (a square of round corners 0.4 and 0.1;
-    // round, 1 and 0.7) or the inner one a periodic cylinder (0.7). Every closed side has a seam
-    // edge from the vertex of its edge with the top: the loop starts there. The seams at the same
-    // station (both from x = 0 or both from y = 0): built; at different stations: refused, the
-    // loop has one vertex; model unchanged
+    // the end of a tube, its sides closed B-splines (a square of round corners 0.4 and 0.1; round,
+    // 1 and 0.7) or the inner one a periodic cylinder (0.7). Every closed side has a seam edge from
+    // the vertex of its edge with the top. The seams at the same station (both from x = 0 or both
+    // from y = 0): built, as since PR 4; at different stations (refused by PR 4): built since PR 5,
+    // the seam of the second side moved on the copy. Valid, the faces of the solid given, the same
+    // volume taken off as with the seams aligned (round: Pappus, the two corners along the circle
+    // of radius 0.85, within 1e-9); the pcurves of the moved side projected, within the tolerance
+    // of the faces
     struct Case
     {
         T ro;
         int so, si;
-        bool exact, built;
+        bool exact, moved;
     };
-    for (const auto &c : std::vector<Case>{{0.4, 0, 0, false, true},
-                                           {1., 0, 0, false, true},
-                                           {0.4, 1, 1, false, true},
-                                           {1., 1, 1, false, true},
-                                           {1., 1, 0, true, true},
-                                           {0.4, 1, 0, false, false},
-                                           {1., 0, 1, false, false},
-                                           {1., 0, 0, true, false}})
+    const T round_taken = 2. * corner_area(0.15) * 2. * pi * 0.85;
+    for (const auto &c : std::vector<Case>{{0.4, 0, 0, false, false},
+                                           {1., 0, 0, false, false},
+                                           {0.4, 1, 1, false, false},
+                                           {1., 1, 1, false, false},
+                                           {1., 1, 0, true, false},
+                                           {0.4, 1, 0, false, true},
+                                           {1., 0, 1, false, true},
+                                           {1., 0, 0, true, true}})
         for (const bool outer : {true, false})
         {
             Model<T> m;
             const auto tb = square_tube(m, c.ro, c.exact || c.ro >= 1. ? 0.7 : 0.1, c.so, c.si, c.exact);
-            const auto before = census(m);
             const auto r = outer ? fillet_full_round(m, tb.s, std::vector<FaceId>{tb.outer}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.inner}, tight())
                                  : fillet_full_round(m, tb.s, std::vector<FaceId>{tb.inner}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.outer}, tight());
-            MESSAGE("tube " << c.ro << ", seams " << c.so << c.si << std::string(c.exact ? " (inner exact)" : "") << std::string(outer ? ", outer guide: " : ", inner guide: ")
-                            << (r ? "taken " + std::to_string(volume(m, tb.s) - volume(m, *r)) : r.error().message));
-            if (c.built)
-            {
-                ASSERT_TRUE(r.has_value());
-                expect_valid(m, *r);
-                ASSERT_EQ(n_faces(m, *r), n_faces(m, tb.s));
-            }
-            else
-            {
-                expect_refused(r, BuildErrc::NonGeneric, "the sides close across seams that the contacts cross at different stations of the loop");
-                ASSERT_EQ(census(m), before);
-            }
+            const std::string what = "tube " + std::to_string(c.ro) + ", seams " + std::to_string(c.so) + std::to_string(c.si) + (c.exact ? " (inner exact)" : "") +
+                                     (c.moved ? " (moved)" : "") + (outer ? ", outer guide" : ", inner guide");
+            INFO(what << ": " << (r ? std::string("built") : r.error().message));
+            ASSERT_TRUE(r.has_value());
+            expect_valid(m, *r);
+            ASSERT_EQ(n_faces(m, *r), n_faces(m, tb.s));
+            T edge_tol{}, gap{};
+            for (auto e : explore<EdgeId>(m, ShapeId{*r}))
+                edge_tol = std::max(edge_tol, m.edge(e).tol);
+            // (the largest distance of a pcurve on its surface from its edge, 200 points each)
+            for (auto f : explore<FaceId>(m, ShapeId{*r}))
+                for (auto w : m.face(f).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        if (const auto &ed = m.edge(ce.edge); !ed.degenerate && ce.pcurve)
+                            for (int i = 0; i <= 200; ++i)
+                            {
+                                const T t = ed.u1 + (ed.u2 - ed.u1) * T(i) / 200.;
+                                const auto uv = ce.pcurve->value(t);
+                                gap = std::max(gap, norm(m.face(f).surface->value(uv[0], uv[1]) - ed.curve->value(t)));
+                            }
+            const T taken = volume(m, tb.s) - volume(m, *r);
+            MESSAGE(what << ": taken " << taken << ", largest edge tolerance " << edge_tol << ", largest pcurve gap " << gap);
+            ASSERT_LE(gap, edge_tol);
+            ASSERT_LE(edge_tol, 1e-5);
+            // (the inner side a cylinder: its face integrates within 1e-7, seams aligned or not)
+            if (c.ro >= 1.)
+                ASSERT_NEAR(taken, round_taken, c.exact ? 2e-7 : 1e-8);
         }
+}
+
+TEST(tests_brep_full_round, tube_seam_not_moved)
+{
+    // the geometry alone does not move a seam (no copy to move it on): offset seams still refused
+    {
+        Model<T> m;
+        const auto tb = square_tube(m, 0.4, 0.1, 1, 0, false);
+        const auto g = full_round_geometry(m, tb.s, tb.outer, tb.top, tb.inner, tight());
+        ASSERT_FALSE(g.has_value());
+        ASSERT_NE(g.error().message.find("cross at different stations of the loop"), std::string::npos);
+    }
+    // a seam to move on a side that is not a band between two closed edges (its other edge split
+    // in two): refused, saying so; the model unchanged
+    Model<T> m;
+    const auto tb = square_tube(m, 0.4, 0.1, 1, 0, false);
+    EdgeId bottom{};
+    for (auto e : explore<EdgeId>(m, ShapeId{tb.inner}))
+        if (const auto &ed = m.edge(e); ed.v1 == ed.v2 && ed.curve->value(ed.u1)[2] < 0.5)
+            bottom = e;
+    ASSERT_TRUE(bottom.valid());
+    const auto &eb = m.edge(bottom);
+    (void)unwrap(split_edge(m, bottom, eb.u1 + 0.3 * (eb.u2 - eb.u1)));
+    expect_valid(m, tb.s);
+    const auto before = census(m);
+    expect_refused(fillet_full_round(m, tb.s, std::vector<FaceId>{tb.outer}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.inner}, tight()), BuildErrc::NonGeneric,
+                   "is not a band between its edge with the middle face and one other closed edge");
+    ASSERT_EQ(census(m), before);
 }
 
 
