@@ -724,7 +724,8 @@ dernière :
     fermée du côté repartant de la nouvelle couture (mêmes arêtes et sommets
     qu'avec les coutures alignées) ; refusé selon l'ordre des côtés quand le
     second n'est pas une bande et le premier en est une (le message conseille
-    de les permuter ; PR 5, § 9, point 6) ;
+    de les permuter ; aucun n'en étant une, d'aligner les coutures ; PR 5, § 9,
+    point 6) ;
   - **constaté à la revue de la PR 5, antérieur (chemin de la PR 4)** : une paroi
     B-spline fermée dont un nœud est à 10⁻¹⁰ de sa propre couture est refusée,
     coutures alignées ou non (« no ball touches… », parfois le message d'une

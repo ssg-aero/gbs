@@ -1862,6 +1862,33 @@ namespace gbs::brep
         }
 
         /**
+         * The seam edge and the other closed edge of the side f, a band between its closed edge
+         * top with M and one other closed edge, joined by its seam edge (one wire: those two edges
+         * and the seam twice), the side whose seam `move_seam` moves; nullopt otherwise.
+         */
+        template <std::floating_point T>
+        auto band_edges(const Model<T> &m, FaceId f, EdgeId top) -> std::optional<std::array<EdgeId, 2>>
+        {
+            if (m.face(f).wires.size() != 1)
+                return std::nullopt;
+            const auto &old = m.wire(m.face(f).wires.front()).coedges;
+            if (old.size() != 4)
+                return std::nullopt;
+            std::optional<EdgeId> seam, bottom;
+            for (const auto &ce : old)
+            {
+                const auto n = std::ranges::count_if(old, [&](const CoEdge<T> &x) { return x.edge == ce.edge; });
+                if (n == 2)
+                    seam = ce.edge;
+                else if (ce.edge != top)
+                    bottom = ce.edge;
+            }
+            if (!seam || !bottom || m.edge(top).v1 != m.edge(top).v2 || m.edge(*bottom).v1 != m.edge(*bottom).v2 || !std::ranges::contains(old, top, &CoEdge<T>::edge))
+                return std::nullopt;
+            return std::array<EdgeId, 2>{*seam, *bottom};
+        }
+
+        /**
          * The seam of the side mv.side moved on the copy ns (PR 5 of stage 8), before M collapses:
          * the side a band between its edge with M and one other closed edge, joined by its seam
          * edge (one wire: those two edges and the seam twice); refused otherwise. Its surface
@@ -1878,28 +1905,21 @@ namespace gbs::brep
         {
             const FaceId f = qc.f[mv.side];
             const EdgeId top = qc.guide[mv.side == 0 ? 0 : 1];
+            // (the seam moved is that of the side given second: given first, the seam of the other
+            // would be the one moved, advised only if the other is a band; code review of a8861f9)
             auto not_a_band = [&] [[noreturn]] () {
+                const bool other_band = band_edges(m, qc.f[mv.side == 0 ? 2 : 0], qc.guide[mv.side == 0 ? 1 : 0]).has_value();
                 blend_detail::refuse<T>(op,
-                                        "a side whose seam would move is not a band between its edge with the middle face and one other closed edge "
-                                        "(not handled): give the other side first (its seam is then the one moved), or align the seams of the sides",
+                                        std::string("a side whose seam would move is not a band between its edge with the middle face and one other closed edge (not handled): ") +
+                                            (other_band ? "give this side first (the seam of the other is then the one moved), or align the seams of the sides"
+                                                        : "align the seams of the sides"),
                                         {f});
             };
-            if (m.face(f).wires.size() != 1)
+            const auto band = band_edges(m, f, top);
+            if (!band)
                 not_a_band();
             const auto old = m.wire(m.face(f).wires.front()).coedges;
-            if (old.size() != 4)
-                not_a_band();
-            std::optional<EdgeId> seam, bottom;
-            for (const auto &ce : old)
-            {
-                const auto n = std::ranges::count_if(old, [&](const CoEdge<T> &x) { return x.edge == ce.edge; });
-                if (n == 2)
-                    seam = ce.edge;
-                else if (ce.edge != top)
-                    bottom = ce.edge;
-            }
-            if (!seam || !bottom || m.edge(top).v1 != m.edge(top).v2 || m.edge(*bottom).v1 != m.edge(*bottom).v2 || !std::ranges::contains(old, top, &CoEdge<T>::edge))
-                not_a_band();
+            const auto [seam, bottom] = *band;
             const auto srf = moved_surface(m.face(f).surface, mv, f, op);
             const std::size_t d = mv.d;
             // (the parameter of a closed edge of the side where its pcurve there reaches u0, modulo the period)
@@ -1931,7 +1951,7 @@ namespace gbs::brep
                 not_a_band();
             };
             const auto &ct = *std::ranges::find(old, top, &CoEdge<T>::edge);
-            const auto &cb = *std::ranges::find(old, *bottom, &CoEdge<T>::edge);
+            const auto &cb = *std::ranges::find(old, bottom, &CoEdge<T>::edge);
             const T t_top = at_u0(ct), t_bot = at_u0(cb);
             const T v_top = ct.pcurve->value(t_top)[1 - d], v_bot = cb.pcurve->value(t_bot)[1 - d];
             // the edge with M from where the new seam meets it
@@ -1946,7 +1966,7 @@ namespace gbs::brep
             // (the vertex of the other closed edge ending another edge of the solid than the old seam:
             // the seam of another closed face there, a wall in two bands one on the other; the
             // vertex stays, the edge is split at the new seam instead, code review of PR 5)
-            const VertexId vb_old = m.edge(*bottom).v1;
+            const VertexId vb_old = m.edge(bottom).v1;
             bool pinned = false;
             {
                 const blend_detail::SolidView<T> sv0{m, ns};
@@ -1954,19 +1974,19 @@ namespace gbs::brep
                     if (fu.face != f)
                         for (auto wid : m.face(fu.face).wires)
                             for (const auto &ce : m.wire(wid).coedges)
-                                if (ce.edge != *bottom && ce.edge != *seam && (m.edge(ce.edge).v1 == vb_old || m.edge(ce.edge).v2 == vb_old))
+                                if (ce.edge != bottom && ce.edge != seam && (m.edge(ce.edge).v1 == vb_old || m.edge(ce.edge).v2 == vb_old))
                                     pinned = true;
             }
             // the other closed edge starting where the new seam meets it: its curve and its pcurve in
             // its other face restarted there (exact); its pcurve on the side computed again with it
             if (!pinned)
             {
-                auto &eb = m.edge(*bottom);
+                auto &eb = m.edge(bottom);
                 const T lb = eb.u2 - eb.u1;
                 auto c = restarted<T, 3>(eb.curve, eb.u1, eb.u2, t_bot, m.face(f).surface.get(), srf);
                 if (!c)
                     blend_detail::refuse<T>(op, "the other closed edge of a side whose seam would move is on a curve that cannot start elsewhere (not handled): align the seams of the sides",
-                                            {*bottom});
+                                            {bottom});
                 const blend_detail::SolidView<T> sv0{m, ns};
                 for (const auto &fu : sv0.faces())
                 {
@@ -1974,39 +1994,39 @@ namespace gbs::brep
                         continue;
                     for (auto wid : m.face(fu.face).wires)
                         for (auto &ce : m.wire(wid).coedges)
-                            if (ce.edge == *bottom)
+                            if (ce.edge == bottom)
                             {
                                 auto pc = restarted<T, 2>(ce.pcurve, eb.u1, eb.u2, t_bot);
                                 if (!pc)
                                     blend_detail::refuse<T>(op, "the other closed edge of a side whose seam would move has a pcurve that cannot start elsewhere (not handled): align the seams of the sides",
-                                                            {*bottom});
+                                                            {bottom});
                                 ce.pcurve = pc;
                             }
                 }
                 const auto vb = m.add(Vertex<T>{c->value(t_bot), std::max(eb.tol, m.vertex(eb.v1).tol)});
-                auto &eb2 = m.edge(*bottom);
+                auto &eb2 = m.edge(bottom);
                 eb2.curve = c, eb2.u1 = t_bot, eb2.u2 = t_bot + lb, eb2.v1 = vb, eb2.v2 = vb;
                 // (the bounds of the curve restarted: exactly those, see `restarted`)
                 if (const auto bc = c->bounds(); std::abs(bc[1] - eb2.u2) <= T(1e-12) * (T(1) + std::abs(eb2.u2)))
                     eb2.u2 = std::min(eb2.u2, bc[1]);
             }
             // pinned: split where the new seam meets it (`split_edge`, in the wires of both faces)
-            const VertexId vb_new = pinned ? unwrap(split_edge(m, *bottom, t_bot)).vertex : m.edge(*bottom).v1;
+            const VertexId vb_new = pinned ? unwrap(split_edge(m, bottom, t_bot)).vertex : m.edge(bottom).v1;
             // the new seam: the segment at u0 from the other edge up to the edge with M
             point<T, 2> pb{}, pt{};
             pb[d] = mv.u0, pb[1 - d] = v_bot, pt[d] = mv.u0, pt[1 - d] = v_top;
             const auto seg = std::make_shared<BSCurve<T, 2>>(points_vector<T, 2>{pb, pt}, std::vector<T>{0., 0., 1., 1.}, 1);
-            const auto e_seam = m.add(Edge<T>{std::make_shared<CurveOnSurface<T, 3>>(seg, srf), T(0), T(1), vb_new, vt, m.edge(*seam).tol});
+            const auto e_seam = m.add(Edge<T>{std::make_shared<CurveOnSurface<T, 3>>(seg, srf), T(0), T(1), vb_new, vt, m.edge(seam).tol});
             // the wire of the side, the same co-edges in the same senses: the edge with M, the new
             // seam in the sense of the old one (from the edge with M down, or up), the other closed
             // edge from its new vertex
-            const bool seam_down = m.edge(*seam).v1 == et.v1;
+            const bool seam_down = m.edge(seam).v1 == et.v1;
             std::vector<OrientedEdge> oes;
             for (const auto &ce : old)
             {
                 if (ce.edge == top)
                     oes.push_back({top2, ce.orient});
-                else if (ce.edge == *seam)
+                else if (ce.edge == seam)
                 {
                     const bool down = (ce.orient == Orientation::Forward) == seam_down;
                     oes.push_back({e_seam, down ? Orientation::Reversed : Orientation::Forward});
@@ -2018,7 +2038,7 @@ namespace gbs::brep
                     // (its two pieces as `split_edge` left them in the wire of the side, from the new seam)
                     std::vector<OrientedEdge> run;
                     for (const auto &x : m.wire(m.face(f).wires.front()).coedges)
-                        if (x.edge != top && x.edge != *seam)
+                        if (x.edge != top && x.edge != seam)
                             run.push_back({x.edge, x.orient});
                     auto start_of = [&](const OrientedEdge &x) { return x.orient == Orientation::Forward ? m.edge(x.edge).v1 : m.edge(x.edge).v2; };
                     std::ranges::rotate(run, std::ranges::find_if(run, [&](const OrientedEdge &x) { return start_of(x) == vb_new; }));
@@ -2038,7 +2058,7 @@ namespace gbs::brep
             for (auto wid : m.face(f).wires)
                 m.erase(wid);
             m.erase(f);
-            m.erase(*seam);
+            m.erase(seam);
             m.erase(top);
             qc.f[mv.side] = fu.face;
             qc.guide[mv.side == 0 ? 0 : 1] = top2;

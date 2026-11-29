@@ -67,14 +67,14 @@ namespace
         ASSERT_NE(r.error().message.find(why), std::string::npos);
     }
 
-    /// The face of s through p (its surface within 1e-7, p inside it).
-    FaceId face_near(const Model<T> &m, SolidId s, const point<T, 3> &p)
+    /// The face of s through p (its surface within 1e-7 S, p inside it), the model of size S.
+    FaceId face_near(const Model<T> &m, SolidId s, const point<T, 3> &p, T S = 1.)
     {
         for (auto f : explore<FaceId>(m, ShapeId{s}))
         {
             const auto &srf = *m.face(f).surface;
             const auto y = extrema_surf_pnt(srf, p, 1e-12, std::array<std::size_t, 2>{20, 20});
-            if (y[2] < 1e-7 && classify(m, f, point<T, 2>{y[0], y[1]}, 1e-7) == Location::In)
+            if (y[2] < 1e-7 * S && classify(m, f, point<T, 2>{y[0], y[1]}, 1e-7 * S) == Location::In)
                 return f;
         }
         return FaceId{};
@@ -2192,8 +2192,8 @@ TEST(tests_brep_full_round, disc_cavity)
 
 namespace
 {
-    /// The end of a round tube (radii 1 and 0.7, height 1), its walls rational circles extruded from the angles a_out and a_in.
-    Tube round_tube(Model<T> &m, T a_out, T a_in)
+    /// The end of a round tube (radii S and 0.7 S, height S), its walls rational circles extruded from the angles a_out and a_in.
+    Tube round_tube(Model<T> &m, T a_out, T a_in, T S = 1.)
     {
         auto loop = [&](T R, T a0, bool reversed) {
             auto c = std::make_shared<BSCurveRational<T, 3>>(build_circle_arc<T>(R, a0, a0 + 2. * pi, ax2<T, 3>{{{0., 0., 0.}, Z, X}}));
@@ -2203,10 +2203,11 @@ namespace
             const auto v = unwrap(make_vertex(m, c->value(u1)));
             return unwrap(make_wire(m, std::vector<EdgeId>{unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{c}, u1, u2, v, v))}));
         };
-        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2., 2., -2., 2.}), loop(1., a_out, false),
-                                        std::vector<WireId>{loop(0.7, a_in, true)}));
-        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
-        return {s, face_near(m, s, {-0.7 * std::cos(0.1), 0.7 * std::sin(0.1), 0.5}), face_near(m, s, {0., -0.85, 1.}), face_near(m, s, {-std::cos(0.1), std::sin(0.1), 0.5})};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2. * S, 2. * S, -2. * S, 2. * S}), loop(S, a_out, false),
+                                        std::vector<WireId>{loop(0.7 * S, a_in, true)}));
+        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., S}));
+        return {s, face_near(m, s, {-0.7 * S * std::cos(0.1), 0.7 * S * std::sin(0.1), 0.5 * S}, S), face_near(m, s, {0., -0.85 * S, S}, S),
+                face_near(m, s, {-S * std::cos(0.1), S * std::sin(0.1), 0.5 * S}, S)};
     }
 
     T shortest_edge(const Model<T> &m, SolidId s)
@@ -2518,8 +2519,12 @@ TEST(tests_brep_full_round, tube_in_two_bands)
                 if (!inner_first)
                 {
                     const auto before = census(m);
-                    expect_refused(fillet_full_round(m, s, std::vector<FaceId>{out1}, std::vector<FaceId>{top}, std::vector<FaceId>{in1}, tight()), BuildErrc::NonGeneric,
-                                   "is not a band between its edge with the middle face and one other closed edge (not handled): give the other side first");
+                    const auto r0 = fillet_full_round(m, s, std::vector<FaceId>{out1}, std::vector<FaceId>{top}, std::vector<FaceId>{in1}, tight());
+                    expect_refused(r0, BuildErrc::NonGeneric,
+                                   "is not a band between its edge with the middle face and one other closed edge (not handled): give this side first (the seam of the other is then "
+                                   "the one moved), or align the seams of the sides");
+                    // (the side named the one given second, in1: given first, it builds below; code review of a8861f9)
+                    ASSERT_TRUE(std::ranges::contains(r0.error().shapes, ShapeId{in1}));
                     ASSERT_EQ(census(m), before);
                     continue;
                 }
@@ -2540,6 +2545,35 @@ TEST(tests_brep_full_round, tube_in_two_bands)
                 MESSAGE(what << ": both ends, taken - 2 Pappus " << taken - 2. * taken0);
                 ASSERT_NEAR(taken, 2. * taken0, lower_bspline ? 1e-8 : 1e-7);
             }
+}
+
+TEST(tests_brep_full_round, tube_in_two_bands_neither_a_band)
+{
+    // code review of a8861f9: the tube in two bands, the outer wall of the lower band from pi
+    // and of the upper one from pi / 2, both inner walls as in `tube_in_two_bands`: the edges of
+    // both walls of the upper band between the bands cut by the fuse, neither side a band.
+    // Refused in both orders, the message advising only to align the seams (not to give the
+    // other side first, refused the same), the side given second named, the model unchanged
+    for (const bool inner_first : {true, false})
+    {
+        Model<T> m;
+        const auto a = tube_band(m, pi, 0.5 * pi, true, 0.), b = tube_band(m, 0.5 * pi, 0., true, 1.);
+        const auto fu = unwrap(fuse(m, ShapeId{a}, ShapeId{b}));
+        ASSERT_EQ(fu.solids.size(), 1u);
+        const SolidId s = fu.solids.front();
+        expect_valid(m, s);
+        const auto in1 = face_near(m, s, {-0.7 * std::cos(0.1), 0.7 * std::sin(0.1), 1.5}), top = face_near(m, s, {0., -0.85, 2.}),
+                   out1 = face_near(m, s, {-std::cos(0.1), std::sin(0.1), 1.5});
+        ASSERT_TRUE(top.valid() && in1.valid() && out1.valid());
+        const auto before = census(m);
+        const auto r = inner_first ? fillet_full_round(m, s, std::vector<FaceId>{in1}, std::vector<FaceId>{top}, std::vector<FaceId>{out1}, tight())
+                                   : fillet_full_round(m, s, std::vector<FaceId>{out1}, std::vector<FaceId>{top}, std::vector<FaceId>{in1}, tight());
+        INFO((inner_first ? "inner wall first: " : "outer wall first: ") << (r ? std::string("built") : r.error().message));
+        expect_refused(r, BuildErrc::NonGeneric, "is not a band between its edge with the middle face and one other closed edge (not handled): align the seams of the sides");
+        ASSERT_EQ(r.error().message.find("first"), std::string::npos);
+        ASSERT_TRUE(std::ranges::contains(r.error().shapes, ShapeId{inner_first ? out1 : in1}));
+        ASSERT_EQ(census(m), before);
+    }
 }
 
 TEST(tests_brep_full_round, tube_seam_near_a_knot)
@@ -2568,6 +2602,36 @@ TEST(tests_brep_full_round, tube_seam_near_a_knot)
             const T taken = volume(m, tb.s) - volume(m, *r);
             MESSAGE(what.str() << ": taken - Pappus " << taken - taken0 << ", tori " << faces_on<ToroidalSurface<T>>(m, *r).size());
             ASSERT_NEAR(taken, taken0, 1e-8);
+        }
+}
+
+TEST(tests_brep_full_round, tube_seam_near_a_knot_at_large_scale)
+{
+    // code review of a8861f9: the tube of `tube_seam_near_a_knot` 1000 times larger (a tube of
+    // 1 m in mm), at the default tol (1e-6): the contact crossing the seam of a wall 2e-9 or 5e-9
+    // rad past its box (2e-6 or 5e-6 in space, beyond tol, within 1e-9 of a period) is on the
+    // face across its seam, brought in (refused "a contact runs off its face" at a8861f9). Both
+    // orders: built, valid, the edges and vertices of aligned seams, Pappus
+    const T S = 1000., taken0 = 2. * corner_area(0.15) * 2. * pi * 0.85 * S * S * S;
+    for (const T delta : {2e-9, 5e-9})
+        for (const bool outer : {true, false})
+        {
+            Model<T> m;
+            const auto tb = round_tube(m, 0., 0.5 * pi + delta, S);
+            ASSERT_TRUE(tb.inner.valid() && tb.top.valid() && tb.outer.valid());
+            const auto r = outer ? fillet_full_round(m, tb.s, std::vector<FaceId>{tb.outer}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.inner})
+                                 : fillet_full_round(m, tb.s, std::vector<FaceId>{tb.inner}, std::vector<FaceId>{tb.top}, std::vector<FaceId>{tb.outer});
+            std::ostringstream what;
+            what << "S " << S << ", delta " << delta << (outer ? ", outer guide" : ", inner guide");
+            INFO(what.str() << ": " << (r ? std::string("built") : r.error().message));
+            ASSERT_TRUE(r.has_value());
+            expect_valid(m, *r);
+            ASSERT_EQ(explore<EdgeId>(m, ShapeId{*r}).size(), 7u);
+            ASSERT_EQ(explore<VertexId>(m, ShapeId{*r}).size(), 4u);
+            ASSERT_GT(shortest_edge(m, *r), 0.1 * S);
+            const T taken = volume(m, tb.s) - volume(m, *r);
+            MESSAGE(what.str() << ": (taken - Pappus) / Pappus " << (taken - taken0) / taken0);
+            ASSERT_NEAR(taken / taken0, 1., 1e-10);
         }
 }
 
@@ -2605,6 +2669,70 @@ TEST(tests_brep_full_round, into_face_on_a_partial_face_of_large_radius)
         INFO("R " << c.R << ", " << c.over << " rad past the box (" << c.over * c.R << " in space)");
         ASSERT_EQ(classify(m, g, uv, tol), Location::Out);
         ASSERT_EQ(classify(m, g, fillet_detail::into_face(per, fbox, uv, &srf, tol), tol) == Location::Out, !c.on);
+    }
+    // a full cylinder (a disk of radius R extruded, its box the period): a point past either end
+    // of its box by `over` radians, beyond tol in space (2e-6 to 5e-5) but within 1e-9 of a
+    // period, is on the face across its seam, brought in, with or without the surface (code
+    // review of a8861f9: out at a8861f9 from R = 1000)
+    for (const auto &c : std::vector<std::array<T, 2>>{{1000., 2e-9}, {1000., 5e-9}, {10000., 5e-9}})
+    {
+        Model<T> m;
+        const T R = c[0], over = c[1];
+        const auto w = unwrap(make_wire(m, std::vector<EdgeId>{unwrap(make_edge(m, std::make_shared<EllipseCurve<T>>(R, R, ax2<T, 3>{{{0., 0., 0.}, Z, X}})))}));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2. * R, 2. * R, -2. * R, 2. * R}), w));
+        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
+        const auto walls = faces_on<CylindricalSurface<T>>(m, s);
+        ASSERT_EQ(walls.size(), 1u);
+        const auto g = walls.front();
+        const auto &srf = *m.face(g).surface;
+        const auto fbox = classify_detail::face_uv_box(m, g);
+        const auto per = fillet_detail::periods_of(srf, tol);
+        ASSERT_NEAR(fbox[1] - fbox[0], per[0], 1e-12);
+        for (const T at : {fbox[0] - over, fbox[1] + over})
+        {
+            const point<T, 2> uv{at, (fbox[2] + fbox[3]) / 2.};
+            INFO("full cylinder, R " << R << ", " << over << " rad past the " << std::string(at < fbox[0] ? "start" : "end") << " of its box (" << over * R << " in space)");
+            ASSERT_EQ(classify(m, g, uv, tol), Location::Out);
+            ASSERT_NE(classify(m, g, fillet_detail::into_face(per, fbox, uv, &srf, tol), tol), Location::Out);
+            ASSERT_NE(classify(m, g, fillet_detail::into_face(per, fbox, uv), tol), Location::Out);
+        }
+    }
+}
+
+TEST(tests_brep_full_round, fillet_off_a_partial_face_of_large_radius)
+{
+    // code review of a8861f9: the effect of the limit in space of `into_face` on the whole path.
+    // A block whose top is a partial cylinder of radius R = 1000 (its axis along z, 1000 below),
+    // the edge between it and the right side rounded (r = 0.1, default tol): the contact on the
+    // top a closed form (the ball 0.1 from the side, R - 0.1 from the axis). The top ending
+    // `over` before that contact (3e-6 and 5e-6 in space: beyond tol, within 1e-9 of a period):
+    // the contact off its face, refused "a contact runs off its face" (with the rule of a93783a,
+    // brought onto the face, not refused so), the model unchanged
+    const T R = 1000., r = 0.1;
+    for (const T over : {3e-6, 5e-6})
+    {
+        Model<T> m;
+        const T a0 = 0.5 * pi - 0.05 / R, x0 = R * std::cos(a0), xc = x0 - r;
+        const T ac = std::acos(xc / (R - r)), a1 = ac - over / R;
+        const ax2<T, 3> ax{{{0., -R, 0.}, Z, X}};
+        auto arc = std::make_shared<EllipseCurve<T>>(R, R, ax, a0, a1);
+        const auto p0 = arc->value(a0), p1 = arc->value(a1);
+        const point<T, 3> q1{p1[0], -1., 0.}, q0{p0[0], -1., 0.};
+        const auto v0 = unwrap(make_vertex(m, p0)), v1 = unwrap(make_vertex(m, p1)), w1 = unwrap(make_vertex(m, q1)), w0 = unwrap(make_vertex(m, q0));
+        const std::vector<EdgeId> edges{unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{arc}, a0, a1, v0, v1)), unwrap(make_edge(m, v1, w1)), unwrap(make_edge(m, w1, w0)),
+                                        unwrap(make_edge(m, w0, v0))};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2., 2., -2., 2.}), unwrap(make_wire(m, edges))));
+        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
+        expect_valid(m, s);
+        std::optional<EdgeId> e;
+        for (auto x : explore<EdgeId>(m, ShapeId{s}))
+            if (const auto &ed = m.edge(x); ed.curve && norm(ed.curve->value(0.5 * (ed.u1 + ed.u2)) - point<T, 3>{p0[0], p0[1], 0.5}) < 1e-9)
+                e = x;
+        ASSERT_TRUE(e.has_value());
+        const auto before = census(m);
+        INFO("the top ending " << over << " before the contact");
+        expect_refused(fillet(m, s, std::vector<EdgeId>{*e}, r), BuildErrc::NonGeneric, "a contact runs off its face");
+        ASSERT_EQ(census(m), before);
     }
 }
 

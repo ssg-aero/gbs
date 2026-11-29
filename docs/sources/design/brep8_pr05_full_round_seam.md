@@ -121,19 +121,24 @@ Le congé suit alors le chemin des coutures alignées de la PR 4.
 « a side whose seam would move is not a band between its edge with the middle
 face and one other closed edge (not handled): align the seams of the sides » :
 un côté à plusieurs fils, ou dont l'autre bord est coupé en plusieurs arêtes.
-Testé (le fond de la paroi intérieure coupé en deux ; la paroi intérieure du
-haut d'un tube en deux bandes, dont l'arête entre les bandes est coupée par la
-fusion), le modèle inchangé.
+La couture déplacée est toujours celle de F₂, et le refus nomme cette face ;
+quand F₁ est une bande (`band_edges`, les conditions mêmes de `move_seam`), le
+message conseille d'abord de donner ce côté en premier : « give this side first
+(the seam of the other is then the one moved), or align the seams of the
+sides » (§ 9, point 6). Testé (le fond de la paroi intérieure coupé en deux ; la
+paroi intérieure du haut d'un tube en deux bandes, dont l'arête entre les
+bandes est coupée par la fusion ; les deux parois du haut coupées, aucun côté
+une bande, le seul conseil d'aligner), le modèle inchangé.
 
 ## 5. Ce qui ne change pas
 
-`blend.h`, `fillet.h`, `face_blend.h`, l'API, les bindings Python et la
+`blend.h`, `fillet.h` hors `fillet_detail::into_face` (§ 10), `face_blend.h`, l'API, les bindings Python et la
 galerie (aucune API visible ne change). Les cas de la PR 4 et du correctif de
 l'ordre des côtés (#258) restent verts, sans changement de tolérance.
 
 ## 6. Tests
 
-`tests_brep_full_round` : 51 cas (42 avant la PR), 10 233 assertions.
+`tests_brep_full_round` : 54 cas (42 avant la PR), 10 319 assertions.
 
 | Cas | Attendu | Mesuré |
 |---|---|---|
@@ -147,9 +152,13 @@ l'ordre des côtés (#258) restent verts, sans changement de tolérance.
 | paroi intérieure fermée en v (surface transposée, pcourbes échangées ; `tube_seam_moved_in_v`) | construit, valide, Pappus ; la couture déplacée en v quand elle est F₂ | vérifiés, à 10⁻⁸ |
 | paroi intérieure carrée à coins vifs, coutures écartées ou alignées (`tube_with_a_sharp_inner_wall`) | refus « no ball », modèle inchangé | vérifié |
 | tube en deux bandes empilées (bande du dessous cylindrique ou B-spline, deux ordres de fusion ; `tube_in_two_bands`) : paroi intérieure d'abord | le haut construit (l'arête entre les bandes coupée), puis le bas ; valides, Pappus | vérifiés, à 3·10⁻¹⁵ |
-| les mêmes, paroi extérieure d'abord | refus « not a band » qui conseille de passer l'autre côté en premier, modèle inchangé | vérifié |
+| les mêmes, paroi extérieure d'abord | refus « not a band » nommant la paroi intérieure (F₂) et conseillant de la donner en premier, modèle inchangé | vérifié |
+| le haut du tube en deux bandes, les deux parois coupées entre les bandes (`tube_in_two_bands_neither_a_band`), deux ordres | refus « not a band » conseillant seulement d'aligner les coutures, F₂ nommée, modèle inchangé | vérifié |
 | `into_face` sur un cylindre partiel de rayon 1, 1 000, 10 000 (`into_face_on_a_partial_face_of_large_radius`) | un point au-delà de la boîte : dehors au-delà de tol dans l'espace, sur le bord en deçà | vérifié |
+| les mêmes, cylindre complet de rayon 1 000, 10 000, un point de 2·10⁻⁹ à 5·10⁻⁹ rad au-delà de l'un ou l'autre bout de la boîte | dedans (de l'autre côté de la couture), avec ou sans la surface | vérifié |
+| bloc dont le dessus est un cylindre partiel de rayon 1 000, finissant 3·10⁻⁶ et 5·10⁻⁶ avant le contact d'un congé de 0,1 (`fillet_off_a_partial_face_of_large_radius`) | refus « a contact runs off its face », modèle inchangé | vérifié (avec la règle de a93783a : refus « a contact meets the face at an end of its edge ») |
 | couture à δ d'un nœud de F₂, δ de ±10⁻¹³ à 10⁻⁸ et ±10⁻⁶, deux guides (`tube_seam_near_a_knot`) | construits, valides, 7 arêtes et 4 sommets, Pappus à 10⁻⁸ | vérifiés (écart 8·10⁻¹⁰ au plus, à 10⁻⁸) |
+| le même tube 1 000 fois plus grand, tol par défaut (10⁻⁶), δ = 2·10⁻⁹ et 5·10⁻⁹, deux guides (`tube_seam_near_a_knot_at_large_scale`) | construits, valides, 7 arêtes et 4 sommets, Pappus à 10⁻¹⁰ en relatif | vérifiés (10⁻¹³ au plus) |
 | `full_round_geometry` sur des coutures tournées | refus de la PR 4 | vérifié |
 | un seul côté fermé (disque, gorge), couture inclinée, coutures alignées | inchangés | inchangés |
 
@@ -196,8 +205,10 @@ coutures en vert.
    est déplacée. Quand F₂ n'est pas une bande et que F₁ en est une (le haut
    d'un tube en deux bandes, paroi extérieure d'abord : l'arête entre les
    bandes de la paroi intérieure coupée par la fusion), le congé est refusé
-   alors que l'autre ordre le construit ; le message conseille de passer
-   l'autre côté en premier (testé). Déplacer dans ce cas la couture de F₁ (la
+   alors que l'autre ordre le construit ; le message, qui nomme F₂, conseille
+   de donner ce côté-là en premier (la couture de F₁ est alors celle qui
+   bouge), seulement si F₁ est une bande, d'aligner les coutures sinon
+   (testé). Déplacer dans ce cas la couture de F₁ (la
    boucle partant de la traversée de F₂ ; `move_seam` prend déjà le côté en
    paramètre, le plan de `geometry` est à faire dans les deux sens, plus les
    tests) : environ 2 h. *Recommandé* : le refus avec ce conseil pour cette PR,
@@ -238,7 +249,19 @@ de la tolérance ; au-delà, sans recalage, il revient à 10⁻¹⁵.
 
 | Point | Correction | Test |
 |---|---|---|
-| Mineur : `into_face` ramenait sur la boîte tout point à moins de 10⁻⁹ d'une période au-delà, sur une face périodique partielle aussi : sur un cylindre de rayon 1 000 (10 000), un contact sorti de 5·10⁻⁶ (5·10⁻⁵) passait | le recalage, seulement pour `check_on_face`, limité aussi à tol dans l'espace (la vitesse de la surface au bord fois le pas) ; sans surface donnée, `into_face` ne recale pas (les autres appels, comme avant a93783a) | `into_face_on_a_partial_face_of_large_radius` (rayons 1, 1 000, 10 000 : dehors au-delà de tol, sur le bord en deçà) ; `tube_seam_near_a_knot` inchangé |
+| Mineur : `into_face` ramenait sur la boîte tout point à moins de 10⁻⁹ d'une période au-delà, sur une face périodique partielle aussi : sur un cylindre de rayon 1 000 (10 000), un contact sorti de 5·10⁻⁶ (5·10⁻⁵) passait | le recalage, seulement pour `check_on_face`, limité aussi à tol dans l'espace (la vitesse de la surface au bord fois le pas) ; sans surface donnée, `into_face` ne recale pas (les autres appels, comme avant a93783a) | `into_face_on_a_partial_face_of_large_radius` (rayons 1, 1 000, 10 000 : dehors au-delà de tol, sur le bord en deçà) ; `tube_seam_near_a_knot` inchangé à l'échelle 1 seulement (la limite cassait le cas de la couture sur une face complète de grand rayon : relecture de a8861f9 ci-dessous) |
 | Mineur : le refus « not a band » des bandes empilées, paroi extérieure d'abord, ne disait pas que l'autre ordre construit | message : « give the other side first (its seam is then the one moved), or align the seams of the sides » ; la limite au § 9, point 6 | `tube_in_two_bands` (le message) |
 | Mineur : l'écart à l'exact dans la plage recalée | dit ci-dessus | `tube_seam_near_a_knot` (Pappus à 10⁻⁸) |
+
+### Relecture de a8861f9
+
+Deux importants, deux mineurs ; chacun corrigé avec son test, qui échoue sans
+le correctif.
+
+| Point | Cause, correction | Test |
+|---|---|---|
+| **Important** : sur une face fermée complète de grand rayon, un point à moins de 10⁻⁹ d'une période au-delà de la couture n'était plus ramené dès que R·δ dépasse tol (R > 160 à tol 10⁻⁶) : le tube de `tube_seam_near_a_knot` à l'échelle 1 000 (une pièce de 1 m en mm), tol par défaut, δ = 2·10⁻⁹ et 5·10⁻⁹, refusé « a contact runs off its face » dans les deux ordres | la limite dans l'espace de a8861f9, faite pour une face partielle, s'appliquait aussi à une boîte couvrant la période, où un point à lo − δ est sur la face, de l'autre côté de la couture (hi − δ). Une boîte couvrant la période (à 10⁻⁹ près) : le point ramené par la période de ce côté-là, puis sur la boîte, sans condition d'espace ; la limite reste pour une boîte partielle. Le point est le même point de la surface (pas un recalage de δ sur le bord). Cela vaut aussi sans surface, donc pour l'appel de la balle sur la face du milieu (`full_round.h`, `geometry`) : voulu, un point à moins de 10⁻⁹ d'une période de la couture d'une face fermée complète y est sur la face (comme en a93783a ; une face partielle sans surface reste comme sur master) ; sans régression (suites des congés vertes) | `tube_seam_near_a_knot_at_large_scale` (S = 1 000, tol 10⁻⁶, δ = 2·10⁻⁹ et 5·10⁻⁹, deux ordres : construits, valides, Pappus) ; `into_face_on_a_partial_face_of_large_radius` (cylindre complet de rayon 1 000 et 10 000, un point au-delà de chaque bout : dedans, avec ou sans la surface). À a8861f9 : refusé, et dehors |
+| **Important** : le conseil du refus « not a band » était inversé : il nomme F₂ (la couture déplacée est toujours la sienne) et disait « give the other side first (its seam is then the one moved) », soit l'ordre déjà donné | message : « give this side first (the seam of the other is then the one moved), or align the seams of the sides » | `tube_in_two_bands` (le texte, et la face nommée : la paroi intérieure, qui construit donnée en premier) |
+| Mineur : le conseil de permuter donné sans savoir si l'autre côté est une bande ; aucun ne l'étant, deux refus se renvoyaient l'un à l'autre | `band_edges`, extrait des conditions de `move_seam` (qui s'en sert) ; le conseil de permuter seulement si F₁ en est une, sinon « align the seams of the sides » | `tube_in_two_bands_neither_a_band` (les deux parois du haut coupées par la fusion, deux ordres : le seul conseil d'aligner, F₂ nommée, modèle inchangé) |
+| Mineur : la limite dans l'espace testée sur la fonction seule | un test de bout en bout sur un congé ordinaire (`fillet`, par `check_on_face`), la face partielle finissant juste avant le contact | `fillet_off_a_partial_face_of_large_radius` (rayon 1 000, congé de 0,1, le dessus finissant 3·10⁻⁶ et 5·10⁻⁶ avant le contact calculé en forme close : refus « a contact runs off its face », modèle inchangé ; avec la règle de a93783a, ramené, refus « a contact meets the face at an end of its edge ») |
 

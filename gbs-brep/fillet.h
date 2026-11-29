@@ -670,10 +670,14 @@ namespace gbs::brep
 
         /**
          * u and v of a pcurve point brought into the box of the face by its periods `per`
-         * (`periods_of`). Given its surface s and tol: a point still past the box by less than
-         * 1e-9 of a period and tol in space (its speed there times the step) brought onto it (a
-         * contact crossing the seam at a station, the parameter a rounding past the box, PR 5;
-         * not a contact off a partial face of large radius beyond tol, its code review).
+         * (`periods_of`). A box covering the period (a closed face, its seam inside it): a point
+         * still past it by less than 1e-9 of a period is on the face across the seam, brought by
+         * the period onto that side, then onto the box (a contact crossing the seam at a station,
+         * PR 5; whatever the radius and with or without the surface, code review of a8861f9). A
+         * partial box, given its surface s and tol: a point past it by less than 1e-9 of a period
+         * and tol in space (its speed there times the step) brought onto it (the parameter a
+         * rounding past the box); not a contact off a partial face of large radius beyond tol
+         * (code review of a93783a); without the surface, left as it is.
          */
         template <std::floating_point T>
         auto into_face(const std::array<T, 2> &per, const std::array<T, 4> &fbox, point<T, 2> uv, const Surface<T, 3> *s = nullptr, T tol = T(0)) -> point<T, 2>
@@ -686,7 +690,15 @@ namespace gbs::brep
                         uv[k] += per[k];
                     while (uv[k] > fbox[2 * k + 1] + eps)
                         uv[k] -= per[k];
-                    if (s && (uv[k] < lo || uv[k] > fbox[2 * k + 1]))
+                    if (fbox[2 * k + 1] - lo >= per[k] - eps)
+                    {
+                        if (uv[k] < lo)
+                            uv[k] += per[k];
+                        else if (uv[k] > fbox[2 * k + 1])
+                            uv[k] -= per[k];
+                        uv[k] = std::clamp(uv[k], lo, fbox[2 * k + 1]);
+                    }
+                    else if (s && (uv[k] < lo || uv[k] > fbox[2 * k + 1]))
                     {
                         auto c = uv;
                         c[k] = std::clamp(uv[k], lo, fbox[2 * k + 1]);
