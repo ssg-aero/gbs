@@ -670,14 +670,15 @@ namespace gbs::brep
 
         /**
          * u and v of a pcurve point brought into the box of the face by its periods `per`
-         * (`periods_of`). A box covering the period (a closed face, its seam inside it): a point
-         * still past it by less than 1e-9 of a period is on the face across the seam, brought by
-         * the period onto that side, then onto the box (a contact crossing the seam at a station,
-         * PR 5; whatever the radius and with or without the surface, code review of a8861f9). A
-         * partial box, given its surface s and tol: a point past it by less than 1e-9 of a period
-         * and tol in space (its speed there times the step) brought onto it (the parameter a
-         * rounding past the box); not a contact off a partial face of large radius beyond tol
-         * (code review of a93783a); without the surface, left as it is.
+         * (`periods_of`). A box covering the period (a closed face, its seam inside it; short of
+         * it by 1e-9 of a period at most and, given the surface s and tol, by tol in space at
+         * most, code review of aa0bc79): a point still past it by less than 1e-9 of a period is
+         * on the face across the seam, brought by the period onto that side, then onto the box (a
+         * contact crossing the seam at a station, PR 5; whatever the radius, code review of
+         * a8861f9). A partial box (a slit wider than that), given s and tol: a point past it by
+         * less than 1e-9 of a period and tol in space (its speed there times the step) brought
+         * onto it (the parameter a rounding past the box); not a contact off a partial face of
+         * large radius beyond tol (code review of a93783a); without the surface, left as it is.
          */
         template <std::floating_point T>
         auto into_face(const std::array<T, 2> &per, const std::array<T, 4> &fbox, point<T, 2> uv, const Surface<T, 3> *s = nullptr, T tol = T(0)) -> point<T, 2>
@@ -690,7 +691,14 @@ namespace gbs::brep
                         uv[k] += per[k];
                     while (uv[k] > fbox[2 * k + 1] + eps)
                         uv[k] -= per[k];
-                    if (fbox[2 * k + 1] - lo >= per[k] - eps)
+                    // (the slit of the box to the period, in space at its ends when s is given)
+                    const T hi = fbox[2 * k + 1], gap = per[k] - (hi - lo);
+                    auto speed_at = [&](T x) {
+                        auto c = uv;
+                        c[k] = x;
+                        return norm(k == 0 ? s->value(c[0], c[1], 1, 0) : s->value(c[0], c[1], 0, 1));
+                    };
+                    if (gap <= eps && (!s || gap <= T(0) || gap * std::max(speed_at(lo), speed_at(hi)) <= tol))
                     {
                         if (uv[k] < lo)
                             uv[k] += per[k];

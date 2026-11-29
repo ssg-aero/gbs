@@ -2697,6 +2697,69 @@ TEST(tests_brep_full_round, into_face_on_a_partial_face_of_large_radius)
             ASSERT_NE(classify(m, g, fillet_detail::into_face(per, fbox, uv), tol), Location::Out);
         }
     }
+    // a full torus (a disk of radius r = 1000 revolved, 3000 from the axis): the same in u and in
+    // v (its box the period in both)
+    {
+        Model<T> m;
+        const T r = 1000., over = 2e-9;
+        const ax2<T, 3> pl{{{3. * r, 0., 0.}, {0., -1., 0.}, X}};
+        const auto e = unwrap(make_edge(m, std::make_shared<EllipseCurve<T>>(r, r, pl)));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(pl, std::array<T, 4>{-2. * r, 2. * r, -2. * r, 2. * r}), unwrap(make_wire(m, std::vector<EdgeId>{e}))));
+        const auto sh = unwrap(make_revolution(m, ShapeId{f}, ax1<T, 3>{point<T, 3>{0., 0., 0.}, Z}, 2. * pi)).shape;
+        std::size_t n = 0;
+        for (auto g : explore<FaceId>(m, sh))
+        {
+            const auto &srf = *m.face(g).surface;
+            if (dynamic_cast<const Plane<T> *>(&srf))
+                continue;
+            ++n;
+            const auto fbox = classify_detail::face_uv_box(m, g);
+            const auto per = fillet_detail::periods_of(srf, tol);
+            for (std::size_t k = 0; k < 2; ++k)
+            {
+                ASSERT_GT(per[k], 0.);
+                ASSERT_NEAR(fbox[2 * k + 1] - fbox[2 * k], per[k], 1e-12);
+                for (const T at : {fbox[2 * k] - over, fbox[2 * k + 1] + over})
+                {
+                    point<T, 2> uv{(fbox[0] + fbox[1]) / 2., (fbox[2] + fbox[3]) / 2.};
+                    uv[k] = at;
+                    INFO("full torus, " << (k == 0 ? "u" : "v") << ", " << over << " past the " << std::string(at < fbox[2 * k] ? "start" : "end") << " of its box");
+                    ASSERT_EQ(classify(m, g, uv, tol), Location::Out);
+                    ASSERT_NE(classify(m, g, fillet_detail::into_face(per, fbox, uv, &srf, tol), tol), Location::Out);
+                    ASSERT_NE(classify(m, g, fillet_detail::into_face(per, fbox, uv), tol), Location::Out);
+                }
+            }
+        }
+        ASSERT_EQ(n, 1u);
+    }
+    // a cylinder all but a slit of `gap` radians (an arc of 2 pi - gap closed by its chord,
+    // extruded): a slit narrower than 1e-9 of a period but wider than tol in space (3e-6 to
+    // 3e-5) is a partial face, the point in the middle of the slit out (code review of aa0bc79:
+    // in at aa0bc79; a slit within tol has no chord, its vertices confused)
+    for (const auto &c : std::vector<std::array<T, 2>>{{1000., 3e-9}, {1000., 6e-9}, {10000., 3e-9}})
+    {
+        const T R = c[0], gap = c[1];
+        Model<T> m;
+        const ax2<T, 3> ax{{{0., 0., 0.}, Z, X}};
+        const T a = 2. * pi - gap;
+        auto arc = std::make_shared<EllipseCurve<T>>(R, R, ax, 0., a);
+        const auto v0 = unwrap(make_vertex(m, arc->value(0.))), v1 = unwrap(make_vertex(m, arc->value(a)));
+        const std::vector<EdgeId> edges{unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{arc}, 0., a, v0, v1)), unwrap(make_edge(m, v1, v0))};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax, std::array<T, 4>{-2. * R, 2. * R, -2. * R, 2. * R}), unwrap(make_wire(m, edges))));
+        const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., 1.}));
+        const auto walls = faces_on<CylindricalSurface<T>>(m, s);
+        ASSERT_EQ(walls.size(), 1u);
+        const auto g = walls.front();
+        const auto &srf = *m.face(g).surface;
+        const auto fbox = classify_detail::face_uv_box(m, g);
+        const auto per = fillet_detail::periods_of(srf, tol);
+        const T slit = per[0] - (fbox[1] - fbox[0]);
+        ASSERT_NEAR(slit, gap, 1e-12);
+        const point<T, 2> uv{fbox[0] - slit / 2., (fbox[2] + fbox[3]) / 2.};
+        INFO("R " << R << ", a slit of " << gap << " rad (" << gap * R << " in space), the point in its middle");
+        ASSERT_EQ(classify(m, g, uv, tol), Location::Out);
+        ASSERT_EQ(classify(m, g, fillet_detail::into_face(per, fbox, uv, &srf, tol), tol), Location::Out);
+    }
 }
 
 TEST(tests_brep_full_round, fillet_off_a_partial_face_of_large_radius)
