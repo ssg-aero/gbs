@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | PR | branche `feat/brep-cooperative-stop` |
-| Fichiers | `gbs-brep/model.h` (`StopRequested`, `BuildErrc::Cancelled`, `detail::stop_requested`, `detail::cancelled`, `detail::stop_point`, `Model::releasePartKeys`), `gbs-brep/boolean.h`, `gbs-brep/partial.h` (`split_partial_coincidences`), `gbs-brep/section.h`, `gbs-brep/mesh.h`, `gbs-brep/sweep.h`, `gbs-brep/pipe.h`, `gbs-brep/fillet.h` (champ `stop` de `FilletOptions`), `gbs-brep/blend.h` (quatre points d'arrêt), `gbs-io/step/reader.h`, `python/gbsBindBrep.cpp` (`BuildErrc.cancelled`), `tests/tests_brep_stop.cpp` (nouveau), `docs/index.rst`, `News.md` |
+| Fichiers | `gbs-brep/model.h` (`StopRequested`, `BuildErrc::Cancelled`, `detail::stop_requested`, `detail::cancelled`, `detail::stop_point`, `Model::releasePartKeys`), `gbs-brep/builders.h` (`detail::rollback` sans allocation, `noexcept`), `gbs-brep/boolean.h`, `gbs-brep/partial.h` (`split_partial_coincidences`), `gbs-brep/section.h`, `gbs-brep/split.h`, `gbs-brep/mesh.h`, `gbs-brep/sweep.h`, `gbs-brep/pipe.h`, `gbs-brep/fillet.h` (champ `stop` de `FilletOptions`), `gbs-brep/blend.h` (quatre points d'arrêt), `gbs-io/step/reader.h`, `python/gbsBindBrep.cpp` (`BuildErrc.cancelled`), `tests/tests_brep_stop.cpp` et `tests/tests_brep_stop_oom.cpp` (nouveaux), `docs/index.rst`, `News.md` |
 | Exigences | besoin G7 d'une application de CAO (CadSmith) : arrêter un booléen, un maillage, une lecture STEP en moins d'une seconde |
 | Statut | Relu ; décisions prises (§ 10) |
 
@@ -37,6 +37,8 @@ namespace gbs::brep
     {
         // les clés de pièce données depuis `next` rendues (retour arrière de read_step)
         void releasePartKeys(std::uint64_t next);
+        // désormais noexcept (sans allocation ; rien pour une entité déjà morte)
+        template <ShapeType K> void erase(Id<K> h) noexcept;
     };
 
     namespace detail
@@ -44,6 +46,7 @@ namespace gbs::brep
         bool stop_requested(const StopRequested &) noexcept; // stop && stop() ; une exception du rappel : vrai
         BuildError cancelled(std::string_view op);         // {Cancelled, "<op>: stopped on request", {}}
         void stop_point(const StopRequested &, std::string_view op); // lève BuildFailure(cancelled(op))
+        void rollback(Model<T> &, const std::array<std::size_t, 7> &) noexcept; // par indice, sans allocation
     }
 }
 namespace gbs::step
@@ -93,7 +96,11 @@ arrière avant de laisser passer toute autre exception (`catch (...)`, retour ar
 ### 3.2 Un code `Cancelled`, pas d'exception publique
 
 Chaque opération rend `BuildErrc::Cancelled` par son `BuildResult` habituel, sans entités
-(`shapes` vide), avec le message `"<opération>: stopped on request"`. À l'intérieur, deux formes :
+(`shapes` vide), avec le message `"<opération>: stopped on request"` : `boolean`, `section`, `split`,
+`mesh`, `read_step`, `make_prism`, `make_revolution`, `make_pipe`, `fillet`, `chamfer`… Une
+opération qui en appelle une autre rend son propre nom : un booléen arrêté pendant sa section rend
+« boolean: … », un `split` arrêté dans sa section « split: … », un tuyau arrêté dans le balayage
+commun « make_pipe: … » (le nom est passé à `sweep_detail::sweep`). À l'intérieur, deux formes :
 
 - là où l'opération rend directement son résultat (boucles de `boolean`, `section`, `mesh`, des
   balayages), un test `detail::stop_requested` suivi d'un `return std::unexpected(detail::cancelled(...))` ;
@@ -102,6 +109,8 @@ Chaque opération rend `BuildErrc::Cancelled` par son `BuildResult` habituel, sa
   opération l'attrape déjà pour revenir en arrière (`boolean`, `sweep_detail::sweep`,
   `blend_detail::guarded`, `MeshBuilder::face`) ; la lecture STEP lève son `StrictStop`, qui
   traverse déjà tous ses `catch` et revient en arrière en mode strict comme en mode souple.
+  `split_partial_coincidences`, publique, rattrape l'arrêt levé dans une rangée de carreaux et le
+  **rend** comme ses autres points d'arrêt : elle ne lève jamais pour un arrêt.
 
 ### 3.3 Le retour arrière existant
 
@@ -111,6 +120,13 @@ sont apparus avec les tests (modèle comparé par `brep::equal` après compactag
 
 - **`section`** ne revenait pas en arrière : elle n'échouait jamais après avoir créé des arêtes.
   L'arrêt efface ce qu'elle a ajouté ;
+- **`detail::rollback` pouvait lever** : il parcourait `m.ids<Id>()`, un vecteur alloué. Appelé
+  depuis un `catch` pendant un manque de mémoire, il levait un nouveau `bad_alloc` à la place de
+  l'exception d'origine et laissait le modèle à moitié revenu en arrière. Il efface maintenant par
+  indice, de la taille d'avant jusqu'à la capacité de chaque table, sans allocation, et il est
+  `noexcept` (`Model::erase` aussi : un drapeau et trois `unordered_map::erase` par clé entière, qui
+  ne lèvent pas ; rien pour une entité déjà morte, ce qui rend un double retour arrière sans effet).
+  Tous les retours arrière existants en profitent ;
 - **`read_step`** laissait avancé le compteur des clés de pièce (`Model::newPart`, assemblages lus)
   après un échec en mode strict, et donc après un arrêt. `Model::releasePartKeys(next)` rend les clés
   depuis `next` (refus si une instance vivante en use encore) ; le retour arrière de `read_step`
@@ -138,6 +154,9 @@ sont apparus avec les tests (modèle comparé par `brep::equal` après compactag
 - Arrêt **après** la fin, ou jamais demandé : le résultat est celui d'une opération sans arrêt.
 - L'opération suivante réussit (rien n'est laissé à moitié, aucun état global).
 - Un rappel qui lève : comme un arrêt demandé (§ 3.1).
+- Une étape interne qui lève autre chose qu'une `BRepError` (booléen, section, balayages) : le
+  modèle revient en arrière et l'exception d'origine passe ; de même pour un manque de mémoire qui
+  dure pendant le retour arrière (§ 3.3).
 
 Non garanti : un arrêt ne coupe pas un calcul indivisible en cours (une intersection de deux
 surfaces, la classification d'une face contre un solide, le volume d'une coque à l'assemblage,
@@ -167,7 +186,7 @@ Mac M (Release, clang 21), machine chargée par d'autres compilations :
 | booléen (`cut`) | 1,9 à 2,0 s | 7 034 | 15 à 17 ms | 0,2 à 0,3 ms |
 | maillage | 0,8 à 1,0 s | 2 187 | 21 à 27 ms | 0,3 à 2,6 ms |
 | lecture STEP (7,7 Mo) | 0,19 à 0,22 s | 475 | 83 à 97 ms (l'analyse du texte, avant la première face) | 0,2 à 6 ms |
-| booléen de faces B-spline (cas `delays_bspline`) | 0,94 s | 129 | 258 ms (le volume de la coque, à l'assemblage) | 9 ms |
+| booléen de faces B-spline (cas `delays_bspline`) | 0,84 à 0,94 s | 129, dont 90 de l'étape 0 | 236 à 258 ms (le volume de la coque, à l'assemblage) | 2 à 9 ms |
 
 Le cas `delays_bspline` : une pale lissée par 24 sections tordues (une face B-spline de nombreux
 carreaux), coupée par sa copie tordue et déplacée d'un peu : les faces restent proches sur toute
@@ -178,7 +197,11 @@ plus long écart de ce cas tombe dans l'assemblage.
 
 Le test exige, pour l'écart au pire comme pour l'arrêt mesuré, moins d'une seconde sur un poste,
 et moins de 5 s quand la variable `CI` est posée (machines partagées de l'intégration continue,
-plus lentes et chargées) ; les délais mesurés sont toujours affichés.
+plus lentes et chargées) ; les délais mesurés sont toujours affichés. Ces seuils ne voient pas
+l'absence des points d'arrêt de l'étape 0 sur `delays_bspline` (0,50 s d'un seul tenant sans eux) :
+le cas compte aussi, indépendamment de la machine, les points d'arrêt de
+`split_partial_coincidences` seule sur des copies des opérandes (90) et exige qu'il y en ait au
+moins 50 et que le booléen en passe davantage (129 ; 39 sans eux).
 
 Face isolée très fine (une sphère de rayon 1, déflexion 1e-6) :
 
@@ -207,7 +230,22 @@ percée de 265 trous) contre les 265 solides de l'autre opérande. Voir § 9.
   échantillon de 50 au-delà), et après la fin, et donne un rappel qui lève à mi-chemin ; à chaque
   arrêt `Cancelled` sans entités et le modèle égal à celui d'avant (`brep::equal` après
   compactage) ; puis l'opération sans arrêt réussit.
-- `delays`, `delays_bspline` : § 7.
+  Chaque arrêt rend le message « <opération>: stopped on request » de l'opération appelée.
+- `delays`, `delays_bspline` : § 7 (avec le compte des points d'arrêt de l'étape 0).
+- `partial_coincidences` : `split_partial_coincidences` arrêtée à chacun de ses 26 points d'arrêt
+  (pale de 8 sections) rend `Cancelled` sans lever ; le booléen des mêmes pales passe par
+  `expect_stops` (65 points d'arrêt, tous essayés).
+- `exception_of_a_step` : une surface et une courbe d'opérande (`FaultySurface`, `FaultyCurve`, ni
+  élémentaires ni B-spline, donc gardées par les copies) lèvent `std::runtime_error` à partir de
+  leur k-ième évaluation (k échantillonné) ; `cut` et `section` (un cylindre, une sphère), `section`
+  par une surface, `make_prism`, `make_revolution` : l'exception sort telle quelle et le modèle est
+  celui d'avant ; un échec rendu le laisse aussi intact.
+- `tests_brep_stop_oom` (exécutable à part : il remplace `operator new`) : la mémoire épuisée à
+  partir de la k-ième allocation, et jusqu'au bout, de `cut`, `section`, `section` par une surface
+  et `make_prism` (60 k chacun) : le modèle est celui d'avant, et l'exception qui sort est la
+  première levée.
+
+Comptes : `tests_brep_stop` 11 cas, 2 962 assertions ; `tests_brep_stop_oom` 1 cas, 498 assertions.
 
 ## 9. Constats hors du périmètre
 
@@ -229,7 +267,9 @@ percée de 265 trous) contre les 265 solides de l'autre opérande. Voir § 9.
 - Les liaisons Python n'exposent pas `stop` (un rappel Python appelé sans le GIL du thread de calcul
   demanderait un soin à part) ; elles connaissent `BuildErrc.cancelled`.
 
-## 10. Points validés
+## 10. Points validés et relectures
+
+### 10.1 Points validés
 
 1. Un rappel `std::function<bool()>` (`StopRequested`) plutôt que `std::stop_token` (§ 3.1) :
    retenu (choix technique, libc++ avant 20).
@@ -246,3 +286,23 @@ percée de 265 trous) contre les 265 solides de l'autre opérande. Voir § 9.
 7. Après la relecture : des points d'arrêt dans l'étape 0 du booléen (§ 4, § 7) ; un rappel qui
    lève vaut un arrêt (§ 3.1) ; le message d'un tuyau arrêté ; tous les points d'arrêt des petits
    cas essayés (§ 8).
+
+### 10.2 Seconde relecture (arrêt coopératif) : constats et correctifs
+
+Chaque correctif a son test ; chaque test a été vu échouer, le correctif retiré provisoirement.
+
+| Constat | Cause | Correctif | Test (échec sans le correctif) |
+|---|---|---|---|
+| I-1b : `delays_bspline` passait sans les points d'arrêt de l'étape 0 | ses seuils (1 s, 5 s en CI) couvrent les 0,50 s d'un seul tenant de l'étape 0 sans points d'arrêt | assertion indépendante de la machine : les points d'arrêt de `split_partial_coincidences` seule (90) sont au moins 50, et le booléen en passe davantage | `delays_bspline` ; `opts.stop` remplacé par `{}` vers `split_partial_coincidences` : « 39 > 90 » faux |
+| m-2 : `detail::rollback` alloue et peut lever, le modèle laissé modifié | il parcourait `m.ids<Id>()`, un vecteur alloué | effacement par indice jusqu'à la capacité, `noexcept` ; `Table::erase` et `Model::erase` `noexcept` (§ 3.3) | `tests_brep_stop_oom` ; l'ancien `rollback` : exception n° 3 au lieu de la n° 1 et modèle modifié (allocation 1 433 sur 85 923 du `cut`) |
+| m-3 : les `catch (...)` du booléen, des deux sections et des balayages n'étaient atteints par aucun test | le rappel qui lève passe par `stop_requested` et n'y arrive plus | test d'une étape interne qui lève (surface et courbe d'opérande défaillantes) | `exception_of_a_step` ; chacun des quatre `catch (...)` retiré à son tour : modèle modifié |
+| r-1 : « section: … » pour un booléen arrêté pendant sa section, « sweep: … » pour `make_prism`, `make_revolution` et une partie des arrêts de `make_pipe` | le message de l'étape arrêtée remontait tel quel | `boolean` rend « boolean: stopped on request » pour tout `Cancelled` ; `sweep_detail::sweep` reçoit le nom de l'opération ; `split` rend « split: … » (§ 3.2) | `expect_stops` vérifie le message à chaque arrêt : « section » au point 2 sur 35 du `cut`, « sweep » sur `make_prism`, « section » sur `split` |
+| r-2 : `split_partial_coincidences` documentait « true gives `Cancelled` » mais levait `BuildFailure` depuis une rangée de carreaux | `partial_of` arrête par `detail::stop_point` | l'arrêt d'une rangée est rattrapé dans la fonction et rendu ; documentation de `partial_of` et de la fonction mise à jour | `partial_coincidences` : l'exception sortait au point 3 sur 26 |
+| r-3 : le compte `ctest` de la description de la PR (1036) | fusion de master depuis | comptes de ce tour reportés ci-dessous ; la description de la PR se met à jour à part | — |
+| r-4 | — | vu, hors périmètre : après un arrêt les entités mortes restent dans les tables (égalité après `compact()`, § 5), comme après tout échec avec retour arrière | — |
+| r-5 | — | vu, hors périmètre : `blend_detail::guarded` convertit un `bad_alloc` en refus géométrique (`NonGeneric`, `Geometry`), antérieur à la PR | — |
+| r-6 | — | vu, hors périmètre : le `catch (...)` de `detail::stop_requested` (`noexcept`) avalerait un déroulement forcé (`pthread_cancel` sous glibc) et terminerait le programme ; cas extrême, non exécuté | — |
+
+Comptes de ce tour (macOS, Release, clang 21, sans avertissement de compilation) : `ctest`
+1045/1045 ; pytest 196 réussis ; `tests_brep_stop` 11 cas, 2 962 assertions ;
+`tests_brep_stop_oom` 1 cas, 498 assertions.
