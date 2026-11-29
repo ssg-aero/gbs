@@ -668,6 +668,7 @@ opérations de CATIA et de SolidWorks qui manquaient sont là :
 | lois et sections | `RadiusLaw` le long de l'arête virtuelle, points par position (`BlendPoint::at_point`, aussi pour les congés d'arête) ; sections conique, corde constante, G2 | celles du palier 7 | 2 |
 | congé tritangent (`fillet_full_round`) | la face du milieu remplacée par le congé tangent aux trois faces, le rayon donné par la géométrie ; nervures, fond de rainure, bord de fuite épais d'une aube, d'un carreau ou de trois | cylindre (nervure droite, avec ou sans dépouille) ; cône (nervure qui se rétrécit entre trois plans) | 3 |
 | tritangent en boucle | la face du milieu qui fait le tour, sans face de bout : bord d'un disque ou d'une bride, gorge d'un arbre, extrémité d'un tube, bord d'une ailette ; départ à la couture d'un côté | cylindre, cône, tore lus sur les stations, quelles que soient les faces (nervure courbe, disque, gorge : tore exact) | 4 |
+| couture déplacée | deux côtés fermés dont les contacts croisent leurs coutures à des stations différentes (l'extrémité d'un tube aux coutures tournées) : la couture du second côté déplacée sur la copie | celles de la PR 4 | [5](brep8_pr05_full_round_seam.md) |
 
 Chaque cas est comparé au congé de l'arête qui existait avant la bande (congé
 de faces) ou à sa forme fermée (tritangent), et à OpenCascade par des cas
@@ -715,12 +716,20 @@ dernière :
     **proue** (plusieurs faces à un bout) : le rayon y tend vers zéro ;
   - **refusé pour l'instant, contournable en coupant la face** : la face du
     milieu **trouée**, ou qui touche un côté par **plusieurs arêtes** ;
-  - **refusé pour l'instant** (PR 4, revue de code, I-3) : une boucle dont les
-    deux côtés sont fermés, leurs coutures croisées par les contacts à des
-    stations différentes (l'extrémité d'un tube aux coutures tournées, courant
-    en géométrie importée) : la boucle n'a qu'un sommet. Deux voies (note de la
-    PR 4, § 9, point 4) : déplacer la couture d'un côté sur la copie (environ
-    5,5 h), ou une boucle de deux arêtes (8 à 10 h) ;
+  - **refusé pour l'instant** : une boucle dont le côté à la couture déplacée
+    n'est pas une bande entre son arête avec la face du milieu et une autre
+    arête fermée, ou dont la B-spline ne se ferme pas sur ses bornes (note de la
+    PR 5 du déplacement de couture) ; les coutures des côtés à des stations
+    différentes, refusées par la PR 4, sont construites depuis, l'autre arête
+    fermée du côté repartant de la nouvelle couture (mêmes arêtes et sommets
+    qu'avec les coutures alignées) ; refusé selon l'ordre des côtés quand le
+    second n'est pas une bande et le premier en est une (le message conseille
+    de les permuter ; aucun n'en étant une, d'aligner les coutures ; PR 5, § 9,
+    point 6) ;
+  - **constaté à la revue de la PR 5, antérieur (chemin de la PR 4)** : une paroi
+    B-spline fermée dont un nœud est à 10⁻¹⁰ de sa propre couture est refusée,
+    coutures alignées ou non (« no ball touches… », parfois le message d'une
+    exception interne « Surface U eval … out of bounds ») ; non corrigé ;
   - la même face des deux côtés quand ses arêtes avec la face du milieu ne sont
     pas isoparamétriques dans une même direction, quand la ligne qui la coupe
     à mi-chemin croise son contour un autre nombre de fois que deux, ou quand elle se ferme
@@ -731,9 +740,8 @@ dernière :
 
 **Suite possible de la feuille de route :**
 
-- les **coutures des côtés à des stations différentes** (refusées, ci-dessus) :
-  le déplacement de la couture d'un côté sur la copie ;
-- la **PR 5** : le **bout arrondi** (§ 3.6, un fuseau de sphère) ;
+- le **bout arrondi** (§ 3.6, un fuseau de sphère), annoncé comme PR 5, après
+  la PR du déplacement de couture qui a pris ce numéro ;
 - la **PR 6**, annoncée : le tritangent sur des **ensembles de faces** (une
   chaîne de guides, comme les chaînes du palier 4) ;
 - le **débordement** des congés (*rolling ball overflow*), à partir de la
