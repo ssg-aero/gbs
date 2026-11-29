@@ -605,6 +605,8 @@ namespace gbs::brep
         -> BuildResult<SplitResult<T>>
     {
         auto sec = section(m, shape, tool, opts);
+        if (!sec && sec.error().code == BuildErrc::Cancelled) // (stopped during the section: the stop of the split)
+            return std::unexpected(detail::cancelled("split"));
         if (!sec)
             return std::unexpected(sec.error());
         return split_detail::split_by_section(m, std::move(*sec), opts.tol);
@@ -617,6 +619,8 @@ namespace gbs::brep
         -> BuildResult<SplitResult<T>>
     {
         auto sec = section(m, shape, std::move(tool), tool_box, opts);
+        if (!sec && sec.error().code == BuildErrc::Cancelled) // (stopped during the section: the stop of the split)
+            return std::unexpected(detail::cancelled("split"));
         if (!sec)
             return std::unexpected(sec.error());
         return split_detail::split_by_section(m, std::move(*sec), opts.tol);

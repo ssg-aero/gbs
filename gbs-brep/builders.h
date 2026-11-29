@@ -68,21 +68,22 @@ namespace gbs::brep
 
         /// Erases every entity added since `size` (the tables only grow; the existing ones are not
         /// touched): an operation that builds on copies leaves the model as it was when it fails.
+        /// By index, without allocating: run while an exception goes through, out of memory
+        /// included, it does not throw and lets that exception go on.
         template <std::floating_point T>
-        void rollback(Model<T> &m, const std::array<std::size_t, 7> &size)
+        void rollback(Model<T> &m, const std::array<std::size_t, 7> &size) noexcept
         {
-            auto erase_from = [&]<typename Id>(std::type_identity<Id>, std::size_t first) {
-                for (auto id : m.template ids<Id>())
-                    if (id.index >= first)
-                        m.erase(id);
+            auto erase_from = [&]<ShapeType K>(std::size_t first) noexcept {
+                for (std::size_t i = first, n = m.template capacity<K>(); i < n; ++i)
+                    m.erase(Id<K>{static_cast<std::uint32_t>(i)});
             };
-            erase_from(std::type_identity<CompoundId>{}, size[6]);
-            erase_from(std::type_identity<SolidId>{}, size[5]);
-            erase_from(std::type_identity<ShellId>{}, size[4]);
-            erase_from(std::type_identity<FaceId>{}, size[3]);
-            erase_from(std::type_identity<WireId>{}, size[2]);
-            erase_from(std::type_identity<EdgeId>{}, size[1]);
-            erase_from(std::type_identity<VertexId>{}, size[0]);
+            erase_from.template operator()<ShapeType::Compound>(size[6]);
+            erase_from.template operator()<ShapeType::Solid>(size[5]);
+            erase_from.template operator()<ShapeType::Shell>(size[4]);
+            erase_from.template operator()<ShapeType::Face>(size[3]);
+            erase_from.template operator()<ShapeType::Wire>(size[2]);
+            erase_from.template operator()<ShapeType::Edge>(size[1]);
+            erase_from.template operator()<ShapeType::Vertex>(size[0]);
         }
 
         /// The error of an operation rolled back to `size` by `rollback`: the entities it names

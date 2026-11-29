@@ -36,6 +36,7 @@
 #include <optional>
 #include <functional>
 #include <span>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -50,6 +51,7 @@ namespace gbs::brep
     {
         T tol{brep_default_tolerance<T>};  ///< tolerance of the faces and of the sewing
         T approx_tol{T(1e-5)};             ///< approximation of the curves that are neither primitives nor B-splines
+        StopRequested stop{};              ///< asked between two edges of the profile swept and before the sewing: true stops the sweep (`Cancelled`, the model as it was)
     };
 
     template <std::floating_point T>
@@ -384,6 +386,8 @@ namespace gbs::brep
             std::vector<Swept<T>> swept;
             for (auto eid : explore<EdgeId>(m, profile))
             {
+                if (detail::stop_requested(o.stop))
+                    return std::unexpected(detail::cancelled("sweep"));
                 const auto &e = m.edge(eid);
                 if (e.degenerate || !e.curve)
                     continue;
@@ -408,6 +412,8 @@ namespace gbs::brep
                 faces.push_back(std::get<FaceId>(copy_shape(m, profile, Placement<T>{})));
                 faces.push_back(std::get<FaceId>(copy_shape(m, profile, *end_cap)));
             }
+            if (detail::stop_requested(o.stop))
+                return std::unexpected(detail::cancelled("sweep"));
             // the sides of approximated curves meet the caps within their deviation
             auto sewn = sew(m, faces, SewOptions<T>{std::max({o.tol, res.deviation, sew_tol})});
             if (!sewn)
@@ -434,10 +440,11 @@ namespace gbs::brep
             return res;
         }
 
-        /// `build`, the model left as it was on failure (also when a step throws BRepError: a BuildFailure keeps
-        /// its reason, any other is a failed approximation).
+        /// `build` for the operation `op`, the model left as it was on failure (also when a step throws BRepError: a
+        /// BuildFailure keeps its reason, any other is a failed approximation); stopped on request, "<op>: stopped
+        /// on request".
         template <std::floating_point T, typename SurfaceOf>
-        auto sweep(Model<T> &m, const ShapeId &profile, const SweepOptions<T> &o, SurfaceOf surface_of,
+        auto sweep(Model<T> &m, std::string_view op, const ShapeId &profile, const SweepOptions<T> &o, SurfaceOf surface_of,
                    std::type_identity_t<std::optional<Placement<T>>> end_cap, std::type_identity_t<T> sew_tol = T(0)) -> BuildResult<SweepResult<T>>
         {
             if (!m.alive(profile))
@@ -452,6 +459,8 @@ namespace gbs::brep
                 if (!r)
                 {
                     detail::rollback(m, size);
+                    if (r.error().code == BuildErrc::Cancelled)
+                        return std::unexpected(detail::cancelled(op));
                     return std::unexpected(detail::rolled_back(size, std::move(r.error())));
                 }
                 return r;
@@ -459,6 +468,8 @@ namespace gbs::brep
             catch (const BuildFailure &e)
             {
                 detail::rollback(m, size);
+                if (e.error().code == BuildErrc::Cancelled)
+                    return std::unexpected(detail::cancelled(op));
                 auto err = detail::rolled_back(size, e.error());
                 err.message = "sweep: " + err.message;
                 return std::unexpected(std::move(err));
@@ -467,6 +478,11 @@ namespace gbs::brep
             {
                 detail::rollback(m, size);
                 return detail::fail(BuildErrc::PCurveApproximation, e.what());
+            }
+            catch (...) // (any other exception goes through, the model as it was)
+            {
+                detail::rollback(m, size);
+                throw;
             }
         }
     }
@@ -481,7 +497,8 @@ namespace gbs::brep
     {
         if (!(norm(d) > o.tol))
             return detail::fail(BuildErrc::InvalidBounds, "make_prism: null direction");
-        return sweep_detail::sweep(m, profile, o, [&](const Edge<T> &e, std::size_t &n, T &dev) { return sweep_detail::prism_surface(e, d, o, n, dev); },
+        return sweep_detail::sweep(m, "make_prism", profile, o,
+                                   [&](const Edge<T> &e, std::size_t &n, T &dev) { return sweep_detail::prism_surface(e, d, o, n, dev); },
                                    Placement<T>{.t = d});
     }
 
@@ -504,7 +521,7 @@ namespace gbs::brep
         if (!full)
             cap = sweep_detail::rotation<T>(axis[0], Z, angle);
         return sweep_detail::sweep(
-            m, profile, o, [&](const Edge<T> &e, std::size_t &n, T &dev) { return sweep_detail::revolution_surface(e, axis[0], Z, angle, o, n, dev); },
+            m, "make_revolution", profile, o, [&](const Edge<T> &e, std::size_t &n, T &dev) { return sweep_detail::revolution_surface(e, axis[0], Z, angle, o, n, dev); },
             full ? std::optional<Placement<T>>{} : cap);
     }
 }
