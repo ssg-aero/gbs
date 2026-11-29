@@ -4,7 +4,7 @@
 |---|---|
 | PR | branche `feat/brep-cooperative-stop` |
 | Fichiers | `gbs-brep/model.h` (`StopRequested`, `BuildErrc::Cancelled`, `detail::stop_requested`, `detail::cancelled`, `detail::stop_point`, `Model::releasePartKeys`), `gbs-brep/builders.h` (`detail::rollback` sans allocation, `noexcept`), `gbs-brep/boolean.h`, `gbs-brep/partial.h` (`split_partial_coincidences`), `gbs-brep/section.h`, `gbs-brep/split.h`, `gbs-brep/mesh.h`, `gbs-brep/sweep.h`, `gbs-brep/pipe.h`, `gbs-brep/fillet.h` (champ `stop` de `FilletOptions`), `gbs-brep/blend.h` (quatre points d'arrêt), `gbs-io/step/reader.h`, `python/gbsBindBrep.cpp` (`BuildErrc.cancelled`), `tests/tests_brep_stop.cpp` et `tests/tests_brep_stop_oom.cpp` (nouveaux), `docs/index.rst`, `News.md` |
-| Exigences | besoin G7 d'une application de CAO (CadSmith) : arrêter un booléen, un maillage, une lecture STEP en moins d'une seconde |
+| Exigences | besoin d'une application de CAO (CadSmith) : arrêter un booléen, un maillage, une lecture STEP en moins d'une seconde |
 | Statut | Relu ; décisions prises (§ 10) |
 
 ## 1. Objectif
@@ -255,7 +255,7 @@ Comptes : `tests_brep_stop` 11 cas, 2 962 assertions ; `tests_brep_stop_oom` 1 c
   boucles, 6,5 s pour 265 solides. Un point intérieur calculé une fois par face, ou une boîte
   englobante par solide, le réduirait beaucoup. À traiter à part, comme le coût de l'étape 0 sur
   des faces B-spline proches (§ 7).
-- **Suite (« G7b ») : opérations non couvertes.** Une application les lance aussi en tâche de
+- **Suite : opérations non couvertes.** Une application les lance aussi en tâche de
   fond : `check`, les intégrales de volume et d'aire, l'écriture STEP et l'écriture et la lecture
   `brep_json` ; courtes sur une pièce (`check` : environ 0,1 s), elles ne sont pas bornées sur un
   grand assemblage. Puis, si le besoin vient : `offset_solid`, `make_thick` (`OffsetOptions`),
@@ -277,7 +277,7 @@ Comptes : `tests_brep_stop` 11 cas, 2 962 assertions ; `tests_brep_stop_oom` 1 c
    de `BuildErrc` (ses valeurs numériques inchangées) : retenu. Un `switch` exhaustif sans
    `default` d'un appelant devient un avertissement, comme pour tout nouveau code.
 3. Les opérations couvertes et celles laissées pour plus tard : `check`, les intégrales,
-   l'écriture STEP et `brep_json` attendent une suite, « G7b » (§ 9).
+   l'écriture STEP et `brep_json` attendent une suite (§ 9).
 4. `Model::releasePartKeys` et son usage dans le retour arrière de `read_step`, qui corrige aussi
    un échec strict (§ 3.3) : retenu.
 5. Le retour arrière ajouté à `section`, sur arrêt et sur toute exception : retenu.
