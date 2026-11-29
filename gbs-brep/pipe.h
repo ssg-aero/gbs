@@ -662,7 +662,7 @@ namespace gbs::brep
             }
             return out;
         };
-        return sweep_detail::sweep(m, profile, so, surfaces_of, closed ? std::optional<Placement<T>>{} : std::optional{mo(end_of<T>(n - 1))},
+        return sweep_detail::sweep(m, "make_pipe", profile, so, surfaces_of, closed ? std::optional<Placement<T>>{} : std::optional{mo(end_of<T>(n - 1))},
                                    sew_tol);
     }
 }

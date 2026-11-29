@@ -160,7 +160,8 @@ namespace gbs::brep
             return b;
         }
 
-        /// The partial coincidence of the B-spline face `carrier` with the face `other`, if any (their classifiers `in_c`, `in_o`).
+        /// The partial coincidence of the B-spline face `carrier` with the face `other`, if any (their classifiers `in_c`, `in_o`);
+        /// `stop` asked before each row of patches: true throws `BuildFailure` (`Cancelled`).
         template <std::floating_point T>
         auto partial_of(const Model<T> &m, const FaceClassifier<T> &in_c, const FaceClassifier<T> &in_o, T tol, const StopRequested &stop = {})
             -> std::optional<Partial<T>>
@@ -405,8 +406,9 @@ namespace gbs::brep
      * other shape, then split once along all the borders. Returns the restrictions of the section:
      * each piece off a face it partially coincides with is intersected with it on the crossing
      * patches only. The faces of `b` split after a restriction names them are replaced by their
-     * pieces. `stop` is asked before each carrier and each pair of faces analysed: true gives
-     * `Cancelled`, the faces split until then left split (the caller rolls the model back).
+     * pieces. `stop` is asked before each carrier, each pair of faces analysed and each row of
+     * patches of a pair: true gives `Cancelled` (returned, never thrown), the faces split until then
+     * left split (the caller rolls the model back).
      */
     template <std::floating_point T>
     [[nodiscard]] auto split_partial_coincidences(Model<T> &m, const ShapeId &a, const ShapeId &b, T tol, const StopRequested &stop = {})
@@ -444,7 +446,18 @@ namespace gbs::brep
                             return std::unexpected(detail::cancelled("boolean"));
                         if (!in_other[k])
                             in_other[k].emplace(m, other_faces[k], tol);
-                        if (auto p = partial_of(m, in_c, *in_other[k], tol, stop))
+                        std::optional<Partial<T>> p;
+                        try
+                        {
+                            p = partial_of(m, in_c, *in_other[k], tol, stop);
+                        }
+                        catch (const BuildFailure &e) // (the stop seen in a row of patches: returned, as the others)
+                        {
+                            if (e.error().code != BuildErrc::Cancelled)
+                                throw;
+                            return std::unexpected(detail::cancelled("boolean"));
+                        }
+                        if (p)
                             found.push_back(std::move(*p));
                     }
                 if (found.empty())

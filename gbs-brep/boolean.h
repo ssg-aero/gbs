@@ -620,6 +620,9 @@ namespace gbs::brep
             if (!r)
             {
                 detail::rollback(m, size);
+                // (a stop seen by a step, the section among them: the stop of the boolean)
+                if (r.error().code == BuildErrc::Cancelled)
+                    return std::unexpected(detail::cancelled("boolean"));
                 return std::unexpected(named(std::move(r.error())));
             }
             return r;
@@ -627,9 +630,10 @@ namespace gbs::brep
         catch (const BuildFailure &e)
         {
             detail::rollback(m, size);
+            if (e.error().code == BuildErrc::Cancelled)
+                return std::unexpected(detail::cancelled("boolean"));
             auto err = named(e.error());
-            if (err.code != BuildErrc::Cancelled) // (already "boolean: stopped on request")
-                err.message = "boolean: " + err.message;
+            err.message = "boolean: " + err.message;
             return std::unexpected(std::move(err));
         }
         catch (const BRepError &e)

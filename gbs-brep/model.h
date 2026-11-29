@@ -499,7 +499,7 @@ namespace gbs::brep
                 return static_cast<std::uint32_t>(items.size() - 1);
             }
             [[nodiscard]] bool is_alive(std::uint32_t i) const noexcept { return i < items.size() && alive[i]; }
-            void erase(std::uint32_t i)
+            void erase(std::uint32_t i) noexcept
             {
                 if (is_alive(i))
                 {
@@ -702,9 +702,10 @@ namespace gbs::brep
 
         // ---- removal --------------------------------------------------------
 
-        /// Marks the entity dead. Other ids stay valid; no cascade.
+        /// Marks the entity dead (nothing if it is already dead, or beyond the tables). Other ids
+        /// stay valid; no cascade. Allocates nothing and does not throw.
         template <ShapeType K>
-        void erase(Id<K> h)
+        void erase(Id<K> h) noexcept
         {
             table<K>().erase(h.index);
             m_names[slot(K)].erase(h.index);
