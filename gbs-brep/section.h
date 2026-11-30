@@ -588,8 +588,9 @@ namespace gbs::brep
          * operation in its region beyond the bounds would be missed, a result wrong without a word.
          * The advice depends on what reading the model again does: a plane, a cylinder or a cone
          * beyond its box in its open directions only is repaired by `read_brep` (its box grown,
-         * `detail::grown_surface`); another face (a closed direction, a sphere, a B-spline) must be
-         * built again on a surface whose box covers it. nullopt when there is none.
+         * `detail::grown_surface`); another face (a closed direction, a sphere, a B-spline) needs
+         * its shape built again, the face on a surface whose box covers it (a face of a solid
+         * cannot be replaced alone). nullopt when there is none.
          */
         template <std::floating_point T>
         auto refuse_beyond_bounds(const Model<T> &m, std::initializer_list<ShapeId> shapes, const std::string &op) -> std::optional<BuildError>
@@ -603,9 +604,10 @@ namespace gbs::brep
                         return BuildError{BuildErrc::EdgeOffSurface,
                                           op + ": the box of the surface of a face does not cover its boundary" +
                                               (read_repairs ? " (a plane, cylinder or cone of a model written before make_face grew their box): "
-                                                              "read the model again with read_brep, which grows it, or build the face again with "
-                                                              "make_face"
-                                                            : ": build the face again with make_face, on a surface whose box covers it"),
+                                                              "read the model again with read_brep, which grows it, or build the shape again (the "
+                                                              "face with make_face, which grows it)"
+                                                            : ": build the shape again, the face on a surface whose box covers its boundary "
+                                                              "(make_face does not grow a closed direction, a sphere, a torus or a B-spline)"),
                                           {f}};
                     }
             return std::nullopt;

@@ -775,10 +775,27 @@ namespace gbs::brep
                     for (int i = 0; i <= 64; ++i)
                         add(e.u1 + (e.u2 - e.u1) * T(i) / T(64));
                     // a B-spline also at its knots and 4 points in each span on the edge (a bump narrower
-                    // than 1/64 of the edge, which `beyond_bounds` sees on its pcurve)
+                    // than 1/64 of the edge, which `beyond_bounds` sees on its pcurve); not for a
+                    // non-rational one on a plane or a cylinder whose poles lie within the box in the open
+                    // directions (there the parameter is an affine function of the point, so the curve,
+                    // inside the hull of its poles, is within the box too: the samples above are enough)
                     std::optional<std::vector<T>> flat;
                     if (const auto *b = dynamic_cast<const BSCurve<T, 3> *>(e.curve.get()))
-                        flat = b->knotsFlats();
+                    {
+                        const bool affine = cone == nullptr; // (a plane, or a cylinder: v along the axis)
+                        const bool inside = affine && std::ranges::all_of(b->poles(), [&](const point<T, 3> &q) {
+                                                const auto uv = es->parameters(q);
+                                                for (std::size_t k = 0; k < 2; ++k)
+                                                {
+                                                    const T eps = T(1e-9) * (T(1) + box[2 * k + 1] - box[2 * k]);
+                                                    if (open[k] && (uv[k] < box[2 * k] - eps || uv[k] > box[2 * k + 1] + eps))
+                                                        return false;
+                                                }
+                                                return true;
+                                            });
+                        if (!inside)
+                            flat = b->knotsFlats();
+                    }
                     else if (const auto *r = dynamic_cast<const BSCurveRational<T, 3> *>(e.curve.get()))
                         flat = r->knotsFlats();
                     const auto kn = distinct_knots(flat);

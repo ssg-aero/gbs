@@ -1233,7 +1233,7 @@ TEST(tests_io_brep_json, legacy_natural_face_grown)
 TEST(tests_io_brep_json, beyond_bounds_advice)
 {
     // the advice of the refusal: read again for a plane, a cylinder or a cone beyond its box in an open
-    // direction (the reading repairs it); build the face again otherwise (here a cylinder whose box covers
+    // direction (the reading repairs it); build the shape again otherwise (here a cylinder whose box covers
     // half a turn while its face goes round: reading again gives the same refusal)
     Model<double> m;
     const auto slab = legacy_slab(m);
@@ -1252,7 +1252,7 @@ TEST(tests_io_brep_json, beyond_bounds_advice)
     REQUIRE_FALSE(x.has_value());
     ASSERT_EQ(x.error().code, BuildErrc::EdgeOffSurface);
     ASSERT_EQ(x.error().message.find("read_brep"), std::string::npos);
-    ASSERT_NE(x.error().message.find("build the face again with make_face, on a surface whose box covers it"), std::string::npos);
+    ASSERT_NE(x.error().message.find("build the shape again, the face on a surface whose box covers its boundary"), std::string::npos);
     auto back = unwrap(read_brep<double>(unwrap(write_brep(n))));
     const auto y = section(back, ShapeId{s}, std::shared_ptr<Surface<double, 3>>{std::make_shared<Plane<double>>(
                                                 ax2<double, 3>{{{0., 0., 1.}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<double, 4>{-5., 5., -5., 5.})});
@@ -1304,4 +1304,35 @@ TEST(tests_io_brep_json, beyond_bounds_narrow_bump)
     auto back = unwrap(read_brep<double>(unwrap(write_brep(m))));
     ASSERT_FALSE(brep::detail::beyond_bounds(back, f));
     ASSERT_EQ(unwrap(section(back, ShapeId{f}, ShapeId{post})).edges.size(), expected);
+}
+
+TEST(tests_io_brep_json, legacy_plane_box_offset_and_thick)
+{
+    // offset_solid and make_thick refused at once, under their names, the face named (they refused before
+    // with "no branch of the intersection of the offsets joins the vertices of an edge", which did not say
+    // why); read again, built
+    Model<double> m;
+    const auto slab = legacy_slab(m);
+    const auto faces = m.template ids<FaceId>().size(), edges = m.template ids<EdgeId>().size();
+    for (const std::string op : {"offset_solid", "make_thick"})
+    {
+        INFO(op);
+        const auto r = op == "offset_solid" ? offset_solid(m, slab, 0.05) : make_thick(m, slab, std::span<const FaceId>{}, 0.05);
+        REQUIRE_FALSE(r.has_value());
+        ASSERT_EQ(r.error().code, BuildErrc::EdgeOffSurface);
+        ASSERT_TRUE(r.error().message.starts_with(op + ": the box of the surface of a face does not cover its boundary"));
+        ASSERT_NE(r.error().message.find("read_brep"), std::string::npos);
+        REQUIRE(r.error().shapes.size() == 1u);
+        ASSERT_TRUE(brep::detail::beyond_bounds(m, std::get<FaceId>(r.error().shapes.front())));
+        ASSERT_EQ(m.template ids<FaceId>().size(), faces);
+        ASSERT_EQ(m.template ids<EdgeId>().size(), edges);
+    }
+    auto back = unwrap(read_brep<double>(unwrap(write_brep(m))));
+    const auto s = back.template ids<SolidId>().front();
+    const auto o = unwrap(offset_solid(back, s, 0.05));
+    REQUIRE(check(back, ShapeId{o}).ok());
+    ASSERT_NEAR(signed_volume(back, back.solid(o).outer, 64), 2.1 * 1.1 * 1.1, 1e-9);
+    const auto t = unwrap(make_thick(back, s, std::span<const FaceId>{}, 0.05));
+    REQUIRE(check(back, ShapeId{t}).ok());
+    ASSERT_NEAR(signed_volume(back, back.solid(t).outer, 64) + signed_volume(back, back.solid(t).voids.front(), 64), 2. - 1.9 * 0.9 * 0.9, 1e-9);
 }
