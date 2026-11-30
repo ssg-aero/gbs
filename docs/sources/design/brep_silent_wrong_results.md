@@ -5,7 +5,7 @@
 | PR | branche `fix/brep-silent-wrong-results` (sur master 1f75993) |
 | Origine | relecture de la PR 263 (issue #260), constat « important » ; rapport d'usage de la documentation sur master 1f75993 (défauts 1, 4, 7, 8, 9) |
 | Fichiers | `gbs-brep/closure.h` (`detail::beyond_bounds`), `gbs-brep/builders.h` (`detail::grown_surface`, échantillonnage d'`unbounded_box`), `gbs-brep/section.h` (`section_detail::refuse_beyond_bounds`, les deux `section`), `gbs-brep/split.h`, `gbs-brep/thick.h` (refus de la section propagé), `gbs-brep/boolean.h`, `gbs-io/brep_json.h` (`Reader::grow_boxes`, en-tête), `gbs-brep/fillet.h` (`contact_pcurve`, `chamfer_law`), `gbs-brep/model.h` et `gbs-brep/full_round.h` (commentaires d'en-tête), `tests/tests_io_brep_json.cpp`, `tests/tests_brep_fillet.cpp`, `python/tests/test_brep_json.py`, `python/tests/test_brep_ops.py`, `News.md`, `docs/sources/design/brep8_pr05_full_round_seam.md` (statut validé), cette note |
-| Statut | À valider (§ 9) ; relecture de d4d7aac traitée (§ 10) |
+| Statut | À valider (§ 9) ; relectures de d4d7aac et de 87401b0 traitées (§ 10, § 10 bis) |
 
 ## 1. Objectif
 
@@ -48,18 +48,23 @@ dessus ont la boîte [0, 1]², percée d'un poteau de rayon 0,2 en (1,5 ; 0,5) :
    modèle écrit (testé). Une face aux identifiants morts, ou dont la géométrie ne
    s'évalue pas, est laissée telle quelle (`check` le dira), la lecture ne lève
    toujours pas d'exception.
-2. **Au booléen, à la section et à la découpe** : avant tout travail, `fuse`,
-   `cut`, `common`, les deux `section` et les deux `split` refusent un opérande qui
-   a une telle face : `BuildErrc::EdgeOffSurface`, la face nommée, le message au
+2. **Au booléen, à la section, à la découpe et au décalage** : avant tout travail,
+   `fuse`, `cut`, `common`, les deux `section`, les deux `split`, `offset_solid` et
+   `make_thick` refusent un opérande qui a une telle face : `BuildErrc::EdgeOffSurface`, la face nommée, le message au
    nom de l'opération appelée (« split: the box of the surface of a face does not
    cover its boundary… »). Le conseil dépend de ce que fait la relecture :
    - un plan, un cylindre ou un cône qui ne sort de sa boîte que dans ses
      directions ouvertes (la relecture le répare) : « read the model again with
-     read_brep, which grows it, or build the face again with make_face » ; vérifié,
-     le même modèle relu est coupé et découpé juste (C++ et Python) ;
+     read_brep, which grows it, or build the shape again (the face with make_face,
+     which grows it) » ; vérifié, le même modèle relu est coupé, découpé, décalé et
+     évidé juste (C++ et Python) ;
    - une autre face (direction fermée d'un cylindre, sphère, B-spline, cône au-delà
-     de son sommet) : « build the face again with make_face, on a surface whose box
-     covers it » ; vérifié, la relecture donne le même refus (§ 10, M4).
+     de son sommet) : « build the shape again, the face on a surface whose box
+     covers its boundary (make_face does not grow a closed direction, a sphere, a
+     torus or a B-spline) » ; vérifié, la relecture donne le même refus (§ 10, M4).
+     La face d'un solide ne se remplace pas seule (`make_wire` sur ses arêtes
+     refuse la couture donnée deux fois) : c'est la forme qu'on reconstruit (§ 10
+     de la relecture de 87401b0, m2).
 
 `detail::beyond_bounds(m, f)` dit vrai dès qu'un point d'une pcourbe sort de la
 boîte de la surface de plus de 10⁻⁵ de son étendue, la bande que
@@ -96,10 +101,11 @@ change de résultat.
 - `split` passe par la section et refuse aussi, sous son nom ; sur master il
   découpait la dalle à la boîte trop petite en 8 faces au lieu de 10, sans erreur
   (relecture, I1) : un résultat faux de plus corrigé.
-- `offset_solid` et `make_thick` : leur contrôle d'auto-intersection par la
-  section prend maintenant un refus de la section pour un refus, plus pour « pas
-  d'intersection » (§ 10, M5). Sur la dalle, ils refusaient déjà sur master, pour
-  une autre raison. Les congés entre faces et l'avalement d'une poche
+- `offset_solid` et `make_thick` refusent à l'entrée, sous leur nom. Sur master
+  ils refusaient déjà la dalle, mais avec « no branch of the intersection of the
+  offsets joins the vertices of an edge », qui ne disait pas la cause. Leur
+  contrôle d'auto-intersection par la section prend aussi un refus de la section
+  pour un refus, plus pour « pas d'intersection » (§ 10, M5). Les congés entre faces et l'avalement d'une poche
   (`face_blend.h`, `blend.h`) lisent un refus de la section comme « pas avalé » :
   le côté prudent, inchangé.
 - Les autres opérations qui travaillent dans `face_uv_box` (congés) ne refusent
@@ -179,6 +185,7 @@ commentaire), 6 du rapport.
 |---|---|---|
 | `read_brep` d'un fichier écrit avant la PR 263, face plane, cylindrique ou conique hors de sa boîte | relue telle quelle | boîte grandie (copie de la surface) ; seul cas où la relecture n'est pas `brep::equal` à l'écrit |
 | `fuse` / `cut` / `common`, `section`, `split`, sur un tel modèle (construit à la main, ou une face que la relecture ne répare pas) | résultat faux possible (`split` : 8 faces au lieu de 10 sur la dalle) | refus `EdgeOffSurface`, face nommée, au nom de l'opération, avec le conseil qui s'applique |
+| `offset_solid`, `make_thick` sur un tel modèle | refus « no branch of the intersection of the offsets… » | refus `EdgeOffSurface` à l'entrée, face nommée, à leur nom, avec le conseil |
 | `offset_solid`, `make_thick` dont une section de contrôle refuse | contrôle d'auto-intersection sauté | refus, avec le message de la section |
 | `chamfer`, `chamfer_angle`, `chamfer_geometry`, distance ≥ rayon de courbure de l'arête dans une face | construit, faux | refus `TooLarge`, avec `limit` |
 
@@ -192,6 +199,7 @@ commentaire), 6 du rapport.
 | `tests_io_brep_json.legacy_natural_face_grown` | côté d'un poteau (bornes naturelles) à boîte v [0, 1] : relu [−0,2 ; 2,2], plus naturel, boîte englobante dans [0, 2], `check` ok, texte stable | sans le correctif : la face reste naturelle |
 | `tests_io_brep_json.beyond_bounds_advice` | conseil `read_brep` pour la dalle ; pour un cylindre à boîte d'un demi-tour, l'autre conseil, et le même refus après relecture | conseil `read_brep` toujours : échoue |
 | `tests_io_brep_json.beyond_bounds_narrow_bump` | bosse étroite (sonde p10) vue, section refusée ; relue, boîte couvrant la bosse, mêmes arêtes que sur une face à boîte large | sans les nœuds dans `beyond_bounds` : non vue ; sans ceux d'`unbounded_box` : hors boîte après relecture |
+| `tests_io_brep_json.legacy_plane_box_offset_and_thick` | `offset_solid` et `make_thick` de la dalle refusés à l'entrée, `EdgeOffSurface`, à leur nom, face nommée, conseil `read_brep`, modèle inchangé ; relue, décalée et évidée aux volumes exacts | sans le contrôle d'entrée : l'ancien refus, d'un autre code |
 | `test_brep_json.py::test_old_file_plane_box_grown` | le scénario d'usage en Python : un fichier aux boîtes réduites dans le JSON, relu, coupé juste | sans la croissance : le refus du booléen |
 | `test_brep_ops.py::test_chamfer_past_the_axis` | refus, raison, limite ; 0,999 × limite construit | sans le contrôle : « DID NOT RAISE » |
 
@@ -199,8 +207,8 @@ Chaque échec sans correctif a été constaté (correctif neutralisé, test reco
 et lancé, correctif rétabli).
 
 Comptes en local (Release, env `dev-3.13`, macOS arm64), après la relecture :
-ctest **1063/1063** (dont les six cas nouveaux) ; pytest **198 passed** (dont les
-deux nouveaux). La même suite avec une sonde dans `check` (retirée avant le
+ctest **1064/1064** (dont les sept cas nouveaux, après la relecture de 87401b0) ;
+pytest **198 passed** (dont les deux nouveaux). La même suite avec une sonde dans `check` (retirée avant le
 commit) qui signale toute face hors de sa boîte : seules les deux faces voulues du
 test `legacy_plane_box_grown_when_read` côté ctest, aucune côté pytest.
 
@@ -313,9 +321,13 @@ Cause : `const bool meet = r && (…)`.
 Correctif : un refus de la section fait refuser `offset_solid` / `make_thick`
 (« the self-intersection of the offset cannot be checked: » suivi du message de la
 section), au lieu de sauter le contrôle.
-Test : aucun. Le cas n'a pas pu être construit : les faces décalées sont faites
-par `make_face`, qui grandit leur boîte ; une face décalée hors de sa boîte ne se
-présente pas par l'API. La suite complète passe avec le changement.
+Test : aucun pour ce chemin. Le cas n'a pas pu être construit : sur un solide qui
+a une face hors de sa boîte, `offset_solid` et `make_thick` refusaient bien avant
+ce contrôle (« no branch of the intersection of the offsets… », 24 cas essayés par
+la relecture, identiques sur master), et l'API ne produit pas une face décalée
+hors de sa boîte (les faces décalées sont ajoutées directement, leur boîte tirée
+de `face_uv_box` étendue). Ils refusent maintenant à l'entrée (relecture de
+87401b0, m1). La suite complète passe avec le changement.
 Autres appelants de `section` ou du booléen (recherche) : `boolean.h` propage ;
 `thick.h` (`cut` de `make_thick`) propage ; `blend.h` et `face_blend.h` (poche
 avalée) lisent un refus comme « pas avalé », le côté prudent, gardé ; les liaisons
@@ -328,3 +340,49 @@ Remarques sans correction demandée : le refus explicite du booléen double celu
 sa section interne (gardé : il nomme `boolean` et refuse avant la copie) ;
 `std::span` plutôt que `std::initializer_list` dans `refuse_beyond_bounds` : pas
 de gain, gardé.
+
+## 10 bis. Relecture de 87401b0
+
+« Bonne pour le push », quatre mineurs, traités. Chaque correctif de code a son
+test, constaté en échec sans lui.
+
+**m1. La raison de l'absence de test du M5 était inexacte.**
+Cause : les faces décalées ne passent pas par `make_face` (`thick.h` les ajoute
+directement) ; la vraie raison est que `offset_solid` et `make_thick` refusaient
+plus tôt, avec un message qui ne disait pas la cause.
+Correctif : texte du § 10 (M5) corrigé ; `offset_solid` et `make_thick` appellent
+`refuse_beyond_bounds` à l'entrée (« offset_solid: … », « make_thick: … », la face
+nommée, le conseil qui s'applique).
+Test : `tests_io_brep_json.legacy_plane_box_offset_and_thick` (les deux refusés
+exactement, `EdgeOffSurface`, face nommée, modèle inchangé ; relue, la dalle est
+décalée à 2,1 × 1,1 × 1,1 et évidée à 2 − 1,9 × 0,9 × 0,9, à 10⁻⁹). Sans le
+contrôle d'entrée : le code de l'erreur n'est pas `EdgeOffSurface` (l'ancien refus).
+
+**m2. Le conseil « build the face again with make_face » ne se suit pas pour une
+face de solide.**
+Cause : rien ne remplace la face d'un solide seule (`make_wire` sur ses arêtes
+refuse la couture donnée deux fois).
+Correctif : « build the shape again, the face on a surface whose box covers its
+boundary (make_face does not grow a closed direction, a sphere, a torus or a
+B-spline) », et « … or build the shape again (the face with make_face, which grows
+it) » quand la relecture répare.
+Test : `beyond_bounds_advice` accordé ; le nouveau texte y est vérifié.
+
+**m3. `unbounded_box` linéaire en nombre de nœuds même quand la boîte ne grandit
+pas.**
+Correctif : sur un plan ou un cylindre (où le paramètre des directions ouvertes
+est une fonction affine du point), une arête B-spline non rationnelle dont les
+pôles projetés sont dans la boîte y est tout entière (enveloppe convexe) : ses
+nœuds ne sont pas échantillonnés. Le cône (paramètre v non affine pour un point
+hors du cône) et les rationnelles gardent l'échantillonnage.
+Mesure (sonde de la relecture, face plane bornée par une B-spline de degré 3 à
+10 000 intervalles) : boîte qui ne grandit pas, 2,45 ms → 0,12 ms par `make_face` ;
+boîte qui grandit, inchangé (2,6 à 2,7 ms : les nœuds servent alors). 1 000
+intervalles : 0,33 → 0,04 ms. Suites complètes vertes, mêmes comptes.
+
+**m4. `News.md` : « pcurve … by make_face ».**
+Correctif : `make_face` échantillonne les arêtes 3D ; les pcourbes sont
+échantillonnées par le contrôle des opérations et par la relecture. Texte seul.
+
+Non traités, comme demandé : D1 à D3 de la relecture (antérieurs, identiques sur
+master), reportés dans le rapport.
