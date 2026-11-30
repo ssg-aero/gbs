@@ -1431,7 +1431,8 @@ A post of radius 0.5 rounded at its top: a fillet of 0.6 would fold the offset o
 
 The limit costs nothing more: it is read on the offsets the fillet searched anyway. At the limit
 itself the ball no longer has a centre line (the offset of the side shrinks to the axis): that
-radius is refused too, as `too_large`. 0.4995 is built.
+radius is refused too, as `too_large` (or `curvature`, when the limit read falls a rounding error
+over the radius of curvature). 0.4995 is built.
 
 The limit is a bound, not a promise: a smaller radius can still be refused for another reason.
 It is exact on a primitive (the radius of a cylinder, of a sphere); on another surface it is as

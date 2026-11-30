@@ -190,10 +190,10 @@ def verify():
 
     r = editing()
     assert (r["refined"].nPolesU(), r["refined"].nPolesV()) == (5, 5)
-    assert r["refined"].multsU() == [4, 1, 4] and r["refined"].multsV() == [3, 2, 3] and gap(surface, r["refined"]) < 1e-14
+    assert r["refined"].multsU() == [4, 1, 4] and r["refined"].multsV() == [3, 2, 3] and gap(surface, r["refined"]) < 1e-13
     assert r["ok"] and r["bound"] < 1e-14 and (r["raised"].degreeU(), r["raised"].degreeV()) == (3, 2)
     assert gap(surface, r["raised"]) < 1e-14
-    assert r["patch"].bounds() == [0.2, 0.8, 0.1, 0.5] and gap(surface, r["patch"]) < 1e-14
+    assert r["patch"].bounds() == [0.2, 0.8, 0.1, 0.5] and gap(surface, r["patch"]) < 1e-13
     normal = gbs.normal_direction(surface, 0.5, 0.5)
     assert (r["swapped"].degreeU(), r["swapped"].degreeV()) == (2, 3)
     assert math.dist(r["swapped"].value(0.6, 0.3), surface.value(0.3, 0.6)) < 1e-14

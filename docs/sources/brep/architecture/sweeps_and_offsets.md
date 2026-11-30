@@ -287,8 +287,10 @@ Rossignac and Requicha 1986). The steps of `thick_detail::offset_faces`:
 - **Self-intersections are found by sections between faces with no common vertex**, and only for
   the pairs whose boxes overlap: 165 ms for 162 planar faces before the filter, 36.5 ms after (same
   note, § 9, point 5, § 10).
-- **The apex of a cone is refused**, the offset folding there. CATIA would continue the face to
-  the apex of the offset cone (same note, § 9, point 6).
+- **The apex of a cone is refused**: the offset folds there, or the apex, whose offset is not a
+  point, is named. Which check refuses first depends on whether the apex falls on the end of the
+  box of the face or a rounding error past it (`primitive_offset` compares them exactly). CATIA
+  would continue the face to the apex of the offset cone (same note, § 9, point 6).
 - **Self-intersections are refused, never repaired** (`brep_palier4.md` § 8, question 10).
 
 ## Thick solids

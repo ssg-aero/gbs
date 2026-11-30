@@ -370,6 +370,10 @@ def verify():
             assert error.code == brep.BuildErrc.non_generic_configuration
             assert "a face vanishes" in str(error)
     assert counts(m) == before
+    # the apex of a cone, on both sides: refused, the model as it was. Which check refuses it
+    # depends on the last bit of the semi-angle of the revolved cone (the apex exactly at the end of
+    # the box of its face, or 4e-16 past it): the fold of the offset, or the apex whose offset is
+    # not a point (both true of the inward offset; the second of the outward one)
     k = cone(m, 1.0, 2.0)
     before = counts(m)
     for d in (0.1, -0.1):
@@ -378,7 +382,7 @@ def verify():
             assert False
         except brep.BRepError as error:
             assert error.code == brep.BuildErrc.non_generic_configuration
-            assert "folds" in str(error)
+            assert "the offset folds" in str(error) or "a pole whose offset is not a point (the apex of a cone)" in str(error), str(error)
     assert counts(m) == before
     try:
         brep.offset_solid(m, b, 1e-7)

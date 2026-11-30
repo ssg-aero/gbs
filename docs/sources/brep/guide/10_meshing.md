@@ -82,10 +82,10 @@ triangles against the surface; a face stopped at `max_points` is listed in `inco
 not in `folded`.
 
 `min_angle` keeps the triangles from getting too thin. It costs triangles on the faces that need
-few: a cone at a deflection of 1e-2 has 84 triangles with the default 20°, and 62 without it. Its
-side is the exact fan from its apex to its base circle either way (32 triangles); its base, a
-planar disc, gets 52 triangles of 20° or more with points inside, against 30 thin triangles
-across the polygon of its circle without it.
+few: a cone at a deflection of 1e-2 has about 84 triangles with the default 20°, and 62 without it. Its
+side is the exact fan from its apex to its base circle either way (about 32 triangles, one per side
+of the polygon of the circle); its base, a planar disc, gets about 52 triangles of 20° or more with
+points inside, against about 30 thin triangles across the polygon of its circle without it.
 
 ```{literalinclude} ../examples/meshing.py
 :pyobject: cone
@@ -145,7 +145,7 @@ draw the edges of the shape over its mesh:
 :dedent: 4
 ```
 
-The two circles of the cylinder have 33 points each, shared by the side and by a cap. The seam of
+The two circles of the cylinder have the same number of points (33 here), shared by the side and by a cap. The seam of
 the side, from the bottom circle to the top one, has its 2 end points, used by the side on both
 sides of the seam. `open_sides()` is 0: every side of a triangle is used once in each sense.
 
@@ -294,7 +294,7 @@ check it first (see [Checking and editing](04_checking_and_editing.md)).
 - **The count of triangles is not always monotone in the deflection**: up to 2.21 times more
   triangles at a coarser deflection on the NASA Rotor 37 compressor of the design note
   `brep3_mesh_convergence.md` (§ 5.3). The cone of [Options](#options), whose base is a planar
-  disc, is monotone: 208, 84 and 32 triangles over 25 deflections from 2e-3 to 3e-2.
+  disc, is monotone: about 208, 84 and 32 triangles over 25 deflections from 2e-3 to 3e-2.
 - **`min_angle` costs triangles**: on a cylinder and a cone, the default 20° gives two to three
   times the triangles of OpenCascade at the same deflection (424 against 212 on a cylinder; 252
   without it).

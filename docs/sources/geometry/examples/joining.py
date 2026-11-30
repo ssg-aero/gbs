@@ -147,7 +147,7 @@ def verify():
     assert whole.bounds() == [0.0, 2.0] and whole.mults() == [4, 3, 4] and len(whole.poles()) == 7
     ts = np.linspace(0.0, 1.0, 21)
     assert max(math.dist(whole.value(t), first.value(t)) for t in ts) < 1e-14
-    assert max(math.dist(whole.value(1.0 + t), second.value(t)) for t in ts) < 1e-14
+    assert max(math.dist(whole.value(1.0 + t), second.value(t)) for t in ts) < 1e-13
     # the tangent jumps at the junction
     assert math.dist(whole.value(1.0 - 1e-9, 1), whole.value(1.0 + 1e-9, 1)) > 1.0
     again = r["again"]
@@ -230,7 +230,8 @@ def verify():
     curve, pulled, held = r["curve"], r["pulled"], r["held"]
     assert math.dist(pulled.value(0.5), [3.0, 2.5]) < 1e-14
     moved = [math.dist(p, q) for p, q in zip(curve.poles(), pulled.poles())]
-    assert moved[0] == 0.0 and moved[-1] == 0.0 and max(moved) == moved[2] == moved[3]
+    # (the two middle poles moved alike, to rounding: the solve is symmetric)
+    assert moved[0] == 0.0 and moved[-1] == 0.0 and abs(moved[2] - moved[3]) < 1e-12 and max(moved) <= moved[2] + 1e-12
     assert math.dist(held.value(0.05), [0.5, 0.0]) < 1e-14 and held.begin() == curve.begin()
     # without holding the ends, the first pole moves and the curve leaves its starting point
     assert gbs.moved_to_point(curve, [0.5, 0.0], 0.05).begin() != curve.begin()

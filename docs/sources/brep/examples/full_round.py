@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import math
 import pathlib
+import re
 
 import numpy as np
 import pygbs.gbs as gbs
@@ -806,9 +807,14 @@ def verify():
     code, message = refusal(brep.fillet_full_round, m, nt, [a1], [t], [a2])
     assert code == brep.BuildErrc.non_generic_configuration, message
     # (first, after the code and the operation, the end face nearly tangent: what the caller acts on)
-    head = "fillet_full_round: an end face nearly tangent to both sides (the sine of its angle with them 1.41e-05, over angular_tol = 1e-05)"
-    assert message.split("configuration: ", 1)[-1].startswith(head), message
-    assert "raise angular_tol over 1.41e-05 and tol over 3.54e-06" in message and count() == before
+    # (the values read in the message, 1.41e-05 and 3.54e-06 here, within 1 %: their last digit
+    # could round the other way elsewhere)
+    head = re.match(r"fillet_full_round: an end face nearly tangent to both sides \(the sine of its angle with them "
+                    r"([0-9.e+-]+), over angular_tol = 1e-05\)", message.split("configuration: ", 1)[-1])
+    assert head and abs(float(head.group(1)) / 1.41421e-05 - 1.0) < 0.01, message
+    advice = re.search(r"raise angular_tol over ([0-9.e+-]+) and tol over ([0-9.e+-]+)", message)
+    assert advice and abs(float(advice.group(1)) / 1.41421e-05 - 1.0) < 0.01, message
+    assert abs(float(advice.group(2)) / 3.53553e-06 - 1.0) < 0.01 and count() == before, message
     assert brep.check(m, r["nearly"]).ok() and faces(m, r["nearly"]) == 8
     assert surfaces(m, r["nearly"]).count("SphericalSurface") == 2
     # the end in two faces: refused, unify_faces advised; unified, built

@@ -626,7 +626,7 @@ def verify():
         rep = brep.write_step_text(v, v.ids(T.Face)[0])[1]
         assert (rep.approximated_surfaces, rep.approximated_curves, rep.over_tolerance) == (1, 3, 0)
         assert 1e-6 < rep.max_deviation < 1e-5 and rep.uncertainty == rep.max_deviation
-        assert round(rep.max_deviation, 7) == 6.4e-6
+        assert abs(rep.max_deviation - 6.4e-6) < 0.2e-6        # (6.376e-6 here: the fit of an approximation)
         rep = brep.write_step_text(v, v.ids(T.Face)[0], approx_tol=1e-3)[1]
         assert rep.max_deviation <= 1e-3 and rep.over_tolerance == 0
         assert isinstance(brep.read_step_text(brep.Model(), brep.write_step_text(v, v.ids(T.Face)[0])[0])[0], brep.ShellId)

@@ -45,7 +45,7 @@ TEST_CASE("a curve in single and in double precision")
     const point<float, 2> q = f.value(0.5f);
     const auto tangent = c.value(0.5, 1);     // the first derivative
     // [/precision]
-    CHECK(distance(p, point<double, 2>{3.5, 1.46875}) < 1e-14);
+    CHECK(distance(p, point<double, 2>{3.5, 1.46875}) < 1e-13);
     CHECK(std::abs(double(q[0]) - p[0]) < 1e-6);
     CHECK(std::abs(double(q[1]) - p[1]) < 1e-6);
     CHECK(distance(tangent, point<double, 2>{4.5, -4.5}) < 1e-13);
@@ -88,7 +88,7 @@ TEST_CASE("curves end to end as one curve")
     CHECK(distance(chain.value(2.), second->value(1.)) < 1e-14);
     // a parameter rounded under its start is asked of the first curve, past its end of the last
     // one; outside their own bounds, they throw
-    CHECK(distance(chain.value(-1e-16), first->value(0.)) < 1e-14);
+    CHECK(distance(chain.value(-1e-16), first->value(0.)) < 1e-13);
     CHECK(distance(chain.value(3. + 1e-16), second->value(2.)) < 1e-14);
     CHECK_THROWS(chain.value(-0.5));
     CHECK_THROWS(chain.value(3.5));

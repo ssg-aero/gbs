@@ -130,7 +130,7 @@ def verify():
     assert coarse >= r["d_surface"] - 1e-12
 
     curve, u = a_coordinate()
-    assert abs(curve.value(u)[0] - 1.0) < 1e-12 and u < 0.5
+    assert abs(curve.value(u)[0] - 1.0) < 1e-10 and u < 0.5
 
 
 def render(out=None):

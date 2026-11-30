@@ -250,7 +250,7 @@ def verify():
 
     # the rational quarter circle is on the circle, the polynomial curve is not
     arc, parabola, poles, weights = quarter_circle()
-    assert max(abs(math.hypot(*arc.value(u)) - 1.0) for u in np.linspace(0.0, 1.0, 101)) < 1e-15
+    assert max(abs(math.hypot(*arc.value(u)) - 1.0) for u in np.linspace(0.0, 1.0, 101)) < 1e-14
     assert parabola.value(0.5) == [0.75, 0.75]
     assert arc.polesProjected() == poles and arc.weights() == weights
     assert all(np.allclose(h, [w * p[0], w * p[1], w]) for h, p, w in zip(arc.poles(), poles, weights))

@@ -285,7 +285,7 @@ intersect or make an invalid solid.
 | `invalid_bounds` | `offset_face` | the offset folds on the face (beyond a radius of curvature) |
 | `invalid_bounds` | `offset_solid`, `make_thick` | a tolerance not positive, a distance not finite or within the tolerance |
 | `pcurve_approximation` | `offset_face` | a pcurve that cannot be shifted (on a cone, whose v is shifted) |
-| `non_generic_configuration` | `offset_solid`, `make_thick` | the offset folds (the apex of a cone); a face vanishes (an edge turned back or reduced to a point); two faces sharing no vertex intersect; the offsets do not meet at one point at a vertex; a face would cover the pole of its sphere; an edge partly tangent; a joint too sharp for `max_extension`; the result is not valid for `check` |
+| `non_generic_configuration` | `offset_solid`, `make_thick` | the offset folds; the apex of a cone (the offset folds there, or the apex, whose offset is not a point, is named); a face vanishes (an edge turned back or reduced to a point); two faces sharing no vertex intersect; the offsets do not meet at one point at a vertex; a face would cover the pole of its sphere; an edge partly tangent; a joint too sharp for `max_extension`; the result is not valid for `check` |
 | `non_generic_configuration` | `make_thick` | the thick solid is not one solid; a removed face tangent to a wall |
 
 `offset_face` and `offset_solid` report the same fold with different codes: `invalid_bounds` for
@@ -295,8 +295,10 @@ a face, `non_generic_configuration` for a solid.
 
 - **Sharp joints only.** There is no rounded offset (joints in arcs) and no offset of an open shell
   (a thickened surface): below the target.
-- **The apex of a cone is refused** by `offset_solid` and `make_thick`: the offset folds there.
-  CATIA continues the face to the apex of the offset cone; this is below the target.
+- **The apex of a cone is refused** by `offset_solid` and `make_thick`, inward and outward, the
+  model as it was. The message says that the offset folds or that the offset of the apex is not a
+  point: which check comes first depends on the last bit of the angle of the cone. CATIA continues
+  the face to the apex of the offset cone; this is below the target.
 - **Refused rather than repaired**: an edge partly tangent, a removed face tangent to a wall, more
   than three sharp faces at a vertex that do not agree to `tol` / 10, a face whose offset would
   cover the pole of its sphere (a sphere cut through its poles, offset outward), a wall too thick
