@@ -584,9 +584,12 @@ namespace gbs::brep
     {
         /**
          * The refusal of the operation `op` on shapes holding a face whose boundary runs beyond
-         * the bounds of its surface (`detail::beyond_bounds`), naming that face: the
-         * curves of the operation in its region beyond the bounds would be missed, a result
-         * wrong without a word. nullopt when there is none.
+         * the bounds of its surface (`detail::beyond_bounds`), naming that face: the curves of the
+         * operation in its region beyond the bounds would be missed, a result wrong without a word.
+         * The advice depends on what reading the model again does: a plane, a cylinder or a cone
+         * beyond its box in its open directions only is repaired by `read_brep` (its box grown,
+         * `detail::grown_surface`); another face (a closed direction, a sphere, a B-spline) must be
+         * built again on a surface whose box covers it. nullopt when there is none.
          */
         template <std::floating_point T>
         auto refuse_beyond_bounds(const Model<T> &m, std::initializer_list<ShapeId> shapes, const std::string &op) -> std::optional<BuildError>
@@ -594,11 +597,17 @@ namespace gbs::brep
             for (const auto &s : shapes)
                 for (auto f : explore<FaceId>(m, s))
                     if (detail::beyond_bounds(m, f))
+                    {
+                        const auto grown = detail::grown_surface(m, f);
+                        const bool read_repairs = grown != m.face(f).surface && !detail::beyond_bounds(m, f, *grown);
                         return BuildError{BuildErrc::EdgeOffSurface,
-                                          op + ": the boundary of a face runs beyond the bounds of its surface (a plane, cylinder or cone "
-                                               "whose box does not cover the face, as in a model written before make_face grew it): read "
-                                               "the model again with read_brep, or build the face again with make_face",
+                                          op + ": the box of the surface of a face does not cover its boundary" +
+                                              (read_repairs ? " (a plane, cylinder or cone of a model written before make_face grew their box): "
+                                                              "read the model again with read_brep, which grows it, or build the face again with "
+                                                              "make_face"
+                                                            : ": build the face again with make_face, on a surface whose box covers it"),
                                           {f}};
+                    }
             return std::nullopt;
         }
     }

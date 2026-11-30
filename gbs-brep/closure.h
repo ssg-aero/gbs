@@ -356,23 +356,25 @@ namespace gbs::brep
         }
 
         /**
-         * Whether the boundary of the face f runs beyond the bounds of its surface: a pcurve,
-         * sampled at 33 points per co-edge (within the range of the pcurve), farther out of them than 1e-5 of their range (the band
-         * `value_onto_bounds` brings onto them); dead ids and co-edges without pcurve skipped. The
+         * Whether the boundary of the face f runs beyond the bounds of its surface: a pcurve farther
+         * out of them than 1e-5 of their range (the band `value_onto_bounds` brings onto them). A
+         * B-spline pcurve whose poles are all inside is inside (its control polygon holds it); the
+         * others are sampled at 33 points per co-edge (within the range of the pcurve) and, a B-spline,
+         * at its knots and 4 points in each span: a bump narrower than that between two samples of
+         * another curve, or inside a span, can be missed. Dead ids and co-edges without pcurve skipped;
+         * `srf` in place of the surface of the face (to try another box). The
          * region of such a face beyond the bounds is out of reach of what works in the box of a
          * face (`face_uv_box`, `in_face`): a section misses the curves there, a boolean ignores
          * them. A plane, cylinder or cone whose box does not cover the boundary: a model written
          * before `make_face` grew it (issue #260), or a face added to the model as it is.
          */
         template <std::floating_point T>
-        [[nodiscard]] bool beyond_bounds(const Model<T> &m, FaceId f)
+        [[nodiscard]] bool beyond_bounds(const Model<T> &m, FaceId f, const Surface<T, 3> &srf)
         {
             if (!m.alive(f))
                 return false;
             const auto &face = m.face(f);
-            if (!face.surface)
-                return false;
-            const auto sb = face.surface->bounds();
+            const auto sb = srf.bounds();
             const T bu = T(1e-5) * (sb[1] - sb[0]), bv = T(1e-5) * (sb[3] - sb[2]);
             for (auto w : face.wires)
             {
@@ -384,15 +386,43 @@ namespace gbs::brep
                         continue;
                     const auto &e = m.edge(ce.edge);
                     const auto [p1, p2] = ce.pcurve->bounds(); // (a range that does not cover the edge: check says)
+                    auto out = [&](const point<T, 2> &uv) { return uv[0] < sb[0] - bu || uv[0] > sb[1] + bu || uv[1] < sb[2] - bv || uv[1] > sb[3] + bv; };
+                    auto out_at = [&](T t) { return out(ce.pcurve->value(std::clamp(t, p1, p2))); };
+                    // a B-spline within its control polygon: inside when its poles are (certain)
+                    const auto *bs = dynamic_cast<const BSCurve<T, 2> *>(ce.pcurve.get());
+                    if (bs && std::ranges::none_of(bs->poles(), out))
+                        continue;
                     for (int i = 0; i <= 32; ++i)
-                    {
-                        const auto uv = ce.pcurve->value(std::clamp(e.u1 + (e.u2 - e.u1) * T(i) / T(32), p1, p2));
-                        if (uv[0] < sb[0] - bu || uv[0] > sb[1] + bu || uv[1] < sb[2] - bv || uv[1] > sb[3] + bv)
+                        if (out_at(e.u1 + (e.u2 - e.u1) * T(i) / T(32)))
                             return true;
+                    // a B-spline (a pole out, or rational): also at its knots and at 4 points in each span on the
+                    // edge, so that a bump narrower than 1/32 of the edge is seen
+                    std::optional<std::vector<T>> flat;
+                    if (bs)
+                        flat = bs->knotsFlats();
+                    else if (const auto *r = dynamic_cast<const BSCurveRational<T, 2> *>(ce.pcurve.get()))
+                        flat = r->knotsFlats();
+                    const auto k = distinct_knots(flat);
+                    const T lo = std::min(e.u1, e.u2), hi = std::max(e.u1, e.u2);
+                    for (std::size_t i = 0; i + 1 < k.size(); ++i)
+                    {
+                        const T a = std::max(k[i], lo), b = std::min(k[i + 1], hi);
+                        if (!(a <= b))
+                            continue;
+                        for (int j = 0; j <= 5; ++j)
+                            if (out_at(a + (b - a) * T(j) / T(5)))
+                                return true;
                     }
                 }
             }
             return false;
+        }
+
+        /// `beyond_bounds` for the surface of the face f itself (false without one).
+        template <std::floating_point T>
+        [[nodiscard]] bool beyond_bounds(const Model<T> &m, FaceId f)
+        {
+            return m.alive(f) && m.face(f).surface && beyond_bounds(m, f, *m.face(f).surface);
         }
 
         /**

@@ -1161,3 +1161,147 @@ TEST(tests_io_brep_json, legacy_plane_box_grown_when_read)
     (void)unwrap(make_prism(since, f2, point<double, 3>{0., 0., 1.}));
     ASSERT_TRUE(brep::equal(since, unwrap(read_brep<double>(unwrap(write_brep(since))))));
 }
+
+TEST(tests_io_brep_json, legacy_plane_box_split)
+{
+    // split goes through the section: on master it split the slab whose planes have the box [0, 1]^2
+    // into 8 faces instead of 10 (the bottom and top not cut by x = 1.5), without an error. Refused now,
+    // under its own name; read again, 10 faces
+    const auto cutter = std::make_shared<Plane<double>>(ax2<double, 3>{{{1.5, 0., 0.}, {1., 0., 0.}, {0., 1., 0.}}}, std::array<double, 4>{-5., 5., -5., 5.});
+    Model<double> m;
+    const auto slab = legacy_slab(m);
+    const auto faces = m.template ids<FaceId>().size(), edges = m.template ids<EdgeId>().size();
+    const auto r = split(m, ShapeId{slab}, std::shared_ptr<Surface<double, 3>>{cutter});
+    REQUIRE_FALSE(r.has_value());
+    ASSERT_EQ(r.error().code, BuildErrc::EdgeOffSurface);
+    ASSERT_TRUE(r.error().message.starts_with("split: "));
+    REQUIRE(r.error().shapes.size() == 1u);
+    ASSERT_TRUE(brep::detail::beyond_bounds(m, std::get<FaceId>(r.error().shapes.front())));
+    ASSERT_EQ(m.template ids<FaceId>().size(), faces);
+    ASSERT_EQ(m.template ids<EdgeId>().size(), edges);
+    auto back = unwrap(read_brep<double>(unwrap(write_brep(m))));
+    const auto s = back.template ids<SolidId>().front();
+    (void)unwrap(split(back, ShapeId{s}, std::shared_ptr<Surface<double, 3>>{cutter}));
+    ASSERT_EQ(explore<FaceId>(back, ShapeId{s}).size(), 10u);
+    REQUIRE(check(back, ShapeId{s}).ok());
+}
+
+namespace
+{
+    /// A post of radius 0.5 and height 2 (an exact cylinder); its side face.
+    std::pair<SolidId, FaceId> post_and_side(Model<double> &m)
+    {
+        const ax2<double, 3> ax{{{0., 0., 0.}, {0., 0., 1.}, {1., 0., 0.}}};
+        const auto e = unwrap(make_edge(m, std::make_shared<EllipseCurve<double>>(0.5, 0.5, ax)));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax, std::array<double, 4>{-1., 1., -1., 1.}), unwrap(make_wire(m, std::vector<EdgeId>{e}))));
+        const auto s = explore<SolidId>(m, unwrap(make_prism(m, f, point<double, 3>{0., 0., 2.})).shape).front();
+        for (auto g : explore<FaceId>(m, ShapeId{s}))
+            if (dynamic_cast<const CylindricalSurface<double> *>(m.face(g).surface.get()))
+                return {s, g};
+        FAIL("no side face");
+        return {};
+    }
+}
+
+TEST(tests_io_brep_json, legacy_natural_face_grown)
+{
+    // the side of a post (a face of natural bounds) whose cylinder has the box [0, 1] in v, its edges up
+    // to z = 2: read again, the box grown by the rule of make_face (a tenth of the extent on each side:
+    // [-0.2, 2.2]), the face then bounded by its wires (no longer natural), so that the box of the post
+    // stays [0, 2]; written and read again, the same text
+    Model<double> m;
+    const auto [s, side] = post_and_side(m);
+    REQUIRE(m.face(side).natural_bounds);
+    const auto &cyl = dynamic_cast<const CylindricalSurface<double> &>(*m.face(side).surface);
+    const auto b0 = cyl.bounds();
+    m.face(side).surface = cyl.with_box({b0[0], b0[1], 0., 1.});
+    REQUIRE(brep::detail::beyond_bounds(m, side));
+    const auto text = unwrap(write_brep(m));
+    auto back = unwrap(read_brep<double>(text));
+    const auto b = back.face(side).surface->bounds();
+    ASSERT_NEAR(b[2], -0.2, 1e-12);
+    ASSERT_NEAR(b[3], 2.2, 1e-12);
+    ASSERT_FALSE(back.face(side).natural_bounds);
+    const auto box = bounding_box(back, ShapeId{s});
+    ASSERT_GT(box.min[2], -1e-4); // (the box of the surface was 0.2 beyond)
+    ASSERT_LT(box.max[2], 2. + 1e-4);
+    REQUIRE(check(back, ShapeId{s}).ok());
+    const auto again = unwrap(write_brep(back));
+    ASSERT_EQ(unwrap(write_brep(unwrap(read_brep<double>(again)))), again);
+}
+
+TEST(tests_io_brep_json, beyond_bounds_advice)
+{
+    // the advice of the refusal: read again for a plane, a cylinder or a cone beyond its box in an open
+    // direction (the reading repairs it); build the face again otherwise (here a cylinder whose box covers
+    // half a turn while its face goes round: reading again gives the same refusal)
+    Model<double> m;
+    const auto slab = legacy_slab(m);
+    const auto [post, side] = post_and_side(m);
+    const auto r1 = cut(m, ShapeId{slab}, ShapeId{post});
+    REQUIRE_FALSE(r1.has_value());
+    ASSERT_NE(r1.error().message.find("read the model again with read_brep"), std::string::npos);
+    Model<double> n;
+    const auto [s, g] = post_and_side(n);
+    const auto &cyl = dynamic_cast<const CylindricalSurface<double> &>(*n.face(g).surface);
+    const auto b0 = cyl.bounds();
+    n.face(g).surface = cyl.with_box({0., std::numbers::pi, b0[2], b0[3]});
+    REQUIRE(brep::detail::beyond_bounds(n, g));
+    const auto x = section(n, ShapeId{s}, std::shared_ptr<Surface<double, 3>>{std::make_shared<Plane<double>>(
+                                             ax2<double, 3>{{{0., 0., 1.}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<double, 4>{-5., 5., -5., 5.})});
+    REQUIRE_FALSE(x.has_value());
+    ASSERT_EQ(x.error().code, BuildErrc::EdgeOffSurface);
+    ASSERT_EQ(x.error().message.find("read_brep"), std::string::npos);
+    ASSERT_NE(x.error().message.find("build the face again with make_face, on a surface whose box covers it"), std::string::npos);
+    auto back = unwrap(read_brep<double>(unwrap(write_brep(n))));
+    const auto y = section(back, ShapeId{s}, std::shared_ptr<Surface<double, 3>>{std::make_shared<Plane<double>>(
+                                                ax2<double, 3>{{{0., 0., 1.}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<double, 4>{-5., 5., -5., 5.})});
+    REQUIRE_FALSE(y.has_value());
+    ASSERT_EQ(y.error().message, x.error().message);
+}
+
+TEST(tests_io_brep_json, beyond_bounds_narrow_bump)
+{
+    // a face beyond the box [0, 1]^2 of its plane only in a narrow bump of one edge (degree 1, poles every
+    // 1/128, x = 1.5 at y = 65/128, between two of 33 samples): seen at the knots of its pcurve; a section by
+    // a post through the bump refused (it found no edge there). Read again, the box grown over the bump (the
+    // knots of the edge sampled too), the section finds what it finds on the face with a box covering it
+    auto build = [](Model<double> &m, bool shrink) {
+        points_vector<double, 3> P;
+        std::vector<double> k{0.};
+        for (int i = 0; i < 129; ++i)
+        {
+            const double y = double(i) / 128.;
+            P.push_back({i == 65 ? 1.5 : 1., y, 0.});
+            k.push_back(y);
+        }
+        k.push_back(1.);
+        const auto right = unwrap(make_edge(m, std::shared_ptr<Curve<double, 3>>{std::make_shared<BSCurve<double, 3>>(P, k, 1)}, 0., 1.));
+        const auto w = unwrap(make_wire(m, std::vector<EdgeId>{legacy_segment(m, {0, 0, 0}, {1, 0, 0}), right, legacy_segment(m, {1, 1, 0}, {0, 1, 0}),
+                                                               legacy_segment(m, {0, 1, 0}, {0, 0, 0})}));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., 0.}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<double, 4>{-2., 2., -2., 2.}), w));
+        if (shrink)
+            m.face(f).surface = dynamic_cast<const Plane<double> &>(*m.face(f).surface).with_box({0., 1., 0., 1.});
+        // a post of radius 0.1 at (1.2, 65/128) across the bump
+        const auto c = std::make_shared<BSCurveRational<double, 3>>(build_circle<double, 3>(0.1, {1.2, P[65][1], -0.5}));
+        const auto [a, z] = c->bounds();
+        const auto v = unwrap(make_vertex(m, c->value(a)));
+        const auto e = unwrap(make_edge(m, std::shared_ptr<Curve<double, 3>>{c}, a, z, v, v));
+        const auto d = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., -0.5}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<double, 4>{-5., 5., -5., 5.}),
+                                        unwrap(make_wire(m, std::vector<EdgeId>{e}))));
+        return std::pair{f, explore<SolidId>(m, unwrap(make_prism(m, d, point<double, 3>{0., 0., 2.})).shape).front()};
+    };
+    Model<double> ref;
+    const auto [rf, rp] = build(ref, false);
+    const auto expected = unwrap(section(ref, ShapeId{rf}, ShapeId{rp})).edges.size();
+    REQUIRE(expected > 0u);
+    Model<double> m;
+    const auto [f, post] = build(m, true);
+    ASSERT_TRUE(brep::detail::beyond_bounds(m, f));
+    const auto r = section(m, ShapeId{f}, ShapeId{post});
+    REQUIRE_FALSE(r.has_value());
+    ASSERT_EQ(r.error().code, BuildErrc::EdgeOffSurface);
+    auto back = unwrap(read_brep<double>(unwrap(write_brep(m))));
+    ASSERT_FALSE(brep::detail::beyond_bounds(back, f));
+    ASSERT_EQ(unwrap(section(back, ShapeId{f}, ShapeId{post})).edges.size(), expected);
+}

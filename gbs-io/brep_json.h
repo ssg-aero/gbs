@@ -8,7 +8,8 @@
  * What is read back is the model that was written, not a copy of its shapes (`brep::equal` to it;
  * one exception, a file written before issue #260: a face on a plane, a cylinder or a cone whose
  * box does not cover its boundary gets a copy of its surface with the box `make_face` gives it,
- * else a section or a boolean would miss what crosses the face beyond the box):
+ * and is no longer of natural bounds, else a section or a boolean would miss what crosses the face
+ * beyond the box):
  * - every table (vertices, edges, wires, faces, shells, solids, compounds) at the same size, the
  *   dead entities included (`null` in the file, dead again once read): every id stays valid, an
  *   id held outside the model (an application's document) designates the same entity.
@@ -1765,9 +1766,12 @@ namespace gbs::io
             /**
              * The faces on a plane, a cylinder or a cone whose box does not cover their boundary
              * (`brep::detail::beyond_bounds`; written before `make_face` grew it, issue #260): the
-             * box grown as `make_face` grows it (`brep::detail::unbounded_box`, the face given a copy
-             * of the surface), else the region of the face beyond it is out of reach of a section or
-             * a boolean. The other faces, and the faces of the files written since, as they are.
+             * box grown as `make_face` grows it (`brep::detail::grown_surface`: a tenth of the extent
+             * of the boundary wider on each side, the rule of `make_face`; the face given a copy of
+             * the surface, and no longer of natural bounds), else the region of the face beyond it is
+             * out of reach of a section or a boolean. The other faces, and the faces of the files
+             * written since, as they are; a face the growth cannot repair (a closed direction, a
+             * sphere, a torus, a B-spline) too: a boolean or a section refuses it.
              */
             void grow_boxes()
             {
@@ -1776,22 +1780,13 @@ namespace gbs::io
                     if (!brep::detail::beyond_bounds(m_, fid))
                         continue;
                     auto &fc = m_.face(fid);
-                    // (dead ids are kept as they are read: check says)
-                    if (!std::ranges::all_of(fc.wires, [&](brep::WireId w) {
-                            return m_.alive(w) && std::ranges::all_of(m_.wire(w).coedges, [&](const brep::CoEdge<T> &ce) { return m_.alive(ce.edge); });
-                        }))
+                    auto grown = brep::detail::grown_surface(m_, fid);
+                    if (grown == fc.surface)
                         continue;
-                    T tol = std::max(fc.tol, brep::MakeFaceOptions<T>{}.pcurve_tol);
-                    for (auto w : fc.wires)
-                        for (const auto &ce : m_.wire(w).coedges)
-                            tol = std::max(tol, m_.edge(ce.edge).tol);
-                    try
-                    {
-                        fc.surface = brep::detail::unbounded_box(m_, fc.surface, fc.wires, tol);
-                    }
-                    catch (const std::exception &) // (a geometry the model holds but cannot evaluate there: check says)
-                    {
-                    }
+                    fc.surface = std::move(grown);
+                    // (a face of natural bounds is its whole surface: with the margin of the box, it is
+                    // now bounded by its wires)
+                    fc.natural_bounds = false;
                 }
             }
 

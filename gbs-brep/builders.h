@@ -736,8 +736,8 @@ namespace gbs::brep
          * The surface of a face bounded by `wires` on `srf` (issue #260): an elementary surface is
          * unbounded in its open directions (a plane in u and v, a cylinder and a cone in v; the
          * angle of a cylinder, a cone, a sphere or a torus closes, and is bounded), its box only a
-         * working rectangle. Where the edges of the wires (64 points each, those on the surface
-         * within `tol`) run beyond it in an open direction, a copy of the primitive with a box
+         * working rectangle. Where the edges of the wires (65 points each, and a B-spline at its
+         * knots and 4 points in each span; those on the surface within `tol`) run beyond it in an open direction, a copy of the primitive with a box
          * enclosing them, a tenth of their extent wider on each side (as the STEP reader gives a
          * face its box), not past the apex of a cone; otherwise `srf` itself, shared. Another
          * surface is bounded by its box, and returned as it is.
@@ -764,14 +764,30 @@ namespace gbs::brep
                     const auto &e = m.edge(ce.edge);
                     if (e.degenerate || !e.curve)
                         continue;
-                    for (int i = 0; i <= 64; ++i)
-                    {
-                        const auto p = e.curve->value(e.u1 + (e.u2 - e.u1) * T(i) / T(64));
+                    auto add = [&](T t) {
+                        const auto p = e.curve->value(t);
                         const auto uv = es->parameters(p);
                         if (!(distance(es->value(uv[0], uv[1]), p) <= tol))
-                            continue; // (off the surface: the projection refuses it)
+                            return; // (off the surface: the projection refuses it)
                         for (std::size_t k = 0; k < 2; ++k)
                             lo[k] = std::min(lo[k], uv[k]), hi[k] = std::max(hi[k], uv[k]);
+                    };
+                    for (int i = 0; i <= 64; ++i)
+                        add(e.u1 + (e.u2 - e.u1) * T(i) / T(64));
+                    // a B-spline also at its knots and 4 points in each span on the edge (a bump narrower
+                    // than 1/64 of the edge, which `beyond_bounds` sees on its pcurve)
+                    std::optional<std::vector<T>> flat;
+                    if (const auto *b = dynamic_cast<const BSCurve<T, 3> *>(e.curve.get()))
+                        flat = b->knotsFlats();
+                    else if (const auto *r = dynamic_cast<const BSCurveRational<T, 3> *>(e.curve.get()))
+                        flat = r->knotsFlats();
+                    const auto kn = distinct_knots(flat);
+                    for (std::size_t i = 0; i + 1 < kn.size(); ++i)
+                    {
+                        const T a = std::max(kn[i], e.u1), b = std::min(kn[i + 1], e.u2);
+                        if (a <= b)
+                            for (int j = 0; j <= 5; ++j)
+                                add(a + (b - a) * T(j) / T(5));
                     }
                 }
             auto nb = box;
@@ -800,6 +816,36 @@ namespace gbs::brep
                     nb[3] = std::min(nb[3], std::max(apex, box[3]));
             }
             return es->with_box(nb);
+        }
+
+        /**
+         * The surface of the face f with its box grown over its boundary as `make_face` grows it
+         * (`unbounded_box`: a plane, a cylinder or a cone in its open directions, a tenth of the
+         * extent of the boundary wider on each side, not past the apex of a cone), at the largest
+         * of the tolerances of the face, of its edges and of the default pcurve tolerance; the
+         * surface of the face itself when there is nothing to grow, or when a wire or an edge of the
+         * face is dead or a curve cannot be evaluated (as read from a file: `check` says).
+         */
+        template <std::floating_point T>
+        auto grown_surface(const Model<T> &m, FaceId f) -> std::shared_ptr<Surface<T, 3>>
+        {
+            const auto &fc = m.face(f);
+            if (!fc.surface || !std::ranges::all_of(fc.wires, [&](WireId w) {
+                    return m.alive(w) && std::ranges::all_of(m.wire(w).coedges, [&](const CoEdge<T> &ce) { return m.alive(ce.edge); });
+                }))
+                return fc.surface;
+            T tol = std::max(fc.tol, MakeFaceOptions<T>{}.pcurve_tol);
+            for (auto w : fc.wires)
+                for (const auto &ce : m.wire(w).coedges)
+                    tol = std::max(tol, m.edge(ce.edge).tol);
+            try
+            {
+                return unbounded_box(m, fc.surface, fc.wires, tol);
+            }
+            catch (const std::exception &)
+            {
+                return fc.surface;
+            }
         }
 
         /// Core of the face-from-wires builders; see `make_face` and `make_face_use`.

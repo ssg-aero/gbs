@@ -1064,8 +1064,12 @@ namespace gbs::brep
                     if (!section_detail::boxes_overlap(boxes[i], boxes[j]) || std::ranges::any_of(fv[i], [&](std::uint32_t v) { return fv[j].contains(v); }))
                         continue;
                     const auto r = section(m, ShapeId{nf[i]}, ShapeId{nf[j]}, sopt);
-                    const bool meet = r && (!r->edges.empty() || !r->points.empty() || !r->coincident.empty() || !r->boundary_edges.empty());
                     detail::rollback(m, built);
+                    // (a section refused is not a section found empty: the offset is not known to be valid)
+                    if (!r)
+                        refuse<T>("the self-intersection of the offset cannot be checked: " + r.error().message,
+                                  {source(ShapeId{nf[i]}), source(ShapeId{nf[j]})});
+                    const bool meet = !r->edges.empty() || !r->points.empty() || !r->coincident.empty() || !r->boundary_edges.empty();
                     if (meet)
                         refuse<T>("the offset intersects itself", {source(ShapeId{nf[i]}), source(ShapeId{nf[j]})});
                 }
