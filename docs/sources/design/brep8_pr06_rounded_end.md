@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-rounded-end` (sur master 1f75993) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3.6 ; questions 15 à 17 validées le 25 nov. 2026, revues ici (§ 9) ; note de la PR 3, [brep8_pr03_full_round.md](brep8_pr03_full_round.md), § 9, point 11 |
 | Fichiers | `gbs-brep/full_round.h` (`Setup::cap`, `Setup::end_face`, `cap_of`, `other_edge_at`, la détection dans `setup`), `gbs-brep/blend.h` (`EndKind::Cap`, `End::f3_edge`, `cap_at`, `cap_end`), `gbs-brep/fillet.h` (`BlendCap`, `EdgeBlend::caps`, la documentation de `FilletOptions::stop`), `python/gbsBindBrepOps.cpp`, `tests/tests_brep_full_round.cpp`, `tests/tests_brep_stop.cpp`, `gbs-occt/tests/tests_brep2_occt.cpp`, `python/tests/test_brep_ops.py`, `docs/sources/examples/gbs_examples.py` (galerie), `docs/sources/design/brep_palier8_face_blends.md` (§ 3.6, § 6, plan, bilan), `docs/sources/design/brep_cooperative_stop.md`, `News.md`, cette note |
-| Statut | Conception validée le 30 nov. 2026 (§ 9) ; relectures de afecb90 et de 800f4cf traitées (§ 10) |
+| Statut | Conception validée le 30 nov. 2026 (§ 9) ; relectures de afecb90 et de 800f4cf, retours d'usage de la documentation traités (§ 10) |
 
 ## 1. Objectif
 
@@ -125,7 +125,7 @@ bout E), on mesure de combien E s'écarte de la tangence à F₁ et à F₂ aux 
 (`tangency`, le sinus de l'angle des normales), à comparer à `angular_tol`. Quatre cas :
 - tangente aux deux côtés : c'est un bout arrondi (`Setup::cap`) ;
 - tangente à un seul côté : refus ;
-- presque tangente aux deux (sinus au-delà de `angular_tol`, sous 0,17, soit 10°, `nearly_tangent`) :
+- presque tangente aux deux (sinus au-delà de `angular_tol`, sous 0,05, soit 3°, `nearly_tangent`) :
   fin libre ; si elle est refusée, le refus de ce bout est complété : le bout est nommé presque
   tangent et le conseil donné (§ 10) ;
 - tangente à aucun : fin libre, comme avant.
@@ -255,7 +255,7 @@ Le test `refusals_of_ends` construit maintenant la nervure à bout arrondi qu'il
 | dessus en pente z = 1,2 − 0,1 x devant des bouts verticaux (`rounded_end_sloped_top`) | t* à plus de 10⁻³ des sommets du guide, centres sur les axes ; valide, 2 sphères | t* = −1,030 et 0,980 (guide sur [−1,005 ; 1,005]) ; valide ; pas de forme fermée |
 | nervure qui se rétrécit de 0,6 à une pointe arrondie de rayon 0,15 (171° de cercle), nervure qui s'élargit de 0,1 vers un bulbe de rayon 0,3 (209°) (`rounded_end_tapered_tip`) | centre de la dernière boule sur l'axe de la pointe, rayon de la pointe ; valide, 1 sphère, 1 cône | vérifiés à 10⁻⁹ ; 171,4° et 209,1° |
 | bouts B-spline non rationnels interpolés par 129 points (`rounded_end_of_a_fitted_bspline`, § 10, I1) | 2 sphères ; volume des bouts exacts | 2,2·10⁻⁹ (test à 10⁻⁸) |
-| bout presque tangent, nervure et clavette (cousue), échelles 1, 100 et 1000, `angular_tol` 10⁻⁵ et 10⁻⁷ ; arcs à 3·10⁻⁶, 9·10⁻⁶, 3·10⁻⁴, 3·10⁻³ rad des flancs (`rounded_end_nearly_tangent`, § 10) | refus nommant le bout presque tangent au-delà d'`angular_tol`, modèle inchangé ; le conseil suivi **à la lettre** (`angular_tol` puis `tol` relevés de 5 % au-dessus des valeurs lues dans les messages) construit, une étape par refus (au plus deux) ; 1,01·10⁻² à l'échelle 1 et 3·10⁻² à l'échelle 100 : fin libre refusée, bout nommé, conseil suivi construit ; 3·10⁻² à l'échelle 1 : fin libre | vérifiés (30 cas) |
+| bout presque tangent, nervure et clavette (cousue), échelles 1, 100 et 1000, `angular_tol` 10⁻⁵ et 10⁻⁷ ; arcs à 3·10⁻⁶, 9·10⁻⁶, 3·10⁻⁴, 3·10⁻³ rad des flancs (`rounded_end_nearly_tangent`, § 10) | refus nommant le bout presque tangent au-delà d'`angular_tol`, modèle inchangé ; le premier refus commence par le bout presque tangent et donne à la fois l'`angular_tol` et le `tol` à dépasser ; le conseil suivi **à la lettre** (les deux relevés de 5 % au-dessus des valeurs lues dans le message) construit après **un seul** refus ; 1,01·10⁻² à l'échelle 1 et 3·10⁻² à l'échelle 100 : fin libre refusée, bout nommé, conseil suivi construit ; 3·10⁻² à l'échelle 1 : fin libre | vérifiés (32 cas) |
 | sommet de la face de bout décalé dans tol (sinus 5·10⁻⁷ à 3·10⁻⁶ d'un côté, tangente de l'autre) (`rounded_end_vertex_off_the_end_face`, § 10) | bout arrondi, valide, 1 sphère, la sphère G1 avec la face de bout à 10⁻⁵ | vérifiés |
 | bout gauche hors du cercle au-delà de tol, bout droit presque tangent (`rounded_end_refusal_of_the_other_end`, § 10) | le refus du bout gauche, son message et ses entités gardés, sans mention du bout presque tangent | vérifié |
 | nervure courbe (quart de cercle de rayon 2, w = 0,4), bouts arrondis (`rounded_end_curved_rib`) | 1 tore, 2 sphères ; Pappus + π r³/3 à 10⁻⁹ | 6,5·10⁻¹¹ |
@@ -278,10 +278,12 @@ le défaut connu de l'intégration (bilan du palier, § 9). Les tests gbs mesure
 vérifié par OCCT.
 
 **Comptes** (build Release, env `dev-3.13`, OCCT activé) :
-- ctest `-j16` : **1073/1073** ;
+- ctest `-j16` : **1095/1095**, dont les 22 tests `doc_` du guide fusionné dans la branche
+  (1073 avant la fusion du guide) ;
 - `tests_brep_full_round` : 69 cas (54 + 15) ;
 - pytest (`python -s -m pytest` sur `python/tests`, le module copié hors du dépôt) :
-  **199 passés** (196 + 3 : deux tests et le cas de galerie).
+  **236 passés**, dont les tests de documentation du guide (`test_doc_examples.py`,
+  `test_doc_geometry_examples.py`) ; 199 avant la fusion du guide (196 + 3 de cette PR).
 
 Aucun avertissement de compilation nouveau. Seul reste celui de `strip` sur la signature du
 module Python, qui vient de l'outillage.
@@ -357,4 +359,22 @@ juste, mais le conseil des nouveaux refus ne menait pas au résultat quand on le
 Les constats antérieurs A1 et A2 (échelle 1000 : `coedge_uv`, le booléen) ne sont pas traités ici.
 C'est pourquoi la clavette des tests à l'échelle 1000 est cousue plutôt que construite par un
 booléen.
+
+### Retours d'usage de la documentation
+
+Le rédacteur du guide, premier utilisateur de l'API, a buté sur les messages de refus (rapport
+d'usage, scripts à l'appui). Chaque point est corrigé, avec un test qui suit le conseil à la
+lettre.
+
+| Retour | Correctif | Test |
+|---|---|---|
+| **Bout presque tangent : deux refus à suivre**, et un message qui s'ouvrait sur le refus de la fin libre, sur lequel l'utilisateur ne peut pas agir | Le refus commence par le bout presque tangent : le sinus de son angle et l'`angular_tol` courant. Il donne dès ce premier refus l'`angular_tol` à dépasser (le plus grand de ce sinus et du tournant de E le long de l'arc) et, si l'écart dépasse `tol`, le `tol` à dépasser : l'écart au cercle qu'aurait la calotte. Ces valeurs viennent de la boule mesurée comme si le bout était arrondi : `cap_of` en mode mesure (`CapMeasure`), sans refuser. Le refus de la fin libre suit, entre parenthèses | `rounded_end_nearly_tangent` : dans ses 32 cas (nervure et clavette, échelles 1, 100 et 1000, `angular_tol` 10⁻⁵ et 10⁻⁷, sinus 3·10⁻⁶ à 3·10⁻², bout seul refusé pour son écart compris), le conseil lu dans le message construit après **un seul** refus ; le début du message et l'`angular_tol` courant sont vérifiés |
+| **Unité de l'angle** : « rad », alors qu'`angular_tol` est un sinus ; la valeur courante n'était pas donnée | Les messages disent « sine », la grandeur que compare l'option, et affichent « over angular_tol = … » ou « over tol = … » à côté de la valeur mesurée. La documentation d'`angular_tol` (C++ et Python) le dit déjà sinus | les messages vérifiés dans `rounded_end_nearly_tangent` et dans l'exemple du guide |
+| **Conseil déraisonnable** : relever `tol` à 0,05, un cinquième du rayon, pour une demi-ellipse | Relever `tol` (ou `angular_tol`) n'est conseillé que si l'écart vaut au plus 5 % du rayon de la boule (un sinus de 0,05 pour le tournant). C'est le même seuil que la fenêtre du bout presque tangent : un cercle décalé d'eps de l'axe est à eps de la boule, avec un sinus d'environ eps / r. Au-delà, le message dit que la face n'est pas de révolution autour de l'axe de la boule, que le bout arrondi ne s'applique pas, et conseille de congéer les arêtes. La fenêtre passe de 10° à 3° pour s'accorder avec ce seuil | `rounded_end_refusals` : demi-ellipses de 0,4 et 0,3 ; « a rounded end does not apply », sans « raise tol » |
+| **Message faux** pour un bout en plusieurs faces dont l'une est coplanaire au flanc : il annonçait « then one face tangent to both sides » | Le message dit désormais : « the faces that lie on one surface then make one face, a rounded end if it is tangent to both sides » | `rounded_end_refusals` : le bout en D au flanc tracé en deux arêtes ; message vérifié ; après `unify_faces`, refus « tangent to one side only » |
+| API Python : centre de `SphericalSurface`, `FaceId` contre `FaceUse` | non traité ici : ajouts d'API reportés | — |
+
+Les pages du guide qui citent ces messages sont mises à jour, à titre d'exception pour ce tour :
+`08_fillets_and_chamfers.md`, `examples/full_round.py`, `architecture/fillets.md`, `limits.md`.
+Elles décrivent maintenant un seul refus à suivre.
 

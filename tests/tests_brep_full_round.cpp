@@ -19,6 +19,7 @@
 #include <iomanip>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <limits>
 #include <numbers>
@@ -3241,17 +3242,21 @@ TEST(tests_brep_full_round, rounded_end_refusals)
         const auto f = rib_faces(m, s, r, h);
         refused(m, s, f, "a rounded end not coaxial with the last ball", {f[1], f[2]});
     }
-    // a half ellipse tangent to both flanks (0.4 along the rib): the ball does not touch it along a circle
+    // a half ellipse tangent to both flanks (0.4 or 0.3 along the rib): the ball does not touch it
+    // along a circle, far off it (more than 5 % of its radius): the refusal says a rounded end does
+    // not apply, without advising to raise tol (usage report of the guide: 0.05 for 0.3)
+    for (const T ax : {0.4, 0.3})
     {
+        INFO("half ellipse " << ax);
         Model<T> m;
         auto ends = [&](bool right, T) -> std::shared_ptr<Surface<T, 3>> {
             if (!right)
                 return std::make_shared<CylindricalSurface<T>>(r, ax2<T, 3>{{{0., 0., 0.}, Z, T(-1) * X}}, std::array<T, 4>{-pi / 2., pi / 2., 0., h});
-            return std::make_shared<BSSurfaceRational<T, 3>>(build_extrusion(build_ellipse_arc<T>(0.4, r, -pi / 2., pi / 2., ax2<T, 3>{{{L, 0., 0.}, Z, X}}), point<T, 3>{0., 0., h}));
+            return std::make_shared<BSSurfaceRational<T, 3>>(build_extrusion(build_ellipse_arc<T>(ax, r, -pi / 2., pi / 2., ax2<T, 3>{{{L, 0., 0.}, Z, X}}), point<T, 3>{0., 0., h}));
         };
         // (the top bounded by the half ellipse: sewn from the faces)
-        const auto top_end = std::make_shared<EllipseCurve<T>>(0.4, r, ax2<T, 3>{{{L, 0., h}, Z, X}}, -pi / 2., pi / 2.);
-        const auto bottom_end = std::make_shared<EllipseCurve<T>>(0.4, r, ax2<T, 3>{{{L, 0., 0.}, Z, X}}, -pi / 2., pi / 2.);
+        const auto top_end = std::make_shared<EllipseCurve<T>>(ax, r, ax2<T, 3>{{{L, 0., h}, Z, X}}, -pi / 2., pi / 2.);
+        const auto bottom_end = std::make_shared<EllipseCurve<T>>(ax, r, ax2<T, 3>{{{L, 0., 0.}, Z, X}}, -pi / 2., pi / 2.);
         auto flat = [&](T z, const std::shared_ptr<EllipseCurve<T>> &c) {
             const std::vector<EdgeId> e{line(m, {0., -r, z}, {L, -r, z}), unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{c})), line(m, {L, r, z}, {0., r, z}),
                                         arc_edge(m, r, {0., 0., z}, pi / 2., 3. * pi / 2.)};
@@ -3261,6 +3266,9 @@ TEST(tests_brep_full_round, rounded_end_refusals)
                                       unwrap(make_face(m, ends(true, r))), unwrap(make_face(m, ends(false, r))), flat(h, top_end), flat(0., bottom_end)});
         expect_valid(m, s);
         refused(m, s, rib_faces(m, s, r, h), "a rounded end the last ball does not touch along a circle", {});
+        const auto res = full_round_of(m, s, rib_faces(m, s, r, h));
+        ASSERT_NE(res.error().message.find("a rounded end does not apply"), std::string::npos);
+        ASSERT_EQ(res.error().message.find("raise tol"), std::string::npos);
     }
     // the end face cut above the centre of the last ball (a pad under the end, up to z = 0.85):
     // the circle where the ball touches it would leave it
@@ -3289,6 +3297,29 @@ TEST(tests_brep_full_round, rounded_end_refusals)
         expect_valid(m, rs);
         ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
         ASSERT_NEAR(volume(m, rs), (2. * L * r + pi * r * r) * h - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.), 1e-9);
+    }
+    // an end of two faces, one coplanar with the second flank (the D end, the flank drawn in two
+    // edges): the refusal promises a rounded end only if the face unified is tangent to both
+    // sides; unified, it is tangent to one only, refused as such (usage report of the guide)
+    {
+        Model<T> m;
+        const T rho = 0.4, yc = -r + rho, a2 = std::asin((r - yc) / rho), x2 = L + rho * std::cos(a2);
+        const auto d = std::make_shared<EllipseCurve<T>>(rho, rho, ax2<T, 3>{{{L, yc, 0.}, Z, X}}, -pi / 2., a2);
+        const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{d})), line(m, {x2, r, 0.}, {L, r, 0.}),
+                                   line(m, {L, r, 0.}, {0., r, 0.}), arc_edge(m, r, {0., 0., 0.}, pi / 2., 3. * pi / 2.)},
+                               0., h);
+        auto sides = [&] {
+            const auto f = rib_faces(m, s, r, h);
+            // (the second flank: its face at x = 0)
+            const auto f2 = face_near(m, s, {L / 2., r, h / 2.});
+            return std::array<FaceId, 3>{f[0], f[1], f2};
+        };
+        const auto res = full_round_of(m, s, sides());
+        expect_refused(res, BuildErrc::NonGeneric, "a rounded end of several faces (not handled): unify them first (unify_faces)");
+        ASSERT_NE(res.error().message.find("a rounded end if it is tangent to both sides"), std::string::npos);
+        auto uses = m.shell(m.solid(s).outer).faces;
+        unify_faces(m, uses, 1e-6);
+        expect_refused(full_round_of(m, s, sides()), BuildErrc::NonGeneric, "an end face tangent to one side only");
     }
 }
 
@@ -3332,9 +3363,10 @@ namespace
     }
 
     /**
-     * The full round of f on s, the advice of its refusals followed to the letter: angular_tol,
-     * then tol, raised by 5 % over the angle and the gap they show; the solid and the number of
-     * refusals followed, none if a refusal gives no number to follow (after 4 at most).
+     * The full round of f on s, the advice of its refusals followed to the letter: angular_tol and
+     * tol raised by 5 % over the values they give ("raise angular_tol over X", "raise tol over
+     * G", "raise angular_tol over A and tol over G"); the solid and the number of refusals followed, none if a refusal gives no value to
+     * follow (after 4 at most).
      */
     std::optional<std::pair<SolidId, int>> follow_advice(Model<T> &m, SolidId s, const std::array<FaceId, 3> &f, FilletOptions<T> o)
     {
@@ -3347,14 +3379,16 @@ namespace
             REQUIRE(census(m) == before);
             const auto &msg = res.error().message;
             MESSAGE("  refused (angular_tol " << o.angular_tol << ", tol " << o.tol << "): " << msg);
-            if (const auto a = number_after(msg, "nearly tangent to both sides ("); a && *a > T(0))
-                o.angular_tol = 1.05 * *a;
-            else if (const auto g = number_after(msg, "the circle is up to "); g && *g > T(0))
-                o.tol = 1.05 * *g;
-            else if (const auto t = number_after(msg, "the end face turns up to "); t && *t > T(0))
-                o.angular_tol = 1.05 * *t;
-            else
+            const auto a = number_after(msg, "raise angular_tol over ");
+            auto g = number_after(msg, "raise tol over ");
+            if (!g)
+                g = number_after(msg, " and tol over ");
+            if (!a && !g)
                 return std::nullopt;
+            if (a)
+                o.angular_tol = 1.05 * *a;
+            if (g)
+                o.tol = 1.05 * *g;
         }
         return std::nullopt;
     }
@@ -3434,7 +3468,10 @@ TEST(tests_brep_full_round, rounded_end_nearly_tangent)
                 {
                     // nearly tangent: refused naming the end, the model unchanged
                     ASSERT_FALSE(first.has_value());
-                    ASSERT_NE(first.error().message.find("nearly tangent to both sides"), std::string::npos);
+                    // (first what the caller acts on, its values and the current angular_tol, then the free end)
+                    ASSERT_TRUE(first.error().message.starts_with("fillet_full_round: an end face nearly tangent to both sides (the sine of its angle with them "));
+                    ASSERT_NE(first.error().message.find(std::format("over angular_tol = {:.3g})", atol)), std::string::npos);
+                    ASSERT_NE(first.error().message.find("(its free end: "), std::string::npos);
                     ASSERT_TRUE(std::ranges::contains(first.error().shapes, ShapeId{f[1]}));
                 }
                 const auto built = follow_advice(m, s, f, o);
@@ -3442,8 +3479,8 @@ TEST(tests_brep_full_round, rounded_end_nearly_tangent)
                 expect_valid(m, built->first);
                 // (the left end of the keyway rounded too, exactly)
                 ASSERT_EQ(faces_on<SphericalSurface<T>>(m, built->first).size(), keyway ? 2u : 1u);
-                // (one step per refusal: the angle, then the gap where the end face is off the circle beyond tol)
-                ASSERT_LE(built->second, 2);
+                // (one refusal at most: the angle and the gap given together, usage report of the guide)
+                ASSERT_LE(built->second, 1);
             }
     // a few degrees or less from tangent, beyond the window of PR 6 (1e-2): a free end, which
     // fails there; its refusal names the end face nearly tangent (second code review of PR 6)
@@ -3462,7 +3499,7 @@ TEST(tests_brep_full_round, rounded_end_nearly_tangent)
         ASSERT_TRUE(built.has_value());
         expect_valid(m, built->first);
         ASSERT_EQ(faces_on<SphericalSurface<T>>(m, built->first).size(), 1u);
-        ASSERT_LE(built->second, 2);
+        ASSERT_EQ(built->second, 1);
     }
     // clearly oblique: a free end
     Model<T> m;
