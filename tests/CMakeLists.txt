@@ -57,6 +57,27 @@ foreach(file_name ${SRC_LIST})
 
 endforeach()
 
+# the examples of the C++ guide (docs/sources/brep/guide/12_cpp.md): one test executable, linked
+# like a project using gbs, to the header-only target gbs (GBS::gbs once installed)
+file(GLOB DOC_EXAMPLES_SRC "${gbs_SOURCE_DIR}/docs/sources/brep/examples/cpp/*.cpp")
+add_executable(tests_doc_examples ${DOC_EXAMPLES_SRC})
+target_link_libraries(tests_doc_examples PRIVATE gbs gbs_testing ${GBS_MODULES})
+target_compile_definitions(tests_doc_examples PRIVATE GBS_TESTS_IN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/in")
+doctest_discover_tests(tests_doc_examples TEST_PREFIX "doc_examples.")
+if ( MSVC )
+        SET_OUT_DIR(tests_doc_examples ${CMAKE_BINARY_DIR})
+endif ( MSVC )
+
+# the examples of the C++ chapter of the geometry guide (docs/sources/geometry/guide/16_cpp.md),
+# built the same way
+file(GLOB DOC_GEOMETRY_EXAMPLES_SRC "${gbs_SOURCE_DIR}/docs/sources/geometry/examples/cpp/*.cpp")
+add_executable(tests_doc_geometry_examples ${DOC_GEOMETRY_EXAMPLES_SRC})
+target_link_libraries(tests_doc_geometry_examples PRIVATE gbs gbs_testing ${GBS_MODULES})
+doctest_discover_tests(tests_doc_geometry_examples TEST_PREFIX "doc_geometry_examples.")
+if ( MSVC )
+        SET_OUT_DIR(tests_doc_geometry_examples ${CMAKE_BINARY_DIR})
+endif ( MSVC )
+
 # the macros it defines must come before every header, the precompiled ones too
 set_source_files_properties(tests_system_macros.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 

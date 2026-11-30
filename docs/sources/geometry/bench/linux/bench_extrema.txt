@@ -1,0 +1,11 @@
+case                           time/call       evals/call
+PC circle (global)                6.2 us          - evals   err max 2.22e-16  mean 5.32e-17  > 1e-6: 0/200
+PC circle (local)                 3.4 us         23 evals   err max 2.22e-16  mean 5.39e-17  > 1e-6: 0/200
+PC B-spline (global)              4.7 us          - evals   (no exact distance)
+PS sphere (global)               64.4 us          - evals   err max 4.72e-16  mean 2.15e-16  > 1e-6: 0/200
+PS sphere (local)                 5.0 us         37 evals   err max 3.89e-16  mean 1.17e-16  > 1e-6: 0/200
+PS torus (global)                49.6 us          - evals   err max 1.78e-15  mean 6.28e-16  > 1e-6: 0/200
+CC circle-segment (global)       14.7 us          - evals   (no exact distance)
+CC B-splines (global)            43.9 us          - evals   (no exact distance)
+CS sphere-segment (global)      258.6 us          - evals   err max 8.88e-16  mean 3.23e-16  > 1e-6: 0/20
+CS sphere-segment (local)         6.4 us         68 evals   err max 6.66e-16  mean 1.80e-16  > 1e-6: 0/200

@@ -106,9 +106,9 @@ PYBIND11_MODULE(gbs, m) {
         m.def("sub", [](const gbs::point<double, 3> &v1,const gbs::point<double, 3> &v2){return v1-v2;},
                 "Substract points/vector",py::arg("v1"), py::arg("v2"));
         m.def("mult", [](double s, const gbs::point<double, 3> &v){return s*v;},
-                "Add points/vector",py::arg("s"), py::arg("v"));
+                "Multiply a point/vector by a scalar",py::arg("s"), py::arg("v"));
         m.def("mult", [](double s, const gbs::point<double, 2> &v){return s*v;},
-                "Add points/vector",py::arg("s"), py::arg("v"));
+                "Multiply a point/vector by a scalar",py::arg("s"), py::arg("v"));
         m.def("cross", [](const gbs::point<double, 3> &v1,const gbs::point<double, 3> &v2){return v1^v2;},
                 "Cross product points/vector",py::arg("v1"), py::arg("v2"));
         m.def("dot", [](const gbs::point<double, 2> &v1,const gbs::point<double, 2> &v2){return v1*v2;},
@@ -213,7 +213,7 @@ PYBIND11_MODULE(gbs, m) {
                         return gbs::eval_rational_value_simple<double,3>(u, k, gbs::add_weights_coord(poles, weights), p , d, use_span_reduction);
                 }
         ,
-                "Non rational BSplineCurve evaluation",
+                "Rational BSplineCurve evaluation",
                 py::arg("u"), py::arg("knots_flat"), py::arg("poles"), py::arg("weights"), py::arg("degree"), py::arg("derivative") = 0, py::arg("use_span_reduction") = true
         );
         m.def("eval",
@@ -222,7 +222,7 @@ PYBIND11_MODULE(gbs, m) {
                         return gbs::eval_rational_value_simple<double,2>(u, k, gbs::add_weights_coord(poles, weights), p , d, use_span_reduction);
                 }
                 ,
-                "Non rational BSplineCurve evaluation",
+                "Rational BSplineCurve evaluation",
                 py::arg("u"), py::arg("knots_flat"), py::arg("poles"), py::arg("weights"), py::arg("degree"), py::arg("derivative") = 0, py::arg("use_span_reduction") = true
         );
         m.def("eval",
@@ -231,7 +231,7 @@ PYBIND11_MODULE(gbs, m) {
                         return gbs::eval_rational_value_simple<double,1>(u, k, gbs::add_weights_coord(poles, weights), p , d, use_span_reduction);
                 }
                 ,
-                "Non rational BSplineCurve evaluation",
+                "Rational BSplineCurve evaluation",
                 py::arg("u"), py::arg("knots_flat"), py::arg("poles"), py::arg("weights"), py::arg("degree"), py::arg("derivative") = 0, py::arg("use_span_reduction") = true
         );
 
@@ -387,7 +387,7 @@ PYBIND11_MODULE(gbs, m) {
         // Curve analysys
         m.def("compute_rolling_ball",
                 py::overload_cast<const gbs::Curve<double,2> &, const gbs::Curve<double,2> &, double>(&gbs::compute_rolling_ball<double>),
-               "Compute the rolling ball contact point between two 2D curves crv1 and crv2 given a parameter value u1.\n\nThe function returns a tuple containing three values:\n\t- The parameter value u2 representing the position on crv2 where the rolling ball contact occurs.\n\t- The 2D point representing the rolling ball contact point, calculated as the average of the corresponding points on crv1 and crv2.\n\t- A boolean value indicating whether the rolling ball contact is a special case where the curves are parallel at the contact point (true for parallel, false otherwise)",
+               "Compute the rolling ball contact point between two 2D curves crv1 and crv2 given a parameter value u1.\n\nThe function returns a tuple containing three values:\n\t- The parameter value u2 representing the position on crv2 where the rolling ball contact occurs.\n\t- The 2D point at the centre of the rolling ball.\n\t- A boolean value indicating whether the rolling ball contact is a special case where the curves are parallel at the contact point (true for parallel, false otherwise)",
                 py::arg("crv1"), py::arg("crv2"), py::arg("u1")
         );
         const size_t N_GAUSS_abs_curv{31};
@@ -449,25 +449,25 @@ PYBIND11_MODULE(gbs, m) {
         m.def("length",
                 py::overload_cast<const gbs::Curve<double,3> &, size_t, bool>(&gbs::length<double,3,n_int_pt>),
                 // "Precise curve length using "+std::to_string( n_int_pt )+" gauss integration points",
-                "Precise curve length using 50 gauss integration points",
+                "Curve length by a Gauss-Legendre rule of 100 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("length",
                 py::overload_cast<const gbs::Curve<double,2> &, size_t, bool>(&gbs::length<double,2,n_int_pt>),
                 // "Precise curve length using "+std::to_string( n_int_pt )+" gauss integration points",
-                "Precise curve length using 50 gauss integration points",
+                "Curve length by a Gauss-Legendre rule of 100 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("length",
                 py::overload_cast<const gbs::Curve<double,3> &, double, double, size_t, bool>(&gbs::length<double,3,n_int_pt>),
                 // "Precise curve length using "+std::to_string( n_int_pt )+" gauss integration points between u1 and u2",
-                "Precise curve length using 50 gauss integration points between u1 and u2",
+                "Curve length between u1 and u2 by a Gauss-Legendre rule of 100 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("u1"),py::arg("u2"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("length",
                 py::overload_cast<const gbs::Curve<double,2> &, double, double, size_t, bool>(&gbs::length<double,2,n_int_pt>),
                 // "Precise curve length using "+std::to_string( n_int_pt )+" gauss integration points between u1 and u2",
-                "Precise curve length using 50 gauss integration points between u1 and u2",
+                "Curve length between u1 and u2 by a Gauss-Legendre rule of 100 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("u1"),py::arg("u2"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("derivative_curve",
@@ -488,22 +488,22 @@ PYBIND11_MODULE(gbs, m) {
               "Distance between 2 points",py::arg("p1"), py::arg("p2"));
         m.def("length_fast",
                 py::overload_cast<const gbs::Curve<double,3> &, size_t, bool>(&gbs::length<double,3,n_int_fast_pt>),
-                "Precise curve length using 10 gauss integration points",
+                "Curve length by a Gauss-Legendre rule of 15 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("length_fast",
                 py::overload_cast<const gbs::Curve<double,2> &, size_t, bool>(&gbs::length<double,2,n_int_fast_pt>),
-                "Precise curve length using 10 gauss integration points",
+                "Curve length by a Gauss-Legendre rule of 15 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("length_fast",
                 py::overload_cast<const gbs::Curve<double,3> &, double, double, size_t, bool>(&gbs::length<double,3,n_int_fast_pt>),
-                "Precise curve length using 10 gauss integration points",
+                "Curve length by a Gauss-Legendre rule of 15 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("u1"),py::arg("u2"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("length_fast",
                 py::overload_cast<const gbs::Curve<double,2> &, double, double, size_t, bool>(&gbs::length<double,2,n_int_fast_pt>),
-                "Precise curve length using 10 gauss integration points",
+                "Curve length by a Gauss-Legendre rule of 15 points; adaptive=True: adaptive Gauss-Kronrod quadrature",
                 py::arg("crv"),py::arg("u1"),py::arg("u2"),py::arg("d")=0, py::arg("adaptive")=false
         );
         m.def("length_adaptive_15",

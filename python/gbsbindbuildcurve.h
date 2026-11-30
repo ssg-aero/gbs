@@ -45,7 +45,7 @@ inline void gbs_bind_build_curve(py::module &m)
 
     m.def("build_derivate",
         &build_derivate<T,dim>,
-        "Builds the derivate curve, aka \n  d C(u) \n  ------  \n   d u",
+        "Builds the derivative curve dC/du",
         py::arg("crv")
     );
 

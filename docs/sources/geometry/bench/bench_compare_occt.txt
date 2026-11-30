@@ -1,0 +1,88 @@
+=== gbs vs OCCT 8.0.1 — C++ core front (#86) ===
+hardware concurrency (TBB) = 18 ; best-of-N wall time ; -O3 Release
+
+[1] CURVE value(u) d=0  — PER-CALL scalar loop (gbs single value() vs OCCT Value())
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+1000                 0.0105         0.0376        3.58x        gbs
+10000                0.0984         0.3535        3.59x        gbs
+100000               0.9499         3.1246        3.29x        gbs
+1000000              8.6466        30.8599        3.57x        gbs
+
+[2] CURVE value(u) d=0  — BULK (gbs values(u_lst) parallel #88 vs OCCT scalar loop)
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+1000                 0.0120         0.0305        2.55x        gbs
+10000                0.1105         0.3071        2.78x        gbs
+100000               1.1650         2.9969        2.57x        gbs
+1000000             12.0812        30.9319        2.56x        gbs
+
+[3] CURVE 1st derivative  — BULK (gbs values(u_lst,1) vs OCCT DN(u,1) loop)
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+1000                 0.0248         0.0362        1.46x        gbs
+10000                0.2226         0.3422        1.54x        gbs
+100000               2.1142         3.4145        1.62x        gbs
+1000000             21.7632        35.1865        1.62x        gbs
+
+[4] CURVE 2nd derivative  — BULK (gbs values(u_lst,2) vs OCCT DN(u,2) loop)
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+1000                 0.0297         0.0339        1.14x        gbs
+10000                0.2784         0.3549        1.27x        gbs
+100000               2.7616         3.3978        1.23x        gbs
+1000000             27.9708        34.5292        1.23x        gbs
+
+[5] SURFACE value(u,v) d=0  — BULK (gbs values(uv_lst) parallel #88 vs OCCT Value loop)
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+1000                 0.0343         0.0629        1.83x        gbs
+10000                0.2567         0.6400        2.49x        gbs
+100000               2.4729         6.1869        2.50x        gbs
+1000000             24.6406        62.1376        2.52x        gbs
+
+[6] SURFACE d/du  — BULK (gbs values(uv_lst,1,0) vs OCCT DN(u,v,1,0) loop)
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+1000                 0.0423         0.1115        2.64x        gbs
+10000                0.3752         1.1603        3.09x        gbs
+100000               3.7863        11.5179        3.04x        gbs
+1000000             38.2637       118.3976        3.09x        gbs
+
+[7] CURVE interpolation deg 3  — full build (gbs interpolate vs OCCT GeomAPI_Interpolate)
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+50                   0.0038         0.0029        0.76x       occt
+100                  0.0068         0.0055        0.80x       occt
+201                  0.0119         0.0103        0.86x       occt
+400                  0.0290         0.0244        0.84x       occt
+800                  0.0572         0.0486        0.85x       occt
+
+[7b] CURVE interpolation, GENERAL constrPoint path  — gbs build_poles vs OCCT GeomAPI_Interpolate
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+50                   0.0027         0.0025        0.89x       occt
+100                  0.0053         0.0050        0.94x       occt
+201                  0.0114         0.0093        0.82x       occt
+400                  0.0238         0.0243        1.02x        gbs
+800                  0.0587         0.0422        0.72x       occt
+
+[8] CURVE approximation deg 3 (~N/4 poles)  — gbs approx vs OCCT PointsToBSpline (tol=1e-3)
+N                    gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+100                  0.0073         0.0690        9.42x        gbs
+201                  0.0249         0.1271        5.10x        gbs
+400                  0.0756         0.2425        3.21x        gbs
+800                  0.2513         0.4510        1.79x        gbs
+
+[9] KNOT insertion (fresh copy + insert 1 knot ; copy included both sides)
+reps                 gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+20000                3.0529        16.2306        5.32x        gbs
+
+[10] DEGREE elevation (fresh copy + elevate +1 ; copy included both sides)
+reps                 gbs ms        occt ms        ratio     winner
+--------------------------------------------------------------------
+5000               105.3600        36.9449        0.35x       occt
+
+[sink=1.15336e+07]

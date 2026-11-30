@@ -117,7 +117,7 @@ inline void gbs_bind_approx(py::module &m)
             size_t,
             size_t
         >(&gbs::approx<T,dim>),
-        "Approximate curve respecting original curve's parametrization between 2 parameters",
+        "Approximate curve respecting original curve's parametrization, with n_poles poles",
         py::arg("crv"),
         py::arg("deviation"),
         py::arg("tol"),
@@ -137,7 +137,7 @@ inline void gbs_bind_approx(py::module &m)
             size_t,
             size_t
         >(&gbs::approx<T,dim>),
-        "Approximate curve respecting original curve's parametrization",
+        "Approximate curve respecting original curve's parametrization between 2 parameters",
         py::arg("crv"),
         py::arg("u1"),
         py::arg("u2"),

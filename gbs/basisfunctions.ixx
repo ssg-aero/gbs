@@ -936,8 +936,8 @@ GBS_MODULE_EXPORT namespace gbs
      * 
      * @tparam T 
      * @tparam dim 
-     * @param u first parameter on curve
-     * @param v second parameter on curve
+     * @param u first parameter on surface
+     * @param v second parameter on surface
      * @param ku first flats knots
      * @param kv second flats knots
      * @param poles poles

@@ -32,7 +32,7 @@ inline void gbs_bind_surfaceTools(py::module &m)
         >(
             &join<T, dim, rational, rational>
         ),
-        "Join surfaces in v direction",
+        "Join surfaces along u: srf2 after srf1",
         py::arg("srf1"),
         py::arg("srf2")
     );

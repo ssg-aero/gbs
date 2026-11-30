@@ -39,7 +39,7 @@ __Example of python code to interpolate points__
 
     degree = 2
 
-    crv = gbs.interpolate_cn_3d_d(
+    crv = gbs.interpolate_cn(
         constraints,
         degree,
         gbs.KnotsCalcMode.CHORD_LENGTH
@@ -118,6 +118,6 @@ As GBS base is a header library it doesn’t need compilation.
 
 If one needs to compile the optional module gbs-occt, -DGBS_USE_OCCT_UTILS:BOOL=TRUE shall be added to cmake command.
 If one needs to compile the optional module render, -DGBS_USE_RENDER:BOOL=TRUE shall be added to cmake command.
-If one needs to compile the optional module python-bindings, -DGBS_USE_PYTHON_BINDINGS=TRUE shall be added to cmake command.
+The python bindings are built by default; -DGBS_USE_PYTHON_BINDINGS:BOOL=FALSE leaves them out.
 
-The test suite is built with -DGBS_BUILD_TESTS:BOOL=TRUE (see `.github/workflows/ci.yml` for the reference configuration).
+The test suite is built by default; -DGBS_BUILD_TESTS:BOOL=FALSE leaves it out (see `.github/workflows/ci.yml` for the reference configuration).
