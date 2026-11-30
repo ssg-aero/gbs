@@ -1,5 +1,5 @@
-// Booleans and sections (chapter 6), fillets and chamfers (chapter 8), and
-// the cooperative stop of the long operations, in C++. Shown in docs/sources/brep/guide/12_cpp.md; built and run by the test
+// Booleans and sections (chapter 6), fillets and chamfers (chapter 8), a full
+// round with rounded ends, and the cooperative stop of the long operations, in C++. Shown in docs/sources/brep/guide/12_cpp.md; built and run by the test
 // target tests_doc_examples.
 
 #include <gbs-brep/brep>
@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <numbers>
 #include <stdexcept>
@@ -217,6 +218,100 @@ TEST_CASE("fillets and chamfers in C++")
     CHECK(has_vertex(m, *uneven, {0., 0., 0.7}));   // 0.3 on the side face
     CHECK(m.alive(block));          // the solid given is left as it was
     CHECK(volume_of(m, block) == doctest::Approx(4.).epsilon(1e-12));
+}
+
+TEST_CASE("full round with rounded ends in C++")
+{
+    // [full_round]
+    Model<T> m;
+    const auto plate = box(m, 4., 2., 0.5);       // [0, 4] x [0, 2] x [0, 0.5]
+    // a stadium rib on it: the centres of its ends 2 apart, 0.5 wide, 1 high
+    const T L = 2., r = 0.25, z = 0.5;
+    const point<T, 3> Z{0., 0., 1.}, X{1., 0., 0.};
+    auto arc = [&](const point<T, 3> &c, T a1, T a2) {
+        return unwrap(make_edge(m, std::make_shared<EllipseCurve<T>>(
+                                       r, r, ax2<T, 3>{{c, Z, X}}, a1, a2)));
+    };
+    auto line = [&](const point<T, 3> &a, const point<T, 3> &b) {
+        return unwrap(make_edge(m, a, b));
+    };
+    const std::vector<EdgeId> stadium{
+        line({1., 1. - r, z}, {1. + L, 1. - r, z}),
+        arc({1. + L, 1., z}, -pi / 2., pi / 2.),
+        line({1. + L, 1. + r, z}, {1., 1. + r, z}),
+        arc({1., 1., z}, pi / 2., 3. * pi / 2.)};
+    const auto base = std::make_shared<Plane<T>>(
+        ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-1., 5., -1., 3.});
+    const auto profile =
+        unwrap(make_face(m, base, unwrap(make_wire(m, stadium))));
+    const auto rib = explore<SolidId>(
+        m, unwrap(make_prism(m, profile, point<T, 3>{0., 0., 1.})).shape).front();
+    const auto part = unwrap(fuse(m, plate, rib)).solids.front();
+
+    // the flanks y = 1 -+ r and the top z = 1.5 of the rib
+    auto face_where = [&](auto keep) {
+        for (auto f : explore<FaceId>(m, part))
+            if (std::ranges::all_of(explore<VertexId>(m, f), [&](VertexId v) {
+                    return keep(m.vertex(v).pnt);
+                }))
+                return f;
+        return FaceId{};
+    };
+    const auto flank1 = face_where([&](const auto &p) { return std::abs(p[1] - 1. + r) < 1e-12; });
+    const auto top = face_where([](const auto &p) { return std::abs(p[2] - 1.5) < 1e-12; });
+    const auto flank2 = face_where([&](const auto &p) { return std::abs(p[1] - 1. - r) < 1e-12; });
+
+    const auto rounded = fillet_full_round(m, part, std::vector{flank1},
+                                           std::vector{top}, std::vector{flank2});
+    REQUIRE(rounded.has_value());
+    CHECK(check(m, *rounded).ok());
+    CHECK(explore<FaceId>(m, part).size() == 11);
+    CHECK(explore<FaceId>(m, *rounded).size() == 13);  // 2 spheres
+    // the closed form: two corners along the rib, pi r^3 / 6 at each end
+    const T rib_volume = 2. * L * r + pi * r * r;
+    CHECK(signed_volume(m, m.solid(*rounded).outer, 512) ==
+          doctest::Approx(4. + rib_volume - 2. * (1. - pi / 4.) * r * r * L -
+                          pi * r * r * r / 3.));
+
+    // the geometry alone: the last ball at each rounded end
+    const auto g = unwrap(full_round_geometry(m, part, flank1, top, flank2));
+    REQUIRE(g.caps.size() == 2);
+    for (const BlendCap<T> &cap : g.caps)
+    {
+        const auto centre = g.spine->value(cap.t);  // on the axis of cap.face
+        CHECK(centre[2] == doctest::Approx(1.5 - r));
+        CHECK(cap.sphere->radius() == doctest::Approx(r));
+        CHECK(cap.deviation < 1e-12);               // cap.arc on cap.face
+    }
+    // [/full_round]
+    CHECK(signed_volume(m, m.solid(*rounded).outer, 512) ==
+          doctest::Approx(5.126336619961277).epsilon(1e-8));
+    CHECK(std::ranges::count_if(explore<FaceId>(m, *rounded), [&](FaceId f) {
+              return dynamic_cast<const SphericalSurface<T> *>(
+                         m.face(f).surface.get()) != nullptr;
+          }) == 2);
+    for (const auto &cap : g.caps)
+    {
+        const auto centre = g.spine->value(cap.t);
+        CHECK(std::abs(centre[0] - (1. + L / 2.)) == doctest::Approx(L / 2.));
+        CHECK(centre[1] == doctest::Approx(1.));
+    }
+
+    // [full_round_stop]
+    // fillet_full_round asks o.stop at the stop points of the fillet it
+    // builds on: true there stops it, the model as it was
+    const auto before = counts(m);
+    FilletOptions<T> o;
+    int calls = 0;
+    o.stop = [&calls] { return ++calls == 1; };
+    const auto stopped = fillet_full_round(m, part, std::vector{flank1},
+                                           std::vector{top}, std::vector{flank2}, o);
+    REQUIRE_FALSE(stopped.has_value());
+    CHECK(stopped.error().code == BuildErrc::Cancelled);
+    CHECK(stopped.error().message == "fillet_full_round: stopped on request");
+    CHECK(counts(m) == before);
+    // [/full_round_stop]
+    CHECK(calls == 1);
 }
 
 TEST_CASE("cooperative stop in C++")

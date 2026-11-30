@@ -758,6 +758,21 @@ face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida,
    contact, where the normal of the blend is that of the face it touches. The sum of the normals
    of the two faces, used before this pull request, vanishes between parallel flanks and points the wrong way
    beyond 180°; under 180° both rules agree.
+10. **Rounded ends** (design note
+   [`brep8_pr06_rounded_end.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr06_rounded_end.md)).
+   At each end of M, the end face E is compared with F₁ and F₂ at the vertices of M on the
+   guides: the sine of the angle of their normals against `angular_tol`. Tangent to both, E is a
+   rounded end; tangent to one, refused; nearly tangent to both (up to 10°), a free end, whose
+   refusal, if any, names the angle; tangent to neither, a free end as before. The last ball is
+   that of the station where the contact on F₁ crosses the edge E ∩ F₁ (Gauss-Newton on the two
+   curves); it must touch F₂ on the edge E ∩ F₂ within `tol` (E coaxial with the ball), and E
+   along the circle through its two contacts, within `tol` in space and `angular_tol` in normal
+   at 11 points of the arc, inside E. Each check reads the geometry, not the type of E: a
+   cylinder, a cone, a B-spline of revolution. On the copy, `cap_end` replaces the free end: the
+   edges E ∩ F₁ and E ∩ F₂ are cut at the contacts, the fillet ends on the section of the last
+   ball (a small circle where the radius varies), the face of its sphere is bounded by that
+   section and the arc of contact, and the arc replaces, in the contour of E, the run through
+   the vertex of the guide. No stop point is added: the cap costs 6 ms on the stadium rib.
 
 **Measured** (note § 6, 22 cases in 0.4 s): the straight and the drafted rib, the radius within
 1e-12 and the volume within 1e-9 of the closed form at `tol` = 1e-7 (the gap follows `tol`:
@@ -781,6 +796,13 @@ different places (#268): the end of a tube whose seams are a quarter of a turn a
 solid of aligned seams; OpenCascade, the ring fused with the torus, within 1e-8. The guide checks
 it at four angles between the seams, in both orders, within 1e-9 of Pappus (`full_round.py`).
 
+Rounded ends: π r³ / 6 taken off at each straight end, π r³ (1 − sin a)² / (6 (1 + sin a)) with a
+draft a; the stadium rib on a plate and the keyway in a block against OpenCascade (the rib lowered
+to the centres fused with the cylinder and the balls, the block cut by them), read back within
+1.2e-10 of the closed forms at `tol` = 1e-7, 2e-9 at the default tolerance. The guide checks the
+stadium rib alone within 1e-9 of its closed form at `tol` = 1e-7, follows each refusal to a
+built solid, and the rounded tip of a rib that narrows (`full_round.py`).
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -794,7 +816,8 @@ that target.
 | An overflow (a fillet rolling over a sharp edge next to it) is refused | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
 | Pockets (pull request #244): no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | Fillets between two faces: strips on both sides of a common edge refused; over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8, `brep8_pr02_partial_strips_laws.md` § 10 |
-| Full round fillets, to come: several faces on a side or in the middle (a chain of guides); the rounded end of a rib, its end face tangent to the flanks | Below the target: CATIA and SolidWorks take sets of faces, and end a rounded rib in a quarter of a sphere | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
+| Full round fillets, to come: several faces on a side or in the middle (a chain of guides) | Below the target: CATIA and SolidWorks take sets of faces | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
+| Full round fillets at a rounded end (an end face tangent to both sides): built, closed by the sphere of the last ball; an end face tangent to one side only, a rounded end of several faces (unify them first), an end not coaxial with the last ball or that it does not touch along a circle, refused | As CATIA and SolidWorks for the rounded end, from their documentation (not compared) | `brep8_pr06_rounded_end.md` |
 | Full round fillets, refused by nature: a middle face ending in a point or in a prow (several faces at an end), where the radius tends to zero | `fillet_faces` takes a face ending in a point | `brep8_pr03_full_round.md` § 9 point 4 |
 | Full round fillets, refused for now and worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides whose edges with the middle face are not isoparametric in one direction, whose cut does not cross its contour exactly twice, or that closes across a seam | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 10 |
 | Full round fillets: the arc of circle only (no conic or G2 section); a guide that kinks refused (round the kink or split the middle face first) | Below the target | `brep8_pr03_full_round.md` § 9 point 12; `brep8_pr04_full_round_loops.md` § 3.1 |

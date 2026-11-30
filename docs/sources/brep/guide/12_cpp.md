@@ -414,6 +414,34 @@ length of the blend past the open ends of an edge (`extension`) and the setbacks
 blends. A radius that varies along the edges is given by a `RadiusLaw` in place of the radius (see
 [Fillets and chamfers](08_fillets_and_chamfers.md)).
 
+### A full round with rounded ends
+
+`fillet_full_round(m, solid, faces1, middle, faces2, options)` replaces the face `middle` by the
+fillet tangent to it and to the faces on both sides; no radius is given. The faces are given as
+vectors or spans of `FaceId`, one face on each side and one in the middle. On a stadium rib, whose
+ends are half cylinders tangent to its flanks, the fillet ends on its last ball at each end and
+the face of the sphere of that ball closes it. The example is the scenario of the Python chapter,
+moved by (1, 1, 0) to use the `box` above; `full_round_geometry` gives the last balls in
+`EdgeBlend::caps`, one `BlendCap` per rounded end:
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [full_round]"
+:end-before: "// [/full_round]"
+:dedent: 4
+```
+
+`FilletOptions::stop` is asked at the stop points of the fillet built on the guide, not during the
+march of the balls, which comes first: a stop asked during the march is seen at the next stop
+point. The message names `fillet_full_round`:
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [full_round_stop]"
+:end-before: "// [/full_round_stop]"
+:dedent: 4
+```
+
 ## Stopping a long operation
 
 A boolean of many solids, the mesh of a large part or the reading of a large file take seconds.
@@ -462,7 +490,7 @@ With a `std::jthread`, the token is that of the thread, and its destructor asks 
 | `SectionOptions::stop` | `section`, `split` | two pairs of faces |
 | `SweepOptions::stop` | `make_prism`, `make_revolution` | two edges of the profile, and before the sewing |
 | `PipeOptions::stop` | `make_pipe` | two pieces of the path swept by each edge of the profile |
-| `FilletOptions::stop` | `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal`; `fillet_faces` and `fillet_full_round` through the fillet they build | two edges blended, the stages of the operation |
+| `FilletOptions::stop` | `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal`; `fillet_faces` and `fillet_full_round` through the fillet they build ([a full round](#a-full-round-with-rounded-ends)) | two edges blended, the stages of the operation |
 | `MeshOptions::stop` | `mesh` | two faces, two passes of the refinement of a face |
 | `step::StepReadOptions::stop` | `read_step`, `read_step_file` | two faces built, two instances placed, before the final check |
 
@@ -599,7 +627,7 @@ and the [C++ reference](../reference/cpp.md) documents them.
 | `find_package(GBS)` looks for libIGES, also for a project that writes no IGES file. | `cmake/GbsConfig.cmake.in` |
 | Header-only: every translation unit that calls the kernel compiles the templates it uses. The examples of this page take 14 to 43 s each to compile in Release (clang, Apple M5 Max); the one with the booleans, the fillets and the sections takes the longest. | measured on the target `tests_doc_examples` |
 | Not every function reports its failures by a `BuildResult`: the accessors of the model, `unwrap`, `copy_shape`, `coedge_uv` and `classify` throw. | design note `brep_pr10_python.md` § 8, point 4 |
-| The cooperative stop is in C++ only, and not yet in `check`, the integrals, the writers, the offsets and the geometry of the blends. | design note `brep_cooperative_stop.md` |
+| The cooperative stop is in C++ only, and not yet in `check`, the integrals, the writers, the offsets, the geometry of the blends and the march of the balls of a full round. | design note `brep_cooperative_stop.md` |
 
 ## See also
 

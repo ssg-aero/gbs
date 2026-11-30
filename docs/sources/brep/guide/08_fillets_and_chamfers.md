@@ -1127,7 +1127,8 @@ the solid given.
 ```
 
 **Ends.** The face at each end of the middle face cuts the fillet, square or oblique (up to 88°
-from the square end in the tests), and the result does not depend on which side is given first:
+from the square end in the tests), and the result does not depend on which side is given first
+(an end face tangent to both sides is a [rounded end](#rounded-ends)):
 
 ```{literalinclude} ../examples/full_round.py
 :start-after: "# [oblique]"
@@ -1170,11 +1171,11 @@ Refused, the model left as it was:
     not close over its box; the message says to give that side first when the other is a band, to
     align the seams otherwise; `full_round_geometry` refuses every such loop;
   - a contact off its face: a rib lower than the radius, as above;
-  - the **rounded end** of a rib, its end face tangent to the flanks: CATIA and SolidWorks end
-    the fillet there in a quarter of a sphere, gbs does not build it yet;
+  - an end face tangent to one side only, nearly tangent to both, of several faces, or not
+    touched by the last ball along a circle: see [Rounded ends](#rounded-ends);
   - a middle face too narrow at an end for the fillet to meet the end face;
   - shapes of the middle face not handled, in three ranks (see [Limits](#limits)): several
-    faces on a side or in the middle and the rounded end, to come; a middle face narrowing to a point (`fillet_faces` takes such a
+    faces on a side or in the middle, to come; a middle face narrowing to a point (`fillet_faces` takes such a
     face) or ending on several faces (a prow), refused by nature; a middle face with a hole or
     meeting a side along several edges, refused for now, to be split first;
   - the same face on both sides whose edges with the middle face are not isoparametric in one
@@ -1189,6 +1190,129 @@ Refused, the model left as it was:
 The volumes follow `FilletOptions.tol`: for the straight rib, 7e-10 from the closed form at the
 default 1e-6, 5e-11 at 1e-7. The station of three faces, the section and the topology are in
 [the architecture](../architecture/fillets.md#full-round-fillets).
+
+### Rounded ends
+
+A rib drawn as a stadium in a sketch ends on half cylinders tangent to its flanks; a keyway too.
+There the end face is tangent to both sides, and no face cuts the fillet: the ball rolls up to the
+end face and touches it. **The fillet ends on its last ball, and the face of the sphere of that
+ball closes it**, a quarter of a sphere on a straight rib, as in CATIA and SolidWorks. Nothing
+more is given: `fillet_full_round` finds the rounded end by itself, at either end or both.
+
+The plate [−1, 3] × [−1, 1] × [0, 0.5] carries a stadium rib fused on it, 2 between the centres
+of its ends, 0.5 wide and 1 high. Its top is replaced by a half cylinder of radius 0.25, and each
+end by a quarter of a sphere of the same radius:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [stadium]"
+:end-before: "# [/stadium]"
+:dedent: 4
+```
+
+```{image} ../images/fr_stadium.png
+:alt: Left, a plate carrying a stadium rib with a flat top; right, the same rib with its top replaced by a half cylinder and each rounded end closed by a quarter of a sphere
+```
+
+The solid has two faces more than the solid given: the two faces of the spheres. The top is gone,
+each end face is cut along the circle where the last ball touches it, at the height of the
+centres, and the flanks are cut along the contacts as before. The volume is that of the closed
+form within 5e-8 (the volume integral is a few 1e-9 off on a plate made by a boolean): the rib
+loses 2 r² (1 − π/4) along its straight part and π r³ / 6 at each end.
+
+The ball is centred on the axis of the end face, where the contact on the first side crosses the
+edge between the end face and that side. `full_round_geometry` gives the last balls in
+`EdgeBlend.caps`, one `BlendCap` per rounded end (empty for the fillets of edges and for the
+other ends):
+
+| `BlendCap` | |
+|---|---|
+| `t` | the parameter of the last ball on the guide: the fillet ends on its section there |
+| `face` | the end face |
+| `sphere` | the sphere of the last ball, whose face closes the fillet |
+| `arc` | the circle where the ball touches the end face, from the contact on the first side to the contact on the second |
+| `on_face` | the pcurve of `arc` on the end face, on the same parameter |
+| `deviation` | the largest distance of `arc` from the end face |
+
+The centre of the ball is `spine.value(t)` and its radius `sphere.radius()`:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [caps]"
+:end-before: "# [/caps]"
+:dedent: 4
+```
+
+```{image} ../images/fr_cap.png
+:alt: A close view of the rounded end of the rib: the half cylinder of the fillet in blue ends on a half circle, the quarter of a sphere in orange closes it down to the circle where the ball touches the end face, drawn in red, and the end face in green is cut along that circle
+```
+
+The bottom of a keyway is filleted the same way, concave: material is added, a quarter of a
+sphere at each end (13 faces, the volume of the closed form within 1e-7):
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [keyway]"
+:end-before: "# [/keyway]"
+:dedent: 4
+```
+
+```{image} ../images/fr_keyway.png
+:alt: Left, a block with a stadium keyway with a flat bottom; right, the same keyway with its bottom replaced by a half cylinder closed at each end by a quarter of a sphere
+```
+
+Any end face of revolution about the axis of the last ball does: a half cone at the end of a rib
+of the same draft, a B-spline surface of revolution read from a file. The radius may vary up to
+the end (the rounded tip of a rib that narrows), and the top may slope before it.
+
+**Nearly tangent.** `angular_tol` decides which ends are rounded: the end face must be tangent to
+both sides within it at their edges (the sine of the angle), and the ball tangent to the end face
+along its circle within it. A file written by another system often has ends a little off: here
+the arc of the end is 2.5e-11 too wide and meets the flanks 1.4e-5 rad from tangent, over the
+default 1e-5. Such an end is neither rounded nor free (the fillet would meet it at a grazing
+angle): the refusal gives the angle. Raise `angular_tol` over it; the next refusal then gives the
+largest gap between the circle of the ball and the end face; raise `tol` over it, and the rounded
+end is built:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [nearly_tangent]"
+:end-before: "# [/nearly_tangent]"
+:dedent: 4
+```
+
+Raise them for that fillet only: `angular_tol` is also the tolerance of the normals of the
+approximated fillets, and `tol` that of the result. An end face clearly off tangent (here an
+arc 1e-4 of its radius too wide) is not a rounded end: the end face cuts the fillet as a square
+end does.
+
+**Refused**, the model left as it was, each message saying what to do:
+
+- an end face tangent to one side only (rounded on one side, sharp on the other): fillet the
+  edges of the middle face instead, at a radius under half its width;
+- a rounded end in several faces (an arc split by a vertex in the sketch): merge them first with
+  `unify_faces`, then fillet;
+- a rounded end the last ball does not touch along a circle: an end face not of revolution
+  about the ball (half an ellipse) or of another radius; the message gives the largest gap, to
+  fillet the edges instead or, for an end meant as rounded, to raise `tol` over it;
+- a rounded end not coaxial with the last ball (sides of different drafts, an end face askew):
+  the message gives how far from its edge the contact on the second side meets the end face;
+- a circle of contact that leaves the end face (the end face ends higher or lower than the
+  ball there).
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [split_end]"
+:end-before: "# [/split_end]"
+:dedent: 4
+```
+
+`unify_faces` works on the solid in place: its ids of faces change, the faces are looked for
+again before the fillet.
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [one_side]"
+:end-before: "# [/one_side]"
+:dedent: 4
+```
+
+In C++, `fillet_full_round` asks `FilletOptions::stop` at the stop points of the fillet it builds
+on its guide, not during the march of the balls ([the C++ chapter](12_cpp.md#a-full-round-with-rounded-ends)).
 
 ## Variable chamfers, distance and angle
 
@@ -1219,7 +1343,7 @@ Source: design note `brep7_pr01_variable_chamfers.md`, § 3 to § 5.
 |---|---|---|
 | `tol` | 1e-6 | tolerance of the result; the contacts of a chamfer are within `tol` / 10 |
 | `approx_tol` | 1e-5 | largest distance of an approximated surface from the exact blend |
-| `angular_tol` | 1e-5 | largest sine of the angle of the normal of an approximated fillet to the exact one |
+| `angular_tol` | 1e-5 | largest sine of the angle of the normal of an approximated fillet to the exact one; for `fillet_full_round`, also how near tangent to both sides an end face must be to be a [rounded end](#rounded-ends) |
 | `extension` | 1 | length of the blend past each end of an open edge, in radius (fillet) or largest distance (chamfer) |
 | `setbacks` | `()` | the setbacks of fillets at vertex blends (`fillet` only) |
 | `section` | circular | the section of the fillets: `BlendSection.circular()`, `conic(rho)`, `g2()` |
@@ -1346,8 +1470,8 @@ a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
   refused.
 - Full round fillets leave three ranks of shapes refused, each with a message that names the
   case:
-  - to come: several faces on a side or in the middle, joined tangentially; the rounded end
-    of a rib, which CATIA and SolidWorks end in a quarter of a sphere;
+  - to come: several faces on a side or in the middle, joined tangentially; an end face
+    tangent to one side only, or a rounded end in several faces (unify them first);
   - refused by nature: a middle face ending in a point or in a prow, where the radius tends
     to zero;
   - refused for now, worked round by splitting the face first: a middle face with a hole, or
@@ -1356,6 +1480,8 @@ a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
   A middle face that goes round a loop, the rim of a disc or the end of a tube, is filleted,
   whether the seams of its sides are aligned or not; when they are not, the side whose seam moves
   must be a band, and `full_round_geometry` refuses them.
+  A rounded end, its end face tangent to both sides within `angular_tol`, is closed by a quarter
+  of a sphere.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.

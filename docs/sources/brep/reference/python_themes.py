@@ -27,7 +27,7 @@ THEMES = [
      ["fillet", "chamfer", "chamfer_angle", "fillet_chordal", "fillet_faces", "fillet_faces_chordal", "fillet_full_round",
       "fillet_geometry", "chamfer_geometry", "chamfer_angle_geometry", "fillet_chordal_geometry", "full_round_geometry",
       "FilletOptions", "BlendSection", "SectionKind", "Setback", "BlendLaw", "BlendPoint", "BlendVariation", "RadiusLaw",
-      "RadiusPoint", "RadiusVariation", "EdgeBlend", "BlendContact", "BlendPiece", "BlendLune", "BlendCrease"]),
+      "RadiusPoint", "RadiusVariation", "EdgeBlend", "BlendContact", "BlendPiece", "BlendLune", "BlendCrease", "BlendCap"]),
     ("N-sided filling", "guide/09_n_sided_filling",
      ["gbs.fill_n_sided", "gbs.Ribbon", "gbs.NSidedOptions", "gbs.GuideSphere", "gbs.NSidedSurface"]),
     ("Meshing", "guide/10_meshing",

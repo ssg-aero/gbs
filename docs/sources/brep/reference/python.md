@@ -443,6 +443,10 @@ See [the chapter of the guide](../guide/08_fillets_and_chamfers.md).
 .. autoclass:: pygbs.gbs.brep.BlendCrease
    :members:
    :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.BlendCap
+   :members:
+   :undoc-members:
 ```
 
 ## N-sided filling

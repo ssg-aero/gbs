@@ -241,7 +241,7 @@ the model are those before it.
 | booleans: `fuse`, `cut`, `common`, `boolean` | yes |
 | sweeps: `make_prism`, `make_revolution`, `make_pipe` | yes |
 | `offset_face`, `offset_solid`, `make_thick` | yes |
-| `fillet`, `chamfer` | yes |
+| `fillet`, `chamfer`, `fillet_full_round` | yes |
 | `read_step` | yes (the unit of the model too) |
 | `section` | no: its result is added to the model, and what it added before a failure stays; stopped on request, it erases what it added |
 | `split`, `split_face` | no |

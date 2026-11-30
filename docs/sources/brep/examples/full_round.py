@@ -6,7 +6,9 @@ fillets" of `docs/sources/brep/guide/08_fillets_and_chamfers.md`.
 
 A rib on a plate, straight or drafted, a groove, a rib that narrows and a blade with a blunt
 trailing edge: the face in the middle is replaced by the fillet tangent to it and to the faces on
-both sides, and the result is compared with closed forms.
+both sides, and the result is compared with closed forms. A stadium rib and a keyway, whose ends
+are tangent to both sides: the fillet is closed by a quarter of a sphere at each end, and each
+refusal of such an end is followed to a built solid.
 """
 from __future__ import annotations
 
@@ -45,21 +47,121 @@ def tower(m, points, height):
     return s, side(-1.0), face_where(m, s, lambda p: abs(p[2] - height) < 1e-12), side(1.0)
 
 
-def rounded_rib(m, w, h, length):
-    """A rib standing alone whose end at x = `length` is a half cylinder tangent to its flanks."""
-    v = [brep.make_vertex(m, p) for p in ([0.0, -w / 2, 0.0], [length, -w / 2, 0.0],
-                                           [length, w / 2, 0.0], [0.0, w / 2, 0.0])]
-    z, q = [0.0, 0.0, 1.0], math.pi / 2
-    arc = gbs.EllipseCurve(w / 2, w / 2, [[length, 0.0, 0.0], z, [1.0, 0.0, 0.0]], -q, q)
-    edges = [brep.make_edge(m, v[0], v[1]), brep.make_edge(m, arc, -q, q, v[1], v[2]),
-             brep.make_edge(m, v[2], v[3]), brep.make_edge(m, v[3], v[0])]
-    plane = gbs.Plane([[0.0, 0.0, 0.0], z, [1.0, 0.0, 0.0]], [-10.0, 10.0, -10.0, 10.0])
+Z_AXIS, X_AXIS = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+
+
+def stadium_profile(m, length, w, z, end=None):
+    """The edges of a stadium of the plane at the height z: two lines along x from x = 0 to
+    `length`, `w` apart, closed by a half circle at each end. `end(m, z)`, if given, makes the
+    edges of the end at x = `length` instead, from (length, -w/2) to (x, w/2), and returns them
+    with x (`length` but for an end tangent to one flank only)."""
+    r = w / 2
+
+    def arc(c, a1, a2):
+        return brep.make_edge(m, gbs.EllipseCurve(r, r, [c, Z_AXIS, X_AXIS], a1, a2))
+
+    far, x = end(m, z) if end else ([arc([length, 0.0, z], -math.pi / 2, math.pi / 2)], length)
+    return ([brep.make_edge(m, [0.0, -r, z], [length, -r, z])] + far
+            + [brep.make_edge(m, [x, r, z], [0.0, r, z]), arc([0.0, 0.0, z], math.pi / 2, 3 * math.pi / 2)])
+
+
+def extrude(m, edges, z, height):
+    """The face of the plane at the height z bounded by `edges`, extruded along z by `height`."""
+    plane = gbs.Plane([[0.0, 0.0, z], Z_AXIS, X_AXIS], [-10.0, 10.0, -10.0, 10.0])
     face = brep.make_face(m, plane, brep.make_wire(m, edges))
-    s = brep.explore_solids(m, brep.make_prism(m, face, [0.0, 0.0, h]).shape)[0]
-    side = lambda sign: face_where(m, s, lambda p: abs(p[1] - sign * w / 2) < 1e-12)
-    top = next(f for f in brep.explore_faces(m, s)
-               if all(abs(m.vertex(x).pnt[2] - h) < 1e-12 for x in brep.explore_vertices(m, f)))
-    return s, side(-1.0), top, side(1.0)
+    return brep.explore_solids(m, brep.make_prism(m, face, [0.0, 0.0, height]).shape)[0]
+
+
+def block(m, height):
+    """The block [-1, 3] x [-1, 1] x [0, height]."""
+    corners = [[-1.0, -1.0, 0.0], [3.0, -1.0, 0.0], [3.0, 1.0, 0.0], [-1.0, 1.0, 0.0]]
+    return extrude(m, [brep.make_edge(m, corners[i], corners[(i + 1) % 4]) for i in range(4)], 0.0, height)
+
+
+def flanks_and(m, s, w, z):
+    """The flanks y = -w/2 and y = w/2 of `s`, and its face at the height z between them."""
+    flank = lambda sign: face_where(m, s, lambda p: abs(p[1] - sign * w / 2) < 1e-12)
+    return flank(-1.0), face_where(m, s, lambda p: abs(p[2] - z) < 1e-12 and abs(p[1]) <= w / 2 + 1e-12), flank(1.0)
+
+
+def stadium_rib(m, length=2.0, w=0.5, h=1.0):
+    """A plate [-1, 3] x [-1, 1] x [0, 0.5] carrying a stadium rib, `length` between the centres
+    of its ends, `w` wide and `h` high, fused on it. Returns the solid, a flank, the top and the
+    other flank."""
+    s = brep.explore_solids(m, brep.fuse(m, block(m, 0.5), extrude(m, stadium_profile(m, length, w, 0.5), 0.5, h)).shape)[0]
+    return (s, *flanks_and(m, s, w, 0.5 + h))
+
+
+def keyway(m, length=2.0, w=0.5, depth=0.4):
+    """A block [-1, 3] x [-1, 1] x [0, 1] with a stadium keyway `depth` deep cut in its top.
+    Returns the solid, a wall, the bottom of the keyway and the other wall."""
+    s = brep.explore_solids(m, brep.cut(m, block(m, 1.0), extrude(m, stadium_profile(m, length, w, 1.0 - depth), 1.0 - depth, 1.0)).shape)[0]
+    return (s, *flanks_and(m, s, w, 1.0 - depth))
+
+
+def lone_rib(m, end=None, length=2.0, w=0.5, h=1.0):
+    """A stadium rib standing alone, its far end made by `end` (see `stadium_profile`). Returns
+    the solid, a flank, the top and the other flank."""
+    s = extrude(m, stadium_profile(m, length, w, 0.0, end), 0.0, h)
+    return (s, *flanks_and(m, s, w, h))
+
+
+def wide_end(rho, length=2.0, w=0.5):
+    """The far end of a stadium as an arc of radius `rho` > w/2 through the ends of the flanks:
+    it meets them at an angle asin(sqrt(rho^2 - r^2) / rho), r = w/2 (an end slightly off,
+    as read from a file)."""
+    r = w / 2
+    d, a = math.sqrt(rho * rho - r * r), math.asin(r / rho)
+    return lambda m, z: ([brep.make_edge(m, gbs.EllipseCurve(rho, rho, [[length - d, 0.0, z], Z_AXIS, X_AXIS], -a, a))], length)
+
+
+def split_end(length=2.0, w=0.5, at=0.3):
+    """The far end of a stadium as a half circle split by a vertex at the angle `at`."""
+    r = w / 2
+    arc = lambda m, z, a1, a2: brep.make_edge(m, gbs.EllipseCurve(r, r, [[length, 0.0, z], Z_AXIS, X_AXIS], a1, a2))
+    return lambda m, z: ([arc(m, z, -math.pi / 2, at), arc(m, z, at, math.pi / 2)], length)
+
+
+def one_sided_end(rho=0.4, length=2.0, w=0.5):
+    """The far end of a stadium as an arc of radius `rho` tangent to the flank y = -w/2 only,
+    meeting the other flank, longer, at a sharp corner."""
+    r = w / 2
+    yc = -r + rho
+    a = math.asin((r - yc) / rho)
+    x = length + rho * math.cos(a)
+    return lambda m, z: ([brep.make_edge(m, gbs.EllipseCurve(rho, rho, [[length, yc, z], Z_AXIS, X_AXIS], -math.pi / 2, a))], x)
+
+
+def tapered_tip(m, k=0.1, c=2.0):
+    """A rib whose flanks y = -+(0.3 - k x) close in toward x = c, where a rounded tip tangent
+    to both ends them, a flat end at x = 0. Returns the solid, a flank, the top, the other flank
+    and the radius of the tip."""
+    n = (k / math.hypot(1.0, k), 1.0 / math.hypot(1.0, k))    # the normal of the flank y > 0
+    rho = (0.3 - k * c) / math.hypot(1.0, k)
+    x, y, a = c + rho * n[0], rho * n[1], math.atan2(n[1], n[0])
+    edges = [brep.make_edge(m, [0.0, -0.3, 0.0], [x, -y, 0.0]),
+             brep.make_edge(m, gbs.EllipseCurve(rho, rho, [[c, 0.0, 0.0], Z_AXIS, X_AXIS], -a, a)),
+             brep.make_edge(m, [x, y, 0.0], [0.0, 0.3, 0.0]), brep.make_edge(m, [0.0, 0.3, 0.0], [0.0, -0.3, 0.0])]
+    s = extrude(m, edges, 0.0, 1.0)
+    flank = lambda sign: face_where(m, s, lambda p: abs(p[1] - sign * (0.3 - k * p[0])) < 1e-9)
+    return s, flank(-1.0), face_where(m, s, lambda p: abs(p[2] - 1.0) < 1e-12), flank(1.0), rho
+
+
+def stadium_volume(length, w, h):
+    """The volume of a stadium prism."""
+    return h * (length * w + math.pi * w * w / 4)
+
+
+def rounded_off(length, r):
+    """The volume a full round of radius r takes off the top of a stadium rib (or adds to the
+    bottom of a stadium keyway): two corners along the straight part, a quarter of a ball less
+    a quarter of a cylinder at each end, pi r^3 / 6 each."""
+    return 2.0 * (1.0 - math.pi / 4.0) * r * r * length + math.pi * r ** 3 / 3.0
+
+
+def exact_volume(m, solid):
+    """The volume of a solid, finer than `volume` (the plates made by a boolean)."""
+    return brep.signed_volume(m, m.solid(solid).outer, 512)
 
 
 # the blade: sections at four heights, each a sharp leading edge at the origin, a suction and a
@@ -395,6 +497,86 @@ def chapter():
     # BuildErrc.non_generic_configuration, BuildErrc.invalid_bounds
     # [/refused]
 
+    # [stadium]
+    st, st1, st_top, st2 = stadium_rib(m)          # L = 2, w = 0.5, h = 1, on a plate
+    stadium = brep.fillet_full_round(m, st, [st1], [st_top], [st2])
+    print(brep.check(m, stadium).ok(), faces(m, st), faces(m, stadium))
+    # True 11 13
+    print(sorted(set(surfaces(m, stadium)) - {"Plane"}), surfaces(m, stadium).count("SphericalSurface"))
+    # ['CylindricalSurface', 'SphericalSurface'] 2: a quarter of a sphere at each end
+    print(round(exact_volume(m, stadium), 7))
+    # 5.1263366
+    # [/stadium]
+
+    # [caps]
+    g = brep.full_round_geometry(m, st, st1, st_top, st2)
+    print(len(g.caps), round(g.caps[0].t, 12), round(g.caps[1].t, 12))
+    # 2 0.0 2.0: on the parameter of the edge between the top and the first flank
+    for cap in g.caps:
+        centre = g.spine.value(cap.t)              # the last ball, on the axis of the end face
+        a, b = cap.arc.bounds()                    # where it touches the end face
+        print([round(x, 12) + 0.0 for x in centre], cap.sphere.radius(),
+              type(m.face(cap.face).surface).__name__, cap.deviation < 1e-12)
+    # [0.0, 0.0, 1.25] 0.25 CylindricalSurface True
+    # [2.0, 0.0, 1.25] 0.25 CylindricalSurface True
+    # [/caps]
+
+    # [keyway]
+    kw, wall1, kw_bottom, wall2 = keyway(m)          # 0.4 deep in a block 4 x 2 x 1
+    key = brep.fillet_full_round(m, kw, [wall1], [kw_bottom], [wall2])
+    print(brep.check(m, key).ok(), faces(m, key), exact_volume(m, key) > exact_volume(m, kw))
+    # True 13 True: concave, material added
+    # [/keyway]
+
+    # [nearly_tangent]
+    # the ends of the flanks meet an arc 2.5e-11 too wide: 1.4e-5 rad from tangent
+    nt, nt1, nt_top, nt2 = lone_rib(m, wide_end(0.25 + 2.5e-11))
+    opts = brep.FilletOptions()
+    try:
+        brep.fillet_full_round(m, nt, [nt1], [nt_top], [nt2], opts)
+    except brep.BRepError as error:
+        print(error)   # ... the end face there is nearly tangent to both sides (1.41e-05 rad
+        #                from them, over angular_tol) ...: to round it, raise angular_tol over
+        #                that angle (then tol over the gap the next refusal shows, if any)
+    opts.angular_tol = 2e-5
+    try:
+        brep.fillet_full_round(m, nt, [nt1], [nt_top], [nt2], opts)
+    except brep.BRepError as error:
+        print(error)   # ... the circle is up to 3.54e-06 off the end face; fillet the edges of
+        #                the middle face instead ... (or, an end face meant as rounded, raise
+        #                tol over that gap)
+    opts.tol = 4e-6
+    nearly = brep.fillet_full_round(m, nt, [nt1], [nt_top], [nt2], opts)
+    print(brep.check(m, nearly).ok(), surfaces(m, nearly).count("SphericalSurface"))
+    # True 2
+    # [/nearly_tangent]
+
+    # [split_end]
+    sp, sp1, sp_top, sp2 = lone_rib(m, split_end())  # the far end in two faces
+    try:
+        brep.fillet_full_round(m, sp, [sp1], [sp_top], [sp2])
+    except brep.BRepError as error:
+        print(error)   # ... a rounded end of several faces (not handled): unify them
+        #                first (unify_faces), the end then one face tangent to both sides
+    brep.unify_faces(m, m.shell(m.solid(sp).outer).faces)    # in place, on the solid
+    sp1, sp_top, sp2 = flanks_and(m, sp, 0.5, 1.0)           # (the faces, found again)
+    unified = brep.fillet_full_round(m, sp, [sp1], [sp_top], [sp2])
+    print(faces(m, sp), faces(m, unified))
+    # 6 8
+    # [/split_end]
+
+    # [one_side]
+    os_, os1, os_top, os2 = lone_rib(m, one_sided_end())  # tangent to the flank y < 0 only
+    try:
+        brep.fillet_full_round(m, os_, [os1], [os_top], [os2])
+    except brep.BRepError as error:
+        print(error)   # ... an end face tangent to one side only (...): fillet the edges
+        #                of the middle face instead, at a radius under half its width
+    edges = brep.fillet(m, os_, brep.explore_edges(m, os_top), 0.1)
+    print(brep.check(m, edges).ok())
+    # True
+    # [/one_side]
+
     return dict(m=m, s=s, sides=(flank1, top, flank2), f=f, drafted=drafted, d=d, u=u, filled=filled,
                 n=n, n_faces=n_faces, cone=cone, o=o, o_faces=o_faces, cut=cut, blade=blade, blade_faces=(suction, trailing, pressure),
                 rounded=rounded, one=one, same=same, low=(low, a1, t, a2),
@@ -402,7 +584,10 @@ def chapter():
                 tube=tb, tube_faces=(outer, end, inner), tube_end=tube_end, turned=turned, turned_faces=(t_outer, t_end, t_inner),
                 turned_end=turned_end, pinned=pinned, pinned_faces=(p_outer, p_end, p_inner), pinned_end=pinned_end, shaft0=sh,
                 shaft_faces=(low_wall, groove_floor, high_wall), shaft=shaft, cr=cr, cr_faces=(inside, cr_top, outside),
-                curved=curved, kinked=(kr, k1, kt, k2))
+                curved=curved, kinked=(kr, k1, kt, k2),
+                st=st, st_faces=(st1, st_top, st2), stadium=stadium, kw=kw, kw_faces=(wall1, kw_bottom, wall2), key=key,
+                nt=nt, nt_faces=(nt1, nt_top, nt2), nearly=nearly, sp=sp, unified=unified, one_side=(os_, os1, os_top, os2),
+                edges=edges)
 
 
 def corner(r, a=0.0):
@@ -575,12 +760,84 @@ def verify():
         got, message = refusal(brep.fillet_full_round, m, s, *args)
         assert got == code and text in message, message
     assert count() == before
-    # the rounded end of a rib (the end face tangent to the flanks): refused, the case named
-    e, a1, t, a2 = rounded_rib(m, 0.5, 1.0, 2.0)
+    # rounded ends. The stadium rib on its plate: 13 faces, two quarters of a sphere, the volume
+    # of the closed form (signed_volume a few 1e-9 off it here: the top of the plate made by the boolean)
+    L, w = 2.0, 0.5
+    r_ = w / 2
+    plate_and_rib = 4.0 * 2.0 * 0.5 + stadium_volume(L, w, 1.0)
+    st, stadium = r["st"], r["stadium"]
+    assert brep.check(m, stadium).ok() and faces(m, st) == 11 and faces(m, stadium) == 13
+    kinds = surfaces(m, stadium)
+    assert kinds.count("SphericalSurface") == 2 and kinds.count("CylindricalSurface") == 3
+    assert abs(plate_and_rib - rounded_off(L, r_) - 5.126336619961277) < 1e-14
+    assert abs(exact_volume(m, stadium) - 5.126336619961277) < 5e-8
+    # the caps: at t1 and t2 (the ends of the guide), the ball of radius r centred on the axis of
+    # the end face at the height of the centres, the arc on the end face, a half circle of radius r
+    g = brep.full_round_geometry(m, st, *r["st_faces"])
+    assert len(g.caps) == 2 and all(abs(c.t - x) < 1e-12 for c, x in zip(g.caps, (g.t1, g.t2)))
+    for c, x in zip(g.caps, (0.0, L)):
+        centre = g.spine.value(c.t)
+        assert math.dist(centre, [x, 0.0, 1.25]) < 1e-12 and abs(c.sphere.radius() - r_) < 1e-12
+        assert type(m.face(c.face).surface).__name__ == "CylindricalSurface" and c.deviation < 1e-12
+        a, b = c.arc.bounds()
+        for k in range(9):
+            p = c.arc.value(a + (b - a) * k / 8)
+            assert abs(math.dist(p, centre) - r_) < 1e-12 and abs(math.hypot(p[0] - x, p[1]) - r_) < 1e-12
+        # the contacts on the flanks at the ends of the arc
+        ends = (c.arc.value(a), c.arc.value(b))
+        assert all(min(math.dist(e, ct.curve.value(c.t)) for ct in g.contacts) < 1e-9 for e in ends)
+        # the pcurve on the end face, the same arc
+        s_end = m.face(c.face).surface
+        assert math.dist(s_end.value(*c.on_face.value(0.5 * (a + b))), c.arc.value(0.5 * (a + b))) < 1e-9
+    # the other order of the sides: the same solid
+    st1, st_top, st2 = r["st_faces"]
+    assert abs(exact_volume(m, brep.fillet_full_round(m, st, [st2], [st_top], [st1])) - exact_volume(m, stadium)) < 1e-10
+    # the keyway: material added, the same corners and quarter balls (signed_volume 1.4e-8 off,
+    # the block given 1.06e-8 off: its top made by the boolean)
+    key = r["key"]
+    assert brep.check(m, key).ok() and faces(m, key) == 13 and surfaces(m, key).count("SphericalSurface") == 2
+    assert abs(4.0 * 2.0 * 1.0 - stadium_volume(L, w, 0.4) + rounded_off(L, r_) - 7.59147310454834) < 1e-13
+    assert abs(exact_volume(m, key) - 7.59147310454834) < 1e-7
+    # the rib alone, both ends rounded: the closed form within 1e-9 at tol = 1e-7 (2.1e-9 at the
+    # default 1e-6)
+    e, a1, t, a2 = lone_rib(m)
+    f = brep.fillet_full_round(m, e, [a1], [t], [a2], tight)
+    assert brep.check(m, f).ok() and faces(m, f) == 8 and surfaces(m, f).count("SphericalSurface") == 2
+    assert abs(volume(m, f) - (stadium_volume(L, w, 1.0) - rounded_off(L, r_))) < 1e-9
+    # the nearly tangent end: the angle, then the gap, named; the tolerances raised over them, built
     before = count()
+    nt, (a1, t, a2) = r["nt"], r["nt_faces"]
+    code, message = refusal(brep.fillet_full_round, m, nt, [a1], [t], [a2])
+    assert code == brep.BuildErrc.non_generic_configuration and "nearly tangent to both sides (1.41e-05 rad" in message, message
+    assert "raise angular_tol over that angle" in message
+    o = brep.FilletOptions(angular_tol=2e-5)
+    code, message = refusal(brep.fillet_full_round, m, nt, [a1], [t], [a2], o)
+    assert code == brep.BuildErrc.non_generic_configuration and "up to 3.54e-06 off the end face" in message, message
+    assert "raise tol over that gap" in message and count() == before
+    assert brep.check(m, r["nearly"]).ok() and faces(m, r["nearly"]) == 8
+    assert surfaces(m, r["nearly"]).count("SphericalSurface") == 2
+    # the end in two faces: refused, unify_faces advised; unified, built
+    sp = lone_rib(m, split_end())
+    code, message = refusal(brep.fillet_full_round, m, sp[0], [sp[1]], [sp[2]], [sp[3]])
+    assert code == brep.BuildErrc.non_generic_configuration and "unify them first (unify_faces)" in message, message
+    assert faces(m, r["sp"]) == 6 and brep.check(m, r["unified"]).ok() and faces(m, r["unified"]) == 8
+    assert abs(volume(m, r["unified"]) - (stadium_volume(L, w, 1.0) - rounded_off(L, r_))) < 1e-8
+    # tangent to one side only: refused, the edges of the top advised and built
+    os_, a1, t, a2 = r["one_side"]
+    code, message = refusal(brep.fillet_full_round, m, os_, [a1], [t], [a2])
+    assert code == brep.BuildErrc.non_generic_configuration and "tangent to one side only" in message, message
+    assert "fillet the edges of the middle face instead" in message and brep.check(m, r["edges"]).ok()
+    # the rounded tip of a rib that narrows: the radius varying to the end (a cone), one cap
+    tp, a1, t, a2, rho = tapered_tip(m)
+    f = brep.fillet_full_round(m, tp, [a1], [t], [a2])
+    assert brep.check(m, f).ok() and sorted(set(surfaces(m, f))) == ["ConicalSurface", "CylindricalSurface", "Plane", "SphericalSurface"]
+    g = brep.full_round_geometry(m, tp, a1, t, a2)
+    assert len(g.caps) == 1 and abs(g.caps[0].sphere.radius() - rho) < 1e-12 and g.caps[0].deviation < 1e-12
+    # an end of revolution of another shape (half an ellipse): refused, the gap named
+    e, a1, t, a2 = lone_rib(m, lambda m, z: ([brep.make_edge(m, gbs.EllipseCurve(0.3, 0.25, [[L, 0.0, z], Z_AXIS, X_AXIS], -math.pi / 2, math.pi / 2))], L))
     code, message = refusal(brep.fillet_full_round, m, e, [a1], [t], [a2])
-    assert code == brep.BuildErrc.non_generic_configuration and "the rounded end of a rib" in message
-    assert count() == before
+    assert code == brep.BuildErrc.non_generic_configuration and "does not touch along a circle" in message, message
+    assert "up to 0.05 off the end face" in message
     # a top narrowing to a point: refused, fillet_faces named
     p, a1, t, a2 = tower(m, [(0.0, -0.3), (2.0, 0.0), (0.0, 0.3)], 1.0)
     code, message = refusal(brep.fillet_full_round, m, p, [a1], [t], [a2])
@@ -594,6 +851,7 @@ def render(out=None):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import _render as rd
+    import pyvista as pv
 
     out = pathlib.Path(out) if out else rd.IMAGES
     r = chapter()
@@ -641,6 +899,28 @@ def render(out=None):
     rd.save(p, out / "fr_seams.png")
     pair("fr_shaft.png", r["shaft0"], r["shaft"], (2.6, 0.0, 0.0), [(1.3, -5.5, 2.4), (1.3, 0.0, 1.2), (0.0, 0.0, 1.0)], 1.3)
     pair("fr_curved_rib.png", r["cr"], r["curved"], (3.8, 0.0, 0.0), [(2.4, -6.0, 6.0), (2.4, 1.1, 0.5), (0.0, 0.0, 1.0)], 1.25)
+
+    # rounded ends: the stadium rib on its plate and the keyway, before and after
+    pair("fr_stadium.png", r["st"], r["stadium"], (0.0, -2.6, 0.0), [(-5.5, -9.0, 7.0), (1.0, -1.3, 0.6), (0.0, 0.0, 1.0)], 1.15)
+    pair("fr_keyway.png", r["kw"], r["key"], (0.0, -2.6, 0.0), [(-5.5, -9.0, 8.0), (1.0, -1.3, 0.5), (0.0, 0.0, 1.0)], 1.2)
+    # a close look at the end x = 2 of the rib: the face of the sphere (orange) between the
+    # section of the last ball, at the end of the fillet (blue), and the circle where it touches
+    # the end face (red, `caps[1].arc`), the end face cut along it (green)
+    st, stadium = r["st"], r["stadium"]
+    g = brep.full_round_geometry(m, st, *r["st_faces"])
+    p = rd.plotter()
+    for f in brep.explore_faces(m, stadium):
+        kind = type(m.face(f).surface).__name__
+        high = all(m.vertex(v).pnt[2] > 1.25 - 1e-9 for v in brep.explore_vertices(m, f))
+        color = {"SphericalSurface": rd.PALETTE[1], "CylindricalSurface": rd.PALETTE[0] if high else rd.PALETTE[2]}.get(kind, "#d9d9d9")
+        rd.add_shape(p, m, f, color=color, options=fine)
+    for cap in g.caps:
+        a, b = cap.arc.bounds()
+        arc = pv.Spline(np.array([cap.arc.value(a + (b - a) * k / 64) for k in range(65)]), 65)
+        p.add_mesh(arc, color="#d62728", line_width=8, render_lines_as_tubes=True)
+    p.camera_position = [(3.6, -1.9, 2.4), (2.05, 0.0, 1.25), (0.0, 0.0, 1.0)]
+    p.camera.zoom(1.0)
+    rd.save(p, out / "fr_cap.png")
 
     # the rib in section, for three drafts: the ball that touches the top and both flanks
     fig, axes = plt.subplots(1, 3, figsize=(12, 5), sharey=True)
