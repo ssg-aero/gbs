@@ -807,6 +807,25 @@ to the centres fused with the cylinder and the balls, the block cut by them), re
 stadium rib alone within 1e-9 of its closed form at `tol` = 1e-7, follows each refusal to a
 built solid, and the rounded tip of a rib that narrows (`full_round.py`).
 
+**Sets of faces** (`brep8_pr07_full_round_face_sets.md`). Each side and the middle may be a set of
+faces joined tangentially; the guide is then a chain of edges between the middle and the first
+side, open. The breaks of the three sets need not fall at the same places along it. The chain is
+cut in **pieces**, each a range of one edge of the guide where the same face of each set holds the
+contact of the ball: a piece is marched as the full round of three faces, on the supports of its
+faces continued, and cut where a contact leaves its face (bracketed over 33 stations, then
+bisected to `tol` / 1000), until nothing changes. On a copy, the guide is split where the pieces
+meet, the edges between the faces of a side are put where the contacts cross them, and the faces
+of the middle are removed (the reduction of the middle of a single face, generalized). The blends
+of the pieces join along the chain as a chain of fillets of edges; at its ends, the free end or the
+rounded end of a single face. Fillets of neighbouring pieces on one primitive are merged, B-spline
+skins are not. Before any of this, a set that stops inside a tangent chain along the middle is
+refused, the faces to add named set by set. Measured: the L wall within 2e-10 of the closed form
+at `tol` = 1e-7 (38 ms), with a rounded end; a top of three faces (flat, a hump, a ramp) within
+8e-11 (22 ms); a top cut obliquely, one cylinder, the solid of `unify_faces` then one face within
+2e-15; a blade cut at mid span on its three faces, five pieces, the volume of the blade uncut
+within 9.4e-9 (145 ms against 30 ms uncut); the L wall against OpenCascade within 1e-8 relative. The guide
+checks them in `full_round_sets.py`.
+
 ## Known limits
 
 The target is the quality of CATIA and SolidWorks. A limit that OpenCascade shares is still below
@@ -820,7 +839,7 @@ that target.
 | An overflow (a fillet rolling over a sharp edge next to it) is refused | Below the target: CATIA and SolidWorks swallow pockets and offer *keep edge* or *keep surface* for an overflow | `brep_swallowed_faces.md` § 0, § 5 |
 | Pockets (pull request #244): no pocket under a chamfer (its PR 2), crossed by the seam of a face, or bounded by the two ends of one edge; the cut cylinder filleted only when its seam is at the low point of the ellipse (older, not tied to pockets) | Below the target; OpenCascade not compared yet | `brep_swallowed_faces_pr01.md` § 5 |
 | Fillets between two faces: strips on both sides of a common edge refused; over two strips the smaller one that passes the check, without a refusal; a chamfer ending on another chamfer refused (no end face touching both sides); an arc through the origin of a closed B-spline intersection not kept; each candidate refused costs a copy and a fillet; the tangency of a side judged within `angular_tol` | Below the target | `brep8_pr01_face_blends.md` § 8, `brep8_pr02_partial_strips_laws.md` § 10 |
-| Full round fillets, to come: several faces on a side or in the middle (a chain of guides) | Below the target: CATIA and SolidWorks take sets of faces | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
+| Full round fillets on sets of faces: open chains only. Refused for now: a chain round a loop (a wall whose edge follows a stadium), the same face on both sides with sets, an end of several faces (unify them first, as for one face); `full_round_geometry` takes one face each. A set given in part is refused, naming the faces to add, not completed; B-spline fillets of neighbouring pieces are not merged (five faces on a blade in patches) | Below the target: CATIA and SolidWorks offer a propagation by tangency (from their documentation, not compared) | `brep8_pr07_full_round_face_sets.md` § 4, § 9 |
 | Full round fillets at a rounded end (an end face tangent to both sides): built, closed by the sphere of the last ball; an end face tangent to one side only, a rounded end of several faces (unify them first), an end not coaxial with the last ball or that it does not touch along a circle, refused | As CATIA and SolidWorks for the rounded end, from their documentation (not compared) | `brep8_pr06_rounded_end.md` |
 | Full round fillets, refused by nature: a middle face ending in a point or in a prow (several faces at an end), where the radius tends to zero | `fillet_faces` takes a face ending in a point | `brep8_pr03_full_round.md` § 9 point 4 |
 | Full round fillets, refused for now and worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides whose edges with the middle face are not isoparametric in one direction, whose cut does not cross its contour exactly twice, or that closes across a seam | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 10 |

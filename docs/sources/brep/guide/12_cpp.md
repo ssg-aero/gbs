@@ -418,7 +418,8 @@ blends. A radius that varies along the edges is given by a `RadiusLaw` in place 
 
 `fillet_full_round(m, solid, faces1, middle, faces2, options)` replaces the face `middle` by the
 fillet tangent to it and to the faces on both sides; no radius is given. The faces are given as
-vectors or spans of `FaceId`, one face on each side and one in the middle. On a stadium rib, whose
+vectors or spans of `FaceId`, one face on each side and one in the middle here; each may be a set of
+faces joined tangentially ([below](#a-full-round-on-sets-of-faces)). On a stadium rib, whose
 ends are half cylinders tangent to its flanks, the fillet ends on its last ball at each end and
 the face of the sphere of that ball closes it. The example is the scenario of the Python chapter,
 moved by (1, 1, 0) to use the `box` above; `full_round_geometry` gives the last balls in
@@ -439,6 +440,22 @@ point. The message names `fillet_full_round`:
 :language: cpp
 :start-after: "// [full_round_stop]"
 :end-before: "// [/full_round_stop]"
+:dedent: 4
+```
+
+### A full round on sets of faces
+
+Each side and the middle may be a set of faces joined tangentially: the flanks of a wall bent in L,
+each a plane, a quarter cylinder and a plane, are given whole, as `std::vector<FaceId>`. The fillet
+is a half cylinder on each leg and a quarter of a torus round the bend, the volume taken off the
+closed form within 1e-8. A set given in part is refused, the message naming the faces to add to
+each set and `BuildError::shapes` holding them
+([Sets of faces](08_fillets_and_chamfers.md#sets-of-faces)):
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [full_round_sets]"
+:end-before: "// [/full_round_sets]"
 :dedent: 4
 ```
 

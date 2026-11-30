@@ -1,5 +1,5 @@
 // Booleans and sections (chapter 6), fillets and chamfers (chapter 8), a full
-// round with rounded ends, and the cooperative stop of the long operations, in C++. Shown in docs/sources/brep/guide/12_cpp.md; built and run by the test
+// round with rounded ends and one on sets of faces, and the cooperative stop of the long operations, in C++. Shown in docs/sources/brep/guide/12_cpp.md; built and run by the test
 // target tests_doc_examples.
 
 #include <gbs-brep/brep>
@@ -313,6 +313,79 @@ TEST_CASE("full round with rounded ends in C++")
     CHECK(counts(m) == before);
     // [/full_round_stop]
     CHECK(calls == 1);
+}
+
+TEST_CASE("full round on sets of faces in C++")
+{
+    // [full_round_sets]
+    Model<T> m;
+    // a wall bent in L, 0.5 thick and 1 high: legs of 2 along x and y, the
+    // bend a quarter of a ring round the z axis between the radii 1 and 1.5
+    const T L = 2., w = 0.5, rho = 1., ro = rho + w;
+    const point<T, 3> Z{0., 0., 1.}, X{1., 0., 0.};
+    auto line = [&](const point<T, 3> &a, const point<T, 3> &b) {
+        return unwrap(make_edge(m, a, b));
+    };
+    auto quarter = [&](T r) {
+        return unwrap(make_edge(m, std::make_shared<EllipseCurve<T>>(
+                                       r, r, ax2<T, 3>{{{0., 0., 0.}, Z, X}}, -pi / 2., 0.)));
+    };
+    const std::vector<EdgeId> plan{
+        line({-L, -ro, 0.}, {0., -ro, 0.}), quarter(ro), line({ro, 0., 0.}, {ro, L, 0.}),
+        line({ro, L, 0.}, {rho, L, 0.}), line({rho, L, 0.}, {rho, 0., 0.}), quarter(rho),
+        line({0., -rho, 0.}, {-L, -rho, 0.}), line({-L, -rho, 0.}, {-L, -ro, 0.})};
+    const auto base = std::make_shared<Plane<T>>(
+        ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-5., 5., -5., 5.});
+    const auto wall = explore<SolidId>(
+        m, unwrap(make_prism(m, unwrap(make_face(m, base, unwrap(make_wire(m, plan)))),
+                             point<T, 3>{0., 0., 1.})).shape).front();
+
+    // the faces of a flank: those whose vertices are all at the distance r
+    // from the bend (on a leg or on the arc)
+    auto flank = [&](T r) {
+        std::vector<FaceId> faces;
+        for (auto f : explore<FaceId>(m, wall))
+            if (std::ranges::all_of(explore<VertexId>(m, f), [&](VertexId v) {
+                    const auto &p = m.vertex(v).pnt;
+                    return (std::abs(p[1] + r) < 1e-9 && p[0] <= 1e-9) ||
+                           (std::abs(p[0] - r) < 1e-9 && p[1] >= -1e-9) ||
+                           std::abs(std::hypot(p[0], p[1]) - r) < 1e-9;
+                }))
+                faces.push_back(f);
+        return faces;
+    };
+    const std::vector<FaceId> inner = flank(rho), outer = flank(ro);
+    const FaceId top = face_at_height(m, wall, 1.);
+    CHECK(inner.size() == 3);           // a plane, a quarter cylinder, a plane
+    CHECK(outer.size() == 3);
+
+    const auto rounded = fillet_full_round(m, wall, inner, std::vector{top}, outer);
+    REQUIRE(rounded.has_value());
+    CHECK(check(m, *rounded).ok());
+    CHECK(explore<FaceId>(m, *rounded).size() == 12);   // 2 half cylinders, a torus
+    // the section 2 r^2 (1 - pi/4), r = w/2, along the middle line of the wall
+    const T r = w / 2., given = 2. * L * w + pi / 4. * (ro * ro - rho * rho);
+    const T taken = 2. * r * r * (1. - pi / 4.) * (2. * L + (rho + r) * pi / 2.);
+    CHECK(given - signed_volume(m, m.solid(*rounded).outer, 512) ==
+          doctest::Approx(taken).epsilon(1e-8));
+
+    // a set given in part: refused, the faces to add named, set by set
+    const auto before = counts(m);
+    const auto part = fillet_full_round(m, wall, std::vector{inner[0]},
+                                        std::vector{top}, outer);
+    REQUIRE_FALSE(part.has_value());
+    CHECK(part.error().code == BuildErrc::NonGeneric);
+    CHECK(part.error().message.find("add to faces1") != std::string::npos);
+    CHECK(part.error().shapes.size() == 2);       // inner[1] and inner[2]
+    CHECK(counts(m) == before);
+    // [/full_round_sets]
+    CHECK(std::abs(taken - 0.159972133404) < 1e-12);
+    CHECK(std::ranges::count_if(explore<FaceId>(m, *rounded), [&](FaceId f) {
+              return dynamic_cast<const ToroidalSurface<T> *>(
+                         m.face(f).surface.get()) != nullptr;
+          }) == 1);
+    for (const ShapeId &f : part.error().shapes)
+        CHECK(std::ranges::find(inner, std::get<FaceId>(f)) != inner.end());
 }
 
 TEST_CASE("cooperative stop in C++")
