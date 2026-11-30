@@ -28,7 +28,7 @@ The defects found while writing this guide, by running its examples, were fixed 
 
 | Limit | Status | Source |
 |---|---|---|
-| Knots are compared with an absolute tolerance (`knot_eps`, 2.2e-14): with parameters of a few hundreds, one rounding error exceeds it. | Below target | [Tolerances](concepts/tolerances.md) |
+| Knots are compared with an absolute tolerance (`knot_eps`, 2.2e-14): with knots of a few hundreds, one rounding error exceeds it. (The evaluation of a B-spline takes a parameter beyond its bounds by up to `knot_eps` times their magnitude.) | Below target | [Tolerances](concepts/tolerances.md) |
 | No periodic B-spline: closed curves and surfaces are clamped, with a seam. | Below target | [Basis functions and knots](concepts/basis_and_knots.md) |
 | Above the degree 24 each evaluation allocates its working arrays; `basis_function`, the recurrence of one basis function, doubles its cost with each degree. | By design | [Evaluation and knots](algorithms/evaluation_and_knots.md) |
 | Degree reduction for polynomial B-splines only. | Below target | [Curves](guide/02_curves.md) |

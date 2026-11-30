@@ -174,11 +174,12 @@ def out_of_bounds():
     """What `value` accepts beyond the bounds of a curve."""
     # [bounds_tolerance]
     curve = gbs.BSCurve2d(POLES, KNOTS_DOUBLE, 3)       # on [0, 4]
-    curve.value(4.0 + 1e-14)                # accepted: within 100 epsilons of the bound
+    curve.value(4.0 + 1e-14)                # within knot_eps of the bound: evaluated as given
+    curve.value(4.0 + 5e-14)                # within 4 knot_eps (bounds of 4): evaluated at 4
     try:
         curve.value(4.0 + 1e-12)
     except ValueError as error:
-        message = str(error)                # "Curve eval 4.000000 out of bounds ..."
+        message = str(error)                # "Curve eval 4.000000000001 out of bounds [ 0 , 4 ] ..."
     # [/bounds_tolerance]
     return message
 
@@ -301,7 +302,10 @@ def verify():
     assert issubclass(gbs.SurfaceOfRevolution, gbs.Surface3d) and issubclass(gbs.OffsetSurface, gbs.Surface3d)
     assert not issubclass(gbs.BSCfunction, gbs.Curve1d)
 
-    assert "out of bounds" in out_of_bounds()
+    assert "Curve eval 4.000000000001 out of bounds [ 0 , 4 ]" in out_of_bounds()
+    curve = gbs.BSCurve2d(POLES, KNOTS_DOUBLE, 3)
+    assert list(curve.value(4.0 + 5e-14)) == list(curve.value(4.0))     # brought onto the bound
+    assert list(curve.value(4.0 + 1e-14)) != list(curve.value(4.0))     # within knot_eps: as given
     assert refused_constructions() == 3
 
 

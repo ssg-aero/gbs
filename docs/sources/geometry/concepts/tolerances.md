@@ -11,7 +11,11 @@ arguments.
 `knot_eps` is 100 times the machine epsilon: 2.2e-14 in double precision, 1.2e-5 in single
 precision. Two knots, or a parameter and a knot, closer than that are the same.
 
-It is what lets a parameter computed with a rounding error still be on the bounds of a curve:
+It is what lets a parameter computed with a rounding error still be on the bounds of a curve. A
+B-spline curve or surface, and a trimmed curve, evaluate a parameter within `knot_eps` beyond
+their bounds [a, b] as it is given; beyond by more, but by at most `knot_eps` times their
+magnitude max(1, |a|, |b|), at the bound itself; further, they raise. On [0, 4] the margin is
+4 `knot_eps`, 8.9e-14:
 
 ```{literalinclude} ../examples/concepts.py
 :start-after: "# [bounds_tolerance]"
@@ -22,11 +26,15 @@ It is what lets a parameter computed with a rounding error still be on the bound
 The same tolerance decides that a cut asked next to a knot is made at the knot, and that a cut
 asked at an end does nothing.
 
-`knot_eps` is absolute, not relative to the length of the interval of the parameter. With knots
-of a few hundreds, the rounding of one operation is already larger than it: keep the parameters
-of the order of 1, or compare them yourself. (`changeBounds` brings a curve to the interval
-wanted.) This is not a remote case: the sections that `loft` converts on a large model have
-parameters that run over thousands ([Building surfaces](../guide/07_building_surfaces.md)).
+The margin of the evaluation is relative, so that a parameter computed as a + (b − a) k / n with
+k = n, or as u1 + u2 − t, still evaluates on bounds of a thousand, where a rounding error is
+1.1e-13. The same margin holds for `isoU`, `isoV` and the parameters imposed on a loft. The
+comparisons of two knots, and of a cut with a knot, stay absolute: with knots of a few hundreds,
+the rounding of one operation is already larger than `knot_eps`, and a cut asked a rounding error
+away from a knot is not made at the knot. Keep the parameters of the order of 1 when cutting near
+knots, or compare them yourself. (`changeBounds` brings a curve to the
+interval wanted.) This is not a remote case: the sections that `loft` converts on a large model
+have parameters that run over thousands ([Building surfaces](../guide/07_building_surfaces.md)).
 
 ## Distances
 

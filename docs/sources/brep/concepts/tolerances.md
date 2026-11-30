@@ -105,7 +105,9 @@ parameter of the face builders, not an attribute of an entity: the deviation rea
 the tolerance of the edge (`brep_core.md` § 4.2).
 
 `knot_eps`, 100 times the machine epsilon, is the distance under which two knots or two parameters
-are equal. `check` uses it to decide whether a pcurve covers the range of its edge.
+are equal. `check` decides whether a pcurve covers the range of its edge as the pcurve evaluates
+it: within `knot_eps` times the magnitude of its bounds (see
+[the tolerances of the geometry](../../geometry/concepts/tolerances.md)).
 
 ## Units
 
