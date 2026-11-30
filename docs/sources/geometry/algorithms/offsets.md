@@ -103,7 +103,12 @@ fold: a radius that would become zero or negative. `offset_surface` is the entry
   offsets do not stack;
 - anything else gives an `OffsetSurface`;
 - in every case, nothing is returned if the offset folds on the box (`offset_margin` at most
-  1e-9 for the last case).
+  `fold`, by default `offset_fold`, 1e-9, for the last case).
+
+In C++, its last argument `found` receives the margin searched for that last case, so that a
+caller refused reads where and by how much the offset folds without searching again: the fillets
+give the radius at which a face folds that way (the `limit` of their refusals). It is left as it
+is for a primitive and an offset surface.
 
 The second value it returns, the shift of v, is zero except for the cone: the point of the offset
 at (u, v + shift) is the offset of the point of the base at (u, v).
