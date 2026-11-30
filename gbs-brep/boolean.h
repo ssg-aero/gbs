@@ -599,6 +599,10 @@ namespace gbs::brep
      * entities (a dead id is `InvalidId`, a classification whose rays are all capped `NonGeneric`),
      * any other gives `NonGeneric`. The entities of a failure are those of the operands (the
      * copies it names brought back to them); those the attempt created, erased with it, are dropped.
+     * Refused before anything is done (`EdgeOffSurface`, naming the face): an operand with a face
+     * whose boundary runs beyond the bounds of its surface (`detail::beyond_bounds`: a plane, a
+     * cylinder or a cone of a model written before `make_face` grew their box; read again, the box
+     * is grown), whose region beyond them the operation would ignore.
      */
     template <std::floating_point T>
     [[nodiscard]] auto boolean(Model<T> &m, BooleanOp op, const ShapeId &a, const ShapeId &b, std::type_identity_t<BooleanOptions<T>> opts = {})
@@ -609,6 +613,8 @@ namespace gbs::brep
             return detail::fail(BuildErrc::InvalidId, "boolean: dead or invalid shape");
         if (explore<SolidId>(m, a).empty() || explore<SolidId>(m, b).empty())
             return detail::fail(BuildErrc::InvalidId, "boolean: both operands must contain solids");
+        if (auto err = section_detail::refuse_beyond_bounds(m, {a, b}, "boolean"))
+            return std::unexpected(std::move(*err));
         const auto size = detail::arena_size(m);
         // the entities of a failure: the copies of the operands brought back to them, the other
         // entities of the attempt dropped (erased with it)

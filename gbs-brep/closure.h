@@ -356,6 +356,46 @@ namespace gbs::brep
         }
 
         /**
+         * Whether the boundary of the face f runs beyond the bounds of its surface: a pcurve,
+         * sampled at 33 points per co-edge (within the range of the pcurve), farther out of them than 1e-5 of their range (the band
+         * `value_onto_bounds` brings onto them); dead ids and co-edges without pcurve skipped. The
+         * region of such a face beyond the bounds is out of reach of what works in the box of a
+         * face (`face_uv_box`, `in_face`): a section misses the curves there, a boolean ignores
+         * them. A plane, cylinder or cone whose box does not cover the boundary: a model written
+         * before `make_face` grew it (issue #260), or a face added to the model as it is.
+         */
+        template <std::floating_point T>
+        [[nodiscard]] bool beyond_bounds(const Model<T> &m, FaceId f)
+        {
+            if (!m.alive(f))
+                return false;
+            const auto &face = m.face(f);
+            if (!face.surface)
+                return false;
+            const auto sb = face.surface->bounds();
+            const T bu = T(1e-5) * (sb[1] - sb[0]), bv = T(1e-5) * (sb[3] - sb[2]);
+            for (auto w : face.wires)
+            {
+                if (!m.alive(w))
+                    continue;
+                for (const auto &ce : m.wire(w).coedges)
+                {
+                    if (!ce.pcurve || !m.alive(ce.edge))
+                        continue;
+                    const auto &e = m.edge(ce.edge);
+                    const auto [p1, p2] = ce.pcurve->bounds(); // (a range that does not cover the edge: check says)
+                    for (int i = 0; i <= 32; ++i)
+                    {
+                        const auto uv = ce.pcurve->value(std::clamp(e.u1 + (e.u2 - e.u1) * T(i) / T(32), p1, p2));
+                        if (uv[0] < sb[0] - bu || uv[0] > sb[1] + bu || uv[1] < sb[2] - bv || uv[1] > sb[3] + bv)
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /**
          * The parameter in [t0, t1] where the coordinate d of the curve c equals x, by bisection; x lies strictly
          * between its values at t0 and t1, increasing from t0 to t1 if `up`.
          */

@@ -1058,3 +1058,106 @@ TEST(tests_io_brep_json, next_part_bounded)
     ASSERT_EQ(r.error().code, BuildErrc::UnsupportedEntity);
     ASSERT_EQ(r.error().message, "next part key 9223372036854775809, above 2^63, the most the format holds");
 }
+
+namespace
+{
+    // a slab 2 x 1 x 1 whose bottom and top planes have the box [0, 1]^2 that does not cover them
+    // (B-spline edges up to x = 2): the faces a model written before make_face grew the box of the
+    // primitives holds (issue #260), and a post of radius 0.2 at (1.5, 0.5) with a B-spline side face
+    // through the part of the slab beyond the box
+    EdgeId legacy_segment(Model<double> &m, point<double, 3> a, point<double, 3> b)
+    {
+        return unwrap(make_edge(m, std::shared_ptr<Curve<double, 3>>{std::make_shared<BSCurve<double, 3>>(points_vector<double, 3>{a, b},
+                                                                                                            std::vector<double>{0., 0., 1., 1.}, 1)},
+                                0., 1.));
+    }
+
+    SolidId legacy_slab(Model<double> &m)
+    {
+        const auto w = unwrap(make_wire(m, std::vector<EdgeId>{legacy_segment(m, {0, 0, 0}, {2, 0, 0}), legacy_segment(m, {2, 0, 0}, {2, 1, 0}),
+                                                               legacy_segment(m, {2, 1, 0}, {0, 1, 0}), legacy_segment(m, {0, 1, 0}, {0, 0, 0})}));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., 0.}, {0., 0., 1.}, {1., 0., 0.}}},
+                                                                           std::array<double, 4>{0., 1., 0., 1.}),
+                                        w));
+        const auto s = explore<SolidId>(m, unwrap(make_prism(m, f, point<double, 3>{0., 0., 1.})).shape).front();
+        // the box as it was before make_face grew it (the pcurves on a plane do not depend on its box)
+        for (auto g : explore<FaceId>(m, ShapeId{s}))
+            if (const auto *p = dynamic_cast<const Plane<double> *>(m.face(g).surface.get()); p && std::abs(normal_direction(*p, 0., 0.)[2]) > 0.5)
+                m.face(g).surface = p->with_box({0., 1., 0., 1.});
+        return s;
+    }
+
+    SolidId post_through_the_slab(Model<double> &m)
+    {
+        const auto c = std::make_shared<BSCurveRational<double, 3>>(build_circle<double, 3>(0.2, {1.5, 0.5, -0.5}));
+        const auto [a, z] = c->bounds();
+        const auto v = unwrap(make_vertex(m, c->value(a)));
+        const auto e = unwrap(make_edge(m, std::shared_ptr<Curve<double, 3>>{c}, a, z, v, v));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., -0.5}, {0., 0., 1.}, {1., 0., 0.}}},
+                                                                           std::array<double, 4>{-5., 5., -5., 5.}),
+                                        unwrap(make_wire(m, std::vector<EdgeId>{e}))));
+        return explore<SolidId>(m, unwrap(make_prism(m, f, point<double, 3>{0., 0., 2.})).shape).front();
+    }
+}
+
+TEST(tests_io_brep_json, legacy_plane_box_grown_when_read)
+{
+    // written before issue #260: the bottom and top faces run beyond the box of their plane. A boolean
+    // that ignored the region beyond the box missed the hole (volume 2 instead of 2 - 0.04 pi, check
+    // ok); it now refuses, naming the face, and the model read again has the box grown as make_face
+    // grows it, the hole then made
+    Model<double> m;
+    const auto slab = legacy_slab(m);
+    std::vector<FaceId> beyond;
+    for (auto f : explore<FaceId>(m, ShapeId{slab}))
+        if (brep::detail::beyond_bounds(m, f))
+            beyond.push_back(f);
+    REQUIRE(beyond.size() == 2u);
+    REQUIRE(check(m, ShapeId{slab}).ok()); // (check does not see it)
+    {
+        const auto post = post_through_the_slab(m);
+        const std::size_t faces = m.template ids<FaceId>().size();
+        const auto r = cut(m, ShapeId{slab}, ShapeId{post});
+        REQUIRE_FALSE(r.has_value());
+        ASSERT_EQ(r.error().code, BuildErrc::EdgeOffSurface);
+        REQUIRE(r.error().shapes.size() == 1u);
+        ASSERT_TRUE(std::ranges::contains(beyond, std::get<FaceId>(r.error().shapes.front())));
+        ASSERT_NE(r.error().message.find("read_brep"), std::string::npos);
+        // a section misses the same curves: refused too
+        const auto x = section(m, ShapeId{slab}, ShapeId{post});
+        REQUIRE_FALSE(x.has_value());
+        ASSERT_EQ(x.error().code, BuildErrc::EdgeOffSurface);
+        ASSERT_EQ(m.template ids<FaceId>().size(), faces); // the model as it was
+    }
+    // read again: the two boxes grown, nothing else changed
+    Model<double> fresh;
+    (void)legacy_slab(fresh);
+    auto back = unwrap(read_brep<double>(unwrap(write_brep(fresh))));
+    const auto s = back.template ids<SolidId>().front();
+    for (auto f : explore<FaceId>(back, ShapeId{s}))
+    {
+        ASSERT_FALSE(brep::detail::beyond_bounds(back, f));
+        if (const auto *p = dynamic_cast<const Plane<double> *>(back.face(f).surface.get()); p && std::abs(normal_direction(*p, 0., 0.)[2]) > 0.5)
+        {
+            const auto b = p->bounds();
+            ASSERT_LE(b[0], 0.);
+            ASSERT_GE(b[1], 2.);
+        }
+    }
+    REQUIRE(check(back, ShapeId{s}).ok());
+    const auto post = post_through_the_slab(back);
+    const auto r = unwrap(cut(back, ShapeId{s}, ShapeId{post}));
+    REQUIRE(r.solids.size() == 1u);
+    REQUIRE(check(back, ShapeId{r.solids.front()}).ok());
+    ASSERT_NEAR(signed_volume(back, back.solid(r.solids.front()).outer, 256), 2. - std::numbers::pi * 0.04, 1e-6);
+    // a model written since reads back equal: nothing grown
+    Model<double> since;
+    const auto f2 = unwrap(make_face(since, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., 0.}, {0., 0., 1.}, {1., 0., 0.}}},
+                                                                            std::array<double, 4>{0., 1., 0., 1.}),
+                                     unwrap(make_wire(since, std::vector<EdgeId>{legacy_segment(since, {0, 0, 0}, {2, 0, 0}),
+                                                                                  legacy_segment(since, {2, 0, 0}, {2, 1, 0}),
+                                                                                  legacy_segment(since, {2, 1, 0}, {0, 1, 0}),
+                                                                                  legacy_segment(since, {0, 1, 0}, {0, 0, 0})}))));
+    (void)unwrap(make_prism(since, f2, point<double, 3>{0., 0., 1.}));
+    ASSERT_TRUE(brep::equal(since, unwrap(read_brep<double>(unwrap(write_brep(since))))));
+}
