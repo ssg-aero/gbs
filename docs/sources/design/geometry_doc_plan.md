@@ -174,7 +174,7 @@ Environ 60 figures, 3 à 4 Mo.
 
 ## 6. Ordre de rédaction et estimation
 
-| Étape | Contenu | Heures de session |
+| Étape | Contenu | Heures |
 |---|---|---|
 | 0 | Infrastructure (§ 5), bindings, `_render.py`, accueil vide qui se construit sans avertissement | 3 |
 | 1 | Accueil et chapitre 1 (chaîne complète) ; **arrêt pour relecture** du ton et du style des figures | 2 |
@@ -205,7 +205,7 @@ Un commit par étape.
    commits d'infrastructure de la branche BREP. Je recommande (a) : une seule infrastructure,
    aucun conflit, la doc se construit entière dès l'étape 0. Elle demande ton accord, puisque
    c'est partir de la branche BREP.
-2. **Fichiers partagés.** Avec (a), je ne touche aux fichiers de la session BREP que pour
+2. **Fichiers partagés.** Avec (a), je ne touche aux fichiers du guide BREP que pour
    `docs/index.rst` (toctree, retrait des `doxygenfile` de géométrie), `docs/Doxyfile` (`INPUT`)
    et `tests/CMakeLists.txt` (une cible de plus). Tests et scripts de rendu séparés. D'accord ?
 3. **Défauts de code trouvés** (inventaire § 2.2 : dérivée seconde de `CurveOnSurface`,
@@ -219,7 +219,7 @@ Un commit par étape.
    CMake décrites à l'envers, docstrings fausses (`gbs.length`, `gbs.mult`, `gbs.eval`,
    `gbs.approx`, `gbs.join`), commentaire « absolute curvature » d'`abs_curv`, doc Doxygen de
    `eval_value_decasteljau`. Je recommande de les corriger ici, en commits séparés, texte
-   seulement, comme la session BREP l'a fait (sa question 8).
+   seulement, comme le guide BREP l'a fait (sa question 8).
 5. **Performances.** Je recommande les deux sources, distinguées : les bancs C++ rejoués ici en
    Release (`bench_eval_compare`, `bench_interp`, `bench_approx`, `bench_extrema`,
    `bench_compare_occt` contre OCCT 8.0.1), en série puisque macOS n'a pas les politiques
@@ -247,9 +247,9 @@ Un commit par étape.
 11. **Accueil du site.** Avec la géométrie en première entrée de `index.rst` et le BREP en
     seconde, la page d'accueil devient : Geometry, BREP kernel, Examples. D'accord sur cet
     ordre ?
-12. **Liens vers la doc BREP.** Quatre liens à ajouter dans des pages de la session BREP
+12. **Liens vers la doc BREP.** Quatre liens à ajouter dans des pages du guide BREP
     (`architecture/booleans.md`, `meshing.md`, `data_exchange.md`, chapitre 9) vers les pages
-    de géométrie. Je les signale à la session BREP, ou je les ajoute moi-même à l'étape 13 ?
+    de géométrie. Je les signale pour le guide BREP, ou je les ajoute moi-même à l'étape 13 ?
     Je recommande de les ajouter à l'étape 13, une fois les deux docs sur la même branche.
 13. **Notes à valider.** `base_utilities.md` et `nelder_mead.md` portent « Statut : À valider ».
     Je m'appuie dessus telles quelles, ou tu les valides d'abord ?

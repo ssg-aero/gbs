@@ -147,7 +147,7 @@ L'ordre fait passer la chaîne complète (script, figure, page, construction) d�
 chapitre, puis traite chaque thème en une fois : guide, architecture et limites ensemble, pour
 que chaque affirmation soit vérifiée une seule fois contre le code et les tests.
 
-| Étape | Contenu | Heures de session |
+| Étape | Contenu | Heures |
 |---|---|---|
 | 0 | Infrastructure (§ 5.1 à 5.7), page d'accueil vide qui se construit | 3 |
 | 1 | Accueil et chapitre 1 (chaîne complète validée) | 2 |

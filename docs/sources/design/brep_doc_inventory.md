@@ -5,7 +5,7 @@
 | Objet | Inventaire des fonctions du noyau BREP (gbs-brep), du maillage de formes, de l'import et de l'export, et de leurs bindings Python, préalable à la documentation publique |
 | État | `origin/master` au commit c88445f (après la PR #240), le 2026-11-23 ; la PR #241 (palier 7, PR 1, chanfreins variables) est inventoriée à part comme « en cours de revue » |
 | Statut | Validé le 2026-11-23 avec le plan (`brep_doc_plan.md`) |
-| Sources | En-têtes lus en entier, tests C++ et Python, bindings, notes de `docs/sources/design/`, `News.md`, exemples de `docs/sources/examples/`, illustrations publiées (artefacts claude.ai) |
+| Sources | En-têtes lus en entier, tests C++ et Python, bindings, notes de `docs/sources/design/`, `News.md`, exemples de `docs/sources/examples/`, notes d'illustration des PR (pages hors dépôt) |
 
 Chaque ligne des tableaux thématiques donne la signature courte, `fichier:ligne`, les notes
 d'architecture (avec leurs paragraphes), les tests C++ (`TEST` doctest), les tests Python, le nom
@@ -52,7 +52,7 @@ Non illustrés : construction pas à pas (sommets, arêtes, wires, faces, sewing
 exploration, `check`, édition et placement, classification, section, découpe, `unify_faces`,
 prismes et révolutions isolés, `fill_n_sided` hors artefacts, lecture et écriture STEP, IGES.
 
-### 2.2 Illustrations publiées (artefacts claude.ai)
+### 2.2 Notes d'illustration des PR (hors dépôt)
 
 Figures en PNG embarqué dans la page. Aucun artefact ne contient le script qui a produit ses
 rendus : ils viennent de tests ou de notebooks des branches des PR, à récrire pour la
@@ -60,13 +60,13 @@ documentation.
 
 | Artefact | Date | Figures | Fonctions illustrées |
 |---|---|---|---|
-| [Palier 6, PR 1 : onglets](https://claude.ai/artifact/3iKvLaHxeVVKMguJdbb5Bg) | 2026-11-20 | 11 (900 × 700) | `fillet` (onglets convexe et concave, sphère à n arcs, extrémité à 4 arêtes), `chamfer` (trois chanfreins au coin, comparés à OCCT) |
-| [Palier 6, PR 2 : surface à n côtés](https://claude.ai/artifact/Hu1cNP1PDVqNZEtTM22Ht1) | 2026-11-21 | 8 (900 × 700) | `gbs.fill_n_sided` (hexagone, pentagone, triangle sur quadriques, octant de sphère) |
-| [Palier 6, PR 3 : raccords de sommet](https://claude.ai/artifact/3iftG9DbCqcaTJcipFvzgy) | 2026-11-22 | 16 (820 × 680) | raccords de sommet (trois rayons, quatre arêtes, équerre), `Setback`, `RadiusLaw` décroissante |
-| [Palier 7, PR 1 : chanfreins variables](https://claude.ai/artifact/1yZwLR8SR7X6wGSoMc7QLi) | 2026-11-23 | 7 + 1 schéma | PR 241 : chanfrein à deux lois, distance-angle, loi lisse sur chaîne fermée |
-| [Palier 7 : sections de congé](https://claude.ai/artifact/5mAQxa6K5EFidRQre75mpz) | 2026-11-23 | 8 (7 tracés, 1 rendu) | à venir : section conique, corde constante, G2 |
-| [GBS : un noyau de modélisation géométrique](https://claude.ai/artifact/PLzkGAbw19YetLvfXAzNez) | 2026-10-21 | 4 (galerie CI) | booléens, maillage |
-| [Palier 7, PR 2 : sections coniques, corde constante](https://claude.ai/artifact/SVcqYw5foNh8ApP98xk2Nc) | publié après ce relevé | non relevées | à venir (aucune PR ouverte au 2026-11-23) : sections coniques et à corde constante |
+| Palier 6, PR 1 : onglets | 2026-11-20 | 11 (900 × 700) | `fillet` (onglets convexe et concave, sphère à n arcs, extrémité à 4 arêtes), `chamfer` (trois chanfreins au coin, comparés à OCCT) |
+| Palier 6, PR 2 : surface à n côtés | 2026-11-21 | 8 (900 × 700) | `gbs.fill_n_sided` (hexagone, pentagone, triangle sur quadriques, octant de sphère) |
+| Palier 6, PR 3 : raccords de sommet | 2026-11-22 | 16 (820 × 680) | raccords de sommet (trois rayons, quatre arêtes, équerre), `Setback`, `RadiusLaw` décroissante |
+| Palier 7, PR 1 : chanfreins variables | 2026-11-23 | 7 + 1 schéma | PR 241 : chanfrein à deux lois, distance-angle, loi lisse sur chaîne fermée |
+| Palier 7 : sections de congé | 2026-11-23 | 8 (7 tracés, 1 rendu) | à venir : section conique, corde constante, G2 |
+| GBS : un noyau de modélisation géométrique | 2026-10-21 | 4 (galerie CI) | booléens, maillage |
+| Palier 7, PR 2 : sections coniques, corde constante | publié après ce relevé | non relevées | à venir (aucune PR ouverte au 2026-11-23) : sections coniques et à corde constante |
 
 ## 3. Constats transverses
 
@@ -363,7 +363,7 @@ Abréviations des tests : C++ `tests/tests_brep_<suite>.cpp`, suite doctest `TES
 
 ## 5. Thème B : opérations topologiques
 
-Inventaire au 2026-11-23 (branche `docs/brep-guide` = `origin/master`, worktree `upbeat-elbakyan-ceac87`). Chemins relatifs à la racine du dépôt. Tous les en-têtes sont dans `namespace gbs::brep` ; les aides internes sont dans `gbs::brep::<fichier>_detail`. Tout est `template <std::floating_point T>` ; `T = double` en Python. Les codes d'erreur sont des `BuildErrc` rendus dans un `BuildResult<…>` (`std::expected`), sauf mention « throws ». En Python une erreur lève `gbs.brep.BRepError` (code, shapes) via `value_or_raise` (`python/gbsBindBrep.h:14`) ; le GIL est relâché pendant l'opération.
+Inventaire au 2026-11-23 (branche `docs/brep-guide` = `origin/master`). Chemins relatifs à la racine du dépôt. Tous les en-têtes sont dans `namespace gbs::brep` ; les aides internes sont dans `gbs::brep::<fichier>_detail`. Tout est `template <std::floating_point T>` ; `T = double` en Python. Les codes d'erreur sont des `BuildErrc` rendus dans un `BuildResult<…>` (`std::expected`), sauf mention « throws ». En Python une erreur lève `gbs.brep.BRepError` (code, shapes) via `value_or_raise` (`python/gbsBindBrep.h:14`) ; le GIL est relâché pendant l'opération.
 
 Abréviations des tests : **C** = `tests/tests_brep_classify.cpp`, **S** = `tests/tests_brep_section.cpp`, **P** = `tests/tests_brep_split.cpp`, **B** = `tests/tests_brep_boolean.cpp`, **W** = `tests/tests_brep_sweep.cpp` ; **py** = `python/tests/test_brep_ops.py` ; **OCCT** = `gbs-occt/tests/tests_brep2_occt.cpp` (job CI OCCT, non lancé en local). `python/tests/test_intersect.py` n'a **aucune** partie BREP (tests `test_curves`, `test_surfaces`, `test_none_refused` sur `gbs.intersect` seul).
 
@@ -912,7 +912,7 @@ TVC = `tests/tests_brep_variable_chamfers.cpp` : `two_laws_on_a_box_edge`, `one_
   - Helpers réutilisables : `box`, `cylinder`, `pyramid`, `_stadium_slab`, `_l_block`, `blade_on_hub`, `edge_near(m, shape, point)`, `face_where`, `_corner_edges`, `_vertex_near`.
 - **Tests Python démonstratifs** : PyOps `test_fillet_and_chamfer_geometry` (boîte 2 × 1,5 × 1 par prisme ; cylindre exact, chanfrein plan 0,2/0,3), `test_fillet_and_chamfer` (volumes 3 − 2(1 − π/4) r² · 1,5 et 3 − d²/2 · 1,5), `test_variable_fillet` (loi linéaire 0,1 → 0,3, sommet → `creases`, creux → `lunes`, 9 faces), `test_fillet_setbacks_option` ; PyN `test_octant` (octant de la sphère unité depuis trois `EllipseCurve` et des directions transverses constantes ; 8,5 % sans guide, 1e-3 avec `GuideSphere`).
 - **Formes de test C++ réutilisables** (avec volumes de référence en forme fermée) : arête de boîte (V = 2 − 2(1 − π/4) r²), arête rentrante d'un L, bords d'un cylindre (Pappus), stade (chaîne), bossage sur plaque, prisme triangulaire à 60° et coins à 20°/5°/1°, boule coupée par un plan, cylindres croisés, té de cylindres (0,99 / 0,999 / 1), bosse B-spline, boîte creuse (`make_thick`), coin de boîte (1 − 3(1 − π/4) r²(1 − r) − r³(1 − π/6)), coin intérieur de poche, tétraèdre à 150°, cylindre décalé, tronc de cône sous cylindre (B-splines fermées), aube sur moyeu (`testing/blade_fixture.h`), pyramide (Steiner), équerre, dièdre de 30°.
-- **Figures et artefacts** : un seul lien claude.ai dans les notes, dans la PR 241 : `brep_palier7_blend_sections.md` statut → « choix du § 8 » <https://claude.ai/artifact/5mAQxa6K5EFidRQre75mpz> (comparaison des règles A/B/C de la section G2). Aucun lien d'artefact dans les notes des paliers 4 à 6 sur master. `brep6_pr02_nsided.md` § 7 décrit une « note d'illustration » (bandes zébrées : hexagone dans un paraboloïde, pentagone dans une selle, octant) sans lien ; `brep_palier6` et `brep_palier7` disent « chaque PR a sa note d'illustration » (mémoire : à partir du palier 6) mais ces notes ne sont pas dans le dépôt. Les images de la galerie (CI) sont les seuls artefacts graphiques versionnables.
+- **Figures et artefacts** : un seul lien vers une page d'illustration hors dépôt dans les notes, dans la PR 241 : `brep_palier7_blend_sections.md` statut → « choix du § 8 » (comparaison des règles A/B/C de la section G2). Aucun lien d'artefact dans les notes des paliers 4 à 6 sur master. `brep6_pr02_nsided.md` § 7 décrit une « note d'illustration » (bandes zébrées : hexagone dans un paraboloïde, pentagone dans une selle, octant) sans lien ; `brep_palier6` et `brep_palier7` disent « chaque PR a sa note d'illustration » (mémoire : à partir du palier 6) mais ces notes ne sont pas dans le dépôt. Les images de la galerie (CI) sont les seuls artefacts graphiques versionnables.
 
 ### Points d'attention pour la doc
 

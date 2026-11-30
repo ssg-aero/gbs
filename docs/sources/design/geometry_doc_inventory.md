@@ -32,7 +32,7 @@ n'a été compilé ni lancé pour cet inventaire, sauf l'introspection du `pygbs
 Le module Python `gbs` (hors `gbs.brep`) compte 213 noms à plat (83 classes, 126 fonctions,
 4 énumérations) et un sous-module `gbs.intersect`. Tout est en `double`. Le `pygbs` installé
 dans `dev-3.13` date du 19 nov. 2026 et n'a pas `fill_n_sided` : les exemples demanderont des
-bindings recompilés depuis la branche, chargés par `PYTHONPATH` (comme l'a fait la session BREP).
+bindings recompilés depuis la branche, chargés par `PYTHONPATH` (comme l'a fait le guide BREP).
 
 ## 2. Constats transverses
 
@@ -136,7 +136,7 @@ La géométrie est décrite dans la documentation de géométrie ; la documentat
 
 | Sujet | Ce que la doc BREP contient déjà (`docs/brep-guide`) | Ce que la doc de géométrie décrit | Raccord |
 |---|---|---|---|
-| `gbs/intersect/` | `architecture/booleans.md` : « They rest on the intersections of `gbs/intersect` », sans les décrire | les algorithmes (subdivision, formes fermées, cheminement, points de branchement, tangences), `gbs.intersect` en Python, les briques internes `intersect_detail` que `gbs-brep` appelle (table au thème D) | lien de `booleans.md` vers la page d'algorithmes ; à proposer à la session BREP |
+| `gbs/intersect/` | `architecture/booleans.md` : « They rest on the intersections of `gbs/intersect` », sans les décrire | les algorithmes (subdivision, formes fermées, cheminement, points de branchement, tangences), `gbs.intersect` en Python, les briques internes `intersect_detail` que `gbs-brep` appelle (table au thème D) | lien de `booleans.md` vers la page d'algorithmes ; à proposer pour le guide BREP |
 | `gbs/nsided.h` | guide chapitre 9 (usage complet de `fill_n_sided`), `architecture/fillets.md`, `reference/cpp_blends.md` (`doxygenfile nsided.h`) | rien de plus côté usage : un renvoi au chapitre 9 depuis le chapitre des surfaces construites | un seul `doxygenfile nsided.h` dans toute la doc (il est chez le BREP) |
 | `primitives.h`, `bselementary.h` | usage par les prismes, révolutions, STEP | les classes (`Plane`, `CylindricalSurface`…), leurs paramétrisations, les NURBS exactes des coniques et des quadriques | `doxygenfile` chez la géométrie ; les sortir de `index.rst` |
 | `gbs-mesh/cdt.h` | `architecture/meshing.md` : rôle dans le maillage des faces | `ConstrainedDelaunay` seule (C++), prédicats exacts | lien réciproque |
@@ -2003,7 +2003,7 @@ Aucun, hors le test `gbs_cuda.basis_function`.
 
 Périmètre : `bench/`, `News.md`, `ReadMe.md`, `img/`, `python/` (structure du module, pas le détail des fonctions), `docs/`, `.github/workflows/ci.yml`. Rien n'a été compilé ni lancé hors introspection Python en lecture. Le BREP n'est cité que pour situer.
 
-Environnement de vérification : `/Users/sebastien/micromamba/envs/dev-3.13` (macOS arm64, clang 21.1.8, libc++ 21, OCCT 8.0.1, TBB 2023.1.0, Eigen 5.0.1, cmake 4.4.3).
+Environnement de vérification : environnement micromamba `dev-3.13` (macOS arm64, clang 21.1.8, libc++ 21, OCCT 8.0.1, TBB 2023.1.0, Eigen 5.0.1, cmake 4.4.3).
 
 ---
 
