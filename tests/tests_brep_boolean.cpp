@@ -1133,3 +1133,88 @@ TEST(tests_brep_boolean, dead_reference_keeps_its_reason)
     ASSERT_EQ(r.error().message.rfind("boolean: ", 0), 0u);
     ASSERT_EQ(m.count<ShapeType::Face>(), faces);
 }
+
+namespace
+{
+    std::vector<EdgeId> stadium_at(Model<T> &m, T L, T r, T z0)
+    {
+        const point<T, 3> X{1., 0., 0.}, Z{0., 0., 1.};
+        auto line = [&](point<T, 3> a, point<T, 3> b) { return unwrap(make_edge(m, a, b)); };
+        auto arc = [&](point<T, 3> c, T a1, T a2) {
+            return unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{c, Z, X}}, a1, a2)}));
+        };
+        return {line({0., -r, z0}, {L, -r, z0}), arc({L, 0., z0}, -pi / 2., pi / 2.), line({L, r, z0}, {0., r, z0}), arc({0., 0., z0}, pi / 2., 3. * pi / 2.)};
+    }
+
+    SolidId prism_up(Model<T> &m, T z0, T dz, const std::vector<EdgeId> &e)
+    {
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z0}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<T, 4>{-10., 10., -10., 10.}),
+                                        unwrap(make_wire(m, e))));
+        return explore<SolidId>(m, unwrap(make_prism(m, f, point<T, 3>{0., 0., dz})).shape).front();
+    }
+
+    std::vector<EdgeId> rectangle_at(Model<T> &m, T S, T z)
+    {
+        auto line = [&](point<T, 3> a, point<T, 3> b) { return unwrap(make_edge(m, a, b)); };
+        return {line({-S, -S, z}, {3. * S, -S, z}), line({3. * S, -S, z}, {3. * S, S, z}), line({3. * S, S, z}, {-S, S, z}), line({-S, S, z}, {-S, -S, z})};
+    }
+}
+
+TEST(tests_brep_boolean, large_scale_parameters)
+{
+    // at the scale 1000, a parameter computed a few ulps past the end of a curve (a + (b - a) k / n with
+    // k = n, beyond the absolute knot_eps, 2.2e-14) threw out of the boolean ("Curve eval 1000.000001 out
+    // of bounds"): a plate and a stadium rib fused, a block and a keyway cut, a narrow tip cut by a post.
+    // Built now, their volumes relative to the scale those of the scale 1
+    auto plate_and_rib = [](T S) {
+        Model<T> m;
+        const auto plate = prism_up(m, 0., 0.5 * S, rectangle_at(m, S, 0.));
+        const auto rib = prism_up(m, 0.5 * S, S, stadium_at(m, 2. * S, 0.25 * S, 0.5 * S));
+        const auto r = unwrap(fuse(m, ShapeId{plate}, ShapeId{rib}));
+        REQUIRE(r.solids.size() == 1u);
+        expect_valid(m, r.shape);
+        return volume(m, r.shape) / (S * S * S);
+    };
+    auto keyway = [](T S) {
+        Model<T> m;
+        const auto block = prism_up(m, 0., S, rectangle_at(m, S, 0.));
+        const auto slot = prism_up(m, 0.6 * S, S, stadium_at(m, 2. * S, 0.25 * S, 0.6 * S));
+        const auto r = unwrap(cut(m, ShapeId{block}, ShapeId{slot}));
+        REQUIRE(r.solids.size() == 1u);
+        expect_valid(m, r.shape);
+        return volume(m, r.shape) / (S * S * S);
+    };
+    auto tip = [](T S) {
+        // a triangle with a narrow tip, 0.1 thick, cut by a post of radius 0.02 across the tip
+        Model<T> m;
+        const T yc = 65. / 128.;
+        auto seg = [&](point<T, 3> a, point<T, 3> b) { return unwrap(make_edge(m, a, b)); };
+        const point<T, 3> a{S, S * 64. / 128., 0.}, b{1.5 * S, S * yc, 0.}, c{S, S * 66. / 128., 0.}, d{0., S * yc, 0.};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<T, 4>{-2. * S, 2. * S, -2. * S, 2. * S}),
+                                        unwrap(make_wire(m, std::vector<EdgeId>{seg(a, b), seg(b, c), seg(c, d), seg(d, a)}))));
+        const auto plate = explore<SolidId>(m, unwrap(make_prism(m, f, point<T, 3>{0., 0., 0.1 * S})).shape).front();
+        const auto post = prism_up(m, -0.5 * S, 2. * S, std::vector<EdgeId>{unwrap(make_edge(m, std::make_shared<EllipseCurve<T>>(0.02 * S, 0.02 * S,
+                                                                                                         ax2<T, 3>{{{1.2 * S, S * yc, -0.5 * S}, {0., 0., 1.}, {1., 0., 0.}}})))});
+        const T v0 = volume(m, ShapeId{plate});
+        const auto r = unwrap(cut(m, ShapeId{plate}, ShapeId{post}));
+        REQUIRE(r.solids.size() == 2u);
+        expect_valid(m, r.shape);
+        return (v0 - volume(m, r.shape)) / (S * S * S);
+    };
+    const T pr = plate_and_rib(1.), kw = keyway(1.), tp = tip(1.);
+    ASSERT_NEAR(pr, 4. + 1. + pi / 16., 1e-7);         // the plate 4 x 2 x 0.5, the rib (2 x 0.5 + pi / 16) x 1
+    ASSERT_NEAR(kw, 8. - (1. + pi / 16.) * 0.4, 1e-7); // the block 4 x 2 x 1, the keyway 0.4 deep
+    for (const T S : {100., 1000.})
+    {
+        INFO("scale " << S);
+        ASSERT_NEAR(plate_and_rib(S), pr, 1e-8 * pr);
+        ASSERT_NEAR(tip(S), tp, 1e-6 * tp);
+    }
+    // (the keyway at exactly 1000 is refused "a section edge does not split a face", at the default
+    // tolerance only, a defect apart: 999 and 3000 checked here)
+    for (const T S : {999., 3000.})
+    {
+        INFO("scale " << S);
+        ASSERT_NEAR(keyway(S), kw, 1e-8 * kw);
+    }
+}

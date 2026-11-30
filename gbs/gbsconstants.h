@@ -27,6 +27,25 @@ namespace gbs
     template <typename T>
     inline constexpr T knot_eps = std::numeric_limits<T>::epsilon() * 100;
 
+    // The parameter u at which a curve or a surface defined on [a, b] evaluates it: as it is
+    // within knot_eps of the bounds (as always); beyond that, but by at most knot_eps times the
+    // magnitude of the bounds (a parameter computed at a large scale, a + (b - a) * k / n with
+    // k = n, or u1 + u2 - t, a few ulps past its end), brought onto the nearest bound; NaN further
+    // (out of bounds: the caller throws). A NaN u is returned as it is (evaluated as before).
+    template <typename T>
+    [[nodiscard]] constexpr T onto_parameter_bounds(T u, T a, T b) noexcept
+    {
+        if (u != u || (u >= a - knot_eps<T> && u <= b + knot_eps<T>))
+            return u;
+        const T ma = a < T(0) ? -a : a, mb = b < T(0) ? -b : b;
+        const T band = knot_eps<T> * (ma > mb ? (ma > T(1) ? ma : T(1)) : (mb > T(1) ? mb : T(1)));
+        if (u < a && u >= a - band)
+            return a;
+        if (u > b && u <= b + band)
+            return b;
+        return std::numeric_limits<T>::quiet_NaN();
+    }
+
     // ---- BREP tolerances (gbs-brep) ----------------------------------------
     // Default geometric tolerance of a vertex / edge / face created by a BREP
     // builder: radius of the confusion ball (vertex) or tube (edge) around the

@@ -1167,6 +1167,67 @@ TEST(tests_brep_fillet, chamfer_past_the_axis)
     ASSERT_NEAR(g.error().limit, R, 1e-6);
 }
 
+namespace
+{
+    /// A stadium rib of draft a at the scale S (half width yt = 0.25 S at its top z = h = S, the centres of its
+    /// half cone ends at x = 0 and x = L = 2 S), sewn from its faces; its top face.
+    std::pair<SolidId, FaceId> drafted_rib(Model<T> &m, T S, T a)
+    {
+        const T L = 2. * S, yt = 0.25 * S, h = S, yb = yt + h * std::tan(a);
+        auto line = [&](const point<T, 3> &p, const point<T, 3> &q) { return unwrap(make_edge(m, p, q)); };
+        auto arc = [&](T r, const point<T, 3> &c, T a1, T a2) {
+            return unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{c, Z, X}}, a1, a2)}));
+        };
+        auto flat = [&](T y, T z) {
+            const std::vector<EdgeId> e{line({0., -y, z}, {L, -y, z}), arc(y, {L, 0., z}, -pi / 2., pi / 2.), line({L, y, z}, {0., y, z}),
+                                        arc(y, {0., 0., z}, pi / 2., 3. * pi / 2.)};
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        };
+        auto quad = [&](const std::vector<point<T, 3>> &p) {
+            std::vector<EdgeId> e;
+            for (std::size_t k = 0; k < p.size(); ++k)
+                e.push_back(line(p[k], p[(k + 1) % p.size()]));
+            const auto n = cross(p[1] - p[0], p[2] - p[0]), x = p[1] - p[0];
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{p[0], n / norm(n), x / norm(x)}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        };
+        auto end = [&](bool right) {
+            return unwrap(make_face(m, std::make_shared<ConicalSurface<T>>(yb, -a, ax2<T, 3>{{{right ? L : 0., 0., 0.}, Z, right ? X : T(-1) * X}},
+                                                                            std::array<T, 4>{-pi / 2., pi / 2., 0., h})));
+        };
+        const auto top = flat(yt, h);
+        const std::vector<FaceId> faces{quad({{0., -yb, 0.}, {L, -yb, 0.}, {L, -yt, h}, {0., -yt, h}}), quad({{L, yb, 0.}, {0., yb, 0.}, {0., yt, h}, {L, yt, h}}),
+                                        end(true), end(false), top, flat(yb, 0.)};
+        SewOptions<T> so;
+        so.tol = 1e-9 * S;
+        return {unwrap(make_solid(m, unwrap(sew(m, faces, so)).shells.front())), top};
+    }
+}
+
+TEST(tests_brep_fillet, fillet_at_a_large_scale)
+{
+    // a rib with a draft of 0.5 degree, its top edges filleted at 0.4 of its half width: at the scale 1000,
+    // a parameter of a pcurve computed a few ulps past its end (-1.1e-13 for the bound 0, beyond the
+    // absolute knot_eps, 2.2e-14) threw, and the fillet refused ("Curve eval -0.000000 out of bounds").
+    // The same volume, relative to the scale, at 1, 100 and 1000
+    std::vector<T> rel;
+    for (const T S : {1., 100., 1000.})
+    {
+        INFO("scale " << S);
+        Model<T> m;
+        const auto [s, top] = drafted_rib(m, S, 0.5 * pi / 180.);
+        REQUIRE(check(m, ShapeId{s}).ok());
+        const auto r = fillet(m, s, explore<EdgeId>(m, ShapeId{top}), 0.4 * 0.25 * S);
+        if (!r)
+            INFO(r.error().message);
+        REQUIRE(r.has_value());
+        REQUIRE(check(m, ShapeId{*r}).ok());
+        rel.push_back(volume(m, *r) / (S * S * S));
+    }
+    // (the default tolerance, 1e-6, is 1e-6 of the part at the scale 1: its volume within 1e-8 there)
+    ASSERT_NEAR(rel[0], rel[1], 1e-7);
+    ASSERT_NEAR(rel[2], rel[1], 1e-9);
+}
+
 TEST(tests_brep_fillet, fillet_approximated)
 {
     FilletOptions<T> o;
