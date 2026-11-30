@@ -54,7 +54,12 @@
  *      setbacks asked (`FilletOptions::setbacks`): each fillet set back from where the contacts
  *      of its neighbours cross its own, the hole between them filled by one B-spline face tangent
  *      to the fillets and the faces round it (`vertex_blend`, `fill_n_sided`);
- *    - a closed edge has no end: the face of the blend runs its whole loop, across a seam.
+ *    - a closed edge has no end: the face of the blend runs its whole loop, across a seam;
+ *    - a **cap**, at a rounded end of a full round (`full_round.h`, `EdgeBlend::caps`): the
+ *      blend ends on its section at the last ball, the face of the sphere of that ball between
+ *      the section and the arc where the ball touches the third face closes it, the third face is
+ *      cut along that arc and its edges with the faces of the edge where the contacts end
+ *      (`cap_end`).
  * 3. **Faces.** In the wire of each face of an edge, the run of co-edges between the ends of the
  *    contacts that holds the blended edge is replaced by the contacts (chained along a chain of
  *    edges, from one end to the other; a closed chain clear of the boundary replaces a whole
@@ -92,6 +97,7 @@
 #include <gbs/bscanalysis.h>
 #include <gbs/bscinterp.h>
 #include <gbs/curveonsurface.h>
+#include <gbs/curvereparametrized.h>
 #include <gbs/nsided.h>
 
 #include <algorithm>
@@ -146,7 +152,8 @@ namespace gbs::brep
             Corner, ///< fillets of all the edges at a vertex: the sphere of the corner
             Lune,   ///< a kink of the radius law between two pieces of a fillet: the lune of the ball
             Mitre,  ///< blends of edges meeting at a vertex not tangentially: cut along the curves where they meet
-            VertexBlend ///< fillets of all the edges at a vertex, no exact sphere: the face of the vertex blend
+            VertexBlend, ///< fillets of all the edges at a vertex, no exact sphere: the face of the vertex blend
+            Cap ///< a full round on a face tangent to both its sides (a rounded end): the sphere of its last ball, `EdgeBlend::caps`
         };
 
         /**
@@ -185,6 +192,9 @@ namespace gbs::brep
             /// an end made of several curves, from the contact 0 to the contact 1 (a mitre, a free
             /// end at a vertex of more than three edges); `edge` its first
             std::vector<EndPiece<T>> pieces;
+            /// a cap: the arc where the ball touches F3 (the run of F3 through the vertex replaced
+            /// by it), `edge` the section of the blend there
+            EdgeId f3_edge;
         };
 
         template <std::floating_point T>
@@ -2657,6 +2667,83 @@ namespace gbs::brep
             return LuneFace{sv.shell_of(b1.g.contacts[0].face), fid, arcs[0].edge, in_wire, 0};
         }
 
+        /// The blend g at its end j: the cap there (`EdgeBlend::caps`, a rounded end of a full round), if any.
+        template <std::floating_point T>
+        auto cap_at(const EdgeBlend<T> &g, std::size_t j) -> const BlendCap<T> *
+        {
+            const T t = j == 0 ? std::min(g.t1, g.t2) : std::max(g.t1, g.t2), other = j == 0 ? std::max(g.t1, g.t2) : std::min(g.t1, g.t2);
+            for (const auto &c : g.caps)
+                if (std::abs(c.t - t) < std::abs(c.t - other))
+                    return &c;
+            return nullptr;
+        }
+
+        /**
+         * The cap of the blend `bl` at its end j (a rounded end of a full round, PR 6 of stage 8):
+         * the edges between the third face F3 (the end face the ball touches) and the faces of
+         * the edge split where the contacts end, at the parameter of the last ball; the section
+         * of the blend there an edge (on the blend and on the sphere), the arc where the ball
+         * touches F3 an edge (on F3 and on the sphere), the face of the sphere between them,
+         * oriented later as a lune against the face of the blend (`LuneFace`, its index `owner`).
+         */
+        template <std::floating_point T>
+        void cap_end(Model<T> &m, const SolidView<T> &sv, Blend<T> &bl, std::size_t j, std::size_t owner, const BlendCap<T> &cap, T tol, const std::string &op,
+                     std::vector<LuneFace> &lunes)
+        {
+            auto &end = bl.ends[j];
+            const auto &g = bl.g;
+            const auto tf = third_face(m, sv, g, end.vertex, tol, op);
+            if (tf.face != cap.face)
+                refuse<T>(RefusalReason::Vertex, op, "the face at a rounded end is not the face the last ball touches", {g.edge, tf.face, cap.face});
+            end.kind = EndKind::Cap;
+            end.f3 = tf.face;
+            end.t = cap.t;
+            end.tc = {cap.t, cap.t};
+            for (std::size_t k = 0; k < 2; ++k)
+            {
+                const auto p = g.contacts[k].curve->value(cap.t);
+                end.v[k] = m.add(Vertex<T>{p, tol});
+                split_at(m, sv, tf.side[k], end.v[k], tol, op, {g.edge, tf.side[k]});
+            }
+            const auto &sphere = *cap.sphere;
+            // the section of the blend at the last ball
+            end.on_blend = fillet_detail::segment(across(g, cap.t, T(0)), across(g, cap.t, T(1)), T(0), T(1));
+            const auto section = std::make_shared<CurveOnSurface<T, 3>>(end.on_blend, g.surface);
+            const auto [on_s1, gap1] = fillet_detail::sphere_pcurve(sphere, *section, tol);
+            end.edge = add_edge(m, std::shared_ptr<Curve<T, 3>>{section}, T(0), T(1), end.v[0], end.v[1], std::max(tol, gap1 * (T(1) + T(1e-6))),
+                                {{g.surface.get(), end.on_blend}, {cap.sphere.get(), on_s1}});
+            end.forward = true;
+            // the arc on F3: its pcurve on the sphere by `sphere_pcurve` on [0, 1], put back on its bounds
+            const auto [u1, u2] = cap.arc->bounds();
+            const BSCfunction<T> to_arc{std::vector<T>{u1, u2}, std::vector<T>{T(0), T(0), T(1), T(1)}, std::size_t{1}};
+            const CurveReparametrized<T, 3> unit_arc{cap.arc, to_arc};
+            const auto [on_s01, gap2] = fillet_detail::sphere_pcurve(sphere, unit_arc, tol);
+            auto knots = on_s01->knotsFlats();
+            for (auto &x : knots)
+                x = u1 + (u2 - u1) * x;
+            const auto on_s2 = std::make_shared<BSCurve<T, 2>>(on_s01->poles(), knots, on_s01->degree());
+            end.f3_edge = add_edge(m, cap.arc, u1, u2, end.v[0], end.v[1], std::max(tol, std::max(gap2, cap.deviation) * (T(1) + T(1e-6))),
+                                   {{m.face(end.f3).surface.get(), cap.on_face}, {cap.sphere.get(), on_s2}});
+            end.on_f3 = cap.on_face;
+            for (const EdgeId x : {end.edge, end.f3_edge})
+            {
+                const auto &e = m.edge(x);
+                for (auto v : {e.v1, e.v2})
+                    cover(m, v, m.vertex(v).pnt, e.tol);
+            }
+            // the face of the sphere: both arcs from contact 0 to contact 1, one back
+            std::vector<CoEdge<T>> cs{CoEdge<T>{end.edge, Orientation::Forward, on_s1}, CoEdge<T>{end.f3_edge, Orientation::Reversed, on_s2}};
+            if (uv_signed_area(m, std::span<const CoEdge<T>>{cs}) < T(0))
+                cs = reversed(cs);
+            const auto in_wire = std::ranges::find(cs, end.edge, &CoEdge<T>::edge)->orient;
+            Wire<T> wire;
+            wire.coedges = std::move(cs);
+            wire.closed = true;
+            const auto wid = m.add(std::move(wire));
+            const auto fid = m.add(Face<T>{cap.sphere, {wid}, tol, false});
+            lunes.push_back(LuneFace{sv.shell_of(g.contacts[0].face), fid, end.edge, in_wire, owner});
+        }
+
         /// The contact k of the blend as an edge between the ends of the blend.
         template <std::floating_point T>
         auto contact_edge(Model<T> &m, const Blend<T> &bl, std::size_t k, T tol) -> EdgeId
@@ -2807,6 +2894,9 @@ namespace gbs::brep
                         const bool vanishing = (t == g.a || t == g.b) && norm(g.contacts[0].curve->value(t) - g.contacts[1].curve->value(t)) <= T(10) * tol;
                         const std::size_t nv = sv.edges_at(v).size();
                         if (vanishing)
+                            continue;
+                        // (a cap ends on the last ball, not where a contact meets the face at the end)
+                        if (cap_at(g, t == std::min(g.t1, g.t2) ? 0 : 1))
                             continue;
                         const auto gv = view_at(g, t);
                         if (others.size() == 1 && nv == 3 && !tangent(bl, *others.front(), v))
@@ -2989,7 +3079,7 @@ namespace gbs::brep
                 for (std::size_t j = 0; j < 2; ++j)
                 {
                     auto &end = bls[i].ends[j];
-                    if (end.edge.valid() || end.kind == EndKind::Vanish || end.kind == EndKind::Lune)
+                    if (end.edge.valid() || end.kind == EndKind::Vanish || end.kind == EndKind::Lune || cap_at(bls[i].g, j))
                         continue;
                     std::vector<std::pair<std::size_t, std::size_t>> others;
                     for (std::size_t i2 = 0; i2 < bls.size(); ++i2)
@@ -3075,6 +3165,11 @@ namespace gbs::brep
                     if (end.kind == EndKind::Joint || end.kind == EndKind::Corner || end.kind == EndKind::Lune || end.kind == EndKind::Loop ||
                         end.kind == EndKind::Mitre || end.kind == EndKind::VertexBlend)
                         continue;
+                    if (const auto *cap = cap_at(g, j))
+                    {
+                        cap_end(m, sv, bl, j, std::size_t(&bl - bls.data()), *cap, tol, op, lunes);
+                        continue;
+                    }
                     const T limit = j == 0 ? g.a : g.b;
                     if (end.t == limit && norm(g.contacts[0].curve->value(end.t) - g.contacts[1].curve->value(end.t)) <= T(10) * tol)
                     {
@@ -3140,6 +3235,18 @@ namespace gbs::brep
                             if (!replace_run(m, p.face, chain, p.v[0], p.v[1], doomed, removed))
                                 refuse<T>(RefusalReason::Vertex, op, "the end curve of a blend does not cut the corner of a face at the end", {bl.g.edge, p.face});
                         }
+                    }
+                    else if (end.kind == EndKind::Cap)
+                    {
+                        // a cap: the run of F3 through the vertex replaced by the arc where the ball touches it
+                        std::set<EdgeId> doomed;
+                        for (auto w : m.face(end.f3).wires)
+                            for (const auto &ce : m.wire(w).coedges)
+                                if (const auto &e = m.edge(ce.edge); !e.degenerate && (e.v1 == end.vertex || e.v2 == end.vertex))
+                                    doomed.insert(ce.edge);
+                        const std::vector<CoEdge<T>> chain{CoEdge<T>{end.f3_edge, Orientation::Forward, end.on_f3}};
+                        if (!replace_run(m, end.f3, chain, end.v[0], end.v[1], doomed, removed))
+                            refuse<T>(RefusalReason::Vertex, op, "the circle where the last ball touches the face at a rounded end does not cut its corner", {bl.g.edge, end.f3});
                     }
                     else if (end.kind == EndKind::Free)
                     {

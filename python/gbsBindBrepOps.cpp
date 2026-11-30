@@ -85,13 +85,20 @@ top narrows); on a circle, the radius constant, a torus (a curved rib, a disc); 
 otherwise (the blunt trailing edge of a blade). Along a middle face concave with its sides (the bottom of a slot) the
 fillet adds material.
 
+An end face tangent to both sides (the half cylinder at the end of a stadium rib, a half cone of the same draft, the end
+of a keyway) is a rounded end: the fillet ends on the section of its last ball, centred on the axis of that face, and
+the face of the sphere of that ball closes it (a quarter of a sphere on a straight rib), the end face cut along the
+circle where the ball touches it (full_round_geometry: `caps`). Any surface of revolution about that centre does, a
+B-spline one too.
+
 One face on each side and one in the middle; the same face on both sides (a blade of one patch) is split between its
 two edges with the middle face and merged again. Refused (BRepError): a middle face that has no edge with a side; no
 ball touching the three faces, a contact out of its face (a rib lower than the radius: fillet its two edges instead);
 an end face that does not cut the fillet; a face more curved toward the ball than the ball at its contact, across or
 along (the fillet would fold: a fin thicker than the nose of its edge is round); a middle face with holes, narrowing to
-a point, with several faces at an end or ending on a face tangent to a side (a rounded end), all not handled; a conic
-or G2 section.)";
+a point, with several faces at an end (a rounded end of several faces: unify_faces first) or ending on a face tangent
+to one side only, all not handled; a rounded end that the last ball does not touch along a circle on it (fillet the
+edges of the middle face instead); a conic or G2 section.)";
 
     IntersectOptions<T> options(T tol, T angular_tol, std::size_t max_pairs, bool closed_forms)
     {
@@ -459,6 +466,7 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("pieces", &EdgeBlend<T>::pieces, "a fillet whose radius law kinks: its surface in pieces (surface None)")
         .def_readonly("lunes", &EdgeBlend<T>::lunes, "the lunes of the ball between pieces (a hollow of the law)")
         .def_readonly("creases", &EdgeBlend<T>::creases, "the creases between pieces (a peak of the law)")
+        .def_readonly("caps", &EdgeBlend<T>::caps, "a full round: the last ball at each rounded end (an end face tangent to both sides)")
         .def_readonly("circular", &EdgeBlend<T>::circular, "sections arcs of circle (false: a conic section)");
     py::class_<BlendPiece<T>>(m, "BlendPiece", "A piece of the surface of a fillet in pieces, on [a, b]")
         .def_readonly("surface", &BlendPiece<T>::surface)
@@ -471,6 +479,13 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("sphere", &BlendLune<T>::sphere)
         .def_readonly("arcs", &BlendLune<T>::arcs, "the characteristic circles before and after t, from contact 0 to contact 1")
         .def_readonly("on_sphere", &BlendLune<T>::on_sphere);
+    py::class_<BlendCap<T>>(m, "BlendCap", "The last ball of a full round at a rounded end, at t: the fillet ends on its section there, its sphere closes it")
+        .def_readonly("t", &BlendCap<T>::t)
+        .def_readonly("face", &BlendCap<T>::face, "the end face the ball touches")
+        .def_readonly("sphere", &BlendCap<T>::sphere, "the last ball")
+        .def_readonly("arc", &BlendCap<T>::arc, "where the ball touches the end face, from contact 0 to contact 1 over its bounds")
+        .def_readonly("on_face", &BlendCap<T>::on_face, "its pcurve on the end face")
+        .def_readonly("deviation", &BlendCap<T>::deviation, "largest distance of the arc from the end face");
     py::class_<BlendCrease<T>>(m, "BlendCrease", "The crease where two pieces of a fillet meet, at t")
         .def_readonly("t", &BlendCrease<T>::t)
         .def_readonly("curve", &BlendCrease<T>::curve, "from contact 0 to contact 1, on [0, 1]")

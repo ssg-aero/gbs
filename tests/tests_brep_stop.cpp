@@ -5,6 +5,7 @@
 #include <gbs-brep/blend.h>
 #include <gbs-brep/boolean.h>
 #include <gbs-brep/equal.h>
+#include <gbs-brep/full_round.h>
 #include <gbs-brep/mesh.h>
 #include <gbs-brep/pipe.h>
 #include <gbs-brep/section.h>
@@ -564,6 +565,34 @@ TEST(tests_brep_stop, blends)
         return fillet(x, s, edges, 0.2, o);
     });
     MESSAGE("fillet: " << n << " stop points");
+    // a full round (stage 8, PR 6): the stop points of the blend it is built on (not in the march of
+    // its geometry); a stadium rib, its rounded ends
+    {
+        Model<T> mr;
+        const T L = 2., r = 0.25;
+        const point<T, 3> X{1., 0., 0.};
+        auto arc = [&](const point<T, 3> &c, T a1, T a2) {
+            return unwrap(make_edge(mr, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{c, Z, X}}, a1, a2)}));
+        };
+        const std::vector<EdgeId> e{unwrap(make_edge(mr, point<T, 3>{0., -r, 0.}, point<T, 3>{L, -r, 0.})), arc({L, 0., 0.}, -pi / 2., pi / 2.),
+                                    unwrap(make_edge(mr, point<T, 3>{L, r, 0.}, point<T, 3>{0., r, 0.})), arc({0., 0., 0.}, pi / 2., 3. * pi / 2.)};
+        const auto f = unwrap(make_face(mr, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(mr, e))));
+        const auto rib = explore<SolidId>(mr, unwrap(make_prism(mr, f, point<T, 3>{0., 0., 1.})).shape).front();
+        auto face_where = [&](auto &&keep) {
+            for (auto g : explore<FaceId>(mr, ShapeId{rib}))
+                if (std::ranges::all_of(explore<VertexId>(mr, ShapeId{g}), [&](VertexId v) { return keep(mr.vertex(v).pnt); }))
+                    return g;
+            return FaceId{};
+        };
+        const std::vector<FaceId> f1{face_where([&](const point<T, 3> &p) { return std::abs(p[1] + r) < 1e-12; })},
+            top{face_where([&](const point<T, 3> &p) { return std::abs(p[2] - 1.) < 1e-12; })}, f2{face_where([&](const point<T, 3> &p) { return std::abs(p[1] - r) < 1e-12; })};
+        const auto nr = expect_stops(mr, "fillet_full_round", [&](Model<T> &x, StopRequested stop) {
+            FilletOptions<T> o;
+            o.stop = std::move(stop);
+            return fillet_full_round(x, rib, f1, top, f2, o);
+        });
+        MESSAGE("fillet_full_round: " << nr << " stop points");
+    }
     expect_stops(m, "chamfer", [&](Model<T> &x, StopRequested stop) {
         FilletOptions<T> o;
         o.stop = std::move(stop);

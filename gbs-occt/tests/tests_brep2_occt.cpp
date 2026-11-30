@@ -63,6 +63,7 @@
 #include <gp_Pln.hxx>
 
 #include <array>
+#include <iomanip>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -1366,6 +1367,99 @@ TEST(tests_brep2_occt, full_round_ribs)
         const auto ref = unified(fu.Shape());
         CHECK(BRepCheck_Analyzer(ref).IsValid());
         expect_same(m, ShapeId{*g}, ref, deg == 0. ? "full_round_rib" : "full_round_drafted_rib", 1e-8, Faces::same);
+    }
+}
+
+// full round fillets with rounded ends (stage 8, PR 6): a stadium rib on a plate, a stadium
+// keyway in a block; OCCT has no full round: the equivalent solids are the rib lowered to the
+// centres of the balls fused with the cylinder and the two balls at its ends, the block cut by the
+// slot down to the centres, the cylinder and the balls
+TEST(tests_brep2_occt, full_round_rounded_ends)
+{
+    const point<double, 3> X{1., 0., 0.}, Z{0., 0., 1.};
+    const double L = 2., r = 0.25;
+    auto line = [](Model<double> &m, const point<double, 3> &a, const point<double, 3> &b) { return unwrap(make_edge(m, a, b)); };
+    auto stadium = [&](Model<double> &m, double z0, double dz) {
+        auto arc = [&](const point<double, 3> &c, double a1, double a2) {
+            return unwrap(make_edge(m, std::shared_ptr<Curve<double, 3>>{std::make_shared<EllipseCurve<double>>(r, r, ax2<double, 3>{{c, Z, X}}, a1, a2)}));
+        };
+        const std::vector<EdgeId> e{line(m, {0., -r, z0}, {L, -r, z0}), arc({L, 0., z0}, -pi / 2., pi / 2.), line(m, {L, r, z0}, {0., r, z0}), arc({0., 0., z0}, pi / 2., 3. * pi / 2.)};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., z0}, Z, X}}, std::array<double, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        return gbs_solid(m, make_prism(m, f, point<double, 3>{0., 0., dz}));
+    };
+    auto block = [&](Model<double> &m, double h) {
+        const std::vector<EdgeId> e{line(m, {-1., -1., 0.}, {3., -1., 0.}), line(m, {3., -1., 0.}, {3., 1., 0.}), line(m, {3., 1., 0.}, {-1., 1., 0.}), line(m, {-1., 1., 0.}, {-1., -1., 0.})};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., 0.}, Z, X}}, std::array<double, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        return gbs_solid(m, make_prism(m, f, point<double, 3>{0., 0., h}));
+    };
+    auto face_where = [](const Model<double> &m, SolidId s, auto &&keep) {
+        for (auto f : explore<FaceId>(m, ShapeId{s}))
+        {
+            bool all = true;
+            for (auto v : explore<VertexId>(m, ShapeId{f}))
+                all = all && keep(m.vertex(v).pnt);
+            if (all)
+                return f;
+        }
+        return FaceId{};
+    };
+    auto ball_cylinder = [&](double zc) {
+        const auto cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0., 0., zc), gp_Dir(1., 0., 0.)), r, L).Shape();
+        BRepAlgoAPI_Fuse f1(cyl, BRepPrimAPI_MakeSphere(gp_Pnt(0., 0., zc), r).Shape());
+        f1.Build();
+        REQUIRE(f1.IsDone());
+        BRepAlgoAPI_Fuse f2(f1.Shape(), BRepPrimAPI_MakeSphere(gp_Pnt(L, 0., zc), r).Shape());
+        f2.Build();
+        REQUIRE(f2.IsDone());
+        return f2.Shape();
+    };
+    for (const bool keyway : {false, true})
+    {
+        INFO((keyway ? "keyway" : "rib on a plate"));
+        Model<double> m;
+        // the rib from z = 0.5 up 1 on the plate; the slot in the block from z = 0.6 up
+        const double zb = keyway ? 1. : 0.5, zm = keyway ? 0.6 : 1.5, zc = keyway ? zm + r : zm - r;
+        const auto s = keyway ? unwrap(cut(m, ShapeId{block(m, zb)}, ShapeId{stadium(m, zm, 1.)})).solids.front()
+                              : unwrap(fuse(m, ShapeId{block(m, zb)}, ShapeId{stadium(m, zb, 1.)})).solids.front();
+        const auto f1 = face_where(m, s, [&](const point<double, 3> &p) { return std::abs(p[1] + r) < 1e-12; });
+        const auto top = face_where(m, s, [&](const point<double, 3> &p) { return std::abs(p[2] - zm) < 1e-12; });
+        const auto f2 = face_where(m, s, [&](const point<double, 3> &p) { return std::abs(p[1] - r) < 1e-12; });
+        const std::string name = keyway ? "keyway" : "rib on a plate";
+        TopoDS_Shape ref;
+        if (keyway)
+        {
+            BRepAlgoAPI_Cut c1(to_occt(m, ShapeId{block(m, zb)}, "full_round_keyway_block"), to_occt(m, ShapeId{stadium(m, zc, 1.)}, "full_round_keyway_slot"));
+            c1.Build();
+            REQUIRE(c1.IsDone());
+            BRepAlgoAPI_Cut c2(c1.Shape(), ball_cylinder(zc));
+            c2.Build();
+            REQUIRE(c2.IsDone());
+            ref = unified(c2.Shape());
+        }
+        else
+        {
+            BRepAlgoAPI_Fuse f(to_occt(m, ShapeId{unwrap(fuse(m, ShapeId{block(m, zb)}, ShapeId{stadium(m, zb, zc - zb)})).solids.front()}, "full_round_lowered_stadium"), ball_cylinder(zc));
+            f.Build();
+            REQUIRE(f.IsDone());
+            ref = unified(f.Shape());
+        }
+        CHECK(BRepCheck_Analyzer(ref).IsValid());
+        const double closed = keyway ? 7.59147310454834 : 5.126336619961277;
+        CHECK(std::abs(volume(ref) - closed) <= 1e-9);
+        // (the solid read back by OCCT within 1e-9 of the closed form at tol = 1e-7, as the other
+        // volumes of the full round; within 3e-9 at the default tol, 1e-6: the pcurves within tol / 10)
+        for (const double tl : {1e-6, 1e-7})
+        {
+            FilletOptions<double> o;
+            o.tol = tl;
+            const auto g = fillet_full_round(m, s, std::vector<FaceId>{f1}, std::vector<FaceId>{top}, std::vector<FaceId>{f2}, o);
+            INFO((g ? std::string{} : g.error().message));
+            REQUIRE(g.has_value());
+            const double vb = volume(to_occt(m, ShapeId{*g}, "full_round_rounded_end", 1e-10));
+            MESSAGE(name << ", tol " << tl << ": occt " << std::setprecision(17) << volume(ref) << ", gbs read by occt " << vb << ", closed form " << closed);
+            CHECK(std::abs(vb - closed) <= (tl < 1e-6 ? 1e-9 : 3e-9));
+            expect_same(m, ShapeId{*g}, ref, keyway ? "full_round_keyway" : "full_round_stadium", 1e-9, Faces::fewer, true, 1e-10);
+        }
     }
 }
 

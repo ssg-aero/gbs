@@ -372,6 +372,93 @@ def test_fillet_full_round_loop():
     assert brep.signed_volume(m, m.solid(r).outer, 512) == pytest.approx(expected, abs=1e-8)
 
 
+def _stadium_rib_scenario(keyway):
+    """The scenario of stage 8, PR 6: a stadium rib (L = 2, w = 0.5, h = 1) on a plate 4 x 2 x 0.5, or a
+    stadium keyway (0.4 deep) in a block 4 x 2 x 1: the model, the solid, the flanks and the top (or the bottom)."""
+    m = brep.Model()
+    L, w = 2.0, 0.5
+    r = w / 2.0
+    Z, X = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+
+    def prism(edges, z, dz):
+        plane = gbs.Plane([[0.0, 0.0, z], Z, X], [-10.0, 10.0, -10.0, 10.0])
+        f = brep.make_face(m, plane, brep.make_wire(m, edges))
+        return brep.explore_solids(m, brep.make_prism(m, f, [0.0, 0.0, dz]).shape)[0]
+
+    line = lambda a, b: brep.make_edge(m, a, b)
+    arc = lambda c, a1, a2: brep.make_edge(m, gbs.EllipseCurve(r, r, [c, Z, X], a1, a2))
+    zb, zm = (1.0, 0.6) if keyway else (0.5, 1.5)
+    block = prism([line([-1., -1., 0.], [3., -1., 0.]), line([3., -1., 0.], [3., 1., 0.]),
+                   line([3., 1., 0.], [-1., 1., 0.]), line([-1., 1., 0.], [-1., -1., 0.])], 0.0, zb)
+    z0 = zm if keyway else zb
+    stadium = prism([line([0., -r, z0], [L, -r, z0]), arc([L, 0., z0], -math.pi / 2, math.pi / 2),
+                     line([L, r, z0], [0., r, z0]), arc([0., 0., z0], math.pi / 2, 3 * math.pi / 2)], z0, 1.0)
+    s = brep.explore_solids(m, (brep.cut if keyway else brep.fuse)(m, block, stadium).shape)[0]
+
+    def face_where(keep):
+        return next(f for f in brep.explore_faces(m, s) if all(keep(m.vertex(v).pnt) for v in brep.explore_vertices(m, f)))
+
+    top = face_where(lambda p: abs(p[2] - zm) < 1e-12)
+    f1 = face_where(lambda p: abs(p[1] + r) < 1e-12)
+    f2 = face_where(lambda p: abs(p[1] - r) < 1e-12)
+    return m, s, f1, top, f2, r, L
+
+
+def test_fillet_full_round_rounded_ends():
+    # stage 8, PR 6: the scenario; the top of a stadium rib replaced by the full round, a quarter of a
+    # sphere at each rounded end: 13 faces (3 cylinders: the fillet and both end faces cut, 2 spheres);
+    # the volume 5.196349540849362 - (2 r^2 (1 - pi/4) L + pi r^3 / 3) = 5.126336619961277. (signed_volume
+    # is 7e-9 off it here, the top of the plate made by the boolean; read by OCCT, the solid is within
+    # 2e-9 of it, 1.2e-10 at tol = 1e-7: tests_brep2_occt, full_round_rounded_ends)
+    m, s, f1, top, f2, r, L = _stadium_rib_scenario(False)
+    rounded = brep.fillet_full_round(m, s, [f1], [top], [f2])
+    assert brep.check(m, rounded).ok()
+    kinds = [type(m.face(f).surface).__name__ for f in brep.explore_faces(m, rounded)]
+    assert len(kinds) == 13 and kinds.count("SphericalSurface") == 2 and kinds.count("CylindricalSurface") == 3
+    expected = 5.196349540849362 - (2 * r * r * (1 - math.pi / 4) * L + math.pi * r ** 3 / 3)
+    assert expected == pytest.approx(5.126336619961277, abs=1e-15)
+    assert brep.signed_volume(m, m.solid(rounded).outer, 512) == pytest.approx(expected, abs=1e-8)
+    # the geometry alone: the two caps, the balls of radius r on the axes of the end faces
+    g = brep.full_round_geometry(m, s, f1, top, f2)
+    assert len(g.caps) == 2
+    for c in g.caps:
+        a, b = c.arc.bounds()
+        assert math.dist(g.spine.value(c.t), c.arc.value(0.5 * (a + b))) == pytest.approx(r, abs=1e-12)
+        assert c.sphere.radius() == pytest.approx(r, abs=1e-12)
+    # the keyway: its bottom rounded, material added; 13 faces, 7.59147310454834 (signed_volume 1.4e-8 off,
+    # the block given 1.06e-8 off: its top made by the boolean)
+    m, s, f1, bottom, f2, r, L = _stadium_rib_scenario(True)
+    rounded = brep.fillet_full_round(m, s, [f1], [bottom], [f2])
+    assert brep.check(m, rounded).ok() and len(brep.explore_faces(m, rounded)) == 13
+    assert brep.signed_volume(m, m.solid(rounded).outer, 512) == pytest.approx(7.59147310454834, abs=2e-8)
+
+
+def test_fillet_full_round_rounded_end_refused():
+    # stage 8, PR 6: an end tangent to one flank only (an arc of radius 0.4 from the first flank,
+    # sharp on the second): refused, the advice (the edges of the top filleted) followed builds
+    m = brep.Model()
+    L, r, h = 2.0, 0.25, 1.0
+    rho = 0.4
+    yc = -r + rho
+    a2 = math.asin((r - yc) / rho)
+    x2 = L + rho * math.cos(a2)
+    Z, X = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+    edges = [brep.make_edge(m, [0., -r, 0.], [L, -r, 0.]), brep.make_edge(m, gbs.EllipseCurve(rho, rho, [[L, yc, 0.], Z, X], -math.pi / 2, a2)),
+             brep.make_edge(m, [x2, r, 0.], [0., r, 0.]), brep.make_edge(m, [0., r, 0.], [0., -r, 0.])]
+    f = brep.make_face(m, gbs.Plane([[0.0, 0.0, 0.0], Z, X], [-10.0, 10.0, -10.0, 10.0]), brep.make_wire(m, edges))
+    s = brep.explore_solids(m, brep.make_prism(m, f, [0.0, 0.0, h]).shape)[0]
+
+    def face_where(keep):
+        return next(f for f in brep.explore_faces(m, s) if all(keep(m.vertex(v).pnt) for v in brep.explore_vertices(m, f)))
+
+    top = face_where(lambda p: abs(p[2] - h) < 1e-12)
+    f1 = face_where(lambda p: abs(p[1] + r) < 1e-12)
+    f2 = face_where(lambda p: abs(p[1] - r) < 1e-12)
+    with pytest.raises(brep.BRepError, match="tangent to one side only"):
+        brep.fillet_full_round(m, s, [f1], [top], [f2])
+    assert brep.check(m, brep.fillet(m, s, brep.explore_edges(m, top), 0.1)).ok()
+
+
 def _planar(m, pts):
     """The planar face bounded by the polygon pts (counter-clockwise about its normal)."""
     a, b, c = (pts[0], pts[1], pts[2])
