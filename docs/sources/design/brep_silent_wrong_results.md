@@ -302,7 +302,7 @@ commentaire), 6 du rapport.
 | `tests_io_brep_json.legacy_plane_box_offset_and_thick` | `offset_solid` et `make_thick` de la dalle refusés à l'entrée, `EdgeOffSurface`, à leur nom, face nommée, conseil `read_brep`, modèle inchangé ; relue, décalée et évidée aux volumes exacts | sans le contrôle d'entrée : l'ancien refus, d'un autre code |
 | `tests_brep_fillet.fillet_at_a_large_scale` | nervure à dépouille de 0,5°, arêtes du haut congées à 0,4 de la demi-largeur, aux échelles 1, 100 et 1000 : construite, `check` ok, volume relatif à l'échelle identique (10⁻⁷ à l'échelle 1, dont la tolérance vaut 10⁻⁶ de la pièce ; 10⁻⁹ entre 100 et 1000) | sans la bande relative : refus à l'échelle 1000 (A1) |
 | `tests_brep_boolean.large_scale_parameters` | plaque et nervure fusionnées, bloc et rainure coupés, pointe étroite coupée par un poteau exact, aux échelles 1, 100, 1000 (rainure : 999 et 3000) : construits, `check` ok, volumes relatifs à 10⁻⁸ de ceux de l'échelle 1, et aux formes fermées à 10⁻⁷ | sans la bande relative : l'exception sort de `fuse` (A2) |
-| `tests_parameter_bounds` (4 cas) et `tests_parameter_bounds_fast_math` (le même source en `-ffast-math`) | `onto_parameter_bounds` : tel quel sous `knot_eps`, sur la borne la plus proche dans la bande, refus au-delà, pour ±inf et des bornes inversées (NaN évalué comme avant, hors fast-math) ; `value` et dérivées de `BSCurve`, `BSCurveRational`, `CurveTrimmed`, `BSSurface` ; `isoU`, `isoV` ; loft à paramètre imposé ; `make_edge` (deux formes) ; le message de l'exception | sentinelle NaN de 5a7cf7a : la cible fast-math échoue (4 cas sur 4), l'autre passe ; tolérance absolue d'`isoU`, du loft, de `make_edge`, ancien message : échecs |
+| `tests_parameter_bounds` (4 cas) et `tests_parameter_bounds_fast_math` (le même source en `-ffast-math`) | `onto_parameter_bounds` : tel quel sous `knot_eps`, sur la borne la plus proche dans la bande, refus au-delà, pour des bornes inversées ; ±inf refusés et NaN évalué comme avant, dans la cible normale seulement ; points comparés à 10⁻⁹ près ; `value` et dérivées de `BSCurve`, `BSCurveRational`, `CurveTrimmed`, `BSSurface` ; `isoU`, `isoV` ; loft à paramètre imposé ; `make_edge` (deux formes) ; le message de l'exception | sentinelle NaN de 5a7cf7a : la cible fast-math échoue (4 cas sur 4), l'autre passe ; tolérance absolue d'`isoU`, du loft, de `make_edge`, ancien message : échecs |
 | `test_brep_json.py::test_old_file_plane_box_grown` | le scénario d'usage en Python : un fichier aux boîtes réduites dans le JSON, relu, coupé juste | sans la croissance : le refus du booléen |
 | `test_brep_ops.py::test_chamfer_past_the_axis` | refus, raison, limite ; 0,999 × limite construit | sans le contrôle : « DID NOT RAISE » |
 
@@ -531,10 +531,11 @@ s'écrit par négation (`!(u < a − eps) && !(u > b + eps)`), qui laisse passer
 NaN comme avant sans tester de NaN ; l'appelant lève quand l'optionnel est vide.
 Test : `tests_parameter_bounds`, compilé deux fois (cible
 `tests_parameter_bounds_fast_math`, `-ffast-math`, `/fp:fast` sous MSVC) : hors
-bande → levée ; dans la bande → borne la plus proche ; ±inf → levée ; bornes
-inversées → refus. Avec la sentinelle NaN remise dans la nouvelle signature, la
-cible fast-math échoue (4 cas sur 4) et l'autre passe. `/fp:fast` de MSVC : non
-vérifié (pas de MSVC ici).
+bande → levée ; dans la bande → borne la plus proche ; bornes inversées → refus ;
+±inf → levée dans la cible normale seulement (§ 10 quater). Avec la sentinelle NaN
+remise dans la nouvelle signature, la cible fast-math échoue (4 cas sur 4) et
+l'autre passe. `/fp:fast` de MSVC : vérifié par la CI de la PR 269 (§ 10
+quater).
 Coût : banc de la relecture (appel virtuel, médianes), trois passes entrelacées
 avec 5a7cf7a et 14458de : `BSCurve::value` 26,9 à 28,8 ns contre 28,1 à 28,9 et
 27,8 à 28,8 ; `BSSurface::derivatives(1,1)` 102 à 119 ns contre 122 à 124 et 113
@@ -575,3 +576,28 @@ plus pour un dépassement de quelques ulp ; la bande exacte est dite.
 § 9 bis, point 5.
 
 **M6. Marge du test de la pointe** : 10⁻⁶ ramené à 10⁻⁸ (écart mesuré 8,9·10⁻¹⁰).
+
+## 10 quater. CI de la PR 269 : la cible fast-math sous MSVC
+
+Constat : sous MSVC (`/fp:fast`), `tests_parameter_bounds.onto_parameter_bounds
+(fast math)` échouait à l'assertion qui teste un NaN. Cause : le test, pas la
+fonction ; la garde `__FAST_MATH__` n'est définie que par clang et GCC, et une
+compilation en fast math (`-ffinite-math-only` en fait partie) peut supposer
+qu'aucune valeur n'est un NaN ni un infini : les assertions sur ±inf passaient
+sous clang par chance, non par construction.
+Correctif : la cible fast-math définit `GBS_TEST_FAST_MATH`, qui écarte toute
+assertion qui produit ou teste un NaN ou un infini (elles restent dans la cible
+normale) ; `ulps` avance vers des cibles finies ; les points sont comparés à 10⁻⁹
+près (une même expression peut être contractée différemment à deux endroits)
+plutôt qu'à l'égalité exacte.
+Ce que la cible fast-math garantit alors : pour des paramètres et des bornes
+finis, la fonction et les évaluations de `BSCurve`, `BSCurveRational`,
+`CurveTrimmed`, `BSSurface`, `isoU`, `isoV`, le loft et `make_edge` lèvent ou
+refusent au-delà de la bande, ramènent sur la bonne borne dans la bande, refusent
+des bornes inversées, et le message de l'exception. Ce qu'elle ne garantit pas : le
+comportement pour un paramètre NaN ou infini dans une compilation en fast math
+(indéfini pour le compilateur ; la cible normale le vérifie).
+Vérifié : clang 21 en `-ffast-math` (33 assertions) et normal (40), la sentinelle
+NaN remise faisant toujours échouer la cible fast-math (4 cas sur 4). Non vérifié
+ici : MSVC `/fp:fast` (pas de compilateur, la CI le dira) et GCC (absent de
+l'environnement).

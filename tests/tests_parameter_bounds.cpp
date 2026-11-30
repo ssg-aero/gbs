@@ -1,7 +1,10 @@
 // The evaluation of a parameter a few ulps past the bounds of a B-spline (gbs::onto_parameter_bounds),
 // and the operations that accept the same parameters (iso curves, loft, edges). Built twice: as the
-// other tests, and with -ffast-math (/fp:fast) as tests_parameter_bounds_fast_math, where a refusal
-// carried by a NaN would be folded away (the evaluation would then take any parameter, on either bound).
+// other tests, and with -ffast-math (/fp:fast) as tests_parameter_bounds_fast_math (GBS_TEST_FAST_MATH
+// defined), where a refusal carried by a NaN would be folded away (the evaluation would then take any
+// parameter, on either bound). In that build the compiler may assume that no value is a NaN or an
+// infinity: the assertions that make or test one are left to the other build, and the points are
+// compared within a tolerance (the same expression may be contracted differently at two places).
 #include <doctest_gtest.hpp>
 #include <gbs/bscurve.h>
 #include <gbs/bssurf.h>
@@ -9,6 +12,7 @@
 #include <gbs/curvetrimmed.h>
 #include <gbs-brep/builders.h>
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <list>
@@ -20,16 +24,22 @@ using namespace gbs;
 namespace
 {
     using T = double;
-    constexpr T inf = std::numeric_limits<T>::infinity();
 
-    /// u moved by k ulps (toward +inf for k > 0).
+    /// u moved by k ulps (up for k > 0), toward finite targets only.
     T ulps(T u, int k)
     {
         for (; k > 0; --k)
-            u = std::nextafter(u, inf);
+            u = std::nextafter(u, std::numeric_limits<T>::max());
         for (; k < 0; ++k)
-            u = std::nextafter(u, -inf);
+            u = std::nextafter(u, std::numeric_limits<T>::lowest());
         return u;
+    }
+
+    /// Two points within 1e-12 of the scale 1000.
+    template <std::size_t d>
+    bool same(const std::array<T, d> &a, const std::array<T, d> &b)
+    {
+        return norm(a - b) <= 1e-9;
     }
 
     template <typename F>
@@ -61,12 +71,14 @@ TEST(tests_parameter_bounds, onto_parameter_bounds)
     ASSERT_FALSE(onto_parameter_bounds(ulps(-1000., -3), -999.5, -999.).has_value()); // (-1000 is not the nearest bound)
     // at the magnitude 1: the band is knot_eps
     ASSERT_FALSE(onto_parameter_bounds(1. + 1e-13, 0., 1.).has_value());
-    // infinite parameters, inverted bounds: refused
+    // inverted bounds: refused
+    ASSERT_FALSE(onto_parameter_bounds(0.5, 1., 0.).has_value());
+#if !defined(GBS_TEST_FAST_MATH)
+    // infinite parameters: refused; a NaN parameter: evaluated as before (a fast-math build assumes
+    // there are none)
+    constexpr T inf = std::numeric_limits<T>::infinity();
     ASSERT_FALSE(onto_parameter_bounds(inf, 0., 1.).has_value());
     ASSERT_FALSE(onto_parameter_bounds(-inf, 0., 1.).has_value());
-    ASSERT_FALSE(onto_parameter_bounds(0.5, 1., 0.).has_value());
-#if !defined(__FAST_MATH__)
-    // a NaN parameter: evaluated as before (there is no NaN in a fast-math build)
     ASSERT_TRUE(std::isnan(*onto_parameter_bounds(std::numeric_limits<T>::quiet_NaN(), 0., 1.)));
 #endif
 }
@@ -76,30 +88,33 @@ TEST(tests_parameter_bounds, curves_and_surfaces)
     // a line on [0, 1000], a bilinear patch on [0, 1000]^2: a few ulps past a bound, the point at it;
     // further, or infinite, the exception
     const BSCurve<T, 2> c(points_vector<T, 2>{{0., 0.}, {1000., 2000.}}, std::vector<T>{0., 0., 1000., 1000.}, 1);
-    ASSERT_EQ(c.value(ulps(1000., 3)), c.value(1000.));
-    ASSERT_EQ(c.value(-1.1e-13), c.value(0.));
-    ASSERT_EQ(c.value(ulps(1000., 3), 1), c.value(1000., 1));
+    ASSERT_TRUE(same(c.value(ulps(1000., 3)), c.value(1000.)));
+    ASSERT_TRUE(same(c.value(-1.1e-13), c.value(0.)));
+    ASSERT_TRUE(same(c.value(ulps(1000., 3), 1), c.value(1000., 1)));
     ASSERT_TRUE(throws([&] { (void)c.value(1000. + 1e-9); }));
     ASSERT_TRUE(throws([&] { (void)c.value(-1e-9); }));
-    ASSERT_TRUE(throws([&] { (void)c.value(inf); }));
-    ASSERT_TRUE(throws([&] { (void)c.value(-inf); }));
     const BSCurveRational<T, 2> r(c);
-    ASSERT_EQ(r.value(ulps(1000., 3)), r.value(1000.));
+    ASSERT_TRUE(same(r.value(ulps(1000., 3)), r.value(1000.)));
     ASSERT_TRUE(throws([&] { (void)r.value(1000. + 1e-9); }));
     const CurveTrimmed<T, 2> t(std::make_shared<BSCurve<T, 2>>(c), 0., 500.);
-    ASSERT_EQ(t.value(ulps(500., 3)), t.value(500.));
+    ASSERT_TRUE(same(t.value(ulps(500., 3)), t.value(500.)));
     ASSERT_TRUE(throws([&] { (void)t.value(500. + 1e-9); }));
     const std::vector<T> k{0., 0., 1000., 1000.};
     const BSSurface<T, 3> s(points_vector<T, 3>{{0., 0., 0.}, {1000., 0., 0.}, {0., 1000., 0.}, {1000., 1000., 500.}}, k, k, 1, 1);
-    ASSERT_EQ(s.value(ulps(1000., 3), 500.), s.value(1000., 500.));
-    ASSERT_EQ(s.value(500., -1.1e-13), s.value(500., 0.));
+    ASSERT_TRUE(same(s.value(ulps(1000., 3), 500.), s.value(1000., 500.)));
+    ASSERT_TRUE(same(s.value(500., -1.1e-13), s.value(500., 0.)));
     ASSERT_TRUE(throws([&] { (void)s.value(1000. + 1e-9, 500.); }));
-    ASSERT_TRUE(throws([&] { (void)s.value(500., -inf); }));
     // the iso curves accept what the surface evaluates
-    ASSERT_EQ(s.isoU(ulps(1000., 3)).value(250.), s.value(1000., 250.));
-    ASSERT_EQ(s.isoV(-1.1e-13).value(250.), s.value(250., 0.));
+    ASSERT_TRUE(same(s.isoU(ulps(1000., 3)).value(250.), s.value(1000., 250.)));
+    ASSERT_TRUE(same(s.isoV(-1.1e-13).value(250.), s.value(250., 0.)));
     ASSERT_TRUE(throws([&] { (void)s.isoU(1000. + 1e-9); }));
+#if !defined(GBS_TEST_FAST_MATH)
+    constexpr T inf = std::numeric_limits<T>::infinity();
+    ASSERT_TRUE(throws([&] { (void)c.value(inf); }));
+    ASSERT_TRUE(throws([&] { (void)c.value(-inf); }));
+    ASSERT_TRUE(throws([&] { (void)s.value(500., -inf); }));
     ASSERT_TRUE(throws([&] { (void)s.isoV(inf); }));
+#endif
 }
 
 TEST(tests_parameter_bounds, loft_and_edges)
