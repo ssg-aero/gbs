@@ -2,7 +2,8 @@
 /**
  * @file full_round.h
  * @brief Full round fillets (stage 8, `docs/sources/design/brep_palier8_face_blends.md`, § 3;
- * PR 3: `docs/sources/design/brep8_pr03_full_round.md`, PR 4: `brep8_pr04_full_round_loops.md`):
+ * PR 3: `docs/sources/design/brep8_pr03_full_round.md`, PR 4: `brep8_pr04_full_round_loops.md`,
+ * PR 6: `brep8_pr06_rounded_end.md`):
  * the middle face M between two faces F1
  * and F2 replaced by the fillet tangent to the three, whose radius follows the geometry (the
  * "Tritangent Fillet" of CATIA, the "Full round fillet" of SolidWorks): the top of a rib rounded
@@ -60,6 +61,18 @@
  * F1 and F2 cut along the contacts, each end face cutting the fillet where it meets it (a free
  * end, `free_end`), the result checked (`check`). The collapsed copy is erased.
  *
+ * **Rounded ends** (PR 6): an end face E tangent to both sides where they meet it (the half
+ * cylinder at the end of a stadium rib, a half cone of the same draft, the end of a keyway: one
+ * face, met by M along one edge or several). The last ball is that of the station t* where the
+ * contact on F1 crosses the edge between E and F1; centred on the axis of E, it touches E along
+ * the circle through its contacts on the sides. Checked whatever the surface of E (a B-spline of
+ * revolution passes): the contact on F2 at t* on its edge with E (coaxial), the circle on E within
+ * tol and tangent to it within `angular_tol` at 9 points, inside E (`cap_of`). The fillet ends on
+ * its section at t* (a great circle where the radius is constant, a small one where it varies: a
+ * tapered rib with a rounded tip), the face of the sphere of the ball between that section and the
+ * circle closes it (`EdgeBlend::caps`, `BlendCap`; a cap end, `blend_detail::cap_end`), E is cut
+ * along the circle (the part above goes with M) and its edges with the sides where the contacts end.
+ *
  * **One face on both sides** (F1 = F2: a blade of one patch lofted from open sections, a U swept
  * from one curve): the face meets M along two edges, the guide the first. On the copy it is split
  * along the isoparametric line halfway between them (`split_between`: both edges isoparametric
@@ -73,8 +86,10 @@
  * middle face that has no edge with a side (or not two with a face on both sides). Refused
  * (`InvalidBounds`): a section other than the arc of circle, setbacks, tolerances not positive.
  * Refused (`NonGeneric`): sides or a middle of several faces, a middle face with holes, meeting a
- * side along several edges, narrowing to a point, with several faces at an end, or ending on a
- * face tangent to a side (a rounded end: a quarter of a sphere, PR 5), all not handled; a loop
+ * side along several edges, narrowing to a point, with several faces at an end (a rounded end of
+ * several faces: unify them first, `unify_faces`), or ending on a face tangent to one side only,
+ * all not handled; a rounded end not coaxial with the last ball, that it does not touch along a
+ * circle, or whose circle leaves it (each advising to fillet the edges of M instead); a loop
  * that does not close, an edge of M closed and the other not, a guide that kinks (its tangent
  * turning at a knot), two closed sides whose contacts
  * cross their seams at different stations (the loop has one vertex); folding (a) or (b);
@@ -97,6 +112,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -122,6 +138,13 @@ namespace gbs::brep
             bool same{};                                ///< the other edge runs as the guide (its v1 at the end v1 of the guide)
             bool one{};                                 ///< one face on both sides (F1 = F2: a blade of one patch)
             bool closed{};                              ///< M round a loop (the rim of a disc): its edges with the sides closed, no end face
+            /// a rounded end at the end v1 of the guide, at its end v2 (PR 6): the end face there
+            /// tangent to both sides, the full round closed by the sphere of its last ball
+            std::array<bool, 2> cap{};
+            std::array<FaceId, 2> end_face;             ///< the end face at each end (none: a loop)
+            /// an end face nearly tangent to both sides, beyond `angular_tol` (`nearly_tangent`):
+            /// the larger sine, named if its free end is refused; zero otherwise
+            std::array<T, 2> near{};
         };
 
         /// The ball of a station: its centre, its radius, its contacts on F1, M and F2 and their parameters.
@@ -135,11 +158,12 @@ namespace gbs::brep
         };
 
         /**
-         * Whether the faces g and h, which meet at p, are tangent there: their outward normals at
-         * the feet of p (within 10 tol of it on both) within 1e-6 of each other, the same way.
+         * How far from tangent the faces g and h, which meet at p, are there: the sine of the angle
+         * between their outward normals at the feet of p (within 10 tol of it on both), the same
+         * way; none where p is off a face or the normals point apart.
          */
         template <std::floating_point T>
-        bool tangent_at(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId g, FaceId h, const point<T, 3> &p, T tol)
+        auto tangency(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId g, FaceId h, const point<T, 3> &p, T tol) -> std::optional<T>
         {
             std::array<point<T, 3>, 2> n;
             for (std::size_t k = 0; k < 2; ++k)
@@ -148,18 +172,56 @@ namespace gbs::brep
                 const auto &srf = *m.face(f).surface;
                 const auto y = extrema_surf_pnt(srf, p, tol / T(100), std::array<std::size_t, 2>{10, 10});
                 if (!(y[2] <= T(10) * tol))
-                    return false;
+                    return std::nullopt;
                 try
                 {
                     n[k] = sv.outward(f, srf, point<T, 2>{y[0], y[1]});
                 }
                 catch (const std::exception &)
                 {
-                    return false;
+                    return std::nullopt;
                 }
             }
-            return n[0] * n[1] > T(0) && norm(cross(n[0], n[1])) <= T(1e-6);
+            if (!(n[0] * n[1] > T(0)))
+                return std::nullopt;
+            return norm(cross(n[0], n[1]));
         }
+
+        /**
+         * Whether the faces g and h, which meet at p, are tangent there: `tangency` within
+         * `angular_tol` (the tolerance of the contacts of the full round: a rounded end imported as
+         * a B-spline fitted to its half cylinder turns from the side by a few 1e-6, code review of
+         * PR 6).
+         */
+        template <std::floating_point T>
+        bool tangent_at(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId g, FaceId h, const point<T, 3> &p, T tol, T angular_tol)
+        {
+            const auto x = tangency(m, sv, g, h, p, tol);
+            return x && *x <= angular_tol;
+        }
+
+        /**
+         * How far a rounded end may be drawn loosely, beyond `angular_tol` and `tol`: the sine of
+         * the angle of the end face with the sides (about 3 degrees), and the gap of the end face
+         * from the circle of the last ball over its radius (the same fraction: an end face drawn as
+         * a circle off the axis of the ball by eps is about eps r / r = sin off tangent, and eps off
+         * that circle). Within it an end face is "nearly tangent": the refusal of its free end
+         * (ill posed: the contacts meet the face at a grazing angle) names it and gives the
+         * angular_tol and tol that make it a rounded end; a rounded end refused for its gap or its
+         * turn advises raising them. Beyond it, the end face is not a rounded end drawn loosely but
+         * another shape (a half ellipse, a skewed end), tolerances of a few percent of the radius
+         * would only hide it: the refusal says that a rounded end does not apply (usage report of
+         * the guide, PR 6). A free end that builds is never affected.
+         */
+        template <std::floating_point T>
+        inline constexpr T nearly_tangent = T(0.05);
+
+        /// What a nearly tangent end face would need to be a rounded end (`cap_of` measuring only): the largest gap and turn, the radius of the ball.
+        template <std::floating_point T>
+        struct CapMeasure
+        {
+            T gap{}, turn{}, radius{};
+        };
 
         /**
          * The faces given checked, the guide and the ends of the middle face (file header for
@@ -285,31 +347,76 @@ namespace gbs::brep
                                                     {q.f[1], e});
                 return q;
             }
+            // the faces at each end of M, and whether one is tangent to a side where it meets it
+            // there (`tangent_at`): at the vertex of the edge of M with it on that side
+            auto tangent_to = [&](FaceId end, EdgeId e, std::size_t side) {
+                // (the vertex of e on the edge of M with that side, F2 along the other edge)
+                const auto &ge = m.edge(q.guide[side == 0 ? 0 : 1]);
+                for (const VertexId v : {m.edge(e).v1, m.edge(e).v2})
+                    if (v == ge.v1 || v == ge.v2)
+                        return tangency(m, sv, end, q.f[side == 0 ? 0 : 2], m.vertex(v).pnt, o.tol);
+                return std::optional<T>{};
+            };
+            auto end_of = [&](EdgeId e) {
+                const auto us = sv.users(e);
+                return us.size() == 2 ? (us[0] == q.f[1] ? us[1] : us[0]) : FaceId{};
+            };
             for (const auto &run : q.ends)
             {
                 if (std::ranges::all_of(run, [&](EdgeId e) { return m.edge(e).degenerate; }))
                     blend_detail::refuse<T>(op, "a middle face narrowing to a point (its sides meet at an end of it: not handled; fillet_faces takes such a face)",
                                             {q.f[1]});
-                if (run.size() != 1)
+                // (one end face met along several edges: an arc of the top split by a vertex, a
+                // rounded end unified from two faces; one end all the same)
+                const bool one_face = std::ranges::all_of(run, [&](EdgeId e) { return end_of(e).valid() && end_of(e) == end_of(run.front()); });
+                if (run.size() != 1 && !one_face)
+                {
+                    // a rounded end in several faces (a half cylinder in two quarters, an import):
+                    // the first face of the run tangent to a side, or the last to the other
+                    std::vector<ShapeId> faces{q.f[1]};
+                    bool rounded = false;
+                    for (auto e : run)
+                        if (const FaceId f = end_of(e); f.valid())
+                        {
+                            faces.push_back(f);
+                            for (const VertexId v : {m.edge(e).v1, m.edge(e).v2})
+                                for (const FaceId side : {q.f[0], q.f[2]})
+                                    rounded = rounded || tangent_at(m, sv, f, side, m.vertex(v).pnt, o.tol, o.angular_tol);
+                        }
+                    if (rounded)
+                        blend_detail::refuse<T>(op,
+                                                "a rounded end of several faces (not handled): unify them first (unify_faces); the faces that lie on "
+                                                "one surface then make one face, a rounded end if it is tangent to both sides",
+                                                std::move(faces));
                     blend_detail::refuse<T>(op, "several faces at an end of the middle face (a rib ending in a prow: not handled)", {q.f[1]});
+                }
             }
-            // an end face tangent to a side where it meets it at the end of M (the rounded end of a
-            // rib, a half cylinder tangent to its flanks): the full round would end in a quarter of
-            // a sphere, which is not built
+            // an end face tangent to both sides where they meet it at the end of M: a rounded end
+            // (the half cylinder at the end of a rib, PR 6: the full round closed by the sphere of
+            // its last ball); tangent to one only, refused
             for (std::size_t k = 0; k < 2; ++k)
             {
-                const auto e = q.ends[k].front();
-                const auto us = sv.users(e);
-                const FaceId end = us.size() == 2 ? (us[0] == q.f[1] ? us[1] : us[0]) : FaceId{};
+                const FaceId end = end_of(q.ends[k].front());
+                q.end_face[k] = end;
                 if (!end.valid())
                     continue;
-                for (const VertexId v : {m.edge(e).v1, m.edge(e).v2})
-                    for (const FaceId side : {q.f[0], q.f[2]})
-                        if (tangent_at(m, sv, end, side, m.vertex(v).pnt, o.tol))
-                            blend_detail::refuse<T>(op,
-                                                    "an end face tangent to a side (the rounded end of a rib): not handled, the full round would end "
-                                                    "there in a quarter of a sphere; end the middle face on a face across the sides",
-                                                    {q.f[1], end, side});
+                // (the sine on each side: the smallest over the edges of the end)
+                std::array<T, 2> sine{T(1), T(1)};
+                for (auto e : q.ends[k])
+                    for (std::size_t d = 0; d < 2; ++d)
+                        if (const auto x = tangent_to(end, e, 2 * d))
+                            sine[d] = std::min(sine[d], *x);
+                const bool t1 = sine[0] <= o.angular_tol, t2 = sine[1] <= o.angular_tol;
+                // nearly tangent to both, not within angular_tol: a free end, named in its refusal
+                // (`nearly_tangent`)
+                if (!t1 && !t2 && sine[0] <= nearly_tangent<T> && sine[1] <= nearly_tangent<T>)
+                    q.near[k] = std::max(sine[0], sine[1]);
+                if (t1 != t2)
+                    blend_detail::refuse<T>(op,
+                                            "an end face tangent to one side only (rounded on one side, sharp on the other: not handled); fillet the "
+                                            "edges of the middle face instead, at a radius under half its width",
+                                            {q.f[1], end, t1 ? q.f[0] : q.f[2]});
+                q.cap[k] = t1 && t2;
             }
             return q;
         }
@@ -451,6 +558,198 @@ namespace gbs::brep
             T u0{}, period{};
         };
 
+        /// The edge of the end face `end` at the vertex v other than the edges `run` (its edges with M): its edge with a side there.
+        template <std::floating_point T>
+        auto other_edge_at(const Model<T> &m, FaceId end, const std::vector<EdgeId> &run, VertexId v) -> EdgeId
+        {
+            for (auto w : m.face(end).wires)
+                for (const auto &ce : m.wire(w).coedges)
+                    if (const auto &x = m.edge(ce.edge); !std::ranges::contains(run, ce.edge) && !x.degenerate && (x.v1 == v || x.v2 == v))
+                        return ce.edge;
+            return EdgeId{};
+        }
+
+        /**
+         * The rounded end of the full round rb at the end k of its guide (`Setup::cap`, PR 6 of
+         * stage 8): the last ball, at the station t* where the contact on F1 crosses the edge
+         * between the end face E and F1, touching E along the circle through its contacts on the
+         * sides (centred on the axis of E). Checked, whatever the surface of E (a B-spline of
+         * revolution passes): the contact on F2 at t* on the edge between E and F2 (E coaxial with
+         * the ball), the circle through both contacts tangent to E at the first (n x the edge: a
+         * parallel of E, the edge a meridian), at 9 points of its arc toward the end, on E within
+         * tol, the normal of E along the radius of the ball within `angular_tol`, inside E; the
+         * sphere framed with its poles and its seam off the cap (between the section of the fillet
+         * at t* and that arc). `ball(t)`: the ball of the station at t.
+         */
+        template <std::floating_point T, typename BallAt>
+        auto cap_of(const Model<T> &m, const Setup<T> &q, const EdgeBlend<T> &rb, std::size_t k, const Curve<T, 3> &guide, BallAt &&ball, const FilletOptions<T> &o,
+                    const std::string &op, CapMeasure<T> *measure = nullptr) -> BlendCap<T>
+        {
+            using fillet_detail::unit;
+            constexpr T pi = std::numbers::pi_v<T>;
+            const T tol = o.tol;
+            const FaceId end = q.end_face[k];
+            const auto &run = q.ends[k];
+            const auto &g1 = m.edge(q.guide[0]), &g2 = m.edge(q.guide[1]);
+            const VertexId w1 = k == 0 ? g1.v1 : g1.v2;
+            // (the vertex of the other edge of M at that end)
+            VertexId w2;
+            for (const VertexId x : {g2.v1, g2.v2})
+                if (std::ranges::any_of(run, [&](EdgeId e) { return m.edge(e).v1 == x || m.edge(e).v2 == x; }))
+                    w2 = x;
+            if (!w2.valid())
+                blend_detail::refuse<T>(op, "a rounded end whose edges with the middle face do not join its edges with the sides (not handled)", {q.f[1], end});
+            const std::array<EdgeId, 2> side{other_edge_at(m, end, run, w1), other_edge_at(m, end, run, w2)};
+            if (!side[0].valid() || !side[1].valid())
+                blend_detail::refuse<T>(op, "a rounded end without edges with the sides (not handled)", {q.f[1], end});
+            const T t_end = k == 0 ? g1.u1 : g1.u2;
+            // t*: the contact on F1 crossing the edge between E and F1
+            const auto &es = m.edge(side[0]);
+            const auto start = fillet_detail::edge_point(es, rb.contacts[0].curve->value(t_end));
+            const auto x = blend_detail::crossing(*rb.contacts[0].curve, *es.curve, t_end, start[0], tol);
+            if (!x || !((*x)[0] >= rb.a && (*x)[0] <= rb.b))
+                blend_detail::refuse<T>(op,
+                                        "a rounded end whose edge with the first side the contact of the full round does not cross (not handled); "
+                                        "fillet the edges of the middle face instead, at a radius under half its width",
+                                        {q.f[1], end, side[0]});
+            // (the contact crossing that edge beyond its ends: the end face higher, or lower, than the ball there)
+            if (const T eps = T(1e-9) * (es.u2 - es.u1); !((*x)[1] >= es.u1 - eps && (*x)[1] <= es.u2 + eps))
+                blend_detail::refuse<T>(op,
+                                        "the circle where the last ball touches the end face leaves it (the end face ends higher or lower than the ball "
+                                        "there); fillet the edges of the middle face instead, at a radius under half its width",
+                                        {q.f[1], end});
+            BlendCap<T> cap;
+            cap.t = (*x)[0];
+            cap.face = end;
+            const auto bl = ball(cap.t);
+            const auto &C = bl.c;
+            const T r = bl.r;
+            const auto &P1 = bl.p[0], &P2 = bl.p[2], &PM = bl.p[1];
+            // what to do with a gap g over tol (or a turn over angular_tol): within `nearly_tangent`
+            // of the radius (of tangent), raise the tolerance over it; beyond, not a rounded end
+            const auto fillet_instead = std::string("fillet the edges of the middle face instead, at a radius under half its width");
+            auto advice = [&](const char *option, T value, bool loose) {
+                if (loose)
+                    return std::format("an end face meant as rounded, raise {} over {:.3g}; otherwise ", option, value) + fillet_instead;
+                return "the end face is not of revolution about the axis of the ball: a rounded end does not apply; " + fillet_instead;
+            };
+            // the contact on F2 on its edge with E: E coaxial with the ball (sides of the same draft)
+            const T d2 = fillet_detail::edge_point(m.edge(side[1]), P2)[1];
+            if (!measure && !(d2 <= tol))
+                blend_detail::refuse<T>(op,
+                                        std::format("a rounded end not coaxial with the last ball (sides of different drafts?): the contact on the second side "
+                                                    "meets the end face {:.3g} away from its edge with it, over tol = {:.3g}; ",
+                                                    d2, tol) +
+                                            advice("tol", d2, d2 <= nearly_tangent<T> * r),
+                                        {q.f[1], end, q.f[2]});
+            // the circle through P1 and P2, tangent at P1 to E across its edge with F1
+            const auto te = unit(es.curve->value(fillet_detail::edge_point(es, P1)[0], 1));
+            const auto tc = unit(cross(unit(P1 - C), te));
+            auto nc = cross(tc, P2 - P1);
+            if (!(norm(nc) > T(1e-9) * (T(1) + norm(P2 - P1))))
+                blend_detail::refuse<T>(op, "a rounded end whose contacts on the sides are aligned with the end face", {q.f[1], end});
+            nc = unit(nc);
+            const auto O = C - ((C - P1) * nc) * nc;
+            const T rho = norm(P1 - O);
+            // (its arc from P1 to P2 toward the end: away from the middle of the guide)
+            const auto out = (k == 0 ? T(-1) : T(1)) * unit(guide.value(t_end, 1));
+            auto arc_of = [&](const point<T, 3> &n) {
+                const auto xd = unit(P1 - O), yd = cross(n, xd);
+                T th = std::atan2((P2 - O) * yd, (P2 - O) * xd);
+                if (th <= T(0))
+                    th += T(2) * pi;
+                return std::pair{std::make_shared<EllipseCurve<T>>(rho, rho, ax2<T, 3>{{O, n, xd}}, T(0), th), th};
+            };
+            auto [arc, th] = arc_of(nc);
+            if (!((arc->value(th / T(2)) - C) * out > T(0)))
+            {
+                nc = T(-1) * nc;
+                std::tie(arc, th) = arc_of(nc);
+            }
+            // on E, tangent to it, inside it: over the arc, its ends too (a vertex of E within tol
+            // of P2 but off its surface), the largest gap and turn found first, then refused with
+            // them, so that raising tol or angular_tol over the values shown builds it (code review
+            // of PR 6)
+            const auto &srf = *m.face(end).surface;
+            constexpr int na = 10;
+            std::array<std::array<T, 3>, na + 1> ys;
+            T turn{};
+            for (int i = 0; i <= na; ++i)
+            {
+                const auto X = arc->value(th * T(i) / T(na));
+                ys[std::size_t(i)] = extrema_surf_pnt(srf, X, tol / T(100), std::array<std::size_t, 2>{10, 10});
+                const auto &y = ys[std::size_t(i)];
+                cap.deviation = std::max(cap.deviation, y[2]);
+                turn = std::max(turn, norm(cross(normal_direction(srf, y[0], y[1]), unit(X - C))));
+            }
+            // (measuring only, a nearly tangent end: what it would need, the arc inside E still)
+            if (measure)
+                *measure = CapMeasure<T>{std::max(d2, cap.deviation), turn, r};
+            if (!measure && !(cap.deviation <= tol))
+                blend_detail::refuse<T>(op,
+                                        std::format("a rounded end the last ball does not touch along a circle: the circle is up to {:.3g} off the end face, "
+                                                    "over tol = {:.3g}; ",
+                                                    cap.deviation, tol) +
+                                            advice("tol", cap.deviation, cap.deviation <= nearly_tangent<T> * r),
+                                        {q.f[1], end});
+            if (!measure && !(turn <= o.angular_tol))
+                blend_detail::refuse<T>(op,
+                                        std::format("a rounded end the last ball does not touch along a circle: the end face turns from the ball by a sine up "
+                                                    "to {:.3g}, over angular_tol = {:.3g}; ",
+                                                    turn, o.angular_tol) +
+                                            advice("angular_tol", turn, turn <= nearly_tangent<T>),
+                                        {q.f[1], end});
+            for (int i = 1; i < na; ++i)
+                if (classify(m, end, point<T, 2>{ys[std::size_t(i)][0], ys[std::size_t(i)][1]}, tol) == Location::Out)
+                    blend_detail::refuse<T>(op,
+                                            "the circle where the last ball touches the end face leaves it (the end face ends higher or lower than the ball "
+                                            "there); fillet the edges of the middle face instead, at a radius under half its width",
+                                            {q.f[1], end});
+            if (measure)
+                return cap;
+            cap.arc = arc;
+            {
+                Edge<T> tmp;
+                tmp.curve = arc;
+                tmp.u1 = T(0), tmp.u2 = th;
+                MakeFaceOptions<T> mo;
+                // (the circle may be off E within tol: a rounded end tangent within angular_tol only;
+                // the edge as loose as that, `cap.deviation`)
+                mo.pcurve_tol = std::max(tol / T(10), T(2) * cap.deviation);
+                mo.n_samples_max = 8193;
+                const auto fit = project_pcurve(tmp, srf, surface_closure(srf, tol), std::optional<point<T, 2>>{}, mo);
+                if (!fit)
+                    blend_detail::refuse<T>(op, "the circle where the last ball touches the end face has no pcurve on it within the tolerance", {q.f[1], end});
+                cap.on_face = fit->pcurve;
+                cap.deviation = std::max(cap.deviation, fit->deviation);
+            }
+            // the sphere, framed as the lunes: x toward the middle of both arcs, z across P1 P2;
+            // its poles and its seam off the cap (ahead of the plane of the section, on the side
+            // of M of the plane of the circle)
+            const auto sec = fillet_detail::circle3(P1, PM, P2);
+            if (!sec)
+                blend_detail::refuse<T>(op, "the contacts of the last ball of a rounded end are aligned", {q.f[1], end});
+            const auto Os = std::get<0>(*sec);
+            auto ns = std::get<1>(*sec);
+            if (ns * out < T(0))
+                ns = T(-1) * ns;
+            const auto towards_m = (PM - O) * nc >= T(0) ? nc : T(-1) * nc;
+            auto in_cap = [&](const point<T, 3> &X) {
+                return (X - Os) * ns > T(-1e-3) * r && (X - O) * towards_m > T(-1e-3) * r;
+            };
+            const auto xs = unit((PM + arc->value(th / T(2))) / T(2) - C), zs = unit(cross(xs, P2 - P1));
+            bool clear = !in_cap(C + r * zs) && !in_cap(C - r * zs);
+            for (int i = -4; i <= 4 && clear; ++i)
+            {
+                const T v = pi / T(2) * T(i) / T(5);
+                clear = !in_cap(C + r * (-std::cos(v) * xs + std::sin(v) * zs));
+            }
+            if (!clear)
+                blend_detail::refuse<T>(op, "the sphere of a rounded end cannot be framed clear of its poles (not handled)", {q.f[1], end});
+            cap.sphere = std::make_shared<SphericalSurface<T>>(r, ax2<T, 3>{C, zs, xs}, std::array<T, 4>{-pi, pi, -pi / T(2), pi / T(2)});
+            return cap;
+        }
+
         /**
          * The geometry of the full round of the setup q (file header): an `EdgeBlend` on the
          * parameter of the guide, its contacts on F1 and F2, its spine the centres of the balls.
@@ -459,7 +758,8 @@ namespace gbs::brep
          * on its surface over the moved parameters; without it (`full_round_geometry`), refused.
          */
         template <std::floating_point T>
-        auto geometry(const Model<T> &m, const Setup<T> &q, const FilletOptions<T> &o, const std::string &op, SeamMove<T> *move = nullptr) -> EdgeBlend<T>
+        auto geometry(const Model<T> &m, const Setup<T> &q, const FilletOptions<T> &o, const std::string &op, SeamMove<T> *move = nullptr,
+                      std::array<std::optional<CapMeasure<T>>, 2> *nears = nullptr) -> EdgeBlend<T>
         {
             if (move)
                 *move = SeamMove<T>{};
@@ -1596,6 +1896,22 @@ namespace gbs::brep
                 }
             }
             fillet_detail::on_blend(rb, std::max(o.intersect.tol, tol / T(10)), true);
+            // ---- the rounded ends (PR 6): the last ball, on the axis of the end face
+            for (std::size_t k = 0; k < 2; ++k)
+                if (q.cap[k])
+                    rb.caps.push_back(cap_of(m, q, rb, k, *guide, [&](T t) { return ball_of(raw(t)); }, o, op));
+                else if (nears && q.near[k] > T(0))
+                    // (a nearly tangent end: what it would need to be a rounded end, for the refusal
+                    // of its free end; nothing where it could not be one)
+                    try
+                    {
+                        CapMeasure<T> cm;
+                        cap_of(m, q, rb, k, *guide, [&](T t) { return ball_of(raw(t)); }, o, op, &cm);
+                        (*nears)[k] = cm;
+                    }
+                    catch (const std::exception &)
+                    {
+                    }
             return rb;
         }
 
@@ -2279,9 +2595,16 @@ namespace gbs::brep
      * conic or G2 section, setbacks, tolerances not positive. `NonGeneric`: no ball touching the
      * three faces (fillet the two edges of the middle face instead), a contact out of its face,
      * balls that nest, an end face that does not cut the fillet, a face more curved toward the
-     * ball than the ball at its contact (across or along: folding), an end face tangent to a side
-     * (a rounded end), a middle face with holes or narrowing to a point (not handled). On failure
-     * the model is left as it was.
+     * ball than the ball at its contact (across or along: folding), an end face tangent to one side
+     * only, a rounded end the last ball does not touch along a circle on it, a middle face with
+     * holes or narrowing to a point (not handled). On failure the model is left as it was.
+     *
+     * An end face tangent to both sides (the half cylinder at the end of a stadium rib, PR 6) is
+     * a rounded end: the fillet ends there on the section of its last ball, centred on the axis of
+     * that face, closed by the face of the sphere of that ball (`EdgeBlend::caps`); the end face is
+     * cut along the circle where the ball touches it. `o.stop` is asked at the stop points of the
+     * blend the full round is built on (not during the march of its geometry): true stops it
+     * (`Cancelled`, the model as it was).
      */
     template <std::floating_point T>
     [[nodiscard]] auto fillet_full_round(Model<T> &m, SolidId s, std::span<const FaceId> faces1, std::span<const FaceId> middle, std::span<const FaceId> faces2,
@@ -2292,6 +2615,8 @@ namespace gbs::brep
             const auto q = full_round_detail::setup(m, s, faces1, middle, faces2, o, op);
             const auto size = detail::arena_size(m);
             detail::ShapeCopier<T> copier{m, Placement<T>{}};
+            // (what a nearly tangent end would need to be a rounded end, for the refusal of its free end)
+            std::array<std::optional<full_round_detail::CapMeasure<T>>, 2> nears;
             try
             {
                 // the copy with the middle face collapsed onto the guide, then the blend of the guide
@@ -2315,7 +2640,7 @@ namespace gbs::brep
                 }
                 // two closed sides whose seams the contacts cross apart: the seam of F2 moved (PR 5)
                 full_round_detail::SeamMove<T> mv;
-                const auto g0 = full_round_detail::geometry(m, q, o, op, &mv);
+                const auto g0 = full_round_detail::geometry(m, q, o, op, &mv, &nears);
                 if (mv.wanted)
                     full_round_detail::move_seam(m, ns, qc, mv, o.tol, op);
                 full_round_detail::collapse(m, ns, qc);
@@ -2336,6 +2661,8 @@ namespace gbs::brep
                         g.edge = e;
                         g.contacts[0].face = c.copy(qc.f[0]);
                         g.contacts[1].face = c.copy(qc.f[2]);
+                        for (auto &cap : g.caps)
+                            cap.face = c.copy(copier.copy(cap.face));
                         return g;
                     },
                     o, op, true);
@@ -2347,7 +2674,42 @@ namespace gbs::brep
             }
             catch (const BuildFailure &e)
             {
-                throw BuildFailure(detail::to_originals(e.error(), {&copier}));
+                auto err = detail::to_originals(e.error(), {&copier});
+                // an end face nearly tangent to both sides, not within angular_tol: its free end is
+                // ill posed (the contacts meet it at a grazing angle), its refusal says so (code
+                // review of PR 6)
+                // (only a refusal naming that end face: the free end there; the message and the
+                // entities of the refusal kept, the indication added, code review of PR 6)
+                if (err.code == BuildErrc::NonGeneric)
+                    for (std::size_t k = 0; k < 2; ++k)
+                        if (q.near[k] > T(0) && std::ranges::contains(err.shapes, ShapeId{q.end_face[k]}))
+                        {
+                            // (first what the caller can act on, all of it: the angle and the gap
+                            // a rounded end there would need; then the refusal of the free end,
+                            // usage report of the guide, PR 6)
+                            std::string what = std::format("{}: an end face nearly tangent to both sides (the sine of its angle with them {:.3g}, over "
+                                                           "angular_tol = {:.3g}): too far from tangent for a rounded end, too near for the end face to "
+                                                           "cut the full round",
+                                                           op, q.near[k], o.angular_tol);
+                            if (const auto &cm = nears[k]; cm && cm->gap <= full_round_detail::nearly_tangent<T> * cm->radius)
+                            {
+                                const T angle = std::max(q.near[k], cm->turn);
+                                what += std::format("; to round it, raise angular_tol over {:.3g}", angle);
+                                if (cm->gap > o.tol)
+                                    what += std::format(" and tol over {:.3g} (the circle of its last ball up to {:.3g} off it, over tol = {:.3g})",
+                                                        cm->gap, cm->gap, o.tol);
+                            }
+                            else
+                                what += "; nor is it a rounded end drawn loosely (not of revolution about the axis of the last ball): change the end "
+                                        "face, tangent to both sides or across them";
+                            const std::string prefix = op + ": ";
+                            what += " (its free end: " + (err.message.starts_with(prefix) ? err.message.substr(prefix.size()) : err.message) + ")";
+                            err.message = std::move(what);
+                            if (!std::ranges::contains(err.shapes, ShapeId{q.f[1]}))
+                                err.shapes.push_back(q.f[1]);
+                            break;
+                        }
+                throw BuildFailure(err);
             }
         }));
     }

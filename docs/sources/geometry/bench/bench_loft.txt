@@ -1,0 +1,20 @@
+SPINE-loft pole solve: per-column re-factorize vs batched factorize-once
+
+3 sections (6x6 v-system), vs n_poles_u (columns)
+n_poles_u          old ms       new ms    speedup     max diff
+-----------------------------------------------------------------
+32                  0.112        0.012      9.18x     0.00e+00
+64                  0.223        0.021     10.77x     0.00e+00
+128                 0.441        0.037     11.87x     0.00e+00
+256                 0.878        0.071     12.41x     0.00e+00
+512                 1.464        0.109     13.37x     0.00e+00
+
+256 columns, vs n_poles_v (v-system size = 2*n_poles_v)
+n_poles_v          old ms       new ms    speedup     max diff
+-----------------------------------------------------------------
+3                   0.701        0.056     12.56x     0.00e+00
+5                   0.936        0.070     13.43x     0.00e+00
+9                   1.348        0.107     12.63x     0.00e+00
+17                  2.128        0.183     11.66x     0.00e+00
+33                  3.564        0.308     11.57x     0.00e+00
+[sink=124]

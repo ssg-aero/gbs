@@ -19,9 +19,11 @@
 #include <iomanip>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -825,7 +827,8 @@ TEST(tests_brep_full_round, refusals_of_ends)
         ASSERT_EQ(census(m), before);
     };
     const T w = 0.5, h = 1., L = 2.;
-    // a rib with a rounded end (a half cylinder tangent to both flanks): a quarter of a sphere, not built
+    // a rib with a rounded end (a half cylinder tangent to both flanks): refused by PR 3, built
+    // since PR 6 (a quarter of a sphere: `rounded_end_*`)
     {
         Model<T> m;
         const auto v0 = unwrap(make_vertex(m, point<T, 3>{0., -w / 2., 0.})), v1 = unwrap(make_vertex(m, point<T, 3>{L, -w / 2., 0.})),
@@ -835,7 +838,10 @@ TEST(tests_brep_full_round, refusals_of_ends)
                                     unwrap(make_edge(m, v2, v3)), unwrap(make_edge(m, v3, v0))};
         const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
         const auto s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., h}));
-        expect(m, s, sides_of(m, s, w, h, 1.), "an end face tangent to a side (the rounded end of a rib)");
+        const auto f3 = sides_of(m, s, w, h, 1.);
+        const auto r = unwrap(fillet_full_round(m, s, std::vector<FaceId>{f3[0]}, std::vector<FaceId>{f3[1]}, std::vector<FaceId>{f3[2]}));
+        expect_valid(m, r);
+        ASSERT_EQ(faces_on<SphericalSurface<T>>(m, r).size(), 1u);
     }
     // a top narrowing to 0.005: refused by PR 3 (the fillet did not meet the end face), built
     // since PR 4 (its march divided where the ball moves fast: a cone exact to the end)
@@ -2799,3 +2805,803 @@ TEST(tests_brep_full_round, fillet_off_a_partial_face_of_large_radius)
     }
 }
 
+
+// ---- rounded ends (stage 8, PR 6, docs/sources/design/brep8_pr06_rounded_end.md): an end face
+// tangent to both sides, the full round closed by the sphere of its last ball
+
+namespace
+{
+    /// A line between two points as an edge.
+    EdgeId line(Model<T> &m, const point<T, 3> &a, const point<T, 3> &b)
+    {
+        return unwrap(make_edge(m, a, b));
+    }
+
+    /// The arc of radius r round c (axis z) from the angle a1 to a2 as an edge.
+    EdgeId arc_edge(Model<T> &m, T r, const point<T, 3> &c, T a1, T a2)
+    {
+        return unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{c, Z, X}}, a1, a2)}));
+    }
+
+    /// The prism along z from z0 by dz on the planar face bounded by the edges e (at z0).
+    SolidId prism_z(Model<T> &m, const std::vector<EdgeId> &e, T z0, T dz)
+    {
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z0}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        return solid_of(m, make_prism(m, f, point<T, 3>{0., 0., dz}));
+    }
+
+    /// The stadium of half width r at z0: flanks y = -+r from x = 0 to L, half circles round x = 0 and x = L (`round_left`, `round_right`; a flat end otherwise).
+    std::vector<EdgeId> stadium(Model<T> &m, T L, T r, T z0, bool round_left = true, bool round_right = true)
+    {
+        std::vector<EdgeId> e{line(m, {0., -r, z0}, {L, -r, z0})};
+        e.push_back(round_right ? arc_edge(m, r, {L, 0., z0}, -pi / 2., pi / 2.) : line(m, {L, -r, z0}, {L, r, z0}));
+        e.push_back(line(m, {L, r, z0}, {0., r, z0}));
+        e.push_back(round_left ? arc_edge(m, r, {0., 0., z0}, pi / 2., 3. * pi / 2.) : line(m, {0., r, z0}, {0., -r, z0}));
+        return e;
+    }
+
+    /// The face of s whose vertices all satisfy keep.
+    template <typename Keep>
+    FaceId face_where(const Model<T> &m, SolidId s, Keep &&keep)
+    {
+        for (auto f : explore<FaceId>(m, ShapeId{s}))
+            if (std::ranges::all_of(explore<VertexId>(m, ShapeId{f}), [&](VertexId v) { return keep(m.vertex(v).pnt); }))
+                return f;
+        return FaceId{};
+    }
+
+    /// The flanks and the top of a rib of half width r whose top is at z = zt: {flank y = -r, top, flank y = r}.
+    std::array<FaceId, 3> rib_faces(const Model<T> &m, SolidId s, T r, T zt)
+    {
+        return {face_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] + r) < 1e-12; }), face_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[2] - zt) < 1e-12; }),
+                face_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] - r) < 1e-12; })};
+    }
+
+    BuildResult<SolidId> full_round_of(Model<T> &m, SolidId s, const std::array<FaceId, 3> &f, const FilletOptions<T> &o = {})
+    {
+        return fillet_full_round(m, s, std::vector<FaceId>{f[0]}, std::vector<FaceId>{f[1]}, std::vector<FaceId>{f[2]}, o);
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_stadium_rib)
+{
+    // a stadium rib alone: L = 2 between the centres of its ends, w = 0.5, h = 1; both ends
+    // rounded: the half cylinder and a quarter of a sphere at each end, exact; each end face cut
+    // along the circle at the height of the centre (z = h - r), its edges with the flanks there.
+    // Volumes against closed forms (`signed_volume` of the rib given is 5.6e-9 off its closed
+    // form: its half cylinders, not the fillet)
+    const T L = 2., r = 0.25, h = 1.;
+    Model<T> m;
+    const auto s = prism_z(m, stadium(m, L, r, 0.), 0., h);
+    const auto f = rib_faces(m, s, r, h);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto rs = unwrap(full_round_of(m, s, f, tight()));
+    MESSAGE("stadium rib: " << ms(t0) << " ms");
+    expect_valid(m, rs);
+    ASSERT_EQ(n_faces(m, rs), n_faces(m, s) + 2);
+    ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+    ASSERT_EQ(faces_on<CylindricalSurface<T>>(m, rs).size(), 3u);
+    const T closed = (2. * L * r + pi * r * r) * h - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.);
+    MESSAGE(std::setprecision(17) << "stadium rib: volume " << volume(m, rs) << ", closed form " << closed);
+    ASSERT_NEAR(volume(m, rs), closed, 1e-9);
+    // the end faces cut at the height of the centres: no vertex of theirs above it
+    for (auto v : explore<VertexId>(m, ShapeId{rs}))
+        if (const auto &p = m.vertex(v).pnt; p[2] > 1e-9)
+            ASSERT_NEAR(p[2], h - r, 1e-9);
+    // the geometry alone: the two caps, their balls on the axes of the end faces, of radius r
+    const auto g = unwrap(full_round_geometry(m, s, f[0], f[1], f[2], tight()));
+    ASSERT_EQ(g.caps.size(), 2u);
+    for (const auto &c : g.caps)
+    {
+        const auto centre = g.spine->value(c.t);
+        ASSERT_NEAR(std::abs(centre[0] - L / 2.), L / 2., 1e-12);
+        ASSERT_NEAR(centre[1], 0., 1e-12);
+        ASSERT_NEAR(centre[2], h - r, 1e-12);
+        ASSERT_NEAR(c.sphere->radius(), r, 1e-12);
+        const auto [u1, u2] = c.arc->bounds();
+        ASSERT_NEAR(norm(c.arc->value(0.5 * (u1 + u2)) - centre), r, 1e-12);
+        ASSERT_TRUE(c.face.valid());
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_on_a_plate)
+{
+    // the scenario of the note (§ 2): a stadium rib on a plate 4 x 2 x 0.5 (L = 2, w = 0.5, h = 1),
+    // its top replaced by the full round: 13 faces (11 before), the fillet and both end faces on
+    // cylinders, two spheres; the volume 5.196349540849362 - (2 r^2 (1 - pi/4) L + pi r^3 / 3).
+    // `signed_volume` is 1.4e-9 off the closed form on the solid given and 7e-9 on the result (the
+    // top of the plate, its hole made by the boolean: not the fillet); read by OCCT, the result is
+    // within 1.2e-10 of it at tol = 1e-7, 2e-9 at the default tol (`tests_brep2_occt`,
+    // `full_round_rounded_ends`)
+    const T L = 2., r = 0.25, h = 1., z0 = 0.5;
+    Model<T> m;
+    const auto plate = prism_z(m, {line(m, {-1., -1., 0.}, {3., -1., 0.}), line(m, {3., -1., 0.}, {3., 1., 0.}), line(m, {3., 1., 0.}, {-1., 1., 0.}), line(m, {-1., 1., 0.}, {-1., -1., 0.})},
+                               0., z0);
+    const auto rib = prism_z(m, stadium(m, L, r, z0), z0, h);
+    const auto s = unwrap(fuse(m, ShapeId{plate}, ShapeId{rib})).solids.front();
+    ASSERT_EQ(n_faces(m, s), 11u);
+    const auto f = rib_faces(m, s, r, z0 + h);
+    for (const auto x : {FilletOptions<T>{}, tight()})
+    {
+        const auto rs = unwrap(full_round_of(m, s, f, x));
+        expect_valid(m, rs);
+        ASSERT_EQ(n_faces(m, rs), 13u);
+        ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+        ASSERT_EQ(faces_on<CylindricalSurface<T>>(m, rs).size(), 3u);
+        const T closed = 5.196349540849362 - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.);
+        MESSAGE(std::setprecision(17) << "stadium rib on a plate, tol " << x.tol << ": volume " << volume(m, rs) << ", closed form " << closed);
+        ASSERT_NEAR(closed, 5.126336619961277, 1e-15);
+        // (5e-8: `signed_volume` is not exact on the top of the plate, its hole made by the boolean
+        // (7e-9 off here, about 5 times as much allowed for other platforms); the 1e-9 of the
+        // fillet is checked through OCCT)
+        ASSERT_NEAR(volume(m, rs), closed, 5e-8);
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_on_one_end)
+{
+    // a rib rounded at one end, flat at the other (a free end there): one sphere
+    const T L = 2., r = 0.25, h = 1.;
+    Model<T> m;
+    const auto s = prism_z(m, stadium(m, L, r, 0., false, true), 0., h);
+    const auto rs = unwrap(full_round_of(m, s, rib_faces(m, s, r, h), tight()));
+    expect_valid(m, rs);
+    ASSERT_EQ(n_faces(m, rs), n_faces(m, s) + 1);
+    ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 1u);
+    const T closed = (2. * L * r + pi * r * r / 2.) * h - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 6.);
+    ASSERT_NEAR(volume(m, rs), closed, 1e-9);
+}
+
+TEST(tests_brep_full_round, rounded_end_keyway)
+{
+    // the scenario of the note (§ 2, variant C): a block 4 x 2 x 1, a stadium slot (L = 2, w = 0.5,
+    // 0.4 deep) its bottom rounded (concave: material added, the same closed forms): 13 faces,
+    // the volume 7.59147310454834. `signed_volume` is 1.06e-8 off the closed form on the block
+    // given (its top, its hole made by the boolean), 1.4e-8 on the result; read by OCCT, the result
+    // is within 8e-11 of it at tol = 1e-7 (`tests_brep2_occt`, `full_round_rounded_ends`)
+    const T L = 2., r = 0.25, zf = 0.6;
+    Model<T> m;
+    const auto block = prism_z(m, {line(m, {-1., -1., 0.}, {3., -1., 0.}), line(m, {3., -1., 0.}, {3., 1., 0.}), line(m, {3., 1., 0.}, {-1., 1., 0.}), line(m, {-1., 1., 0.}, {-1., -1., 0.})},
+                               0., 1.);
+    const auto slot = prism_z(m, stadium(m, L, r, zf), zf, 1.);
+    const auto s = unwrap(cut(m, ShapeId{block}, ShapeId{slot})).solids.front();
+    ASSERT_EQ(n_faces(m, s), 11u);
+    const auto f = rib_faces(m, s, r, zf);
+    for (const auto &g : f)
+        ASSERT_TRUE(g.valid());
+    const auto rs = unwrap(full_round_of(m, s, f, tight()));
+    expect_valid(m, rs);
+    ASSERT_EQ(n_faces(m, rs), 13u);
+    ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+    const T closed = 8. - (2. * L * r + pi * r * r) * (1. - zf) + (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.);
+    MESSAGE(std::setprecision(17) << "keyway: volume " << volume(m, rs) << ", closed form " << closed);
+    ASSERT_NEAR(closed, 7.59147310454834, 1e-13);
+    // (1e-7: `signed_volume` 1.4e-8 off here, 1.06e-8 on the block given, its top made by the
+    // boolean; about 5 times as much allowed for other platforms; the 1e-9 of the fillet is
+    // checked through OCCT)
+    ASSERT_NEAR(volume(m, rs), closed, 1e-7);
+}
+
+namespace
+{
+    /// The planar face bounded by the polygon p (counter-clockwise about its normal).
+    FaceId polygon(Model<T> &m, const std::vector<point<T, 3>> &p)
+    {
+        std::vector<EdgeId> e;
+        for (std::size_t k = 0; k < p.size(); ++k)
+            e.push_back(line(m, p[k], p[(k + 1) % p.size()]));
+        const auto n = cross(p[1] - p[0], p[2] - p[0]), x = p[1] - p[0];
+        return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{p[0], n / norm(n), x / norm(x)}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+    }
+
+    /// The faces given sewn into a solid.
+    SolidId sewn_solid(Model<T> &m, const std::vector<FaceId> &faces, T tol = 1e-9)
+    {
+        SewOptions<T> so;
+        so.tol = tol;
+        const auto sewn = unwrap(sew(m, faces, so));
+        return unwrap(make_solid(m, sewn.shells.front()));
+    }
+
+    /// A stadium rib of draft a (its flanks and its half cones nearer at the top), half width yt at its top z = h, the
+    /// centres of its ends at x = 0 and x = L; `cone`: the surface of an end (round x = L when `right`), its half
+    /// widths yb at z = 0 and yt at z = h.
+    SolidId drafted_stadium(Model<T> &m, T L, T yt, T h, T a, const std::function<std::shared_ptr<Surface<T, 3>>(bool right, T yb)> &cone = {})
+    {
+        const T yb = yt + h * std::tan(a);
+        auto end = [&](bool right) -> std::shared_ptr<Surface<T, 3>> {
+            if (cone)
+                return cone(right, yb);
+            return std::make_shared<ConicalSurface<T>>(yb, -a, ax2<T, 3>{{{right ? L : 0., 0., 0.}, Z, right ? X : T(-1) * X}}, std::array<T, 4>{-pi / 2., pi / 2., 0., h});
+        };
+        auto flat = [&](T y, T z) {
+            const auto e = stadium(m, L, y, z);
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        };
+        const std::vector<FaceId> faces{polygon(m, {{0., -yb, 0.}, {L, -yb, 0.}, {L, -yt, h}, {0., -yt, h}}), polygon(m, {{L, yb, 0.}, {0., yb, 0.}, {0., yt, h}, {L, yt, h}}),
+                                        unwrap(make_face(m, end(true))), unwrap(make_face(m, end(false))), flat(yt, h), flat(yb, 0.)};
+        return sewn_solid(m, faces);
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_drafted)
+{
+    // a stadium rib with a draft of 8 degrees, its ends half cones (the same draft): the cylinder
+    // of radius (w / 2) cos a / (1 - sin a) and two pieces of its sphere between a great circle and
+    // the small circle where the ball touches the cone, r sin a above its centre; the volume taken
+    // off L 2 r^2 (tan b - b) + 2 pi r^3 (1 - sin a)^2 / (6 (1 + sin a)), b = pi / 4 - a / 2
+    const T L = 2., yt = 0.25, h = 1., a = 8. * pi / 180.;
+    Model<T> m;
+    const auto s = drafted_stadium(m, L, yt, h, a);
+    expect_valid(m, s);
+    const T yb = yt + h * std::tan(a);
+    const T given = (yb + yt) * h * L + pi * h * (yb * yb + yb * yt + yt * yt) / 3.;
+    MESSAGE(std::setprecision(17) << "drafted stadium: volume " << volume(m, s) << ", closed form " << given);
+    const auto f = std::array<FaceId, 3>{face_near(m, s, {1., -(yt + yb) / 2., h / 2.}), face_near(m, s, {1., 0., h}), face_near(m, s, {1., (yt + yb) / 2., h / 2.})};
+    const auto res = full_round_of(m, s, f, tight());
+    if (!res)
+        MESSAGE(res.error().message);
+    const auto rs = unwrap(res);
+    expect_valid(m, rs);
+    ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+    ASSERT_EQ(faces_on<CylindricalSurface<T>>(m, rs).size(), 1u);
+    const T r = yt * std::cos(a) / (1. - std::sin(a)), b = pi / 4. - a / 2.;
+    const T taken = L * 2. * r * r * (std::tan(b) - b) + 2. * pi * r * r * r * (1. - std::sin(a)) * (1. - std::sin(a)) / (6. * (1. + std::sin(a)));
+    MESSAGE(std::setprecision(17) << "drafted stadium: volume " << volume(m, rs) << ", closed form " << given - taken << ", taken " << volume(m, s) - volume(m, rs) << " / " << taken);
+    ASSERT_NEAR(volume(m, rs), given - taken, 1e-9);
+}
+
+TEST(tests_brep_full_round, rounded_end_sloped_top)
+{
+    // a stadium rib whose top slopes along it (z = 1.2 - 0.1 x) before vertical half cylinders:
+    // the last ball, centred on the axis of an end face, is not the station at the vertex of the
+    // guide (t* past it at the high end, short of it at the low end); the cylinder and the
+    // spheres exact
+    const T L = 2., r = 0.25, s0 = 0.1;
+    Model<T> m;
+    const auto rib = prism_z(m, stadium(m, L, r, 0.), 0., 2.);
+    auto z_at = [&](T x) { return 1.2 - s0 * x; };
+    const auto pf = polygon(m, {{-1., -1., z_at(-1.)}, {L + 1., -1., z_at(L + 1.)}, {L + 1., -1., 5.}, {-1., -1., 5.}});
+    const auto above = solid_of(m, make_prism(m, pf, point<T, 3>{0., 2., 0.}));
+    const auto s = unwrap(cut(m, ShapeId{rib}, ShapeId{above})).solids.front();
+    expect_valid(m, s);
+    const auto f = std::array<FaceId, 3>{face_near(m, s, {1., -r, 0.5}), face_near(m, s, {1., 0., z_at(1.)}), face_near(m, s, {1., r, 0.5})};
+    for (const auto &g : f)
+        ASSERT_TRUE(g.valid());
+    const auto g = unwrap(full_round_geometry(m, s, f[0], f[1], f[2], tight()));
+    ASSERT_EQ(g.caps.size(), 2u);
+    for (const auto &c : g.caps)
+    {
+        const auto centre = g.spine->value(c.t);
+        MESSAGE("cap at t " << c.t << " (guide " << g.t1 << ", " << g.t2 << "): centre " << centre[0] << " " << centre[1] << " " << centre[2]);
+        ASSERT_NEAR(std::abs(centre[0] - L / 2.), L / 2., 1e-9);
+        ASSERT_GT(std::min(std::abs(c.t - g.t1), std::abs(c.t - g.t2)), 1e-3);
+    }
+    const auto res = full_round_of(m, s, f, tight());
+    if (!res)
+        MESSAGE(res.error().message);
+    const auto rs = unwrap(res);
+    expect_valid(m, rs);
+    ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+    ASSERT_EQ(n_faces(m, rs), n_faces(m, s) + 2);
+    MESSAGE(std::setprecision(17) << "sloped top: taken " << volume(m, s) - volume(m, rs));
+}
+
+TEST(tests_brep_full_round, rounded_end_tapered_tip)
+{
+    // a rib narrowing from 0.6 wide at x = 0 to a tip rounded by a half cylinder of radius 0.15
+    // round (2, 0), tangent to both flanks (171 degrees of the circle: the flanks touch it ahead
+    // of its centre); a rib widening from 0.1 to a bulb of radius 0.3 round (1, 0) (209 degrees,
+    // more than a half turn; code review of PR 6). The radius of the ball varies to the end, the
+    // section of the last ball a small circle; the cone of the fillet and the sphere of the tip exact
+    for (const auto &[L, w0, rho, turn] : {std::array<T, 4>{2., 0.6, 0.15, 171.4}, std::array<T, 4>{1., 0.1, 0.3, 209.1}})
+    {
+        INFO("tip of radius " << rho);
+        const T h = 1.;
+        Model<T> m;
+        // the points where the flanks from (0, -+w0/2) touch the circle
+        auto touch = [&](T sgn) {
+            const point<T, 3> q{0., sgn * w0 / 2., 0.}, c{L, 0., 0.};
+            const T d = norm(q - c), th = std::atan2(q[1] - c[1], q[0] - c[0]);
+            return th - sgn * std::acos(rho / d);
+        };
+        const T p1 = touch(-1.), p2 = touch(1.) + (touch(1.) < p1 ? 2. * pi : 0.);
+        MESSAGE("tip of radius " << rho << ": " << (p2 - p1) * 180. / pi << " degrees");
+        ASSERT_NEAR((p2 - p1) * 180. / pi, turn, 0.1);
+        const point<T, 3> c{L, 0., 0.};
+        auto on = [&](T phi) { return c + rho * point<T, 3>{std::cos(phi), std::sin(phi), 0.}; };
+        const auto s = prism_z(m, {line(m, {0., -w0 / 2., 0.}, on(p1)), arc_edge(m, rho, c, p1, p2), line(m, on(p2), {0., w0 / 2., 0.}), line(m, {0., w0 / 2., 0.}, {0., -w0 / 2., 0.})},
+                               0., h);
+        expect_valid(m, s);
+        const auto mid = (point<T, 3>{0., -w0 / 2., 0.} + on(p1)) / 2.;
+        const auto f = std::array<FaceId, 3>{face_near(m, s, {mid[0], mid[1], h / 2.}), face_near(m, s, {L / 2., 0., h}), face_near(m, s, {mid[0], -mid[1], h / 2.})};
+        for (const auto &g : f)
+            ASSERT_TRUE(g.valid());
+        const auto g = unwrap(full_round_geometry(m, s, f[0], f[1], f[2], tight()));
+        ASSERT_EQ(g.caps.size(), 1u);
+        const auto centre = g.spine->value(g.caps.front().t);
+        ASSERT_NEAR(norm(centre - point<T, 3>{L, 0., h - rho}), 0., 1e-9);
+        ASSERT_NEAR(g.caps.front().sphere->radius(), rho, 1e-9);
+        const auto res = full_round_of(m, s, f, tight());
+        if (!res)
+            MESSAGE(res.error().message);
+        const auto rs = unwrap(res);
+        expect_valid(m, rs);
+        ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 1u);
+        ASSERT_EQ(faces_on<ConicalSurface<T>>(m, rs).size(), 1u);
+        ASSERT_EQ(n_faces(m, rs), n_faces(m, s) + 1);
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_curved_rib)
+{
+    // a rib along a quarter of a circle of radius 2 (flanks on coaxial cylinders, w = 0.4), its
+    // ends half cylinders: the quarter of a torus and a quarter of a sphere at each end, exact;
+    // the volume by Pappus and pi r^3 / 6 at each end
+    Model<T> m;
+    const T w = 0.4, h = 1., R = 2., r = w / 2.;
+    const point<T, 3> O{0., 0., 0.};
+    const auto s = prism_z(m, {arc_edge(m, R - r, O, 0., pi / 2.), arc_edge(m, r, {0., R, 0.}, pi / 2., 3. * pi / 2.), arc_edge(m, R + r, O, 0., pi / 2.),
+                               arc_edge(m, r, {R, 0., 0.}, pi, 2. * pi)},
+                           0., h);
+    expect_valid(m, s);
+    const T c = std::cos(pi / 4.), sn = std::sin(pi / 4.);
+    const auto f = std::array<FaceId, 3>{face_near(m, s, {(R - r) * c, (R - r) * sn, h / 2.}), face_near(m, s, {R * c, R * sn, h}), face_near(m, s, {(R + r) * c, (R + r) * sn, h / 2.})};
+    for (const auto &g : f)
+        ASSERT_TRUE(g.valid());
+    const auto res = full_round_of(m, s, f, tight());
+    if (!res)
+        MESSAGE(res.error().message);
+    const auto rs = unwrap(res);
+    expect_valid(m, rs);
+    ASSERT_EQ(faces_on<ToroidalSurface<T>>(m, rs).size(), 1u);
+    ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+    const T given = (pi / 4. * ((R + r) * (R + r) - (R - r) * (R - r)) + pi * r * r) * h;
+    const T expected = given - (pi / 2.) * corner_area(r) * 2. * R - pi * r * r * r / 3.;
+    MESSAGE(std::setprecision(17) << "curved rib, rounded ends: volume " << volume(m, rs) << ", closed form " << expected);
+    ASSERT_NEAR(volume(m, rs), expected, 1e-9);
+}
+
+TEST(tests_brep_full_round, rounded_end_of_a_bspline)
+{
+    // the drafted stadium rib with its ends rational B-splines (an import: a half cylinder, a
+    // half cone of 8 degrees), the same as the primitives: built, the caps exact spheres, the
+    // volumes of the primitive ends
+    for (const T deg : {0., 8.})
+    {
+        INFO("draft " << deg);
+        const T L = 2., yt = 0.25, h = 1., a = deg * pi / 180.;
+        Model<T> m;
+        auto ends = [&](bool right, T yb) -> std::shared_ptr<Surface<T, 3>> {
+            return std::make_shared<BSSurfaceRational<T, 3>>(build_cone<T>(yb, -a, ax2<T, 3>{{{right ? L : 0., 0., 0.}, Z, right ? X : T(-1) * X}}, 0., h, -pi / 2., pi / 2.));
+        };
+        const auto s = drafted_stadium(m, L, yt, h, a, ends);
+        expect_valid(m, s);
+        ASSERT_EQ((faces_on<BSSurfaceRational<T, 3>>(m, s).size()), 2u);
+        const T yb = yt + h * std::tan(a);
+        const auto f = std::array<FaceId, 3>{face_near(m, s, {1., -(yt + yb) / 2., h / 2.}), face_near(m, s, {1., 0., h}), face_near(m, s, {1., (yt + yb) / 2., h / 2.})};
+        const auto res = full_round_of(m, s, f, tight());
+        if (!res)
+            MESSAGE(res.error().message);
+        const auto rs = unwrap(res);
+        expect_valid(m, rs);
+        ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+        const T given = (yb + yt) * h * L + pi * h * (yb * yb + yb * yt + yt * yt) / 3.;
+        const T r = yt * std::cos(a) / (1. - std::sin(a)), b = pi / 4. - a / 2.;
+        const T taken = L * 2. * r * r * (std::tan(b) - b) + 2. * pi * r * r * r * (1. - std::sin(a)) * (1. - std::sin(a)) / (6. * (1. + std::sin(a)));
+        MESSAGE(std::setprecision(17) << "B-spline ends, draft " << deg << ": volume " << volume(m, rs) << ", closed form " << given - taken);
+        ASSERT_NEAR(volume(m, rs), given - taken, 1e-9);
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_refusals)
+{
+    // refused, the model unchanged, the faces named; the advice followed (the edges of the
+    // middle face filleted at a radius under half its width) builds
+    const T L = 2., r = 0.25, h = 1.;
+    auto refused = [&](Model<T> &m, SolidId s, const std::array<FaceId, 3> &f, const std::string &why, const std::vector<FaceId> &named, bool advice = true) {
+        for (const auto &g : f)
+            ASSERT_TRUE(g.valid());
+        const auto before = census(m);
+        const auto res = full_round_of(m, s, f);
+        expect_refused(res, BuildErrc::NonGeneric, why);
+        ASSERT_EQ(census(m), before);
+        for (const auto &g : named)
+            ASSERT_TRUE(std::ranges::contains(res.error().shapes, ShapeId{g}));
+        if (!advice)
+            return;
+        ASSERT_NE(res.error().message.find("fillet the edges of the middle face instead"), std::string::npos);
+        const auto edges = explore<EdgeId>(m, ShapeId{f[1]});
+        const auto filleted = fillet(m, s, edges, 0.4 * r);
+        INFO((filleted ? std::string{} : filleted.error().message));
+        ASSERT_TRUE(filleted.has_value());
+        expect_valid(m, *filleted);
+    };
+    // an end tangent to the first flank only (a D: an arc from the flank to the second flank,
+    // sharp there)
+    {
+        Model<T> m;
+        // (an arc of radius 0.4 from the first flank, meeting the second one at 0.25 rad from it)
+        const T rho = 0.4, yc = -r + rho, a2 = std::asin((r - yc) / rho), x2 = L + rho * std::cos(a2);
+        const auto d = std::make_shared<EllipseCurve<T>>(rho, rho, ax2<T, 3>{{{L, yc, 0.}, Z, X}}, -pi / 2., a2);
+        const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{d})), line(m, {x2, r, 0.}, {0., r, 0.}),
+                                   line(m, {0., r, 0.}, {0., -r, 0.})},
+                               0., h);
+        const auto f = rib_faces(m, s, r, h);
+        const auto end = face_near(m, s, d->value(0.) + point<T, 3>{0., 0., h / 2.});
+        refused(m, s, f, "an end face tangent to one side only", {f[1], end, f[0]});
+    }
+    // an end tangent to both flanks but skewed (a B-spline from (L, -r) to (L + 0.1, r)): not
+    // coaxial with the last ball
+    {
+        Model<T> m;
+        const auto d = std::make_shared<BSCurve<T, 3>>(points_vector<T, 3>{{L, -r, 0.}, {L + 0.3, -r, 0.}, {L + 0.4, r, 0.}, {L + 0.1, r, 0.}}, std::vector<T>{0., 0., 0., 0., 1., 1., 1., 1.}, 3);
+        const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{d})), line(m, {L + 0.1, r, 0.}, {0., r, 0.}),
+                                   line(m, {0., r, 0.}, {0., -r, 0.})},
+                               0., h);
+        const auto f = rib_faces(m, s, r, h);
+        refused(m, s, f, "a rounded end not coaxial with the last ball", {f[1], f[2]});
+    }
+    // a half ellipse tangent to both flanks (0.4 or 0.3 along the rib): the ball does not touch it
+    // along a circle, far off it (more than 5 % of its radius): the refusal says a rounded end does
+    // not apply, without advising to raise tol (usage report of the guide: 0.05 for 0.3)
+    for (const T ax : {0.4, 0.3})
+    {
+        INFO("half ellipse " << ax);
+        Model<T> m;
+        auto ends = [&](bool right, T) -> std::shared_ptr<Surface<T, 3>> {
+            if (!right)
+                return std::make_shared<CylindricalSurface<T>>(r, ax2<T, 3>{{{0., 0., 0.}, Z, T(-1) * X}}, std::array<T, 4>{-pi / 2., pi / 2., 0., h});
+            return std::make_shared<BSSurfaceRational<T, 3>>(build_extrusion(build_ellipse_arc<T>(ax, r, -pi / 2., pi / 2., ax2<T, 3>{{{L, 0., 0.}, Z, X}}), point<T, 3>{0., 0., h}));
+        };
+        // (the top bounded by the half ellipse: sewn from the faces)
+        const auto top_end = std::make_shared<EllipseCurve<T>>(ax, r, ax2<T, 3>{{{L, 0., h}, Z, X}}, -pi / 2., pi / 2.);
+        const auto bottom_end = std::make_shared<EllipseCurve<T>>(ax, r, ax2<T, 3>{{{L, 0., 0.}, Z, X}}, -pi / 2., pi / 2.);
+        auto flat = [&](T z, const std::shared_ptr<EllipseCurve<T>> &c) {
+            const std::vector<EdgeId> e{line(m, {0., -r, z}, {L, -r, z}), unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{c})), line(m, {L, r, z}, {0., r, z}),
+                                        arc_edge(m, r, {0., 0., z}, pi / 2., 3. * pi / 2.)};
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        };
+        const auto s = sewn_solid(m, {polygon(m, {{0., -r, 0.}, {L, -r, 0.}, {L, -r, h}, {0., -r, h}}), polygon(m, {{L, r, 0.}, {0., r, 0.}, {0., r, h}, {L, r, h}}),
+                                      unwrap(make_face(m, ends(true, r))), unwrap(make_face(m, ends(false, r))), flat(h, top_end), flat(0., bottom_end)});
+        expect_valid(m, s);
+        refused(m, s, rib_faces(m, s, r, h), "a rounded end the last ball does not touch along a circle", {});
+        const auto res = full_round_of(m, s, rib_faces(m, s, r, h));
+        ASSERT_NE(res.error().message.find("a rounded end does not apply"), std::string::npos);
+        ASSERT_EQ(res.error().message.find("raise tol"), std::string::npos);
+    }
+    // the end face cut above the centre of the last ball (a pad under the end, up to z = 0.85):
+    // the circle where the ball touches it would leave it
+    {
+        Model<T> m;
+        const auto rib = prism_z(m, stadium(m, L, r, 0.), 0., h);
+        const auto pad = prism_z(m, {line(m, {L, -1., 0.}, {L + 1., -1., 0.}), line(m, {L + 1., -1., 0.}, {L + 1., 1., 0.}), line(m, {L + 1., 1., 0.}, {L, 1., 0.}), line(m, {L, 1., 0.}, {L, -1., 0.})},
+                                 0., 0.85);
+        const auto s = unwrap(fuse(m, ShapeId{rib}, ShapeId{pad})).solids.front();
+        expect_valid(m, s);
+        refused(m, s, rib_faces(m, s, r, h), "the circle where the last ball touches the end face leaves it", {});
+    }
+    // a rounded end of two faces (the half cylinder in two quarters): unify_faces first, then built
+    {
+        Model<T> m;
+        const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), arc_edge(m, r, {L, 0., 0.}, -pi / 2., 0.), arc_edge(m, r, {L, 0., 0.}, 0., pi / 2.), line(m, {L, r, 0.}, {0., r, 0.}),
+                                   arc_edge(m, r, {0., 0., 0.}, pi / 2., 3. * pi / 2.)},
+                               0., h);
+        const auto f = rib_faces(m, s, r, h);
+        refused(m, s, f, "a rounded end of several faces (not handled): unify them first (unify_faces)", {f[1]}, false);
+        auto uses = m.shell(m.solid(s).outer).faces;
+        const auto rep = unify_faces(m, uses, 1e-6);
+        MESSAGE("unify: " << n_faces(m, s) << " faces, merged " << rep.faces_merged << ", edges joined " << rep.edges_joined);
+        expect_valid(m, s);
+        const auto rs = unwrap(full_round_of(m, s, rib_faces(m, s, r, h), tight()));
+        expect_valid(m, rs);
+        ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+        ASSERT_NEAR(volume(m, rs), (2. * L * r + pi * r * r) * h - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.), 1e-9);
+    }
+    // an end of two faces, one coplanar with the second flank (the D end, the flank drawn in two
+    // edges): the refusal promises a rounded end only if the face unified is tangent to both
+    // sides; unified, it is tangent to one only, refused as such (usage report of the guide)
+    {
+        Model<T> m;
+        const T rho = 0.4, yc = -r + rho, a2 = std::asin((r - yc) / rho), x2 = L + rho * std::cos(a2);
+        const auto d = std::make_shared<EllipseCurve<T>>(rho, rho, ax2<T, 3>{{{L, yc, 0.}, Z, X}}, -pi / 2., a2);
+        const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{d})), line(m, {x2, r, 0.}, {L, r, 0.}),
+                                   line(m, {L, r, 0.}, {0., r, 0.}), arc_edge(m, r, {0., 0., 0.}, pi / 2., 3. * pi / 2.)},
+                               0., h);
+        auto sides = [&] {
+            const auto f = rib_faces(m, s, r, h);
+            // (the second flank: its face at x = 0)
+            const auto f2 = face_near(m, s, {L / 2., r, h / 2.});
+            return std::array<FaceId, 3>{f[0], f[1], f2};
+        };
+        const auto res = full_round_of(m, s, sides());
+        expect_refused(res, BuildErrc::NonGeneric, "a rounded end of several faces (not handled): unify them first (unify_faces)");
+        ASSERT_NE(res.error().message.find("a rounded end if it is tangent to both sides"), std::string::npos);
+        auto uses = m.shell(m.solid(s).outer).faces;
+        unify_faces(m, uses, 1e-6);
+        expect_refused(full_round_of(m, s, sides()), BuildErrc::NonGeneric, "an end face tangent to one side only");
+    }
+}
+
+TEST(tests_brep_full_round, end_face_met_along_two_edges)
+{
+    // a straight rib whose top meets its flat end face x = 0 along two edges (a vertex in the
+    // middle of that edge, sewn so: refused by PR 3 as a prow, the end being one face): a free end
+    // all the same (PR 6), the volume of the rib without that vertex
+    const T L = 2., r = 0.25, h = 1.;
+    Model<T> m;
+    const auto s = sewn_solid(m, {polygon(m, {{0., -r, 0.}, {L, -r, 0.}, {L, -r, h}, {0., -r, h}}), polygon(m, {{L, r, 0.}, {0., r, 0.}, {0., r, h}, {L, r, h}}),
+                                  polygon(m, {{0., -r, h}, {L, -r, h}, {L, r, h}, {0., r, h}, {0., 0., h}}), polygon(m, {{L, -r, 0.}, {L, r, 0.}, {L, r, h}, {L, -r, h}}),
+                                  polygon(m, {{0., r, 0.}, {0., -r, 0.}, {0., -r, h}, {0., 0., h}, {0., r, h}}), polygon(m, {{0., -r, 0.}, {0., r, 0.}, {L, r, 0.}, {L, -r, 0.}})});
+    expect_valid(m, s);
+    const auto f = rib_faces(m, s, r, h);
+    ASSERT_EQ(explore<EdgeId>(m, ShapeId{f[1]}).size(), 5u);
+    const auto rs = unwrap(full_round_of(m, s, f, tight()));
+    expect_valid(m, rs);
+    ASSERT_EQ(n_faces(m, rs), n_faces(m, s));
+    ASSERT_NEAR(volume(m, rs), 2. * r * L * h - 2. * r * r * (1. - pi / 4.) * L, 1e-9);
+}
+
+namespace
+{
+    /// The number after `key` in `text` (a refusal), or none.
+    std::optional<T> number_after(const std::string &text, const std::string &key)
+    {
+        const auto at = text.find(key);
+        if (at == std::string::npos)
+            return std::nullopt;
+        std::size_t used{};
+        try
+        {
+            const T x = std::stod(text.substr(at + key.size()), &used);
+            return used > 0 ? std::optional<T>{x} : std::nullopt;
+        }
+        catch (const std::exception &)
+        {
+            return std::nullopt;
+        }
+    }
+
+    /**
+     * The full round of f on s, the advice of its refusals followed to the letter: angular_tol and
+     * tol raised by 5 % over the values they give ("raise angular_tol over X", "raise tol over
+     * G", "raise angular_tol over A and tol over G"); the solid and the number of refusals followed, none if a refusal gives no value to
+     * follow (after 4 at most).
+     */
+    std::optional<std::pair<SolidId, int>> follow_advice(Model<T> &m, SolidId s, const std::array<FaceId, 3> &f, FilletOptions<T> o)
+    {
+        for (int step = 0; step < 5; ++step)
+        {
+            const auto before = census(m);
+            const auto res = full_round_of(m, s, f, o);
+            if (res)
+                return std::pair{*res, step};
+            REQUIRE(census(m) == before);
+            const auto &msg = res.error().message;
+            MESSAGE("  refused (angular_tol " << o.angular_tol << ", tol " << o.tol << "): " << msg);
+            const auto a = number_after(msg, "raise angular_tol over ");
+            auto g = number_after(msg, "raise tol over ");
+            if (!g)
+                g = number_after(msg, " and tol over ");
+            if (!a && !g)
+                return std::nullopt;
+            if (a)
+                o.angular_tol = 1.05 * *a;
+            if (g)
+                o.tol = 1.05 * *g;
+        }
+        return std::nullopt;
+    }
+
+    /// The right end of a rib or of a keyway (x = L): an arc through (L, -+r) round (L - eps, 0), at the sine sn from the sides there; scaled by S.
+    struct KinkedEnd
+    {
+        T eps, rho, a;
+        KinkedEnd(T r, T sn) : eps{sn * r / std::sqrt(T(1) - sn * sn)}, rho{std::hypot(eps, r)}, a{std::atan2(r, eps)} {}
+    };
+
+    /// A rib (L = 2, r = 0.25, h = 1) with a flat left end and the kinked right end, scaled by S: the solid, its flanks and top.
+    std::pair<SolidId, std::array<FaceId, 3>> kinked_rib(Model<T> &m, T S, T sn)
+    {
+        const T L = 2. * S, r = 0.25 * S, h = S;
+        const KinkedEnd k{r, sn};
+        const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), arc_edge(m, k.rho, {L - k.eps, 0., 0.}, -k.a, k.a), line(m, {L, r, 0.}, {0., r, 0.}),
+                                   line(m, {0., r, 0.}, {0., -r, 0.})},
+                               0., h);
+        return {s, rib_faces(m, s, r, h)};
+    }
+
+    /// A keyway (a block 4 x 2 x 1, a stadium slot L = 2, r = 0.25, 0.4 deep), its right end kinked, scaled by S, sewn: the solid, the flanks and the bottom of the slot.
+    std::pair<SolidId, std::array<FaceId, 3>> kinked_keyway(Model<T> &m, T S, T sn)
+    {
+        const T L = 2. * S, r = 0.25 * S, zf = 0.6 * S, zt = S, x0 = -S, x1 = 3. * S, y1 = S;
+        const KinkedEnd k{r, sn};
+        auto slot = [&](T z) {
+            return std::vector<EdgeId>{line(m, {0., -r, z}, {L, -r, z}), arc_edge(m, k.rho, {L - k.eps, 0., z}, -k.a, k.a), line(m, {L, r, z}, {0., r, z}),
+                                       arc_edge(m, r, {0., 0., z}, pi / 2., 3. * pi / 2.)};
+        };
+        const auto plane = [&](T z) { return std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-10. * S, 10. * S, -10. * S, 10. * S}); };
+        const std::vector<EdgeId> outer{line(m, {x0, -y1, zt}, {x1, -y1, zt}), line(m, {x1, -y1, zt}, {x1, y1, zt}), line(m, {x1, y1, zt}, {x0, y1, zt}),
+                                        line(m, {x0, y1, zt}, {x0, -y1, zt})};
+        const auto top = unwrap(make_face(m, plane(zt), unwrap(make_wire(m, outer)), std::vector<WireId>{unwrap(make_wire(m, slot(zt)))}));
+        const auto floor = unwrap(make_face(m, plane(zf), unwrap(make_wire(m, slot(zf)))));
+        const auto right = unwrap(make_face(m, std::shared_ptr<Surface<T, 3>>{std::make_shared<CylindricalSurface<T>>(
+                                                   k.rho, ax2<T, 3>{{{L - k.eps, 0., 0.}, Z, X}}, std::array<T, 4>{-k.a, k.a, zf, zt})}));
+        const auto left = unwrap(make_face(m, std::shared_ptr<Surface<T, 3>>{std::make_shared<CylindricalSurface<T>>(
+                                                  r, ax2<T, 3>{{{0., 0., 0.}, Z, T(-1) * X}}, std::array<T, 4>{-pi / 2., pi / 2., zf, zt})}));
+        const auto s = sewn_solid(m,
+                                  {polygon(m, {{x0, -y1, 0.}, {x1, -y1, 0.}, {x1, -y1, zt}, {x0, -y1, zt}}), polygon(m, {{x1, -y1, 0.}, {x1, y1, 0.}, {x1, y1, zt}, {x1, -y1, zt}}),
+                                   polygon(m, {{x1, y1, 0.}, {x0, y1, 0.}, {x0, y1, zt}, {x1, y1, zt}}), polygon(m, {{x0, y1, 0.}, {x0, -y1, 0.}, {x0, -y1, zt}, {x0, y1, zt}}),
+                                   polygon(m, {{x0, -y1, 0.}, {x0, y1, 0.}, {x1, y1, 0.}, {x1, -y1, 0.}}), top, floor, right, left,
+                                   polygon(m, {{0., -r, zf}, {L, -r, zf}, {L, -r, zt}, {0., -r, zt}}), polygon(m, {{L, r, zf}, {0., r, zf}, {0., r, zt}, {L, r, zt}})},
+                                  1e-9 * S);
+        return {s, rib_faces(m, s, r, zf)};
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_nearly_tangent)
+{
+    // code review of PR 6: an end face tangent to the sides within angular_tol is a rounded end
+    // (it was within 1e-6 only); one nearly tangent beyond it, whose free end is ill posed, is
+    // refused naming it; one clearly oblique (3e-2) stays a free end. The advice of the refusals
+    // followed to the letter (`follow_advice`: angular_tol, then tol, over the angle and the gap
+    // they show; second code review: the largest gap over the arc, its ends too, shown with 3
+    // significant digits, one step per refusal), on a rib and on a keyway (concave), at the scales
+    // 1, 100 and 1000, angular_tol 1e-5 (the default) and 1e-7: built, the end rounded
+    for (const T S : {1., 100., 1000.})
+        for (const bool keyway : {false, true})
+            for (const auto &[atol, sn] : {std::pair{1e-5, 3e-6}, std::pair{1e-5, 9e-6}, std::pair{1e-5, 3e-4}, std::pair{1e-5, 3e-3}, std::pair{1e-7, 3e-6}})
+            {
+                const std::string what = keyway ? "keyway" : "rib";
+                INFO("scale " << S << ", " << what << ", angular_tol " << atol << ", sine " << sn);
+                MESSAGE("scale " << S << ", " << what << ", angular_tol " << atol << ", sine " << sn);
+                Model<T> m;
+                const auto [s, f] = keyway ? kinked_keyway(m, S, sn) : kinked_rib(m, S, sn);
+                expect_valid(m, s);
+                for (const auto &g : f)
+                    ASSERT_TRUE(g.valid());
+                FilletOptions<T> o;
+                o.angular_tol = atol;
+                o.tol = 1e-6 * S;
+                const auto first = full_round_of(m, s, f, o);
+                if (sn > atol)
+                {
+                    // nearly tangent: refused naming the end, the model unchanged
+                    ASSERT_FALSE(first.has_value());
+                    // (first what the caller acts on, its values and the current angular_tol, then the free end)
+                    ASSERT_TRUE(first.error().message.starts_with("fillet_full_round: an end face nearly tangent to both sides (the sine of its angle with them "));
+                    ASSERT_NE(first.error().message.find(std::format("over angular_tol = {:.3g})", atol)), std::string::npos);
+                    ASSERT_NE(first.error().message.find("(its free end: "), std::string::npos);
+                    ASSERT_TRUE(std::ranges::contains(first.error().shapes, ShapeId{f[1]}));
+                }
+                const auto built = follow_advice(m, s, f, o);
+                ASSERT_TRUE(built.has_value());
+                expect_valid(m, built->first);
+                // (the left end of the keyway rounded too, exactly)
+                ASSERT_EQ(faces_on<SphericalSurface<T>>(m, built->first).size(), keyway ? 2u : 1u);
+                // (one refusal at most: the angle and the gap given together, usage report of the guide)
+                ASSERT_LE(built->second, 1);
+            }
+    // a few degrees or less from tangent, beyond the window of PR 6 (1e-2): a free end, which
+    // fails there; its refusal names the end face nearly tangent (second code review of PR 6)
+    for (const auto &[S, sn] : {std::pair{1., 1.01e-2}, std::pair{100., 3e-2}})
+    {
+        INFO("scale " << S << ", sine " << sn);
+        Model<T> m;
+        const auto [s, f] = kinked_rib(m, S, sn);
+        // (the default tolerances: at the scale 100 the blend is large against approx_tol)
+        const auto res = full_round_of(m, s, f);
+        ASSERT_FALSE(res.has_value());
+        MESSAGE(res.error().message);
+        ASSERT_NE(res.error().message.find("nearly tangent to both sides"), std::string::npos);
+        // (the advice followed: rounded, as loose as the end face is off the circle)
+        const auto built = follow_advice(m, s, f, FilletOptions<T>{});
+        ASSERT_TRUE(built.has_value());
+        expect_valid(m, built->first);
+        ASSERT_EQ(faces_on<SphericalSurface<T>>(m, built->first).size(), 1u);
+        ASSERT_EQ(built->second, 1);
+    }
+    // clearly oblique: a free end
+    Model<T> m;
+    const auto [s, f] = kinked_rib(m, 1., 3e-2);
+    const auto rs = unwrap(full_round_of(m, s, f));
+    expect_valid(m, rs);
+    ASSERT_TRUE(faces_on<SphericalSurface<T>>(m, rs).empty());
+}
+
+TEST(tests_brep_full_round, rounded_end_vertex_off_the_end_face)
+{
+    // second code review of PR 6: an end face tangent to the first flank, within angular_tol of
+    // the second, its vertex there delta = sn r past the station of the other (an arc of radius
+    // rr, tangent to the first flank): a rounded end, its circle meeting the end face within tol
+    // but its end P2 off the surface of the end face by about delta. The pcurve of the circle on
+    // the end face fitted within its gap measured at its ends too (it was at its 9 inner points
+    // only: refused "no pcurve on it"); valid, the sphere G1 with the end face
+    const T L = 2., r = 0.25, h = 1.;
+    for (const T sn : {5e-7, 9e-7, 2e-6, 3e-6})
+    {
+        INFO("sine " << sn);
+        Model<T> m;
+        T rr = r;
+        for (int i = 0; i < 50; ++i)
+            rr = r + (sn * rr) * (sn * rr) / (4. * r);
+        const T dd = sn * rr, a2 = std::atan2(r - (-r + rr), dd);
+        const point<T, 3> c{L, -r + rr, 0.};
+        const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), arc_edge(m, rr, c, -pi / 2., a2), line(m, {L + dd, r, 0.}, {0., r, 0.}), line(m, {0., r, 0.}, {0., -r, 0.})},
+                               0., h);
+        const auto f = rib_faces(m, s, r, h);
+        const auto res = full_round_of(m, s, f);
+        if (!res)
+            MESSAGE(res.error().message);
+        ASSERT_TRUE(res.has_value());
+        expect_valid(m, *res);
+        ASSERT_EQ(faces_on<SphericalSurface<T>>(m, *res).size(), 1u);
+        const auto g = unwrap(full_round_geometry(m, s, f[0], f[1], f[2]));
+        ASSERT_EQ(g.caps.size(), 1u);
+        const auto &cap = g.caps.front();
+        const auto [u1, u2] = cap.arc->bounds();
+        const auto C = g.spine->value(cap.t);
+        const auto &srf = *m.face(cap.face).surface;
+        for (int i = 1; i < 8; ++i)
+        {
+            const auto X = cap.arc->value(u1 + (u2 - u1) * T(i) / T(8));
+            const auto y = extrema_surf_pnt(srf, X, 1e-12, std::array<std::size_t, 2>{10, 10});
+            ASSERT_LE(norm(cross(normal_direction(srf, y[0], y[1]), (X - C) / norm(X - C))), 1e-5);
+        }
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_refusal_of_the_other_end)
+{
+    // second code review of PR 6: the left end rounded but its circle 2.25e-6 off the end face
+    // (beyond tol), the right end nearly tangent (3e-3): the refusal is that of the left end, its
+    // message and entities kept (the indication of a nearly tangent end added only to a refusal
+    // naming that end)
+    const T L = 2., r = 0.25, h = 1.;
+    Model<T> m;
+    const KinkedEnd left{r, 9e-6}, right{r, 3e-3};
+    const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), arc_edge(m, right.rho, {L - right.eps, 0., 0.}, -right.a, right.a), line(m, {L, r, 0.}, {0., r, 0.}),
+                               arc_edge(m, left.rho, {left.eps, 0., 0.}, pi - left.a, pi + left.a)},
+                           0., h);
+    const auto f = rib_faces(m, s, r, h);
+    const auto left_face = face_near(m, s, {left.eps - left.rho, 0., h / 2.});
+    ASSERT_TRUE(left_face.valid());
+    const auto before = census(m);
+    const auto res = full_round_of(m, s, f);
+    expect_refused(res, BuildErrc::NonGeneric, "the circle is up to");
+    ASSERT_EQ(res.error().message.find("nearly tangent"), std::string::npos);
+    ASSERT_TRUE(std::ranges::contains(res.error().shapes, ShapeId{left_face}));
+    ASSERT_EQ(census(m), before);
+}
+
+TEST(tests_brep_full_round, rounded_end_of_a_fitted_bspline)
+{
+    // code review of PR 6: the stadium rib with its ends non-rational B-splines interpolated
+    // through 129 points of the half circles (an import: within 2.6e-9 of them, 2.65e-6 rad from
+    // the flanks at their vertices): rounded ends (refused before, the end faces taken as free
+    // ends), the volume of the exact ends
+    const T L = 2., yt = 0.25, h = 1.;
+    Model<T> m;
+    auto ends = [&](bool right, T yb) -> std::shared_ptr<Surface<T, 3>> {
+        points_vector<T, 3> p;
+        const T c = right ? L : 0., a0 = right ? -pi / 2. : pi / 2.;
+        for (std::size_t i = 0; i < 129; ++i)
+        {
+            const T a = a0 + pi * T(i) / T(128);
+            p.push_back({c + yb * std::cos(a), yb * std::sin(a), 0.});
+        }
+        return std::make_shared<BSSurface<T, 3>>(build_extrusion(interpolate<T, 3>(p, 3, KnotsCalcMode::CHORD_LENGTH), point<T, 3>{0., 0., h}));
+    };
+    const auto s = drafted_stadium(m, L, yt, h, 0., ends);
+    expect_valid(m, s);
+    const auto f = std::array<FaceId, 3>{face_near(m, s, {1., -yt, h / 2.}), face_near(m, s, {1., 0., h}), face_near(m, s, {1., yt, h / 2.})};
+    const auto res = full_round_of(m, s, f);
+    if (!res)
+        MESSAGE(res.error().message);
+    const auto rs = unwrap(res);
+    expect_valid(m, rs);
+    ASSERT_EQ(faces_on<SphericalSurface<T>>(m, rs).size(), 2u);
+    const T closed = (2. * L * yt + pi * yt * yt) * h - (2. * yt * yt * (1. - pi / 4.) * L + pi * yt * yt * yt / 3.);
+    MESSAGE(std::setprecision(17) << "fitted B-spline ends: volume " << volume(m, rs) << ", closed form " << closed);
+    ASSERT_NEAR(volume(m, rs), closed, 1e-8);
+}

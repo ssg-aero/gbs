@@ -158,13 +158,17 @@ namespace gbs::brep
     {
         T tol{brep_default_tolerance<T>}; ///< tolerance of the result; the contacts of a chamfer within tol / 10 of the exact ones
         T approx_tol{T(1e-5)};            ///< approximated surfaces: deviation from the exact blend
-        T angular_tol{T(1e-5)};           ///< approximated fillets: sine of the angle of their normal to that of the exact blend
+        /// approximated fillets: sine of the angle of their normal to that of the exact blend; a full
+        /// round (`fillet_full_round`): also how near tangent to both sides an end face must be to
+        /// be a rounded end, and the ball to that face along its circle
+        T angular_tol{T(1e-5)};
         IntersectOptions<T> intersect{};  ///< intersection of the offset surfaces (its tol is raised to `tol` / 10 at least)
         T extension{T(1)};                ///< length of the blend past each end of an open edge, in radius (fillet) or largest distance (chamfer)
         std::vector<Setback<T>> setbacks{}; ///< setbacks of fillets at vertex blends (`fillet` only), each at least the automatic one
         BlendSection<T> section{};          ///< the section of a fillet (`fillet`, `fillet_geometry`; not a chamfer)
-        /// asked between two edges blended and between the stages of `fillet` and `chamfer`: true
-        /// stops them (`Cancelled`, the model as it was); not by the `*_geometry` functions
+        /// asked between two edges blended and between the stages of `fillet` and `chamfer` (and of
+        /// the blend `fillet_full_round` is built on): true stops them (`Cancelled`, the model as it
+        /// was); not by the `*_geometry` functions
         StopRequested stop{};
     };
 
@@ -219,6 +223,23 @@ namespace gbs::brep
         T deviation{};                                         ///< largest gap between the pieces along it
     };
 
+    /**
+     * Where a full round ends on a face tangent to both its sides (a rounded end: the half
+     * cylinder at the end of a rib, stage 8, PR 6): the last ball, centred on the axis of that
+     * face and touching it along a circle; the fillet ends on its section at t, the face of the
+     * sphere between that section and the arc where the ball touches the end face closes it.
+     */
+    template <std::floating_point T>
+    struct BlendCap
+    {
+        T t{};                                       ///< the parameter of the blend at the last ball
+        FaceId face;                                 ///< the end face the ball touches
+        std::shared_ptr<SphericalSurface<T>> sphere; ///< the last ball (its poles and seam off the cap)
+        std::shared_ptr<Curve<T, 3>> arc;            ///< where it touches the end face, from contact 0 to contact 1 over its bounds
+        std::shared_ptr<Curve<T, 2>> on_face;        ///< its pcurve on the end face (same parameter)
+        T deviation{};                               ///< largest distance of the arc from the end face
+    };
+
     /// The geometry of a fillet or of a chamfer along an edge: every curve on the parameters [a, b].
     template <std::floating_point T>
     struct EdgeBlend
@@ -243,6 +264,9 @@ namespace gbs::brep
         std::vector<BlendPiece<T>> pieces;
         std::vector<BlendLune<T>> lunes;
         std::vector<BlendCrease<T>> creases; ///< between pieces where the slope of the radius drops
+        /// a full round ending on faces tangent to both its sides (rounded ends): the last ball at
+        /// each, none for the blends of edges
+        std::vector<BlendCap<T>> caps;
     };
 
     namespace fillet_detail

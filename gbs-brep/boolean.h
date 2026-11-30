@@ -25,8 +25,9 @@
  *
  * An edge of one operand lying on a face of the other is imprinted on it (`imprint_edge`): split
  * where it crosses the boundary of the face, merged with the boundary edges it runs along, a cut
- * of the face inside it. A singular intersection (a tangency along a curve found by marching),
- * or an edge that cannot be given a pcurve on the face it lies on, give `BuildErrc::NonGeneric`.
+ * of the face inside it. An intersection that the marching cannot follow (`singular`: a tangency
+ * along a curve that ends where the surfaces cross, for instance) or left incomplete, or an edge
+ * that cannot be given a pcurve on the face it lies on, give `BuildErrc::NonGeneric`.
  * The edges and vertices created by the operation and not used by the result are erased.
  */
 #include <gbs-brep/builders.h>

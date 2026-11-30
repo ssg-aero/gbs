@@ -15,7 +15,7 @@
  *    old edge; a closed edge, the loop run from its vertex). The surfaces are first continued
  *    past the face by what the joint needs (|d2 - d1 cos a| / sin a on the first face, a the
  *    angle of the normals): a primitive on a wider box, a B-spline by the polynomials of its end
- *    spans, but across its seam or past a pole.
+ *    spans, but not across its seam nor past a pole.
  * 2. **Vertices.** The point common to the offset surfaces around the vertex: on the offset of
  *    its tangent edge when it has one, met by the other faces; the point where every face meets
  *    when all its edges are sharp (Gauss-Newton, three faces or more agreeing; between two faces,

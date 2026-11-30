@@ -1,1 +1,4 @@
-breathe
+sphinx>=8
+breathe>=4.35
+myst-parser>=4
+piccolo_theme>=0.24

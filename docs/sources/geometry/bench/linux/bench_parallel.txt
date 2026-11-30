@@ -1,0 +1,124 @@
+Parallel eval audit (#84)  hw concurrency = 64
+
+[1] CURVE value(u)  (make_points / values kernel, deg 3 / 60 poles)
+N                seq ms       par ms    speedup  determinism
+--------------------------------------------------------------
+1000              0.052        0.027      1.93x bit-identical
+10000             0.614        0.079      7.77x bit-identical
+100000            4.095        0.413      9.92x bit-identical
+1000000          47.770        3.424     13.95x bit-identical
+4000000         187.753       42.460      4.42x bit-identical
+
+[2] CURVE d_dm(u)  (d_dms kernel: C'(u)/|C'(u)|)
+N                seq ms       par ms    speedup  determinism
+--------------------------------------------------------------
+1000              0.085        0.059      1.44x bit-identical
+10000             0.851        0.097      8.77x bit-identical
+100000            8.551        0.442     19.33x bit-identical
+1000000          85.488        3.572     23.93x bit-identical
+
+[3] SURFACE value(u,v)  (deg (3,3) / 40x40 poles)
+N                seq ms       par ms    speedup  determinism
+--------------------------------------------------------------
+1000              0.084        0.024      3.55x bit-identical
+10000             0.722        0.090      8.05x bit-identical
+100000            7.120        0.383     18.57x bit-identical
+1000000          71.929        3.148     22.85x bit-identical
+
+[4] SURFACE offset point  (offsets.h kernel: value + du + dv + normal)
+N                seq ms       par ms    speedup  determinism
+--------------------------------------------------------------
+1000              0.325        0.050      6.55x bit-identical
+10000             3.102        0.125     24.76x bit-identical
+100000           30.918        0.944     32.77x bit-identical
+1000000         310.207        7.546     41.11x bit-identical
+
+[5] THREAD SCALING  (surface offset point, N = 1,000,000)
+threads              ms    speedup   efficiency
+--------------------------------------------------
+1               310.863      1.00x         100%
+2               155.903      1.99x         100%
+4                79.311      3.92x          98%
+8                40.964      7.59x          95%
+16               22.921     13.56x          85%
+32               12.329     25.21x          79%
+64                7.734     40.20x          63%
+
+[6a] CROSSOVER  curve value(u)  (lightest kernel -> highest threshold)
+N         seq us/call  par us/call    speedup winner
+------------------------------------------------------------
+1               0.048        0.128      0.38x seq
+10              0.384       12.948      0.03x seq
+50              1.943       10.764      0.18x seq
+100             3.805       11.244      0.34x seq
+200             7.566       11.949      0.63x seq
+500            19.268       15.985      1.21x par
+1000           38.103       20.744      1.84x par
+2000           75.831       26.654      2.84x par
+5000          188.486       42.156      4.47x par
+
+[6b] CROSSOVER  surface offset point  (heaviest kernel -> lowest threshold)
+N         seq us/call  par us/call    speedup winner
+------------------------------------------------------------
+1               0.316        0.404      0.78x seq
+10              3.116       15.098      0.21x seq
+50             15.532       12.468      1.25x par
+100            31.043       13.699      2.27x par
+200            64.421       16.117      4.00x par
+500           165.270       22.404      7.38x par
+1000          323.632       31.566     10.25x par
+2000          633.924       44.306     14.31x par
+5000         1558.534       79.784     19.53x par
+
+[7a] BATCH curve interpolate()  (K independent curves, 80 pts, deg 3)
+K              seq ms       par ms    speedup
+--------------------------------------------------
+10              0.102        0.167      0.61x
+100             1.015        0.047     21.41x
+1000            9.962        0.324     30.77x
+
+[7b] BATCH curve approx()  (K independent curves, 400 pts -> 50 poles, deg 3)
+K              seq ms       par ms    speedup
+--------------------------------------------------
+10              0.829        0.721      1.15x
+100             8.264        0.401     20.63x
+1000           75.731        1.983     38.18x
+
+[8] GATED LIBRARY PATH  (#88: crv.values() via transform_threshold, seuil = 1000)
+N           seq us/call  gated us/call    gated/seq policy/result
+----------------------------------------------------------------------
+100               3.806          3.805        1.00x  seq/identical
+500              19.287         19.252        1.00x  seq/identical
+999              38.045         38.051        1.00x  seq/identical
+1000             38.095         19.733        1.93x  par/identical
+2000             75.707         27.380        2.77x  par/identical
+10000           376.996         64.074        5.88x  par/identical
+
+[9a] SHIPPED BATCH crossover  (gbs::interpolate/approx over K sets, gate forced)
+builder      K              seq ms       par ms    speedup result
+----------------------------------------------------------------------------
+interpolate  2              0.0218       0.0228      0.96x  identical
+interpolate  4              0.0436       0.0259      1.68x  identical
+interpolate  8              0.0851       0.0295      2.88x  identical
+interpolate  16             0.1757       0.0328      5.35x  identical
+interpolate  32             0.3404       0.0378      9.00x  identical
+interpolate  64             0.6588       0.0685      9.61x  identical
+interpolate  128            1.2988       0.1259     10.32x  identical
+approx       2              0.1665       0.1182      1.41x  identical
+approx       4              0.3317       0.1375      2.41x  identical
+approx       8              0.6702       0.1446      4.64x  identical
+approx       16             1.3312       0.1555      8.56x  identical
+approx       32             2.6864       0.2277     11.80x  identical
+approx       64             5.3451       0.2720     19.65x  identical
+approx       128           10.6781       0.5085     21.00x  identical
+
+[9b] PRODUCTION GATE  (default gbs::parallel_batch_min_size = 8)
+builder      K                  ms policy/result
+----------------------------------------------------------------
+interpolate  4              0.0404 seq/identical
+interpolate  8              0.0448 par/identical
+interpolate  16             0.0530 par/identical
+interpolate  32             0.0631 par/identical
+interpolate  100            0.1131 par/identical
+
+[sink=-1.48705e+07]

@@ -897,6 +897,20 @@ def _full_round_rib(m):
     return brep.fillet_full_round(m, s, [f1], [top], [f2]), s, volume
 
 
+def _full_round_stadium(m):
+    # a stadium rib (2 between the centres of its half cylinders, 0.5 wide, 1 high) on a plate: its
+    # top replaced by the full round, each rounded end closed by a quarter of the sphere of the last
+    # ball; the volume taken off 2 r^2 (1 - pi / 4) L + pi r^3 / 3
+    L, r = 2.0, 0.25
+    plate = box(m, (-1.0, -1.0, -0.5), (4.0, 2.0, 0.5))
+    s = brep.explore_solids(m, brep.fuse(m, plate, _stadium_slab(m, L, r, 1.0)).shape)[0]
+    top = face_where(m, s, lambda p: abs(p[2] - 1.0) < 1e-12)
+    f1 = face_where(m, s, lambda p: abs(p[1] + r) < 1e-12)
+    f2 = face_where(m, s, lambda p: abs(p[1] - r) < 1e-12)
+    volume = 4.0 + (2.0 * r * L + math.pi * r * r) - (2.0 * r * r * (1.0 - math.pi / 4.0) * L + math.pi * r ** 3 / 3.0)
+    return brep.fillet_full_round(m, s, [f1], [top], [f2]), s, volume
+
+
 def blunt_blade(m):
     """A blade with a blunt trailing edge: two cubic B-spline sides from a sharp leading edge,
     the face of the trailing edge ruled between their ends (0.08 thick at the root, 0.044 at the
@@ -1023,6 +1037,8 @@ FILLETS = [
                "a concave fillet between two faces, round the boss: the chamfer filled in, a torus"),
     FilletCase("full_round_rib", "Rib with a draft of 8 degrees: its top replaced by a full round fillet", _full_round_rib,
                "no radius given: the ball touches the top and both flanks; a cylinder of radius (w / 2) cos a / (1 - sin a), the top gone"),
+    FilletCase("full_round_stadium", "Stadium rib on a plate: its top replaced by a full round fillet, its ends rounded", _full_round_stadium,
+               "each end face tangent to both flanks: the fillet ends on the section of its last ball, a quarter of its sphere closes it"),
     FilletCase("full_round_blade", "Blade with a blunt trailing edge: a full round fillet between its sides", _full_round_blade,
                "the face of the trailing edge replaced by the fillet tangent to it and to both B-spline sides, its radius following the thickness",
                camera=[(2.6, -1.5, 1.9), (0.9, 0.05, 0.75), (0.0, 0.0, 1.0)]),
