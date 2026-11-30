@@ -357,6 +357,52 @@ def test_fillet_full_round():
     assert "No radius is given" in brep.fillet_full_round.__doc__
 
 
+def test_fillet_full_round_face_sets():
+    # stage 8, PR 7: a wall bent in L (0.5 thick, 1 high, legs of 2, the bend of axis radius 1),
+    # its flanks each a plane, a cylinder and a plane: the sets of faces given, a half cylinder, a
+    # part of a torus and a half cylinder, exact; the volume taken off 2 r^2 (1 - pi/4) along the
+    # middle line of the wall, r = 0.25
+    L, rho, W, H = 2.0, 1.0, 0.5, 1.0
+    Z, X = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+
+    def arc(m, c, rad, a1, a2, normal=Z):
+        return brep.make_edge(m, gbs.EllipseCurve(rad, rad, [list(c), list(normal), X], a1, a2))
+
+    m = brep.Model()
+    inner = [(-L, 0.0, 0.0), (0.0, 0.0, 0.0), (rho, rho, 0.0), (rho, rho + L, 0.0)]
+    outer = [(-L, -W, 0.0), (0.0, -W, 0.0), (rho + W, rho, 0.0), (rho + W, rho + L, 0.0)]
+    edges = [brep.make_edge(m, inner[0], inner[1]), arc(m, (0.0, rho, 0.0), rho, -math.pi / 2, 0.0), brep.make_edge(m, inner[2], inner[3]),
+             brep.make_edge(m, inner[3], outer[3]), brep.make_edge(m, outer[3], outer[2]),
+             arc(m, (0.0, rho, 0.0), rho + W, 0.0, math.pi / 2, [0.0, 0.0, -1.0]), brep.make_edge(m, outer[1], outer[0]), brep.make_edge(m, outer[0], inner[0])]
+    plane = gbs.Plane([[0.0, 0.0, 0.0], Z, X], [-20.0, 20.0, -20.0, 20.0])
+    s = brep.explore_solids(m, brep.make_prism(m, brep.make_face(m, plane, brep.make_wire(m, edges)), [0.0, 0.0, H]).shape)[0]
+
+    def pts(f):
+        return [m.vertex(v).pnt for v in brep.explore_vertices(m, f)]
+
+    def flank(cloud):
+        return [f for f in brep.explore_faces(m, s)
+                if all(any(math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-9 for q in cloud) for p in pts(f))
+                and len({round(p[2], 9) for p in pts(f)}) == 2]
+
+    faces1, faces2 = flank(inner), flank(outer)
+    top = [f for f in brep.explore_faces(m, s) if all(abs(p[2] - H) < 1e-12 for p in pts(f))]
+    assert (len(faces1), len(top), len(faces2)) == (3, 1, 3)
+    r = brep.fillet_full_round(m, s, faces1, top, faces2)
+    assert brep.check(m, r).ok()
+    assert len(brep.explore_faces(m, r)) == 12
+    kinds = sorted(type(m.face(f).surface).__name__ for f in brep.explore_faces(m, r))
+    assert kinds.count("ToroidalSurface") == 1
+    given = (2.0 * L * W + math.pi / 4.0 * ((rho + W) ** 2 - rho ** 2)) * H
+    assert given - brep.signed_volume(m, m.solid(r).outer, 512) == pytest.approx(0.159972133404, abs=1e-8)
+    # a side given in part: the message names the faces to add to each set
+    with pytest.raises(brep.BRepError, match="go on tangentially past the faces given") as err:
+        brep.fillet_full_round(m, s, faces1[:1], top, faces2)
+    assert "to faces1 FaceId(" in str(err.value)
+    assert set(err.value.shapes) == set(faces1) - set(faces1[:1])
+    assert "set of faces joined tangentially" in brep.fillet_full_round.__doc__
+
+
 def test_fillet_full_round_loop():
     # stage 8, PR 4: the rim of a disc (R = 1, thickness 0.3) round a loop: the half of a torus of
     # radii 0.85 and 0.15, exact; the volume by Pappus; full_round_geometry gives the torus
