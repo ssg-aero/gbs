@@ -186,6 +186,11 @@ def test_fillet_and_chamfer_geometry():
     p = ch.spine.value(ch.t1)
     assert [math.dist(ct.curve.value(ch.t1), p) for ct in ch.contacts] == pytest.approx([0.2, 0.3], abs=1e-9)
     assert ch.contacts[0].curve.value(ch.t1)[2] == pytest.approx(1., abs=1e-12)
+    # no caps but for a full round with rounded ends (stage 8, PR 6, code review): a fillet at a
+    # radius, at a radius law, a chamfer
+    law = brep.RadiusLaw.linear(edge, r1=0.1, r2=0.3)
+    assert not f.caps and not ch.caps and not brep.fillet_geometry(m, box, edge, law).caps
+    assert brep.BlendCap.t.__doc__ and brep.EdgeBlend.caps.__doc__
     with pytest.raises(brep.BRepError):
         brep.fillet_geometry(m, box, edge, 1.2)  # wider than the side face
     with pytest.raises(brep.BRepError):
@@ -417,7 +422,8 @@ def test_fillet_full_round_rounded_ends():
     assert len(kinds) == 13 and kinds.count("SphericalSurface") == 2 and kinds.count("CylindricalSurface") == 3
     expected = 5.196349540849362 - (2 * r * r * (1 - math.pi / 4) * L + math.pi * r ** 3 / 3)
     assert expected == pytest.approx(5.126336619961277, abs=1e-15)
-    assert brep.signed_volume(m, m.solid(rounded).outer, 512) == pytest.approx(expected, abs=1e-8)
+    # (5e-8: about 5 times the error of signed_volume here, for other platforms; 1e-9 checked through OCCT)
+    assert brep.signed_volume(m, m.solid(rounded).outer, 512) == pytest.approx(expected, abs=5e-8)
     # the geometry alone: the two caps, the balls of radius r on the axes of the end faces
     g = brep.full_round_geometry(m, s, f1, top, f2)
     assert len(g.caps) == 2
@@ -430,7 +436,7 @@ def test_fillet_full_round_rounded_ends():
     m, s, f1, bottom, f2, r, L = _stadium_rib_scenario(True)
     rounded = brep.fillet_full_round(m, s, [f1], [bottom], [f2])
     assert brep.check(m, rounded).ok() and len(brep.explore_faces(m, rounded)) == 13
-    assert brep.signed_volume(m, m.solid(rounded).outer, 512) == pytest.approx(7.59147310454834, abs=2e-8)
+    assert brep.signed_volume(m, m.solid(rounded).outer, 512) == pytest.approx(7.59147310454834, abs=1e-7)
 
 
 def test_fillet_full_round_rounded_end_refused():

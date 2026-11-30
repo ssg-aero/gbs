@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-rounded-end` (sur master 1f75993) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3.6 ; questions 15 à 17 validées le 25 nov. 2026, revues ici (§ 9) ; note de la PR 3, [brep8_pr03_full_round.md](brep8_pr03_full_round.md), § 9, point 11 |
 | Fichiers | `gbs-brep/full_round.h` (`Setup::cap`, `Setup::end_face`, `cap_of`, `other_edge_at`, la détection dans `setup`), `gbs-brep/blend.h` (`EndKind::Cap`, `End::f3_edge`, `cap_at`, `cap_end`), `gbs-brep/fillet.h` (`BlendCap`, `EdgeBlend::caps`, la documentation de `FilletOptions::stop`), `python/gbsBindBrepOps.cpp`, `tests/tests_brep_full_round.cpp`, `tests/tests_brep_stop.cpp`, `gbs-occt/tests/tests_brep2_occt.cpp`, `python/tests/test_brep_ops.py`, `docs/sources/examples/gbs_examples.py` (galerie), `docs/sources/design/brep_palier8_face_blends.md` (§ 3.6, § 6, plan, bilan), `docs/sources/design/brep_cooperative_stop.md`, `News.md`, cette note |
-| Statut | Conception validée le 30 nov. 2026 (§ 9) ; implémentation à relire |
+| Statut | Conception validée le 30 nov. 2026 (§ 9) ; relecture de afecb90 traitée (§ 10) |
 
 ## 1. Objectif
 
@@ -121,10 +121,12 @@ arrondi.
 ### 2.4 Algorithme
 
 **Détection** (`full_round_detail::setup`). Pour chaque bout de M (ses arêtes avec une face de
-bout E), on regarde si E est tangente à F₁ et à F₂ aux sommets de M sur les guides
-(`tangent_at`). Trois cas :
+bout E), on mesure de combien E s'écarte de la tangence à F₁ et à F₂ aux sommets de M sur les guides
+(`tangency`, le sinus de l'angle des normales), à comparer à `angular_tol`. Quatre cas :
 - tangente aux deux côtés : c'est un bout arrondi (`Setup::cap`) ;
 - tangente à un seul côté : refus ;
+- presque tangente aux deux (sinus au-delà de `angular_tol`, sous 10⁻², `nearly_tangent`) : fin
+  libre, dont le refus éventuel nomme le bout presque tangent (§ 10, I1) ;
 - tangente à aucun : fin libre, comme avant.
 
 Une face de bout rencontrée par M le long de **plusieurs arêtes** (l'arc d'un dessus coupé par un
@@ -245,12 +247,14 @@ Le test `refusals_of_ends` construit maintenant la nervure à bout arrondi qu'il
 | Cas (test) | Attendu | Mesuré |
 |---|---|---|
 | nervure en stade seule, L = 2, w = 0,5, h = 1, tol = 10⁻⁷ (`rounded_end_stadium_rib`) | valide, deux faces de plus, 2 sphères, 3 cylindres ; volume (2 L r + π r²) h − (2 r² (1 − π/4) L + π r³/3) à 10⁻⁹ ; sommets coupés à z = h − r ; `full_round_geometry` : 2 calottes, centres sur les axes, rayon r | 1,1263366198300 contre 1,1263366199613 (1,3·10⁻¹⁰) ; 6 ms |
-| **scénario** : la même nervure sur une plaque 4 × 2 × 0,5 (`rounded_end_on_a_plate`), tolérance par défaut et 10⁻⁷ | 11 faces avant, 13 après, 2 sphères, 3 cylindres ; 5,126336619961277 | valide ; `signed_volume` 5,1263366244 (4,4·10⁻⁹) et 5,1263366268 (6,8·10⁻⁹), écart de l'intégration sur le dessus de la plaque troué par le booléen : il est de 1,4·10⁻⁹ sur le solide donné ; test à 10⁻⁸ ; relu par OCCT, voir plus bas |
+| **scénario** : la même nervure sur une plaque 4 × 2 × 0,5 (`rounded_end_on_a_plate`), tolérance par défaut et 10⁻⁷ | 11 faces avant, 13 après, 2 sphères, 3 cylindres ; 5,126336619961277 | valide ; `signed_volume` 5,1263366244 (4,4·10⁻⁹) et 5,1263366268 (6,8·10⁻⁹), écart de l'intégration sur le dessus de la plaque troué par le booléen : il est de 1,4·10⁻⁹ sur le solide donné ; test à 5·10⁻⁸ ; relu par OCCT, voir plus bas |
 | un bout arrondi, l'autre plat (`rounded_end_on_one_end`) | 1 sphère ; forme fermée à 10⁻⁹ | vérifié |
-| **scénario C** : rainure de clavette (`rounded_end_keyway`) | 13 faces, 2 sphères ; 7,59147310454834 | `signed_volume` 7,5914731186 (1,4·10⁻⁸ ; le bloc donné en est déjà à 1,06·10⁻⁸) ; test à 2·10⁻⁸ ; relu par OCCT, voir plus bas |
+| **scénario C** : rainure de clavette (`rounded_end_keyway`) | 13 faces, 2 sphères ; 7,59147310454834 | `signed_volume` 7,5914731186 (1,4·10⁻⁸ ; le bloc donné en est déjà à 1,06·10⁻⁸) ; test à 10⁻⁷ ; relu par OCCT, voir plus bas |
 | nervure en stade à dépouille 8°, bouts demi-cônes, cousue (`rounded_end_drafted`) | 2 sphères, 1 cylindre ; ôté L · 2 r² (tan b − b) + 2 π r³ (1 − sin α)² / (6 (1 + sin α)) | 1,5414422557401 contre 1,5414422558866 (1,5·10⁻¹⁰) |
 | dessus en pente z = 1,2 − 0,1 x devant des bouts verticaux (`rounded_end_sloped_top`) | t* à plus de 10⁻³ des sommets du guide, centres sur les axes ; valide, 2 sphères | t* = −1,030 et 0,980 (guide sur [−1,005 ; 1,005]) ; valide ; pas de forme fermée |
-| nervure qui se rétrécit de 0,6 à une pointe arrondie de rayon 0,15 (`rounded_end_tapered_tip`) | centre de la dernière boule sur l'axe de la pointe, rayon 0,15 ; valide, 1 sphère, 1 cône | vérifiés à 10⁻⁹ |
+| nervure qui se rétrécit de 0,6 à une pointe arrondie de rayon 0,15 (171° de cercle), nervure qui s'élargit de 0,1 vers un bulbe de rayon 0,3 (209°) (`rounded_end_tapered_tip`) | centre de la dernière boule sur l'axe de la pointe, rayon de la pointe ; valide, 1 sphère, 1 cône | vérifiés à 10⁻⁹ ; 171,4° et 209,1° |
+| bouts B-spline non rationnels interpolés par 129 points (`rounded_end_of_a_fitted_bspline`, § 10, I1) | 2 sphères ; volume des bouts exacts | 2,2·10⁻⁹ (test à 10⁻⁸) |
+| bout presque tangent : arc à 3·10⁻⁶, 3·10⁻⁴, 3·10⁻³, 3·10⁻² rad des flancs (`rounded_end_nearly_tangent`, § 10, I1) | 3·10⁻⁶ : bout arrondi ; 3·10⁻⁴ et 3·10⁻³ : refus qui nomme le bout presque tangent, modèle inchangé, conseil suivi (angular_tol puis tol) construit ; 3·10⁻² : fin libre | vérifiés |
 | nervure courbe (quart de cercle de rayon 2, w = 0,4), bouts arrondis (`rounded_end_curved_rib`) | 1 tore, 2 sphères ; Pappus + π r³/3 à 10⁻⁹ | 6,5·10⁻¹¹ |
 | bouts B-spline rationnels (demi-cylindre ; demi-cône de 8°) (`rounded_end_of_a_bspline`) | 2 sphères ; les volumes des bouts primitifs à 10⁻⁹ | 1,3·10⁻¹⁰ et 1,5·10⁻¹⁰ ; 1,2 s (projection de la pcourbe, § 2.4) |
 | dessus d'une nervure droite qui touche sa face de bout plate par deux arêtes, cousue (`end_face_met_along_two_edges`) | refusée par la PR 3 (« prow ») ; une fin libre, le volume de la nervure sans ce sommet | vérifié à 10⁻⁹ |
@@ -266,12 +270,13 @@ Le solide construit l'atteint à 1,2·10⁻¹⁰ à tol = 10⁻⁷, la toléranc
 du congé tritangent. Il est à 2·10⁻⁹ à la tolérance par défaut, l'écart suivant les pcourbes à
 tol / 10. En revanche, `signed_volume` de gbs ne permet pas de vérifier 10⁻⁹ sur ces solides
 issus d'un booléen : il se trompe déjà de 1,4·10⁻⁹ et de 1,06·10⁻⁸ sur les solides donnés. C'est
-le défaut connu de l'intégration (bilan du palier, § 9). Les tests gbs mesurent donc à 10⁻⁸ et
-2·10⁻⁸, et le 10⁻⁹ est vérifié par OCCT.
+le défaut connu de l'intégration (bilan du palier, § 9). Les tests gbs mesurent donc à 5·10⁻⁸ et
+10⁻⁷ (au moins cinq fois l'écart mesuré, pour les autres plateformes, § 10, M2), et le 10⁻⁹ est
+vérifié par OCCT.
 
 **Comptes** (build Release, env `dev-3.13`, OCCT activé) :
-- ctest `-j16` : **1069/1069** ;
-- `tests_brep_full_round` : 65 cas (54 + 11) ;
+- ctest `-j16` : **1071/1071** ;
+- `tests_brep_full_round` : 67 cas (54 + 13) ;
 - pytest (`python -s -m pytest` sur `python/tests`, le module copié hors du dépôt) :
   **199 passés** (196 + 3 : deux tests et le cas de galerie).
 
@@ -317,3 +322,18 @@ Réponse oui aux huit points :
    `brep_cooperative_stop.md` est mis en accord. Fait.
 8. **Renumérotation** : le bout arrondi devient la PR 6, les ensembles de faces la PR 7. Le plan
    du palier est mis à jour, y compris le signe de r sin α au § 3.6. Fait.
+
+## 10. Relecture de afecb90
+
+Verdict de la relecture : à corriger avant le push, un constat important et trois mineurs. Tous
+sont traités ; deux constats antérieurs à la PR (A1 : une pcourbe évaluée hors de ses bornes à
+l'échelle 1000 dans `coedge_uv` ; A2 : une exception qui s'échappe du booléen à l'échelle 1000)
+iront dans une autre PR.
+
+| Constat | Cause | Correctif | Test (échoue sans le correctif) |
+|---|---|---|---|
+| **I1 (important)** : un bout B-spline non rationnel interpolé sur le demi-cercle (129 points, sinus 2,65·10⁻⁶ avec le flanc au sommet) n'était pas reconnu comme bout arrondi ; il partait en fin libre, refusée par un message qui ne parlait pas de bout arrondi et sans conseil | `tangent_at` codait en dur un seuil de 10⁻⁶ sur le sinus, alors que `cap_of` accepte ensuite une face qui tourne de `angular_tol` (10⁻⁵ par défaut) | `tangency` rend le sinus ; un bout est tangent sous `angular_tol` (la tolérance des options). Un bout presque tangent aux deux côtés (au-delà de `angular_tol`, sous 10⁻²) reste une fin libre ; si celle-ci est refusée (contact rasant), le refus nomme le bout presque tangent et conseille de relever `angular_tol`, puis `tol` si le cercle de la boule s'écarte de la face (le congé des arêtes de M ne passe pas : leur chaîne y fait un coude du même angle). Le refus « does not touch along a circle » dit aussi de relever `tol` pour un bout voulu arrondi. La pcourbe de l'arc sur E se fait à la tolérance de son écart mesuré à E, s'il dépasse tol / 10 | `rounded_end_of_a_fitted_bspline` (sans le correctif : refus de fin libre) ; `rounded_end_nearly_tangent` (sans le correctif : 3·10⁻⁶ refusé ; 3·10⁻⁴ et 3·10⁻³ refusés par le message de fin libre, sans conseil ; 3·10⁻² : fin libre, inchangé) |
+| **M1** : le test de la pointe arrondie disait « more than a half turn », son arc fait 171° | des flancs qui convergent touchent le cercle en avant de son centre | commentaire corrigé ; cas en bulbe ajouté (L = 1, w0 = 0,1, ρ = 0,3 : 209°, l'angle vérifié dans le test). Le code tenait déjà (sondes de la relecture) | `rounded_end_tapered_tip` (le cas à 209° ; pas d'échec sans correctif, le code n'a pas changé) |
+| **M2** : marges étroites des tests de volume sur la plaque et la clavette (6,8·10⁻⁹ mesuré pour 10⁻⁸, 1,4·10⁻⁸ pour 2·10⁻⁸) | l'imprécision de `signed_volume` sur les solides issus d'un booléen, pas le congé | 5·10⁻⁸ et 10⁻⁷ (cinq à sept fois l'écart), avec la raison dans le commentaire ; la précision de 10⁻⁹ reste vérifiée par OCCT (`full_round_rounded_ends`). Mêmes marges en Python | `rounded_end_on_a_plate`, `rounded_end_keyway`, `test_fillet_full_round_rounded_ends` (marge seule, pas d'échec à montrer) |
+| **M3** : `BlendCap.t` sans docstring en Python ; rien n'affirmait que `caps` est vide hors du congé tritangent | oubli | docstring ajoutée ; test | `test_fillet_and_chamfer_geometry` : `caps` vide pour un congé à rayon, un congé à loi de rayon et un chanfrein, docstrings de `BlendCap.t` et `EdgeBlend.caps` (sans le correctif : `BlendCap.t.__doc__` vide, échec) |
+

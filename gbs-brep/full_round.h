@@ -141,6 +141,9 @@ namespace gbs::brep
             /// tangent to both sides, the full round closed by the sphere of its last ball
             std::array<bool, 2> cap{};
             std::array<FaceId, 2> end_face;             ///< the end face at each end (none: a loop)
+            /// an end face nearly tangent to both sides, beyond `angular_tol` (`nearly_tangent`):
+            /// the larger sine, named if its free end is refused; zero otherwise
+            std::array<T, 2> near{};
         };
 
         /// The ball of a station: its centre, its radius, its contacts on F1, M and F2 and their parameters.
@@ -154,11 +157,12 @@ namespace gbs::brep
         };
 
         /**
-         * Whether the faces g and h, which meet at p, are tangent there: their outward normals at
-         * the feet of p (within 10 tol of it on both) within 1e-6 of each other, the same way.
+         * How far from tangent the faces g and h, which meet at p, are there: the sine of the angle
+         * between their outward normals at the feet of p (within 10 tol of it on both), the same
+         * way; none where p is off a face or the normals point apart.
          */
         template <std::floating_point T>
-        bool tangent_at(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId g, FaceId h, const point<T, 3> &p, T tol)
+        auto tangency(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId g, FaceId h, const point<T, 3> &p, T tol) -> std::optional<T>
         {
             std::array<point<T, 3>, 2> n;
             for (std::size_t k = 0; k < 2; ++k)
@@ -167,18 +171,37 @@ namespace gbs::brep
                 const auto &srf = *m.face(f).surface;
                 const auto y = extrema_surf_pnt(srf, p, tol / T(100), std::array<std::size_t, 2>{10, 10});
                 if (!(y[2] <= T(10) * tol))
-                    return false;
+                    return std::nullopt;
                 try
                 {
                     n[k] = sv.outward(f, srf, point<T, 2>{y[0], y[1]});
                 }
                 catch (const std::exception &)
                 {
-                    return false;
+                    return std::nullopt;
                 }
             }
-            return n[0] * n[1] > T(0) && norm(cross(n[0], n[1])) <= T(1e-6);
+            if (!(n[0] * n[1] > T(0)))
+                return std::nullopt;
+            return norm(cross(n[0], n[1]));
         }
+
+        /**
+         * Whether the faces g and h, which meet at p, are tangent there: `tangency` within
+         * `angular_tol` (the tolerance of the contacts of the full round: a rounded end imported as
+         * a B-spline fitted to its half cylinder turns from the side by a few 1e-6, code review of
+         * PR 6).
+         */
+        template <std::floating_point T>
+        bool tangent_at(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId g, FaceId h, const point<T, 3> &p, T tol, T angular_tol)
+        {
+            const auto x = tangency(m, sv, g, h, p, tol);
+            return x && *x <= angular_tol;
+        }
+
+        /// Beyond `angular_tol` from tangent, how near an end face may be to both sides to be named a rounded end in a refusal (sine).
+        template <std::floating_point T>
+        inline constexpr T nearly_tangent = T(1e-2);
 
         /**
          * The faces given checked, the guide and the ends of the middle face (file header for
@@ -311,8 +334,8 @@ namespace gbs::brep
                 const auto &ge = m.edge(q.guide[side == 0 ? 0 : 1]);
                 for (const VertexId v : {m.edge(e).v1, m.edge(e).v2})
                     if (v == ge.v1 || v == ge.v2)
-                        return tangent_at(m, sv, end, q.f[side == 0 ? 0 : 2], m.vertex(v).pnt, o.tol);
-                return false;
+                        return tangency(m, sv, end, q.f[side == 0 ? 0 : 2], m.vertex(v).pnt, o.tol);
+                return std::optional<T>{};
             };
             auto end_of = [&](EdgeId e) {
                 const auto us = sv.users(e);
@@ -338,7 +361,7 @@ namespace gbs::brep
                             faces.push_back(f);
                             for (const VertexId v : {m.edge(e).v1, m.edge(e).v2})
                                 for (const FaceId side : {q.f[0], q.f[2]})
-                                    rounded = rounded || tangent_at(m, sv, f, side, m.vertex(v).pnt, o.tol);
+                                    rounded = rounded || tangent_at(m, sv, f, side, m.vertex(v).pnt, o.tol, o.angular_tol);
                         }
                     if (rounded)
                         blend_detail::refuse<T>(op,
@@ -357,8 +380,16 @@ namespace gbs::brep
                 q.end_face[k] = end;
                 if (!end.valid())
                     continue;
-                const bool t1 = std::ranges::any_of(q.ends[k], [&](EdgeId e) { return tangent_to(end, e, 0); }),
-                           t2 = std::ranges::any_of(q.ends[k], [&](EdgeId e) { return tangent_to(end, e, 2); });
+                // (the sine on each side: the smallest over the edges of the end)
+                std::array<T, 2> sine{T(1), T(1)};
+                for (auto e : q.ends[k])
+                    for (std::size_t d = 0; d < 2; ++d)
+                        if (const auto x = tangent_to(end, e, 2 * d))
+                            sine[d] = std::min(sine[d], *x);
+                const bool t1 = sine[0] <= o.angular_tol, t2 = sine[1] <= o.angular_tol;
+                // nearly tangent to both, not within angular_tol: a free end, named in its refusal
+                if (!t1 && !t2 && sine[0] <= nearly_tangent<T> && sine[1] <= nearly_tangent<T>)
+                    q.near[k] = std::max(sine[0], sine[1]);
                 if (t1 != t2)
                     blend_detail::refuse<T>(op,
                                             "an end face tangent to one side only (rounded on one side, sharp on the other: not handled); fillet the "
@@ -615,7 +646,7 @@ namespace gbs::brep
                     blend_detail::refuse<T>(op,
                                             "a rounded end the last ball does not touch along a circle (an end face not of revolution about its centre, or of "
                                             "another radius): the circle is " + std::to_string(y[2]) + " off the end face; fillet the edges of the middle face "
-                                            "instead, at a radius under half its width",
+                                            "instead, at a radius under half its width (or, an end face meant as rounded, raise tol over that gap)",
                                             {q.f[1], end});
                 const T turn = norm(cross(normal_direction(srf, y[0], y[1]), unit(X - C)));
                 if (!(turn <= o.angular_tol))
@@ -636,7 +667,9 @@ namespace gbs::brep
                 tmp.curve = arc;
                 tmp.u1 = T(0), tmp.u2 = th;
                 MakeFaceOptions<T> mo;
-                mo.pcurve_tol = tol / T(10);
+                // (the circle may be off E within tol: a rounded end tangent within angular_tol only;
+                // the edge as loose as that, `cap.deviation`)
+                mo.pcurve_tol = std::max(tol / T(10), T(2) * cap.deviation);
                 mo.n_samples_max = 8193;
                 const auto fit = project_pcurve(tmp, srf, surface_closure(srf, tol), std::optional<point<T, 2>>{}, mo);
                 if (!fit)
@@ -2572,7 +2605,22 @@ namespace gbs::brep
             }
             catch (const BuildFailure &e)
             {
-                throw BuildFailure(detail::to_originals(e.error(), {&copier}));
+                auto err = detail::to_originals(e.error(), {&copier});
+                // an end face nearly tangent to both sides, not within angular_tol: its free end is
+                // ill posed (the contacts meet it at a grazing angle), its refusal says so (code
+                // review of PR 6)
+                if (err.code == BuildErrc::NonGeneric)
+                    for (std::size_t k = 0; k < 2; ++k)
+                        if (q.near[k] > T(0))
+                        {
+                            err.message = op + ": an end face nearly tangent to both sides (" + std::to_string(q.near[k]) +
+                                          " rad from them, over angular_tol): too far from tangent for a rounded end, too near for the end face to cut "
+                                          "the full round; to round it, raise angular_tol over that angle (then tol over the gap of the end face from "
+                                          "the circle of the last ball, if refused for it) (" + err.message + ")";
+                            err.shapes = {q.f[1], q.end_face[k]};
+                            break;
+                        }
+                throw BuildFailure(err);
             }
         }));
     }

@@ -480,7 +480,7 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("arcs", &BlendLune<T>::arcs, "the characteristic circles before and after t, from contact 0 to contact 1")
         .def_readonly("on_sphere", &BlendLune<T>::on_sphere);
     py::class_<BlendCap<T>>(m, "BlendCap", "The last ball of a full round at a rounded end, at t: the fillet ends on its section there, its sphere closes it")
-        .def_readonly("t", &BlendCap<T>::t)
+        .def_readonly("t", &BlendCap<T>::t, "the parameter of the blend at the last ball: the fillet ends on its section there")
         .def_readonly("face", &BlendCap<T>::face, "the end face the ball touches")
         .def_readonly("sphere", &BlendCap<T>::sphere, "the last ball")
         .def_readonly("arc", &BlendCap<T>::arc, "where the ball touches the end face, from contact 0 to contact 1 over its bounds")
