@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <optional>
 
 // =============================================================================
 // gbs tuning constants — single source of truth
@@ -27,23 +28,33 @@ namespace gbs
     template <typename T>
     inline constexpr T knot_eps = std::numeric_limits<T>::epsilon() * 100;
 
-    // The parameter u at which a curve or a surface defined on [a, b] evaluates it: as it is
-    // within knot_eps of the bounds (as always); beyond that, but by at most knot_eps times the
-    // magnitude of the bounds (a parameter computed at a large scale, a + (b - a) * k / n with
-    // k = n, or u1 + u2 - t, a few ulps past its end), brought onto the nearest bound; NaN further
-    // (out of bounds: the caller throws). A NaN u is returned as it is (evaluated as before).
+    // The band of the bounds [a, b] of a parameter: knot_eps times their magnitude (at least 1):
+    // a parameter computed at a large scale (a + (b - a) * k / n with k = n, u1 + u2 - t) lies
+    // a few ulps past its end, 1.1e-13 each at the magnitude 1000.
     template <typename T>
-    [[nodiscard]] constexpr T onto_parameter_bounds(T u, T a, T b) noexcept
+    [[nodiscard]] constexpr T parameter_band(T a, T b) noexcept
     {
-        if (u != u || (u >= a - knot_eps<T> && u <= b + knot_eps<T>))
-            return u;
         const T ma = a < T(0) ? -a : a, mb = b < T(0) ? -b : b;
-        const T band = knot_eps<T> * (ma > mb ? (ma > T(1) ? ma : T(1)) : (mb > T(1) ? mb : T(1)));
+        const T m = ma > mb ? ma : mb;
+        return knot_eps<T> * (m > T(1) ? m : T(1));
+    }
+
+    // The parameter u at which a curve or a surface defined on [a, b] evaluates it: as it is
+    // within knot_eps of the bounds (as always, a NaN u too); beyond that, but within
+    // parameter_band(a, b), brought onto the nearest bound; nullopt further (out of bounds: the
+    // caller throws). No sentinel value and no test that a fast-math build would fold away: the
+    // refusal is the empty optional, and a NaN u fails both comparisons of the first test.
+    template <typename T>
+    [[nodiscard]] constexpr std::optional<T> onto_parameter_bounds(T u, T a, T b) noexcept
+    {
+        if (!(u < a - knot_eps<T>) && !(u > b + knot_eps<T>))
+            return u;
+        const T band = parameter_band(a, b);
         if (u < a && u >= a - band)
             return a;
         if (u > b && u <= b + band)
             return b;
-        return std::numeric_limits<T>::quiet_NaN();
+        return std::nullopt;
     }
 
     // ---- BREP tolerances (gbs-brep) ----------------------------------------

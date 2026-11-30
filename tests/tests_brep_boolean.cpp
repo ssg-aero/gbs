@@ -1208,10 +1208,12 @@ TEST(tests_brep_boolean, large_scale_parameters)
     {
         INFO("scale " << S);
         ASSERT_NEAR(plate_and_rib(S), pr, 1e-8 * pr);
-        ASSERT_NEAR(tip(S), tp, 1e-6 * tp);
+        ASSERT_NEAR(tip(S), tp, 1e-8 * tp);
     }
-    // (the keyway at exactly 1000 is refused "a section edge does not split a face", at the default
-    // tolerance only, a defect apart: 999 and 3000 checked here)
+    // (the keyway is refused at some scales, a defect apart that the exception hid: 800, 1000, 1010 and
+    // 1500 "a section edge does not split a face", 5000 "singular or incomplete intersection", at the
+    // default tolerance, not monotonously in the tolerance; built at the 21 other scales tried from 1 to
+    // 100 000: 999 and 3000 checked here)
     for (const T S : {999., 3000.})
     {
         INFO("scale " << S);

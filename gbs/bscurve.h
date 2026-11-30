@@ -692,23 +692,19 @@ namespace gbs
         BSCurve(const BSCurveGeneral<T, dim, false> &bsc) : BSCurveGeneral<T, dim, false>(bsc.poles(), bsc.knotsFlats(), bsc.degree()) {}
         virtual auto value(T u, size_t d = 0) const -> std::array<T, dim> override
         {
-            if (const T w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]); w != w && u == u)
-            {
-                throw OutOfBoundsCurveEval(u,this->bounds());
-            }
+            if (const auto w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]))
+                u = *w;
             else
-                u = w;
+                throw OutOfBoundsCurveEval(u,this->bounds());
             return eval_value_decasteljau(u, this->knotsFlats(), this->poles(), this->degree(), d);
         }
 
         virtual auto derivatives(T u, size_t n, std::array<T, dim>* CK) const -> void override
         {
-            if (const T w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]); w != w && u == u)
-            {
-                throw OutOfBoundsCurveEval(u,this->bounds());
-            }
+            if (const auto w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]))
+                u = *w;
             else
-                u = w;
+                throw OutOfBoundsCurveEval(u,this->bounds());
             eval_ders_decasteljau(u, this->knotsFlats(), this->poles(), this->degree(), n, CK);
         }
 
@@ -745,12 +741,10 @@ namespace gbs
             add_weights_coord(crv.poles()), crv.knotsFlats(), crv.degree()) {}
         virtual auto value(T u, size_t d = 0) const -> std::array<T, dim> override
         {            
-            if (const T w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]); w != w && u == u)
-            {
-                throw OutOfBoundsCurveEval(u,this->bounds());
-            }
+            if (const auto w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]))
+                u = *w;
             else
-                u = w;
+                throw OutOfBoundsCurveEval(u,this->bounds());
             if (d == 0)
                 return eval_rational_value_simple<T,dim>(u,this->knotsFlats(),this->poles(),this->degree(),0);
             // Derivative: all orders 0..d in one pass (A4.2), order d taken. The
@@ -767,12 +761,10 @@ namespace gbs
         }
         virtual auto derivatives(T u, size_t n, std::array<T, dim>* CK) const -> void override
         {
-            if (const T w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]); w != w && u == u)
-            {
-                throw OutOfBoundsCurveEval(u,this->bounds());
-            }
+            if (const auto w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]))
+                u = *w;
             else
-                u = w;
+                throw OutOfBoundsCurveEval(u,this->bounds());
             eval_rational_ders<T,dim>(u,this->knotsFlats(),this->poles(),this->degree(),n,CK);
         }
         auto polesProjected() const -> points_vector<T,dim>

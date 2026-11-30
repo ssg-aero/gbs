@@ -226,6 +226,10 @@ namespace gbs::brep
             std::abs(u1) >= detail::unbounded_parameter<T> || std::abs(u2) >= detail::unbounded_parameter<T>)
             return detail::fail(BuildErrc::UnboundedCurve, "edge bounds must be finite; give explicit bounds for an unbounded curve");
         auto [c1, c2] = curve->bounds();
+        // (bounds a few ulps past those of the curve at a large scale: brought onto them, as the curve
+        // evaluates them, `onto_parameter_bounds`)
+        if (const auto w1 = onto_parameter_bounds(u1, c1, c2), w2 = onto_parameter_bounds(u2, c1, c2); w1 && w2)
+            u1 = *w1, u2 = *w2;
         if (!(u1 < u2) || u1 < c1 - knot_eps<T> || u2 > c2 + knot_eps<T>)
             return detail::fail(BuildErrc::InvalidBounds, "edge bounds must satisfy curve.u1 <= u1 < u2 <= curve.u2");
 
@@ -276,6 +280,10 @@ namespace gbs::brep
             std::abs(u1) >= detail::unbounded_parameter<T> || std::abs(u2) >= detail::unbounded_parameter<T>)
             return detail::fail(BuildErrc::UnboundedCurve, "edge bounds must be finite");
         auto [c1, c2] = curve->bounds();
+        // (bounds a few ulps past those of the curve at a large scale: brought onto them, as the curve
+        // evaluates them, `onto_parameter_bounds`)
+        if (const auto w1 = onto_parameter_bounds(u1, c1, c2), w2 = onto_parameter_bounds(u2, c1, c2); w1 && w2)
+            u1 = *w1, u2 = *w2;
         if (!(u1 < u2) || u1 < c1 - knot_eps<T> || u2 > c2 + knot_eps<T>)
             return detail::fail(BuildErrc::InvalidBounds, "edge bounds must satisfy curve.u1 <= u1 < u2 <= curve.u2");
 
