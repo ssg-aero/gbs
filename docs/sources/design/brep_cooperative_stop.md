@@ -144,6 +144,7 @@ sont apparus avec les tests (modèle comparé par `brep::equal` après compactag
 | `make_prism`, `make_revolution` | entre deux arêtes du profil balayées ; avant la couture |
 | `make_pipe` | entre deux morceaux du chemin balayés par chaque arête du profil ; ceux des balayages (message « make_pipe: stopped on request ») |
 | `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal` | entre deux arêtes (géométrie de chaque congé), avant chaque prolongement, avant les bouts, avant les contacts |
+| `fillet_full_round` (ajouté avec la PR 6 du palier 8, [brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md)) | les points de `fillet` sur le congé de la copie réduite (avant les bouts, avant les contacts ; trois sur une nervure en stade) ; pas pendant la marche de sa géométrie, ni dans la géométrie seule (`full_round_geometry`) |
 
 ## 5. Garanties
 
@@ -259,9 +260,11 @@ Comptes : `tests_brep_stop` 11 cas, 2 962 assertions ; `tests_brep_stop_oom` 1 c
   fond : `check`, les intégrales de volume et d'aire, l'écriture STEP et l'écriture et la lecture
   `brep_json` ; courtes sur une pièce (`check` : environ 0,1 s), elles ne sont pas bornées sur un
   grand assemblage. Puis, si le besoin vient : `offset_solid`, `make_thick` (`OffsetOptions`),
-  `sew`, `fillet_faces`, `fillet_full_round`, `unify_faces` seul, les fonctions `*_geometry` des
-  congés, la lecture IGES. Le champ `stop` de `FilletOptions` n'est lu que par `fillet`,
-  `chamfer`, `chamfer_angle` et `fillet_chordal`.
+  `sew`, `fillet_faces`, `unify_faces` seul, les fonctions `*_geometry` des congés, la marche de
+  la géométrie de `fillet_full_round`, la lecture IGES. Le champ `stop` de `FilletOptions` n'est
+  lu que par `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal` et, depuis la PR 6 du
+  palier 8, `fillet_full_round` (qui le lisait déjà sans le dire : il passe ses options au congé
+  de la copie).
 - L'analyse du texte STEP (`parse_p21`, environ 80 Mo/s) n'a pas de point d'arrêt : moins d'une
   seconde jusqu'à 80 Mo environ.
 - Les liaisons Python n'exposent pas `stop` (un rappel Python appelé sans le GIL du thread de calcul

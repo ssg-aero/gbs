@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut | Questions 1 à 11 du § 8 validées (23 nov. 2026) ; PR 1 : [brep8_pr01_face_blends.md](brep8_pr01_face_blends.md) (fusionnée, #246) ; ajout du 24 nov. 2026 : bande partielle (§ 2.6), question 12 validée le même jour ; PR 2 : [brep8_pr02_partial_strips_laws.md](brep8_pr02_partial_strips_laws.md) (fusionnée, #249) ; PR 3 : [brep8_pr03_full_round.md](brep8_pr03_full_round.md) (congé tritangent, fusionnée, #251) ; bilan du palier au § 9 ; ajout du 25 nov. 2026 pour la PR 4 : face du milieu qui fait le tour (§ 3.5), bout arrondi (§ 3.6), surfaces exactes tirées des stations (§ 3.7), questions 13 à 18 validées le 25 nov. 2026 (telles que revues après la revue de conception), avec le découpage : PR 4 (boucle, surfaces exactes), PR 5 (bout arrondi), PR 6 (ensembles de faces) |
+| Statut | Questions 1 à 11 du § 8 validées (23 nov. 2026) ; PR 1 : [brep8_pr01_face_blends.md](brep8_pr01_face_blends.md) (fusionnée, #246) ; ajout du 24 nov. 2026 : bande partielle (§ 2.6), question 12 validée le même jour ; PR 2 : [brep8_pr02_partial_strips_laws.md](brep8_pr02_partial_strips_laws.md) (fusionnée, #249) ; PR 3 : [brep8_pr03_full_round.md](brep8_pr03_full_round.md) (congé tritangent, fusionnée, #251) ; bilan du palier au § 9 ; ajout du 25 nov. 2026 pour la PR 4 : face du milieu qui fait le tour (§ 3.5), bout arrondi (§ 3.6), surfaces exactes tirées des stations (§ 3.7), questions 13 à 18 validées le 25 nov. 2026 (telles que revues après la revue de conception), avec le découpage : PR 4 (boucle, surfaces exactes), PR 5 (bout arrondi), PR 6 (ensembles de faces) ; renuméroté le 30 nov. 2026 : PR 5 le déplacement de couture ([brep8_pr05_full_round_seam.md](brep8_pr05_full_round_seam.md)), PR 6 le bout arrondi ([brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md), § 9 validé le même jour), PR 7 les ensembles de faces |
 | Périmètre | **Congé entre deux faces** (*face-face fillet*) : deux faces, ou deux ensembles de faces jointes en tangence, sans arête commune ; la boule roule sur les deux, les faces entre elles sont englouties ; rayon constant ou en loi, sections du palier 7. **Congé tritangent** (*full round*) : la boule touche trois faces, la face du milieu disparaît, le rayon suit la géométrie. Pour chacun : géométrie, topologie, contrôles, Python, galerie, comparaison à OpenCascade. |
 | Dépend de | Palier 4 : congés (`fillet.h`, `blend.h`), fins libres. Palier 5 : lois, stations à rayon inconnu. Palier 6 : onglets, raccords de sommet. Palier 7 : sections, `BlendLaw`. Poches englouties ([brep_swallowed_faces.md](brep_swallowed_faces.md)) : arête de remplacement (`Bridge`), copie remplie (`fill`), contrôles d'engloutissement. Palier 2 : intersection de surfaces. |
 | Hors périmètre | Le **débordement** (la boule passe d'une paire de faces à une autre par-dessus une arête vive). Deux faces que **rien ne relie** (deux nervures sur une plaque : le congé aurait des bouts ouverts). Le congé tritangent à section G2 ou conique. Les raccords de sommet G2. |
@@ -366,7 +366,7 @@ refus ; celles de la revue de conception) :
 deux faces planes et donne le demi-tore ; le « Tritangent Fillet » de CATIA de
 même.
 
-### 3.6 Bout arrondi (PR 4)
+### 3.6 Bout arrondi (PR 6)
 
 *Ajout du 25 nov. 2026, avant la PR 4 ; revu après la revue de conception.*
 
@@ -399,10 +399,17 @@ contact sur E (le demi-cercle) au contact sur chaque flanc.
 4. l'arc de contact de la boule avec E, de P₁ à P₂, dans E.
 
 Avec la même dépouille α des deux côtés, E est un cône d'axe vertical qui passe
-par le centre ; la boule le touche le long d'un petit cercle, plus bas que le
-centre de r sin α (calcul de la revue, à sonder dans la PR). Avec des
+par le centre ; la boule le touche le long d'un petit cercle, **au-dessus** du
+centre de r sin α (corrigé par la PR 6 : la normale sortante d'un flanc à
+dépouille est (0, −cos α, sin α) ; le calcul de la revue disait « plus bas »).
+Le volume ôté à chaque bout est π r³ (1 − sin α)² / (6 (1 + sin α)). Avec des
 dépouilles différentes, l'axe du cône n'est en général pas dans le plan de la
-station : refus (condition 2).
+station : refus (condition 2). *Mise en œuvre (PR 6)* : les conditions 2 à 4
+sont lues sur la géométrie (la boule touche E le long d'un cercle, quel que
+soit le type de E : un bout B-spline de révolution passe) ; la dernière boule
+est à la station où le contact sur F₁ croise l'arête E ∩ F₁ (pas toujours le
+sommet du guide : un dessus en pente) ; son arc de section est le cercle
+caractéristique (un petit cercle où le rayon varie : une pointe arrondie).
 
 **Surface.** Un morceau de la **sphère** de la dernière boule, exact, borné par
 l'arc de la section du congé à la dernière station (de P₁ à P₂ par P_M, un grand
@@ -517,15 +524,15 @@ mêmes avec `fillet_faces_geometry` pour la surface seule, comme
 | tritangent, bord de fuite d'aube (intrados et extrados B-splines) | contacts tangents (normales à `angular_tol`), r(s) lisse, solide valide ; surface sous `approx_tol` |
 | tritangent, bord d'un disque (rayon R, épaisseur t) (PR 4) | demi-tore exact de rayons R − t/2 et t/2 ; volume par Pappus : deux coins d'aire r² (1 − π/4) tournés au rayon de leur centroïde, R − r + r / (6 (1 − π/4)), à 10⁻⁹ ; OCCT : un cylindre de rayon R − t/2 fusionné avec le tore |
 | tritangent, ailette (profil fermé lisse extrudé) (PR 4) | boucle fermée au bord de fuite (couture du profil), solide valide, surface sous `approx_tol` |
-| tritangent, nervure en stade (bout arrondi) (PR 4) | cylindre et quart de sphère exacts ; volume ôté 2 r² (1 − π/4) L + π r³/6 par bout arrondi, à 10⁻⁹ ; OCCT : la nervure abaissée fusionnée avec le cylindre et la boule du bout |
+| tritangent, nervure en stade (bout arrondi) (PR 6) | cylindre et quart de sphère exacts ; volume ôté 2 r² (1 − π/4) L + π r³/6 par bout arrondi, à 10⁻⁹ ; OCCT : la nervure abaissée fusionnée avec le cylindre et la boule du bout |
 | tritangent, nervure courbe (PR 4) | tore exact, volume de Pappus à 10⁻⁹ |
 | tritangent, gorge d'un arbre (boucle concave) (PR 4) | demi-tore exact, matière ajoutée par Pappus à 10⁻⁹ ; OCCT : l'arbre à gorge abaissée fusionné avec le tore |
 | tritangent, dessus d'une paroi mince en épingle (PR 4) | accepté quel que soit le tour du nez (master le refuse quand le tour est plus court qu'un pas de la marche), solide valide |
 | tritangent, ailette au profil de `blade_fixture` (PR 4) | boucle fermée au bord de fuite (couture du profil) ; r sous le rayon de courbure du bord de fuite (0,0035) : solide valide, surface sous `approx_tol` |
 | refus de la question 18 (PR 4) | (b) l'ailette au-delà de r = 0,0035 : la ligne des centres replie ; (a) une nervure à dessus bombé plus courbe que la boule : l'arc sortirait de M ; chacun avec la valeur et sa direction dans le message |
 | surface reconnue à tort (PR 4) | un flanc B-spline plan à 10⁻⁷ près entre les stations : une peau, ou une primitive qui passe les contrôles du § 3.7 |
-| bout arrondi en cône, même dépouille des deux côtés (PR 4) | fuseau de sphère entre un grand cercle et un petit cercle, exact ; volume en forme fermée |
-| refus du bout arrondi (PR 4) | dépouilles différentes (non coaxial) ; rayon de E différent de r ; tangent d'un seul côté ; modèle inchangé |
+| bout arrondi en cône, même dépouille des deux côtés (PR 6) | fuseau de sphère entre un grand cercle et un petit cercle, exact ; volume en forme fermée |
+| refus du bout arrondi (PR 6) | non coaxial (un bout B-spline de travers) ; E qui n'est pas de révolution autour du centre (demi-ellipse) ; arc hors de E ; tangent d'un seul côté ; bout en plusieurs faces ; modèle inchangé, conseil suivi construit |
 | même face des deux côtés avec une boucle (PR 4) | refus, avec le message qui dit de couper la face |
 | refus | faces que rien ne relie (deux nervures sur une plaque) ; flancs parallèles en congé de faces (pas d'arête virtuelle : le message propose le congé tritangent) ; plusieurs bandes |
 | galerie | arête chanfreinée reprise en congé, gorge en V comblée, nervure arrondie, bord de fuite d'aube arrondi |
@@ -544,9 +551,10 @@ le tritangent, les volumes en forme fermée seulement.
 | 2 | bande partielle, lois et sections des congés de faces | § 2.6 : bande contiguë à une arête commune, arête virtuelle fondue avec elle (10 h) ; § 2.5 : points de loi par position (aussi pour les congés d'arête), lois et sections du palier 7 sur l'arête virtuelle, Python, galerie (8 h ; la gorge concave est déjà faite par la PR 1) | 18 h |
 | 3 | congé tritangent et bilan | § 3 : station à trois faces, section par P_M, cylindre exact, topologie (M ôtée, faces de bout), nervures et bord de fuite d'aube, Python, galerie, bilan du palier | 18 h |
 | 4 | tritangent : boucle et surfaces exactes | § 3.5 : M qui fait le tour, marche de `fillet_law`, pcourbe du guide dans F₂ reprise de l'ancienne arête, deux refus de repli (question 18) ; § 3.7 : surfaces exactes tirées des stations, contrôlées entre elles ; corrige deux défauts de la PR 3 (l'épingle refusée, la pcourbe en segment) ; Python, galerie, OCCT par cas équivalents | 13 à 17 h |
-| 5 | tritangent : bout arrondi | § 3.6 : fuseau de la dernière boule, fin nouvelle, quatre conditions (questions 15 à 17) | 11 à 13 h |
-| 6 | tritangent sur des ensembles de faces (annoncée) | une chaîne de guides : côtés et milieu en faces jointes en tangence (question 6 du congé de faces) ; la réduction de M quand les bords des faces des trois ensembles ne tombent pas aux mêmes endroits | 14 à 18 h |
-| | | **Total** | **≈ 94 à 103 h** |
+| 5 | tritangent : couture déplacée (fusionnée, #268) | un côté fermé dont la couture est déplacée sur la copie ([brep8_pr05_full_round_seam.md](brep8_pr05_full_round_seam.md)) | 7 h |
+| 6 | tritangent : bout arrondi | § 3.6 : fuseau de la dernière boule, fin nouvelle, quatre conditions (questions 15 à 17) ; [brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md) | 12 à 15 h (11 à 13 h prévues) |
+| 7 | tritangent sur des ensembles de faces (annoncée) | une chaîne de guides : côtés et milieu en faces jointes en tangence (question 6 du congé de faces) ; la réduction de M quand les bords des faces des trois ensembles ne tombent pas aux mêmes endroits | 14 à 18 h |
+| | | **Total** | **≈ 102 à 113 h** |
 
 ---
 
@@ -658,7 +666,7 @@ le tritangent, les volumes en forme fermée seulement.
 
 ## 9. Bilan du palier
 
-Les trois PR prévues ont été menées, et la PR 4 (#256) après elles. Les deux
+Les trois PR prévues ont été menées, et les PR 4 (#256), 5 (#268) et 6 après elles. Les deux
 opérations de CATIA et de SolidWorks qui manquaient sont là :
 
 | Opération | Ce qu'elle fait | Surface exacte | PR |
@@ -669,6 +677,7 @@ opérations de CATIA et de SolidWorks qui manquaient sont là :
 | congé tritangent (`fillet_full_round`) | la face du milieu remplacée par le congé tangent aux trois faces, le rayon donné par la géométrie ; nervures, fond de rainure, bord de fuite épais d'une aube, d'un carreau ou de trois | cylindre (nervure droite, avec ou sans dépouille) ; cône (nervure qui se rétrécit entre trois plans) | 3 |
 | tritangent en boucle | la face du milieu qui fait le tour, sans face de bout : bord d'un disque ou d'une bride, gorge d'un arbre, extrémité d'un tube, bord d'une ailette ; départ à la couture d'un côté | cylindre, cône, tore lus sur les stations, quelles que soient les faces (nervure courbe, disque, gorge : tore exact) | 4 |
 | couture déplacée | deux côtés fermés dont les contacts croisent leurs coutures à des stations différentes (l'extrémité d'un tube aux coutures tournées) : la couture du second côté déplacée sur la copie | celles de la PR 4 | [5](brep8_pr05_full_round_seam.md) |
+| bout arrondi | une face de bout tangente aux deux côtés (nervure en stade, bout à dépouille, rainure de clavette, pointe arrondie d'une nervure qui se rétrécit, bout B-spline de révolution) : le congé finit sur la section de sa dernière boule, la sphère de cette boule le ferme, la face de bout coupée le long du cercle de contact | celles des PR 3 et 4, et la sphère du bout (un quart de sphère sur une nervure droite) | [6](brep8_pr06_rounded_end.md) |
 
 Chaque cas est comparé au congé de l'arête qui existait avant la bande (congé
 de faces) ou à sa forme fermée (tritangent), et à OpenCascade par des cas
@@ -695,6 +704,12 @@ dernière :
   par la courbure aux contacts au lieu de l'offset de la face ; les coutures des
   côtés à des stations différentes refusées ; le disque comparé à OCCT à 10⁻⁸
   (revue de code, § 10).
+- PR 6 ([brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md), § 9, validé le
+  30 nov. 2026) : la hauteur du cercle de contact sur un cône corrigée
+  (au-dessus du centre) ; la dernière boule à la station où le contact croise
+  l'arête de la face de bout ; les conditions lues sur la géométrie (un bout
+  B-spline de révolution accepté) ; le rayon variable au bout accepté ; une face
+  du milieu qui touche sa face de bout par plusieurs arêtes acceptée.
 
 **Ce qui reste hors périmètre**, refusé avec un message clair :
 
@@ -709,13 +724,14 @@ dernière :
   - **à faire dans la suite** :
     - les **ensembles de faces** par côté ou au milieu (un flanc en plusieurs
       carreaux joints en tangence : une chaîne de guides) ;
-    - le **bout arrondi** : une face de bout tangente aux côtés (une nervure en
-      stade, le bout de nervure le plus courant en pièce moulée), où CATIA et
-      SolidWorks finissent le congé par un quart de sphère (PR 5, § 3.6) ;
   - **refusé par nature** : la face du milieu qui finit **en pointe** ou en
     **proue** (plusieurs faces à un bout) : le rayon y tend vers zéro ;
   - **refusé pour l'instant, contournable en coupant la face** : la face du
     milieu **trouée**, ou qui touche un côté par **plusieurs arêtes** ;
+  - **refusé pour l'instant** (PR 6) : un bout tangent d'un seul côté, un bout
+    arrondi que la dernière boule ne touche pas le long d'un cercle (le message
+    conseille de congéer les arêtes de la face du milieu) ; un bout arrondi en
+    plusieurs faces (le message conseille `unify_faces`) ;
   - **refusé pour l'instant** : une boucle dont le côté à la couture déplacée
     n'est pas une bande entre son arête avec la face du milieu et une autre
     arête fermée, ou dont la B-spline ne se ferme pas sur ses bornes (note de la
@@ -740,10 +756,9 @@ dernière :
 
 **Suite possible de la feuille de route :**
 
-- le **bout arrondi** (§ 3.6, un fuseau de sphère), annoncé comme PR 5, après
-  la PR du déplacement de couture qui a pris ce numéro ;
-- la **PR 6**, annoncée : le tritangent sur des **ensembles de faces** (une
-  chaîne de guides, comme les chaînes du palier 4) ;
+- la **PR 7**, annoncée : le tritangent sur des **ensembles de faces** (une
+  chaîne de guides, comme les chaînes du palier 4 ; les calottes aux bouts de la
+  chaîne, une face de bout en plusieurs faces) ;
 - le **débordement** des congés (*rolling ball overflow*), à partir de la
   station à trois faces ;
 - hors du palier, constaté par la revue de conception de la PR 4 : le congé
