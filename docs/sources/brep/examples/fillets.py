@@ -315,6 +315,12 @@ def chapter():
         brep.fillet(m, wide, sides, 1.1)
     except brep.BRepError as error:
         print(error.reason, error.limit)   # RefusalReason.too_large nan
+    try:
+        brep.chamfer(m, post, [crown], 0.6)            # past the axis of the post
+    except brep.BRepError as error:
+        print(error.reason)          # RefusalReason.too_large
+        print(f"{error.limit:.9f}")  # 0.500000000: the radius of the top disc
+    bevelled = brep.chamfer(m, post, [crown], 0.49)
     # [/reason]
 
     return dict(m=m, block=block, rounded=rounded, part=part, outside=outside, inner=inner, cube=cube, soap=soap,
@@ -322,7 +328,8 @@ def chapter():
                 x=x, y=y, longer=longer, peak=peak, hollow=hollow, law=law, varied=varied, slab=slab, rim=rim,
                 edged=edged, swelling=swelling, sphere=sphere, edges=edges, tall=tall, mitre=mitre, blended=blended,
                 vertex=v, suitcase=suitcase, hub=hub, root=root, footed=footed, wide=wide, sides=sides, ch=ch,
-                near=near, bottom=bottom, both=both, post=post, crown=crown, domed=domed)
+                near=near, bottom=bottom, both=both, post=post, crown=crown, domed=domed,
+                bevelled=bevelled)
 
 
 def _both(r1, r2):
@@ -556,6 +563,17 @@ def verify():
     centroid = 0.5 - rr * (10.0 - 3.0 * math.pi) / (12.0 - 3.0 * math.pi)
     assert brep.check(m, r["domed"]).ok()
     assert math.isclose(volume(m, r["domed"]), math.pi * 0.25 * 2.0 - 2.0 * math.pi * centroid * spandrel, rel_tol=1e-8)
+    # a chamfer whose contact on the top disc folds past its centre: too_large, the limit the radius
+    before = counts()
+    for d in (0.5, 0.51, 0.6, 1.0):
+        code, why, limit = reason(brep.chamfer, m, r["post"], [r["crown"]], d)
+        assert code == nonG and why == brep.RefusalReason.too_large and abs(limit - 0.5) < 1e-9, (d, code, why, limit)
+    assert counts() == before
+    for d in (0.49, 0.999 * 0.5):
+        s = r["bevelled"] if d == 0.49 else brep.chamfer(m, r["post"], [r["crown"]], d)
+        assert brep.check(m, s).ok()
+        # the triangle d x d of the rim turned round the axis (Pappus)
+        assert math.isclose(volume(m, s), math.pi * 0.5 - math.pi * (0.5 - d / 3.0) * d * d, rel_tol=1e-8), d
     # the reason of a refusal that is not one of a blend
     code, why, limit = reason(brep.fillet, m, r["wide"], [], 0.1)
     assert code == brep.BuildErrc.empty_input and why == brep.RefusalReason.unspecified

@@ -646,7 +646,7 @@ The schema of the file is not checked: AP203 (`CONFIG_CONTROL_DESIGN`), AP214
 | Knot cleanup: an unclamped knot vector is left as it is; the deviation of a pcurve is an estimate; a pcurve along which the surface does not move in one direction is left as it is | below the target | design note `export_knot_cleanup.md` § 3, points 5 and 6 |
 | STEP and IGES files are written in place, not through a temporary file | below the target | design note `base_utilities.md` § 7 |
 | Exact files: read by gbs only, the whole model at once, no compression; a B-spline above degree 24 or geometry deeper than 256 levels is refused | by design | design note `io_brep_json.md` § 11, § 13 |
-| Exact files written before the elementary surfaces were unbounded (#263): `read_brep` keeps the boxes of their planes, which may not cover the wires of their faces; a boolean through such a face then ignores a curve of intersection beyond the box (`coincident.h` takes it as no cut) and gives a wrong result that `check` accepts. The review of #263 recommends growing the boxes at reading, and a refusal rather than a cut ignored | below the target | design note `brep_pcurve_unbounded_primitives.md` § 4; review of #263 |
+| Exact files written before the elementary surfaces were unbounded (#263): `read_brep` grows the box of a plane, a cylinder or a cone whose face runs beyond it (`Reader::grow_boxes`, the rule of `make_face`), the only case where the model read is not `brep::equal` to the one written. A face beyond a closed direction, a sphere, a B-spline, or a cone past its apex, is read as written; the booleans refuse it | by design | design note `brep_silent_wrong_results.md` § 2.2 |
 
 ## Comparison with OpenCascade
 

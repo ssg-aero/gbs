@@ -459,9 +459,12 @@ two steps of its work; when it returns true, the operation stops there and fails
 ```
 
 The stop was asked before the call here, so that the example is reproducible: `fuse` stops at
-its first stop point. The message names `boolean`, which `fuse` calls. The model has the same
-entities as before (its tables keep the entries erased, dead: compare the counts, not
-`brep::equal`).
+its first stop point. The message names `boolean`, which `fuse` calls.
+
+"The model as it was", after a stop as after any failure, means the same live entities, equal to
+what they were. The tables keep the entries the operation added and then erased, dead: compare
+the counts, or the live entities, not the models. `brep::equal` to a copy taken before the call is
+false until `compact()` is called on both; then it is true.
 
 The callback is called often, from the thread of the operation: it must be cheap and safe while
 another thread asks for the stop. Read a `std::stop_token`, as above, or an atomic flag. Once it

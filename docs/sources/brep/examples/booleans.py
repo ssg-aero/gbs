@@ -198,7 +198,28 @@ def tutorial():
         print(error.code)           # BuildErrc.invalid_id
     # [/error]
 
-    return dict(m=m, a=a, b=b, union=union, groove=groove, inside=inside, top=top, stacked=stacked, raw=raw,
+    # [off_box]
+    om = brep.Model()
+    bar = box(om, (0.0, 0.0, 0.0), (2.0, 1.0, 1.0))
+    bottom = [f for f in brep.explore_faces(om, bar)
+              if all(om.vertex(v).pnt[2] == 0.0 for v in brep.explore_vertices(om, f))][0]
+    edited = om.face(bottom)                          # edited by hand: its plane
+    edited.surface = gbs.Plane([[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+                               [0.0, 1.0, 0.0, 1.0])  # bounded to x <= 1
+    om.set_face(bottom, edited)
+    print(brep.check(om, bar).ok())                   # True: check does not see it
+    pin = cylinder(om, [1.5, 0.5, -0.5], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.2, 2.0)
+    try:
+        brep.cut(om, bar, pin)      # the hole at x = 1.5, beyond the box
+    except brep.BRepError as error:
+        print(error.code, error.shapes == (bottom,))  # BuildErrc.edge_off_surface True
+    reread = brep.read_brep_text(brep.write_brep_text(om))
+    print(reread.face(bottom).surface.bounds())       # [-0.2, 2.2, 0.0, 1.0]: grown
+    drilled_bar = brep.cut(reread, bar, pin).shape    # 2 - 0.04 pi
+    # [/off_box]
+
+    return dict(om=om, bar=bar, bottom=bottom, pin=pin, reread=reread, drilled_bar=drilled_bar,
+                m=m, a=a, b=b, union=union, groove=groove, inside=inside, top=top, stacked=stacked, raw=raw,
                 sphere=sphere, lying=lying, at_point=at_point, along_line=along_line, solid=solid, face=f, uv=uv,
                 plane=plane, cut_by_plane=cut_by_plane, meet=meet, plate=plate, pieces=pieces, grooved=grooved,
                 by_shape=by_shape, slab=slab, upper=upper, halves=halves, drilled=drilled, slices=slices)
@@ -306,6 +327,30 @@ def verify():
         except brep.BRepError as error:
             assert error.code == E.invalid_id
     assert counts(m) == before
+    # a face beyond the box of its surface: refused by every operation, named, the model as it was
+    om, bar, pin = r["om"], r["bar"], r["pin"]
+    assert brep.check(om, bar).ok()
+    before = counts(om)
+    for name, call in (("boolean", lambda: brep.cut(om, bar, pin)), ("boolean", lambda: brep.fuse(om, bar, pin)),
+                       ("boolean", lambda: brep.common(om, bar, pin)), ("section", lambda: brep.section(om, bar, pin)),
+                       ("split", lambda: brep.split(om, bar, pin)),
+                       ("offset_solid", lambda: brep.offset_solid(om, bar, 0.1)),
+                       ("make_thick", lambda: brep.make_thick(om, bar, [], -0.1))):
+        try:
+            call()
+            raise AssertionError(name + " not refused")
+        except brep.BRepError as error:
+            assert error.code == E.edge_off_surface and list(error.shapes) == [r["bottom"]], (name, error)
+            assert f"{name}: the box of the surface of a face does not cover its boundary" in str(error)
+            assert "read the model again with read_brep" in str(error)
+    assert counts(om) == before
+    reread = r["reread"]
+    again = brep.read_brep_text(brep.write_brep_text(om))
+    assert not brep.equal(om, again)        # first difference: the box grown at reading
+    assert brep.first_difference(om, again) == f"face {int(r['bottom'])}: surface bounds differ"
+    assert reread.face(r["bottom"]).surface.bounds() == [-0.2, 2.2, 0.0, 1.0]
+    assert brep.check(reread, r["drilled_bar"]).ok()
+    assert abs(volume(reread, r["drilled_bar"]) - (2.0 - 0.04 * math.pi)) < 1e-7
     # the cloud of the figure: every location found
     found = {brep.classify(m, solid, p) for p in grid()}
     assert found == {L.In, L.Out, L.On}

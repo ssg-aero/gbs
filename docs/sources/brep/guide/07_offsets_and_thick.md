@@ -285,6 +285,7 @@ intersect or make an invalid solid.
 | `invalid_bounds` | `offset_face` | the offset folds on the face (beyond a radius of curvature) |
 | `invalid_bounds` | `offset_solid`, `make_thick` | a tolerance not positive, a distance not finite or within the tolerance |
 | `pcurve_approximation` | `offset_face` | a pcurve that cannot be shifted (on a cone, whose v is shifted) |
+| `edge_off_surface` | `offset_solid`, `make_thick` | a face of the solid whose wires go beyond the box of its surface, named, refused before anything is done ([Booleans](06_booleans_sections.md#errors)) |
 | `non_generic_configuration` | `offset_solid`, `make_thick` | the offset folds; the apex of a cone (the offset folds there, or the apex, whose offset is not a point, is named); a face vanishes (an edge turned back or reduced to a point); two faces sharing no vertex intersect; the offsets do not meet at one point at a vertex; a face would cover the pole of its sphere; an edge partly tangent; a joint too sharp for `max_extension`; the result is not valid for `check` |
 | `non_generic_configuration` | `make_thick` | the thick solid is not one solid; a removed face tangent to a wall |
 

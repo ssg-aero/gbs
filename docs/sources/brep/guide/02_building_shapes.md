@@ -489,7 +489,7 @@ The codes of `BuildErrc` raised by the builders of this chapter:
 | `make_wire` merges in O(s²) on the vertices of the wire and redirects every edge of the model at each merge; `make_face` looks for its wires in every face of the model | accepted cost | design notes `brep_pr03_builders_wire.md` § 8, `brep_pr05_face_wire.md` § 8 |
 | No `make_box`, `make_cylinder`… : the elementary solids are built by sweeps | by design | this chapter |
 | A face whose wires go beyond the box of an elementary surface holds its own copy of it: two such faces on one plane write two planes in STEP and in the exact files | by design | design note `brep_pcurve_unbounded_primitives.md` § 5 |
-| A model written by gbs before the elementary surfaces were unbounded (November 2026) keeps planar faces whose box does not cover their wires: `read_brep` does not grow them, and a boolean on such a face ignores a curve of intersection beyond the box instead of refusing (see [Data exchange](11_data_exchange.md#limits)) | below the target | review of pull request #263 |
+| A face whose wires go beyond the box of its surface, built by hand (`Model.set_face`) or read from a file written before the elementary surfaces were unbounded (November 2026) on a surface that the reading does not grow: `check` does not report it; the booleans, `section`, `split`, `offset_solid` and `make_thick` refuse it with `edge_off_surface` (see [Booleans](06_booleans_sections.md#errors)). `read_brep` grows the planes, cylinders and cones of such a file as `make_face` does ([Data exchange](11_data_exchange.md#exact-files-of-a-model)) | below the target | design note `brep_silent_wrong_results.md` § 2 |
 
 ## See also
 

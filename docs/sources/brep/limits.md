@@ -50,7 +50,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Grazing crossings: the end of a section edge is off by the deviation over the angle. Circles of the closed forms on a plane get interpolated pcurves. | Below target | `brep2b_pr06_exact_restriction.md` § 4; `brep2b_pr08_exact_plane_pcurves.md` § 5 |
 | A tangency on a surface without second derivatives (`OffsetSurface`) is not followed (`singular`). A contact of order 3 is taken for an overlap. | Below target | `brep2b_pr11_tangent_curves.md` § 7; `brep2_pr01_intersect_curves.md` § 7 |
 | Classification is about 15 % of a fusion of 880 faces; the 3D boxes are computed again at each call. | Below target | `brep2_pr05_classify.md` § 7 |
-| A face read from an exact file written before #263 (November 2026), on a plane whose box does not cover its wires: a boolean through it ignores the curve of intersection beyond the box, and the wrong result passes `check`. | Below target | review of #263; [Data exchange](guide/11_data_exchange.md#limits) |
+| A face whose boundary runs beyond the box of its surface (a model built by hand, or a face that the reading of an old exact file does not repair): booleans, `section`, `split`, `offset_solid` and `make_thick` refuse it (`edge_off_surface`, the face named) rather than repair it; `check` does not report it. | Below target | `brep_silent_wrong_results.md` § 2, § 9; [Booleans](guide/06_booleans_sections.md#errors) |
 | Unification keeps faces a few tolerances apart (OCCT merges them by raising tolerances), distinct non-planar B-splines of the same geometry, rational surfaces, T junctions; it keeps the seam of a face going round, the poles of a sphere, the pole of a cap larger than a hemisphere. | Below target (the first by design) | `brep4_pr01_unify.md` § 2.1, § 4; `brep4_pr01ter_join_bsplines.md` § 5 |
 | gbs splits a NURBS face along a tangency where OCCT does not (`tangent_slivers_nurbs`), and gives fewer faces than OCCT (face under a line of contact, Viviani's curve). | Above OCCT | `brep_palier2bis.md` § 12.2; `brep4_pr01_unify.md` § 3.2 |
 
@@ -97,7 +97,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | `fill_n_sided` is not the sphere on an octant (4 to 8 % without a guide sphere); its precision is a few 1e-6; a non-convex corner of the hole is refused. | Below target | `brep6_pr02_nsided.md` § 8 |
 | Tee of equal cylinders, blade root, crossed cylinders: valid in gbs, invalid or off the rolling ball in OpenCascade. | Above OCCT | `brep4_pr06_fillet_topology.md` § 7; `brep4_pr07_fillet_corners.md` § 7; `brep4_pr05_fillet_geometry.md` § 8 |
 | `FilletOptions.intersect` and `BlendLune.deviation`: not exposed. | Python | `gbsBindBrepOps.cpp` |
-| A chamfer of the circle of a disc face with a distance of its radius or more is built, `check` passing, with a wrong volume (a post of radius 0.5: 1.2e-2 off at 0.5, the whole cylinder kept at 1.0), instead of a refusal. | Below target (a wrong result) | found while writing this guide |
+| The limit of a chamfer whose contact would fold past the centre of curvature of its edge is exact on a plane, a bound elsewhere; the fold is looked for at the stations of the edge only, not on its continuation past its vertices. | Below target | `brep_silent_wrong_results.md` § 3.2, § 7 |
 
 ## Meshing
 
@@ -126,7 +126,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Free wires, edges and vertices are not written (`skipped`). | Below target | `step_writer.md`, question 8 |
 | IGES: no BREP entities (186), no face sense, no IGES reader, 8-character labels; pcurves on non-planar primitives approximated. | Below target | `brep_pr09_iges.md` § 3.1, § 4, § 7 |
 | STEP, IGES, STL and OBJ files are written in place, not atomically. | Below target | `base_utilities.md` § 7 |
-| Exact files written before #263: their planes keep boxes that may not cover the wires of their faces; `read_brep` does not grow them (booleans then go wrong, see above). | Below target | review of #263 |
+| Exact files written before #263: `read_brep` grows the box of a plane, a cylinder or a cone (along its axis) that does not cover the wires of its face, as `make_face` would; the model read is then not `brep::equal` to the one written. A face beyond the box of another surface, or of a closed direction, is read as written, and the booleans refuse it (see above). | By design | `brep_silent_wrong_results.md` § 2.2; [Data exchange](guide/11_data_exchange.md#exact-files-of-a-model) |
 | Files written by OpenCascade with loops against their `same_sense` (repaired there by ShapeFix) are read valid without repair. | Above OCCT | `step_pr08_occt_compare.md` § 3.4 |
 
 ## C++ API and packaging

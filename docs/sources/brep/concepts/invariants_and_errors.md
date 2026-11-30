@@ -104,7 +104,7 @@ and the detail.
 | `face_without_surface` | face | no surface |
 | `face_without_boundary` | face | no wire |
 | `co_edge_without_pcurve` | wire | a co-edge of a face wire without pcurve |
-| `pcurve_range_mismatch` | wire | the bounds of a pcurve do not cover those of its edge (to `knot_eps`) |
+| `pcurve_range_mismatch` | wire | the bounds of a pcurve do not cover those of its edge (to `knot_eps` times their magnitude) |
 | `same_parameter_violated` | wire | the surface at the pcurve farther than `edge.tol` from the edge curve, at one of `n_samples` parameters (detail: the edge and the deviation) |
 | `outer_wire_not_direct` | wire | the outer wire does not run counter-clockwise in (u, v) |
 | `inner_wire_not_indirect` | wire | a hole does not run clockwise in (u, v) |
@@ -171,7 +171,7 @@ The message starts with `brep: `, then the code and the reason, as in
 | `degenerate_surface` | the whole surface collapses (its four sides degenerate) | `make_face` |
 | `wire_not_closed` | the boundary of a face is not a closed wire | `make_face` |
 | `wire_in_use` | the wire already bounds a face, or is given twice | `make_face` |
-| `edge_off_surface` | an edge farther than `pcurve_tol` from the surface | `make_face`, `read_step` |
+| `edge_off_surface` | an edge farther than `pcurve_tol` from the surface; an operand with a face whose wires go beyond the box of its surface | `make_face`, `read_step`; booleans, `section`, `split`, `offset_solid`, `make_thick` |
 | `crosses_seam` | an edge or a wire goes across the seam of a closed surface | `make_face` |
 | `pcurve_approximation` | a pcurve could not reach `pcurve_tol` | `make_face`, sweeps, `make_pipe`, `offset_face`, `read_step` |
 | `degenerate_wire` | a boundary encloses no area in (u, v) | `make_face`, `mesh`, `read_step` |
@@ -271,6 +271,7 @@ attempt. `shapes` is a tuple, empty or not: compare `list(error.shapes)` to a li
 |---|---|---|
 | `check` tests neither the self-intersection of a wire nor the intersection of two faces, nor the validity of the surfaces | below the target, below OpenCascade | `check.h`; `brep_core.md` § 5.4 |
 | The geometric tests of `check` sample: 9 parameters per co-edge, 16 points per co-edge | gross errors only | `brep_pr06_check.md` § 3.4 |
+| `check` does not report a face whose wires go beyond the box of its surface; the booleans, `section`, `split`, `offset_solid` and `make_thick` refuse it | below the target | `brep_silent_wrong_results.md` § 2.4, § 9 point 2 |
 | `section`, `split` and `split_face` have no rollback | below the target | `gbs-brep/section.h`, `gbs-brep/split.h` |
 | `BRepError.shapes` can name entities erased by the rollback | as observed | this page (`concepts.py`, `verify`) |
 | `n_uv_polygon` cannot be set from Python | — | `python/gbsBindBrep.cpp` |

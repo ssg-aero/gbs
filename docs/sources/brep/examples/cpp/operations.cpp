@@ -3,6 +3,7 @@
 // target tests_doc_examples.
 
 #include <gbs-brep/brep>
+#include <gbs-brep/equal.h>
 
 #include <doctest/doctest.h>
 
@@ -337,6 +338,7 @@ TEST_CASE("cooperative stop in C++")
     // [stop_count]
     // the stop points of a fillet: asked a few times, the third time true
     const auto corner = edge_between(m, block, {2., 2., 0.}, {2., 2., 1.});
+    const Model<T> taken_before = m;
     int calls = 0;
     FilletOptions<T> fo;
     fo.stop = [&calls] { return ++calls == 3; };
@@ -349,6 +351,12 @@ TEST_CASE("cooperative stop in C++")
     CHECK(fillet(m, block, std::vector{corner}, 0.3, fo).error().code ==
           BuildErrc::Cancelled);
     CHECK(counts(m) == before);
+    // the same live entities; the entries added then erased are kept, dead
+    CHECK_FALSE(equal(m, taken_before));
+    auto now = m, then = taken_before;
+    (void)now.compact();
+    (void)then.compact();
+    CHECK(equal(now, then));
     // [/stop_count]
 
     // [stop_thread]

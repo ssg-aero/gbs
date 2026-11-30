@@ -554,6 +554,23 @@ the bounds below hold at reading as at writing.
 :dedent: 4
 ```
 
+A file written before the elementary surfaces were unbounded (pull request #263, November 2026)
+can hold faces on a plane, a cylinder or a cone whose wires run beyond the box of the surface:
+`make_face` did not grow it then. `read_brep` grows it as `make_face` does now, a tenth of the
+extent of the wires wider on each side, on a copy of the surface for each such face. It is the
+only case where the model read is not `brep.equal` to the one written; a file written since is
+read as it was written. A slab 2 × 1 × 1 whose planes the file bounds to [0, 1]²:
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [brep_old_file]"
+:end-before: "# [/brep_old_file]"
+:dedent: 4
+```
+
+Without that, the cut would have left the hole out. A face beyond the box of another surface (a
+closed direction of a cylinder, a sphere, a B-spline, a cone past its apex) is read as written:
+the booleans refuse it ([Booleans](06_booleans_sections.md#errors)).
+
 At writing, `unsupported_entity` names the entity whose geometry the format cannot give back
 exactly: an old `gbs.Line*` or `gbs.Circle*` (their constructors normalize what they are given),
 a class of the application, a B-spline of degree above 24, geometry nested deeper than 256
@@ -594,7 +611,7 @@ The format, its bounds and the reading of a hostile file are in
 | IGES: no BREP entities, the sense of the faces is not written, no IGES reader | below the target |
 | STEP, IGES, STL and the OBJ of a shape's mesh are written in place, not through a temporary file | below the target |
 | The exact files of a model are read by gbs only, in one piece; no partial or incremental saving, no compression | by design |
-| A model written before the elementary surfaces were unbounded (pull request #263, November 2026) keeps planar faces whose box does not cover their wires: `read_brep` adds them as they are. A boolean through such a face ignores a curve of intersection beyond its box instead of refusing: a slab 2 × 1 × 1 on a plane of box [0, 1]², cut by a cylinder at x = 1.5, keeps its volume of 2 and passes `check`. Build the model again, or write it again from a model built since | below the target |
+| A model written before the elementary surfaces were unbounded (pull request #263, November 2026) is read with the boxes of its planes, cylinders and cones grown to their wires: it is not `brep.equal` to the model written. A face beyond the box of another surface is read as it is, and refused by the booleans: build the shape again | by design |
 
 The [Known limits](../limits.md) page gathers the limits of every chapter.
 

@@ -265,6 +265,7 @@ erased.
 | `BuildErrc` | Cause |
 |---|---|
 | `invalid_id` | a dead shape; an operand without solid |
+| `edge_off_surface` | an operand with a face whose wires go beyond the box of its surface, named: the intersections are not searched beyond the box |
 | `non_generic_configuration` | an intersection that is singular (a tangency along a curve that ends where the surfaces cross) or not complete; coincident faces that cannot be imprinted; an edge lying on a face that cannot be given a pcurve on it; a section edge that splits no face and is not a tangency; a face without inside; faces that cannot be paired around an edge |
 | `shell_not_closed`, `shell_not_orientable`, `zero_volume` | a shell of the result that is open, not orientable, or encloses no volume |
 | `hole_outside_outer` | a cavity of the result outside every solid |
@@ -275,8 +276,24 @@ erased.
 :dedent: 4
 ```
 
-`section` and `split` do not roll back. `section` fails with `invalid_id` for a dead shape and
-`null_surface` for a missing surface. `split_face` fails with `invalid_id` for a dead face or a cut
+A face beyond the box of its surface does not come from the builders, which grow the box of a
+plane, a cylinder or a cone to the wires and refuse the other surfaces
+([Building shapes](02_building_shapes.md#the-box-of-the-surface)); it comes from a model edited by
+hand, or from an old exact file whose face `read_brep` cannot grow. Such an operand is refused
+before anything is done, rather than cut wrong:
+
+```{literalinclude} ../examples/booleans.py
+:start-after: "# [off_box]"
+:end-before: "# [/off_box]"
+:dedent: 4
+```
+
+The message gives the advice that applies: to read the model again with `read_brep` (which grows a
+plane, a cylinder or a cone) or to build the shape again. `section`, `split`, `offset_solid` and
+`make_thick` refuse it the same way, under their own names.
+
+`section` and `split` do not roll back. `section` fails with `invalid_id` for a dead shape,
+`null_surface` for a missing surface, and `edge_off_surface` as above. `split_face` fails with `invalid_id` for a dead face or a cut
 without pcurve, `disconnected` when the cuts and the boundary do not form closed loops, and
 `hole_outside_outer` when a loop is outside every outer loop.
 
@@ -293,7 +310,7 @@ without pcurve, `disconnected` when the cuts and the boundary do not form closed
 | A solid split by a surface stays one solid | OCCT does the same (`BOPAlgo_Splitter`) |
 | A tangency is not followed on a surface without second derivatives (`OffsetSurface`): the operation is refused | below the target |
 | Unification does not merge two faces a few tolerances apart | by design: OCCT merges them by raising the tolerances |
-| A face read from an exact file written before the elementary surfaces were unbounded (#263), on a plane whose box does not cover its wires: a boolean through it ignores the curve of intersection beyond the box, and the wrong result passes `check` (see [Data exchange](11_data_exchange.md#limits)) | below the target |
+| An operand with a face whose wires go beyond the box of its surface is refused (`edge_off_surface`), not repaired; `check` does not report such a face | below the target |
 
 The full list is on the page [Limits](../limits.md).
 

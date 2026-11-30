@@ -1383,7 +1383,7 @@ An operation that cannot be done raises `brep.BRepError` and leaves the model as
 
 | `BuildErrc` | Cases |
 |---|---|
-| `non_generic_configuration` | a radius beyond a radius of curvature of a face on the side of the ball; a contact off its face (a blend wider than the face); faces tangent along the edge; a chain blended in part; blends wider than a face at an end of their edge; a mitre or a corner that cannot be built; a setback too short, too long, or at a vertex with no vertex blend; a radius law not positive at an end of the continued blend; a result that is not a valid solid |
+| `non_generic_configuration` | a radius beyond a radius of curvature of a face on the side of the ball; a chamfer whose contact on a face would fold past the centre of curvature of the edge; a contact off its face (a blend wider than the face); faces tangent along the edge; a chain blended in part; blends wider than a face at an end of their edge; a mitre or a corner that cannot be built; a setback too short, too long, or at a vertex with no vertex blend; a radius law not positive at an end of the continued blend; a result that is not a valid solid |
 | `invalid_id` | an edge not of the solid, given twice, used by one face only or twice by one face (a seam), or degenerate; the reference face of a chamfer not a face of the edge |
 | `invalid_bounds` | a radius or a distance not beyond `tol`; tolerances not positive; a negative extension; a point of a law off its edge, on an edge not filleted, or two radii at one point; a setback on a chamfer |
 | `invalid_options` | a list of reference faces of a chamfer not as long as its list of edges |
@@ -1419,7 +1419,9 @@ message says more, in English, for a developer. An interface reads two more attr
 - `reason`, a `RefusalReason`: what the refusal comes from;
 - `limit`, the limit of the size asked when it is known, NaN otherwise. For a radius beyond a
   radius of curvature, it is the radius at which the offset of the face folds: the radius of a
-  cylinder, the smaller of the two faces when both fold. A radius must stay strictly below it.
+  cylinder, the smaller of the two faces when both fold. For a chamfer whose contact on a face
+  would fold past the centre of curvature of the edge, it is the distance at which it folds. The
+  limit is exclusive: a size must stay strictly below it.
 
 A post of radius 0.5 rounded at its top: a fillet of 0.6 would fold the offset of its side.
 
@@ -1438,9 +1440,15 @@ The limit is a bound, not a promise: a smaller radius can still be refused for a
 It is exact on a primitive (the radius of a cylinder, of a sphere); on another surface it is as
 precise as the search for its most curved point (within 1e-3 of b²/a on a half ellipse). That
 curvature is the one of the whole surface of the face, continued past the edge: a very small
-limit tells of a very curved place of that surface, not always under the contact. It is known
-only for `curvature`; a `too_large` would need the width of the face along the contact, and gives
-NaN.
+limit tells of a very curved place of that surface, not always under the contact. A `too_large`
+from a contact off its face would need the width of the face along the contact, and gives NaN.
+
+A chamfer of 0.6 on the same circle would put its contact on the top disc past the axis of the
+post: the contact folds where the distance reaches the radius of curvature of the edge in the
+face, and the chamfer is refused as `too_large`, its `limit` that distance (0.5, exact on a plane;
+a bound on another face). With two distances, the limit is that of the face named in the
+refusal; with `chamfer_angle`, it is on the first distance, the only one given, even when the
+fold is on the other face; with a law, it is on its largest value. 0.49 is built.
 
 | `RefusalReason` | What to change |
 |---|---|
@@ -1500,9 +1508,9 @@ a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
   chamfer, across the seam of a face, or between the two ends of one edge.
 - An edge that meets the face at its end at a grazing angle (19° in the case measured) can need
   the blend continued further than a B-spline face allows: it is refused.
-- A chamfer of the circle of a disc face at a distance of its radius or more is not refused: the
-  result passes `check` with a wrong volume (on a post of radius 0.5, 1.2e-2 off at 0.5, the
-  cylinder left whole at 1.0). Keep the distance below the radius of the disc.
+- The limit of a chamfer that would fold past the centre of curvature of its edge is exact on a
+  plane, a bound on another face; the fold is looked for along the edge, not on the blend
+  continued past its vertices.
 
 The architecture page lists every limit with its status against CATIA, SolidWorks and
 OpenCascade: [Fillets: known limits](../architecture/fillets.md#known-limits).
