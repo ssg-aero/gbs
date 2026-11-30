@@ -1463,6 +1463,67 @@ TEST(tests_brep2_occt, full_round_rounded_ends)
     }
 }
 
+// full round fillets on sets of faces (stage 8, PR 7): a wall bent in L, each flank a plane, a
+// cylinder and a plane given as a set of faces; OCCT has no full round: the equivalent solid is
+// the wall lowered to the centres of the balls fused with the tube of radius W / 2 along its
+// middle line (two cylinders and a quarter of a torus)
+TEST(tests_brep2_occt, full_round_face_sets)
+{
+    const point<double, 3> X{1., 0., 0.}, Z{0., 0., 1.};
+    const double L = 2., rho = 1., W = 0.5, H = 1., r = W / 2.;
+    Model<double> m;
+    auto line = [&](const point<double, 3> &a, const point<double, 3> &b) { return unwrap(make_edge(m, a, b)); };
+    auto arc = [&](const point<double, 3> &c, double rad, double a1, double a2, const point<double, 3> &n) {
+        return unwrap(make_edge(m, std::shared_ptr<Curve<double, 3>>{std::make_shared<EllipseCurve<double>>(rad, rad, ax2<double, 3>{{c, n, X}}, a1, a2)}));
+    };
+    auto wall = [&](double h) {
+        const std::vector<EdgeId> e{line({-L, 0., 0.}, {0., 0., 0.}), arc({0., rho, 0.}, rho, -pi / 2., 0., Z), line({rho, rho, 0.}, {rho, rho + L, 0.}),
+                                    line({rho, rho + L, 0.}, {rho + W, rho + L, 0.}), line({rho + W, rho + L, 0.}, {rho + W, rho, 0.}),
+                                    arc({0., rho, 0.}, rho + W, 0., pi / 2., {0., 0., -1.}), line({0., -W, 0.}, {-L, -W, 0.}), line({-L, -W, 0.}, {-L, 0., 0.})};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., 0.}, Z, X}}, std::array<double, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        return gbs_solid(m, make_prism(m, f, point<double, 3>{0., 0., h}));
+    };
+    const auto s = wall(H);
+    std::vector<FaceId> f1, top, f2;
+    for (auto f : explore<FaceId>(m, ShapeId{s}))
+    {
+        std::vector<point<double, 3>> p;
+        for (auto v : explore<VertexId>(m, ShapeId{f}))
+            p.push_back(m.vertex(v).pnt);
+        const bool upright = std::ranges::any_of(p, [](const auto &q) { return q[2] < 1e-12; }) && std::ranges::any_of(p, [&](const auto &q) { return q[2] > H - 1e-12; });
+        // (inner flank: within rho of the centre of the bend or on y = 0 / x = rho; outer: the others)
+        auto inner = [&](const auto &q) { return std::abs(q[1]) < 1e-9 || std::abs(q[0] - rho) < 1e-9; };
+        auto outer = [&](const auto &q) { return std::abs(q[1] + W) < 1e-9 || std::abs(q[0] - rho - W) < 1e-9; };
+        if (std::ranges::all_of(p, [&](const auto &q) { return q[2] > H - 1e-12; }))
+            top.push_back(f);
+        else if (upright && std::ranges::all_of(p, inner))
+            f1.push_back(f);
+        else if (upright && std::ranges::all_of(p, outer))
+            f2.push_back(f);
+    }
+    REQUIRE(f1.size() == 3u);
+    REQUIRE(f2.size() == 3u);
+    const auto g = fillet_full_round(m, s, f1, top, f2);
+    INFO((g ? std::string{} : g.error().message));
+    REQUIRE(g.has_value());
+    const double zc = H - r, rm = rho + W / 2.;
+    // the tube: along x at y = -W / 2, a quarter of a torus round the centre of the bend, along y at x = rho + W / 2
+    const auto c1 = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-L, -W / 2., zc), gp_Dir(1., 0., 0.)), r, L).Shape();
+    const auto tor = BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(0., rho, zc), gp_Dir(0., 0., 1.), gp_Dir(0., -1., 0.)), rm, r, pi / 2.).Shape();
+    const auto c2 = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(rm, rho, zc), gp_Dir(0., 1., 0.)), r, L).Shape();
+    TopoDS_Shape ref = to_occt(m, ShapeId{wall(zc)}, "full_round_lowered_wall");
+    for (const auto &x : {c1, tor, c2})
+    {
+        BRepAlgoAPI_Fuse fu(ref, x);
+        fu.Build();
+        REQUIRE(fu.IsDone());
+        ref = fu.Shape();
+    }
+    ref = unified(ref);
+    CHECK(BRepCheck_Analyzer(ref).IsValid());
+    expect_same(m, ShapeId{*g}, ref, "full_round_l_wall", 1e-8, Faces::fewer, true, 1e-10);
+}
+
 // full round fillets round a loop (stage 8, PR 4): the rim of a disc, the bottom of a groove
 // round a shaft; OCCT has none: the equivalent solids are the disc of radius R - t / 2 fused with
 // the torus, and the shaft cut by the ring of the groove down to the centres and by the torus

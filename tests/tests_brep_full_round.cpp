@@ -528,7 +528,8 @@ TEST(tests_brep_full_round, refusals)
     setback.setbacks = {Setback<T>{VertexId{}, EdgeId{}, 0.1}};
     expect_refused(round({f1}, {top}, {f2}, setback), BuildErrc::InvalidBounds, "setbacks");
     expect_refused(round({f1}, {top}, {under}), BuildErrc::InvalidId, "the middle face has no edge with a side");
-    expect_refused(round({f1, plate}, {top}, {f2}), BuildErrc::NonGeneric, "several faces (not handled yet)");
+    // (a side of several faces: joined tangentially, PR 7; the plate meets the flank at a sharp edge)
+    expect_refused(round({f1, plate}, {top}, {f2}), BuildErrc::InvalidId, "faces of a side that are not joined tangentially");
     expect_refused(round({f1}, {face_near(m, elsewhere, {1., 0., 1. + h})}, {f2}), BuildErrc::InvalidId, "not a face of the solid");
     // the options: the arc of circle only
     FilletOptions<T> conic;
