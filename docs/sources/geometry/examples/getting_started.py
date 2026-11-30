@@ -111,7 +111,7 @@ def distance(a, b):
 
 def verify():
     """Runs the chapter and checks every result it states."""
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         r = tutorial(pathlib.Path(folder))
         curve, through, surface = r["curve"], r["through"], r["surface"]
 

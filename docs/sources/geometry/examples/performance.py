@@ -20,7 +20,7 @@ BENCH = pathlib.Path(__file__).resolve().parent.parent / "bench"
 def evaluation():
     """Time of one point of a curve by degree: rows (degree, recursive ns, A2.3 ns, older evaluator ns)."""
     rows = []
-    for line in (BENCH / "bench_eval_compare.txt").read_text().splitlines():
+    for line in (BENCH / "bench_eval_compare.txt").read_text(encoding="utf-8").splitlines():
         m = re.match(r"^(\d+)\s+([\d.]+)\s+([\d.]+)\s+[\d.]+x\s+([\d.]+)$", line.strip())
         if m:
             rows.append((int(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4))))
@@ -31,7 +31,7 @@ def against_occt(folder=BENCH):
     """The comparison with OpenCascade: {section title: [(size, gbs ms, occt ms, ratio)]}, the ratio
     being the time of OpenCascade over the time of gbs."""
     sections, current = {}, None
-    for line in (folder / "bench_compare_occt.txt").read_text().splitlines():
+    for line in (folder / "bench_compare_occt.txt").read_text(encoding="utf-8").splitlines():
         m = re.match(r"^\[(\w+)\]\s+(.*)$", line)
         if m:
             current = f"[{m.group(1)}] {re.split(' — | [(]', m.group(2))[0].strip()}"
@@ -47,7 +47,7 @@ def parallel():
     """The parallel execution on the Linux machine: {section number: [(size, sequential, parallel,
     gain)]}, in the units of the benchmark (ms, or µs per call for the sections 6 and 8)."""
     sections, current = {}, None
-    for line in (BENCH / "linux" / "bench_parallel.txt").read_text().splitlines():
+    for line in (BENCH / "linux" / "bench_parallel.txt").read_text(encoding="utf-8").splitlines():
         m = re.match(r"^\[(\w+)\]", line)
         if m:
             current = m.group(1)
@@ -62,7 +62,7 @@ def parallel():
 def closest_points():
     """Time per query of the closest-point searches, in microseconds: {case: time}."""
     cases = {}
-    for line in (BENCH / "bench_extrema.txt").read_text().splitlines():
+    for line in (BENCH / "bench_extrema.txt").read_text(encoding="utf-8").splitlines():
         m = re.match(r"^(.*?\((?:global|local)\))\s+([\d.]+) us", line)
         if m:
             cases[m.group(1).strip()] = float(m.group(2))
@@ -102,7 +102,7 @@ def verify():
     assert par["7a"][2] == (1000, 9.962, 0.324, 30.77)
     assert par["8"][3][3] == 1.93 and par["8"][5] == (10000, 376.996, 64.074, 5.88)
     assert par["6a"][5][3] == 1.21 and par["6b"][2][3] == 1.25      # where the parallel execution pays
-    scaling = (BENCH / "linux" / "bench_parallel.txt").read_text()
+    scaling = (BENCH / "linux" / "bench_parallel.txt").read_text(encoding="utf-8")
     for row in ("8                40.964      7.59x          95%", "16               22.921     13.56x          85%",
                 "32               12.329     25.21x          79%", "64                7.734     40.20x          63%"):
         assert row in scaling
@@ -115,7 +115,7 @@ def verify():
     assert ratios("[2]")[1:] == [9.97, 27.54, 8.24] and ratios("[5]")[1:] == [19.66, 32.68, 41.40]
     assert (min(ratios("[7]")), max(ratios("[7]"))) == (1.05, 1.40)
     assert ratios("[8]") == [8.98, 6.87, 4.19, 2.39] and ratios("[9]") == [6.32] and ratios("[10]") == [0.56]
-    assert "3                    167.24            23.92" in (BENCH / "linux" / "bench_eval_compare.txt").read_text()
+    assert "3                    167.24            23.92" in (BENCH / "linux" / "bench_eval_compare.txt").read_text(encoding="utf-8")
     return rows, sections, cases
 
 

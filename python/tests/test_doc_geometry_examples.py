@@ -42,4 +42,4 @@ def test_python_reference_is_current():
     sys.path.insert(0, str(reference))
     import make_geometry_reference
 
-    assert (reference / "python.md").read_text() == make_geometry_reference.page()
+    assert (reference / "python.md").read_text(encoding="utf-8") == make_geometry_reference.page()

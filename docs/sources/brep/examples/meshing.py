@@ -234,7 +234,7 @@ def near(count, expected, rel=0.05):
 def verify():
     """Runs the chapter and checks every result it states (counts of triangles within a few
     percent, see `near`)."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         out = pathlib.Path(tmp)
         r = tutorial(out)
         sm = r["mesh"]
@@ -246,9 +246,9 @@ def verify():
         data = np.frombuffer((out / "sphere.stl").read_bytes()[84:],
                              dtype=np.dtype([("n", "<f4", 3), ("p", "<f4", (3, 3)), ("a", "<u2")]))
         assert np.allclose(data["p"][:, 0], sm.vertices[sm.triangles[:, 0]], atol=1e-6)
-        text = (out / "sphere_ascii.stl").read_text()
+        text = (out / "sphere_ascii.stl").read_text(encoding="utf-8")
         assert text.startswith("solid sphere_ascii") and text.count("facet normal") == n
-        lines = (out / "sphere.obj").read_text().splitlines()
+        lines = (out / "sphere.obj").read_text(encoding="utf-8").splitlines()
         assert sum(x.startswith("v ") for x in lines) == len(sm.vertices)
         assert sum(x.startswith("vn ") for x in lines) == 3 * n
         assert sum(x.startswith("f ") for x in lines) == n

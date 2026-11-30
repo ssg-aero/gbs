@@ -133,7 +133,7 @@ def tutorial(out: pathlib.Path):
 
 def verify():
     """Runs the chapter and checks every result it states."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         r = tutorial(pathlib.Path(tmp))
         m = r["m"]
         assert brep.check(m, r["plate"]).ok()

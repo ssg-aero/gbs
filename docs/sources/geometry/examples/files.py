@@ -79,7 +79,7 @@ def from_points(folder: pathlib.Path):
     # [points]
     # one point per line, its coordinates separated by a space
     lines = [f"{0.1 * k} {math.sin(0.1 * k)}" for k in range(60)]
-    (folder / "points.dat").write_text("\n".join(lines))
+    (folder / "points.dat").write_text("\n".join(lines), encoding="utf-8")
 
     curve = gbs.bscurve2d_approx_from_points(str(folder / "points.dat"), 3)     # degree 3
     # [/points]
@@ -112,10 +112,10 @@ def verify():
     for shape, back in others:
         assert back.poles() == shape.poles()
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         folder = pathlib.Path(tmp)
         path = to_iges(folder)
-        content = path.read_text()
+        content = path.read_text(encoding="utf-8")
         assert content.count("\n") > 20 and "126" in content and "128" in content
 
         curve = from_points(folder)

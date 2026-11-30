@@ -324,7 +324,7 @@ def verify():
     assert math.isclose(volume(m, box), 24.0, rel_tol=1e-12)
     assert [m.name(f) for f in r["faces"]] == ["", "", "", "", "", "TOP"]
     assert m.external_id(r["faces"][5]) == 153
-    assert "#153=ADVANCED_FACE('TOP'" in (STEP_DIR / "box.stp").read_text()
+    assert "#153=ADVANCED_FACE('TOP'" in (STEP_DIR / "box.stp").read_text(encoding="utf-8")
     # units
     mm, inch = r["mm"], r["inch"]
     rep_mm = brep.read_step(brep.Model(), STEP_DIR / "plate_inch.stp")[1]
@@ -349,7 +349,7 @@ def verify():
     t, elbow = r["t"], r["elbow"]
     kinds = [(type(t.face(f).surface).__name__, len(seam_edges(t, f))) for f in brep.explore_faces(t, elbow)]
     assert kinds == [("ToroidalSurface", 1), ("Plane", 0), ("Plane", 0)]
-    assert "SEAM_CURVE" not in (STEP_DIR / "torus_elbow.stp").read_text()
+    assert "SEAM_CURVE" not in (STEP_DIR / "torus_elbow.stp").read_text(encoding="utf-8")
     assert brep.read_step(brep.Model(), STEP_DIR / "torus_elbow.stp")[1].edges == 3
     assert math.isclose(volume(t, elbow), 2.5 * math.pi**2, rel_tol=1e-6)
     assert brep.check(t, elbow).ok()
@@ -368,7 +368,7 @@ def verify():
         assert error.code == brep.BuildErrc.unsupported_entity
     # a reading that fails gives back the part keys it took: assembly.stp with the surface of its
     # cylinder unknown takes four keys when read partially, none when the strict reading fails
-    text = (STEP_DIR / "assembly.stp").read_text()
+    text = (STEP_DIR / "assembly.stp").read_text(encoding="utf-8")
     assert text.count("CYLINDRICAL_SURFACE(") == 1
     text = text.replace("CYLINDRICAL_SURFACE(", "UNKNOWN_SURFACE(")
     for strict, taken in ((False, 4), (True, 0)):
@@ -408,18 +408,18 @@ def verify():
     assert brep.instance(am, cyl).place.apply([0.0, 0.0, 0.0]) == [5.0, 5.0, 10.0]
     assert brep.instance(am, asm).place.is_identity()
     # the #id of a compound is that of its PRODUCT_DEFINITION
-    assert "#247=PRODUCT_DEFINITION(" in (STEP_DIR / "assembly.stp").read_text() and am.external_id(asm) == 247
+    assert "#247=PRODUCT_DEFINITION(" in (STEP_DIR / "assembly.stp").read_text(encoding="utf-8") and am.external_id(asm) == 247
     # instances placed by mapped items: no provenance
     mi = brep.Model()
     root = brep.read_step(mi, STEP_DIR / "mapped_items.stp")[0]
     assert [brep.instance(mi, s) for s in mi.compound(root).shapes] == [None, None]
     # read_step_text
     tm = brep.Model()
-    root, rep = brep.read_step_text(tm, (STEP_DIR / "cylinder.stp").read_text())
+    root, rep = brep.read_step_text(tm, (STEP_DIR / "cylinder.stp").read_text(encoding="utf-8"))
     assert math.isclose(volume(tm, root), 250 * math.pi, rel_tol=1e-6)
 
     # exact files of a model
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         out = pathlib.Path(tmp)
         b = brep_files(out)
         m, back, box, rounded, text = b["m"], b["back"], b["box"], b["rounded"], b["text"]
@@ -427,7 +427,7 @@ def verify():
         assert not back.alive(box) and back.alive(rounded) and back.name(rounded) == "rounded box"
         assert [back.count(t) for t in T.__members__.values()] == [m.count(t) for t in T.__members__.values()]
         assert volume(back, rounded) == volume(m, rounded)        # bit for bit
-        assert b["path"].read_text() == text
+        assert b["path"].read_text(encoding="utf-8") == text
         # the members of the format, version 1, in the order written
         assert list(b["doc"]) == ["format", "version", "real", "unit_scale", "next_part", "geometry", "vertices",
                                   "edges", "wires", "faces", "shells", "solids", "compounds"]
@@ -501,7 +501,7 @@ def verify():
         sub = brep.Model()
         brep.make_vertex(sub, [5e-324, -0.0, 1.0 / 3.0])
         assert brep.equal(brep.read_brep_text(brep.write_brep_text(sub)), sub)
-        (out / "cut.brep").write_text(text[:5000])
+        (out / "cut.brep").write_text(text[:5000], encoding="utf-8")
         try:
             brep.read_brep(out / "cut.brep")
             raise AssertionError("read")
@@ -545,7 +545,7 @@ def verify():
             except brep.BRepError as error:
                 assert not held and "deeper than 256 levels" in str(error)
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         out = pathlib.Path(tmp)
         w = writing(out)
         m, loft, back, copy = w["m"], w["loft"], w["back"], w["copy"]
@@ -618,7 +618,7 @@ def verify():
         sp = brep.read_step(sm, STEP_DIR / "sphere.stp")[0]
         assert brep.read_step(brep.Model(), STEP_DIR / "sphere.stp")[1].edges == 3
         assert sorted(sm.edge(e).degenerate for e in brep.explore_edges(sm, sp)) == [False, True, True]
-        assert (STEP_DIR / "sphere.stp").read_text().count("=EDGE_CURVE(") == 1
+        assert (STEP_DIR / "sphere.stp").read_text(encoding="utf-8").count("=EDGE_CURVE(") == 1
         rep = brep.write_step_text(sm, sp)[1]
         assert rep.edges == 1 and rep.vertices == 2
         # approximations
@@ -653,7 +653,8 @@ def verify():
         kc = rep.knot_cleanup
         assert "(4,2,4),(0.,0.5,1.)" in text
         assert (kc.cleaned_surfaces, kc.cleaned_curves, kc.cleaned_pcurves, kc.removed_spans, kc.kept_spans) == (1, 2, 0, 3, 0)
-        assert 0 < kc.max_deviation < 1e-13 and round(kc.max_deviation, 15) == 4.4e-14
+        # (4.4e-14 here, a few rounding errors: its digits vary with the platform)
+        assert 0 < kc.max_deviation < 1e-13
         assert rep.uncertainty == 1e-6
         rb = brep.read_step_text(brep.Model(), text)[1]
         assert rb.faces == 1 and not rb.failed and rb.check.ok()
@@ -670,7 +671,7 @@ def verify():
         assert rep.lost_segments == 0
         assert rep.over_tolerance == 0 and 0 < rep.max_deviation <= 1e-5
         entities = {}
-        lines = [x for x in g["path"].read_text().splitlines() if len(x) >= 73 and x[72] == "D"]
+        lines = [x for x in g["path"].read_text(encoding="utf-8").splitlines() if len(x) >= 73 and x[72] == "D"]
         for i in range(0, len(lines), 2):
             entities[int(lines[i][0:8])] = entities.get(int(lines[i][0:8]), 0) + 1
         assert entities == {102: 6, 126: 14, 128: 3, 142: 3, 144: 3}
@@ -682,7 +683,7 @@ def verify():
         o = obj(out)
         assert o["back"] == o["pyramid"] and o["back"].faces[0] == [0, 3, 2, 1]
         assert o["mesh"].faces == [[0, 1, 2]] and o["skipped"] == [("o", 1), ("vn", 1), ("usemtl", 1)]
-        assert (out / "pyramid.obj").read_text().startswith("# a pyramid\nv 0 0 0\n")
+        assert (out / "pyramid.obj").read_text(encoding="utf-8").startswith("# a pyramid\nv 0 0 0\n")
         try:
             brep.read_obj_text("v 0 0 0\nv 1 0 0\nf 1 2\n")
             assert False

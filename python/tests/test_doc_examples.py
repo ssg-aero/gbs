@@ -44,4 +44,4 @@ def test_python_reference_is_current():
     sys.path.insert(0, str(EXAMPLES.parent / "reference"))
     import make_python_reference
 
-    assert (EXAMPLES.parent / "reference" / "python.md").read_text() == make_python_reference.page()
+    assert (EXAMPLES.parent / "reference" / "python.md").read_text(encoding="utf-8") == make_python_reference.page()

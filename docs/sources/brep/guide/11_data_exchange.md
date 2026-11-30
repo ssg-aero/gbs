@@ -379,7 +379,7 @@ brought down to it. `knot_tol=0` writes the B-splines as they are.
 ```
 
 The two knots 1e-13 apart become one knot of multiplicity 2, in the surface and in the two edges
-along v that carry its knots; the deviation is 4.4e-14.
+along v that carry its knots; the deviation is a few rounding errors (4.4e-14 here).
 
 ### The write report
 

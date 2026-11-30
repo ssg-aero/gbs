@@ -64,7 +64,7 @@ def page():
 
 
 def main():
-    (HERE / "python.md").write_text(page())
+    (HERE / "python.md").write_text(page(), encoding="utf-8")
     print(f"written {HERE / 'python.md'}")
 
 

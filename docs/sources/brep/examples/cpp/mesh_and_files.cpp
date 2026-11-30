@@ -126,5 +126,6 @@ TEST_CASE("meshes and STL in C++")
     REQUIRE(gbs::io::write_obj_file(tri, dir / "cylinder.obj").has_value());
     // [/stl]
 
-    fs::remove_all(dir);
+    std::error_code ignored;          // (a file still held, on Windows: left)
+    fs::remove_all(dir, ignored);
 }

@@ -115,7 +115,8 @@ TEST_CASE("a curve written to a JSON file and read back")
     CHECK(back.poles() == curve.poles()); // exact
     CHECK(back.knotsFlats() == curve.knotsFlats());
     CHECK(back.degree() == curve.degree());
-    std::filesystem::remove(file);
+    std::error_code ignored;          // (a file still held, on Windows: left)
+    std::filesystem::remove(file, ignored);
 
     // a file that is not JSON says where and why
     CHECK_THROWS_AS(([&] {

@@ -182,5 +182,6 @@ TEST_CASE("getting started in C++")
     // [/read]
     CHECK(read_volume == doctest::Approx(exact_volume).epsilon(1e-8));
 
-    fs::remove_all(dir);
+    std::error_code ignored;          // (a file still held, on Windows: left)
+    fs::remove_all(dir, ignored);
 }
