@@ -1,6 +1,7 @@
 #include <doctest_gtest.hpp>
 #include <gbs-brep/fillet.h>
 #include <gbs-brep/blend.h>
+#include <gbs-brep/equal.h>
 #include <gbs-brep/boolean.h>
 #include <gbs-brep/sweep.h>
 #include <gbs-io/step/reader.h>
@@ -1099,6 +1100,71 @@ TEST(tests_brep_fillet, chamfer_closed_and_concave)
         const auto f = unwrap(chamfer(m, s, std::vector{e}, face_toward(m, s, e, Y), 0.2, 0.3));
         expect_solid(m, f, 9, 3. + 0.2 * 0.3 / 2., 1e-9);
     }
+}
+
+TEST(tests_brep_fillet, chamfer_past_the_axis)
+{
+    // the top circle of a post of radius 0.5: the contact on the disc is the circle of radius 0.5 - d,
+    // which shrinks to the centre at d = 0.5 and comes back on the far side beyond (built before, check
+    // ok, the volume wrong; at d = 1 the cylinder kept whole). Refused from 0.5 on, `TooLarge`, the limit
+    // 0.5 (exclusive); the model as it was. The variants: two distances, at an angle, one face per edge
+    const T R = 0.5, h = 2.;
+    Model<T> m;
+    const auto s = cylinder(m, R, h);
+    const T v0 = volume(m, s);
+    const auto top = edge_near(m, s, {R * std::cos(1.), R * std::sin(1.), h});
+    const auto disc = face_toward(m, s, top, Z), side = face_toward(m, s, top, -1. * X); // (at the middle of the edge, its parameter pi)
+    REQUIRE(disc != side);
+    auto faces = m.template ids<FaceId>().size(), edges = m.template ids<EdgeId>().size();
+    // (the counts after the last solid built: a refusal adds nothing)
+    auto built = [&](SolidId c, std::size_t n, T vol) {
+        expect_solid(m, c, n, vol, 1e-6);
+        faces = m.template ids<FaceId>().size(), edges = m.template ids<EdgeId>().size();
+    };
+    auto refused = [&](const BuildResult<SolidId> &r, T limit, const std::string &what) {
+        INFO(what);
+        REQUIRE_FALSE(r.has_value());
+        INFO(r.error().message);
+        ASSERT_EQ(r.error().code, BuildErrc::NonGeneric);
+        ASSERT_EQ(r.error().reason, RefusalReason::TooLarge);
+        ASSERT_NEAR(r.error().limit, limit, 1e-6 * limit);
+        ASSERT_TRUE(std::ranges::contains(r.error().shapes, ShapeId{top}));
+        ASSERT_TRUE(std::ranges::contains(r.error().shapes, ShapeId{disc}));
+        ASSERT_EQ(m.template ids<FaceId>().size(), faces);
+        ASSERT_EQ(m.template ids<EdgeId>().size(), edges);
+    };
+    auto removed = [&](T a, T b) { return 2. * pi * (R - b / 3.) * a * b / 2.; }; // (a along the side, b on the disc)
+    for (const T d : {0.5, 0.51, 0.7, 1.})
+        refused(chamfer(m, s, std::vector{top}, d), R, "d " + std::to_string(d));
+    // just below the limit, built
+    for (const T d : {0.49, 0.999 * R})
+        built(unwrap(chamfer(m, s, std::vector{top}, d)), 4, v0 - removed(d, d));
+    // two distances: the limit is that of the distance on the disc, the other as it is
+    refused(chamfer(m, s, std::vector{top}, disc, 0.6, 0.1), R, "d1 on the disc");
+    built(unwrap(chamfer(m, s, std::vector{top}, side, 0.6, 0.1)), 4, v0 - removed(0.6, 0.1));
+    // one face per edge
+    refused(chamfer(m, s, std::vector{top}, std::vector{disc}, 0.6, 0.1), R, "face per edge");
+    // at an angle from the side: d2 = d1 tan(angle) on the disc, the limit that of d1
+    const T a = pi / 3.;
+    refused(chamfer_angle(m, s, std::vector{top}, side, 0.3, a), R / std::tan(a), "at an angle from the side");
+    built(unwrap(chamfer_angle(m, s, std::vector{top}, side, 0.28, a)), 4, v0 - removed(0.28, 0.28 * std::tan(a)));
+    // at an angle from the disc: d1 on it
+    refused(chamfer_angle(m, s, std::vector{top}, disc, 0.6, pi / 6.), R, "at an angle from the disc");
+    // "the model as it was": the same live entities; the tables keep the entries erased, so equal
+    // to a copy taken before only once both are compacted (as said in the header of StopRequested)
+    {
+        Model<T> before = m;
+        refused(chamfer(m, s, std::vector{top}, 0.7), R, "copy");
+        ASSERT_FALSE(brep::equal(m, before));
+        Model<T> a = m, b = before;
+        (void)a.compact(), (void)b.compact();
+        ASSERT_TRUE(brep::equal(a, b));
+    }
+    // the geometry alone refuses too
+    const auto g = chamfer_geometry(m, s, top, disc, 0.7, 0.7);
+    REQUIRE_FALSE(g.has_value());
+    ASSERT_EQ(g.error().reason, RefusalReason::TooLarge);
+    ASSERT_NEAR(g.error().limit, R, 1e-6);
 }
 
 TEST(tests_brep_fillet, fillet_approximated)

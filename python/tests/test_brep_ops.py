@@ -528,3 +528,27 @@ def test_fillet_faces_far_side():
     s, f1, f2 = rib(m, math.radians(10.))
     f = brep.fillet_faces(m, s, [f1], [f2], 0.4)
     assert brep.check(m, f).ok() and len(brep.explore_faces(m, f)) == len(brep.explore_faces(m, s))
+
+
+def test_chamfer_past_the_axis():
+    # the top circle of a post of radius 0.5 chamfered by 0.5 or more: the contact on the disc would
+    # shrink to its centre and come back on the far side (built before, check ok, a wrong volume).
+    # Refused, too_large, the limit 0.5 (exclusive: just below, built)
+    m = brep.Model()
+    frame = [[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]]
+    circle = gbs.EllipseCurve(0.5, 0.5, frame, 0., 2. * math.pi)
+    v = brep.make_vertex(m, list(circle.value(0.)))
+    disk = brep.make_face(m, gbs.Plane(frame, [-1., 1., -1., 1.]), brep.make_wire(m, [brep.make_edge(m, circle, 0., 2. * math.pi, v, v)]))
+    post = brep.explore_solids(m, brep.make_prism(m, disk, [0., 0., 2.]).shape)[0]
+    crown = next(e for e in brep.explore_edges(m, post)
+                 if m.edge(e).v1 == m.edge(e).v2 and abs(m.vertex(m.edge(e).v1).pnt[2] - 2.) < 1e-12)
+    for d in (0.5, 0.7, 1.):
+        with pytest.raises(brep.BRepError) as past:
+            brep.chamfer(m, post, [crown], d)
+        assert past.value.reason == brep.RefusalReason.too_large
+        assert past.value.limit == pytest.approx(0.5, rel=1e-6)
+    d = 0.999 * past.value.limit
+    c = brep.chamfer(m, post, [crown], d)
+    assert brep.check(m, c).ok()
+    expected = math.pi * 0.5 - 2. * math.pi * (0.5 - d / 3.) * d * d / 2.
+    assert brep.signed_volume(m, m.solid(c).outer) == pytest.approx(expected, abs=1e-6)
