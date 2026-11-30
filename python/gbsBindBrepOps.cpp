@@ -97,7 +97,9 @@ along it; the fillet is one face per piece where the faces holding the contacts 
 one primitive (a half cylinder, a part of a torus and a half cylinder round the bend of a wall). Each set must hold its
 whole tangent chain along the middle: otherwise refused (reason partial_chain), the message naming the faces to add to
 each set ("add to faces1 FaceId(i), ...; and to middle ...; and to faces2 ..."), BRepError.shapes holding them in that
-order. Breaks of two sets within 100 tol of each other are taken as one place. With one
+order. Breaks of two sets between tol and 200 tol apart along the guide may be refused, saying to lower tol (or to
+merge a face narrower than them); every solid returned keeps its fillets tangent within angular_tol and the ends of its
+edges within 2 tol of their vertices. With one
 face each, the same face on both sides (a blade of one patch) is split between its two edges with the middle face and
 merged again. Refused (BRepError): a middle face that has no edge with a side; the faces of a side, or of the middle, not
 joined tangentially (a ridge: fillet the edges of the middle faces instead); sets of faces round a loop, or the same
