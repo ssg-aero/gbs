@@ -4,8 +4,8 @@
 |---|---|
 | PR | branche `fix/brep-silent-wrong-results` (sur master 1f75993) |
 | Origine | relecture de la PR 263 (issue #260), constat « important » ; rapport d'usage de la documentation sur master 1f75993 (défauts 1, 4, 7, 8, 9) |
-| Fichiers | `gbs-brep/closure.h` (`detail::beyond_bounds`), `gbs-brep/section.h` (`section_detail::refuse_beyond_bounds`, les deux `section`), `gbs-brep/boolean.h`, `gbs-io/brep_json.h` (`Reader::grow_boxes`, en-tête), `gbs-brep/fillet.h` (`contact_pcurve`, `chamfer_law`), `gbs-brep/model.h` et `gbs-brep/full_round.h` (commentaires d'en-tête), `tests/tests_io_brep_json.cpp`, `tests/tests_brep_fillet.cpp`, `python/tests/test_brep_json.py`, `python/tests/test_brep_ops.py`, `News.md`, `docs/sources/design/brep8_pr05_full_round_seam.md` (statut validé), cette note |
-| Statut | À valider (§ 9) |
+| Fichiers | `gbs-brep/closure.h` (`detail::beyond_bounds`), `gbs-brep/builders.h` (`detail::grown_surface`, échantillonnage d'`unbounded_box`), `gbs-brep/section.h` (`section_detail::refuse_beyond_bounds`, les deux `section`), `gbs-brep/split.h`, `gbs-brep/thick.h` (refus de la section propagé), `gbs-brep/boolean.h`, `gbs-io/brep_json.h` (`Reader::grow_boxes`, en-tête), `gbs-brep/fillet.h` (`contact_pcurve`, `chamfer_law`), `gbs-brep/model.h` et `gbs-brep/full_round.h` (commentaires d'en-tête), `tests/tests_io_brep_json.cpp`, `tests/tests_brep_fillet.cpp`, `python/tests/test_brep_json.py`, `python/tests/test_brep_ops.py`, `News.md`, `docs/sources/design/brep8_pr05_full_round_seam.md` (statut validé), cette note |
+| Statut | À valider (§ 9) ; relecture de d4d7aac traitée (§ 10) |
 
 ## 1. Objectif
 
@@ -38,24 +38,38 @@ dessus ont la boîte [0, 1]², percée d'un poteau de rayon 0,2 en (1,5 ; 0,5) :
 1. **À la lecture JSON** (`grow_boxes`, en fin de lecture) : une face dont le
    contour sort de la boîte de sa surface (`detail::beyond_bounds`, ci-dessous)
    reçoit, si cette surface est un plan, un cylindre ou un cône, la copie à la
-   boîte que lui donnerait `make_face` (le même `detail::unbounded_box`). Les
+   boîte que lui donnerait `make_face` (`detail::grown_surface`, sur le même
+   `detail::unbounded_box` : la règle de `make_face`, un dixième de l'étendue du
+   contour de plus de chaque côté, comme le lecteur STEP). Une face de bornes
+   naturelles ainsi grandie n'est plus de bornes naturelles : avec la marge, sa
+   boîte n'est plus la face ; ses fils la bornent (§ 10, M3). Les
    autres faces, et toutes celles des fichiers écrits depuis la PR 263, restent
    telles qu'écrites : la relecture d'un fichier récent reste `brep::equal` au
    modèle écrit (testé). Une face aux identifiants morts, ou dont la géométrie ne
    s'évalue pas, est laissée telle quelle (`check` le dira), la lecture ne lève
    toujours pas d'exception.
-2. **Au booléen et à la section** : avant tout travail, `fuse`, `cut`, `common` et
-   les deux `section` refusent un opérande qui a une telle face :
-   `BuildErrc::EdgeOffSurface`, la face nommée, le message « the boundary of a
-   face runs beyond the bounds of its surface (…): read the model again with
-   read_brep, or build the face again with make_face ». Le conseil a été vérifié :
-   le même modèle relu par le lecteur corrigé est coupé juste (C++ et Python).
+2. **Au booléen, à la section et à la découpe** : avant tout travail, `fuse`,
+   `cut`, `common`, les deux `section` et les deux `split` refusent un opérande qui
+   a une telle face : `BuildErrc::EdgeOffSurface`, la face nommée, le message au
+   nom de l'opération appelée (« split: the box of the surface of a face does not
+   cover its boundary… »). Le conseil dépend de ce que fait la relecture :
+   - un plan, un cylindre ou un cône qui ne sort de sa boîte que dans ses
+     directions ouvertes (la relecture le répare) : « read the model again with
+     read_brep, which grows it, or build the face again with make_face » ; vérifié,
+     le même modèle relu est coupé et découpé juste (C++ et Python) ;
+   - une autre face (direction fermée d'un cylindre, sphère, B-spline, cône au-delà
+     de son sommet) : « build the face again with make_face, on a surface whose box
+     covers it » ; vérifié, la relecture donne le même refus (§ 10, M4).
 
-`detail::beyond_bounds(m, f)` échantillonne les pcourbes (33 points par co-arête,
-dans le domaine de la pcourbe) et dit vrai dès qu'un point sort de la boîte de la
-surface de plus de 10⁻⁵ de son étendue, la bande que `value_onto_bounds` ramène
-déjà sur le bord pour `check`. Coût : 33 évaluations de pcourbe par co-arête
-des opérandes, négligeable devant l'opération.
+`detail::beyond_bounds(m, f)` dit vrai dès qu'un point d'une pcourbe sort de la
+boîte de la surface de plus de 10⁻⁵ de son étendue, la bande que
+`value_onto_bounds` ramène déjà sur le bord pour `check` :
+- une pcourbe B-spline non rationnelle dont tous les pôles sont dans la boîte y
+  est (le polygone de contrôle la contient) : c'est certain, sans échantillon ;
+- sinon, 33 points par co-arête (dans le domaine de la pcourbe) et, pour une
+  B-spline, ses nœuds et 4 points dans chaque intervalle sur l'arête (§ 10, M1).
+
+Coût mesuré par la relecture : 4,3 ms pour 12 000 faces et 21 000 co-arêtes.
 
 ### 2.3 Pourquoi un refus en amont plutôt qu'au moment de la courbe ignorée
 
@@ -70,18 +84,32 @@ amont garantit cette précondition, et ne refuse donc aucun cas légitime.
 **Mesure** : la suite complète a tourné avec une sonde (variable d'environnement,
 retirée avant le commit) qui signalait, au lieu de refuser, chaque face hors de sa
 boîte vue par un booléen, une section ou un `check` : aucune dans toute la suite
-(ctest 1059 cas), en dehors du nouveau test. Aucun cas existant ne change de
-résultat.
+(ctest 1059 cas), en dehors du nouveau test. Refaite après la relecture avec
+l'échantillonnage des nœuds, par `check` sur toute la suite ctest et pytest
+(§ 6) : aucune face signalée hors des nouveaux tests. Aucun cas existant ne
+change de résultat.
 
 ### 2.4 Ce qui n'est pas couvert
 
 - `check` ne signale pas une telle face (pas de nouvel `Issue` : ce serait une
   addition à l'énumération publique) ; voir § 9, point 2.
-- Les autres opérations qui travaillent dans `face_uv_box` (`split`, `thick`,
-  `offset_solid`, les congés entre faces) ne refusent pas une telle face ; elles
-  ne la rencontrent que sur un modèle construit à la main, la lecture JSON la
-  corrigeant désormais. Le lecteur STEP passe par `make_face_use` et n'est pas
-  concerné ; le lecteur IGES n'ajoute pas de faces BREP.
+- `split` passe par la section et refuse aussi, sous son nom ; sur master il
+  découpait la dalle à la boîte trop petite en 8 faces au lieu de 10, sans erreur
+  (relecture, I1) : un résultat faux de plus corrigé.
+- `offset_solid` et `make_thick` : leur contrôle d'auto-intersection par la
+  section prend maintenant un refus de la section pour un refus, plus pour « pas
+  d'intersection » (§ 10, M5). Sur la dalle, ils refusaient déjà sur master, pour
+  une autre raison. Les congés entre faces et l'avalement d'une poche
+  (`face_blend.h`, `blend.h`) lisent un refus de la section comme « pas avalé » :
+  le côté prudent, inchangé.
+- Les autres opérations qui travaillent dans `face_uv_box` (congés) ne refusent
+  pas une telle face ; elles ne la rencontrent que sur un modèle construit à la
+  main, la lecture JSON la corrigeant désormais. Le lecteur STEP passe par
+  `make_face_use` et n'est pas concerné ; le lecteur IGES n'ajoute pas de faces
+  BREP.
+- Un cône dont la boîte du fichier dépasse son sommet garde cette boîte à la
+  relecture (règle de `make_face` antérieure à cette PR, `builders.h`) ; `check`
+  ok, volume juste dans le cas essayé par la relecture (M6, non traité).
 
 ## 3. Chanfrein au-delà du centre de courbure de l'arête
 
@@ -136,11 +164,11 @@ symétrique ; `chamfer_angle` à 0,28 sous la limite 0,5 / tan 60° = 0,2887).
 - `fillet_full_round` : les coutures à des stations différentes (la couture du
   second côté déplacée sur la copie, `full_round_geometry` refuse toujours) et le
   refus « not a band » avec son conseil.
-- `News.md` : le maillage du cône de révolution qui change avec la PR 266, mesuré
-  sur un module d'avant la PR 266 et sur cette branche (rayon 1, hauteur 2) :
-  2 924 → 208 triangles aux options par défaut, 932 → 84 à une flèche de 10⁻².
-  (Le rapport d'usage citait 2 568 ; non retrouvé, les valeurs mesurées sont
-  écrites.)
+- `News.md` : le maillage du cône de révolution qui change avec la PR 266 (rayon
+  1, hauteur 2) : 208 triangles aux options par défaut, 84 à une flèche de 10⁻²,
+  quelle que soit la construction ; avant, nettement plus, et selon la
+  construction (ordre des sommets du profil, sens de son plan), sans chiffre
+  unique à donner (§ 10, M2).
 
 Non traités, décisions de l'auteur en attente : défauts 2, 3, 5 (au-delà du
 commentaire), 6 du rapport.
@@ -150,7 +178,8 @@ commentaire), 6 du rapport.
 | opération | avant | maintenant |
 |---|---|---|
 | `read_brep` d'un fichier écrit avant la PR 263, face plane, cylindrique ou conique hors de sa boîte | relue telle quelle | boîte grandie (copie de la surface) ; seul cas où la relecture n'est pas `brep::equal` à l'écrit |
-| `fuse` / `cut` / `common`, `section`, sur un tel modèle construit à la main | résultat faux possible | refus `EdgeOffSurface`, face nommée |
+| `fuse` / `cut` / `common`, `section`, `split`, sur un tel modèle (construit à la main, ou une face que la relecture ne répare pas) | résultat faux possible (`split` : 8 faces au lieu de 10 sur la dalle) | refus `EdgeOffSurface`, face nommée, au nom de l'opération, avec le conseil qui s'applique |
+| `offset_solid`, `make_thick` dont une section de contrôle refuse | contrôle d'auto-intersection sauté | refus, avec le message de la section |
 | `chamfer`, `chamfer_angle`, `chamfer_geometry`, distance ≥ rayon de courbure de l'arête dans une face | construit, faux | refus `TooLarge`, avec `limit` |
 
 ## 6. Tests
@@ -159,19 +188,34 @@ commentaire), 6 du rapport.
 |---|---|---|
 | `tests_io_brep_json.legacy_plane_box_grown_when_read` (25 assertions) | dalle aux plans de boîte [0, 1]² : deux faces repérées, `check` ok ; `cut` et `section` refusés, `EdgeOffSurface`, la face nommée, le conseil `read_brep`, le modèle inchangé ; relue : boîtes grandies (au moins [0, 2] en u), `check` ok, volume 2 − 0,04π à 10⁻⁶ ; un modèle récent relu `brep::equal` | sans la croissance à la lecture : `beyond_bounds` vrai après relecture ; sans le refus : `cut` « réussi » |
 | `tests_brep_fillet.chamfer_past_the_axis` (90 assertions) | d = 0,5, 0,51, 0,7, 1,0 refusés, `TooLarge`, limite 0,5, arête et disque nommés, modèle inchangé ; 0,49 et 0,999 × 0,5 construits, volume exact ; deux distances (disque : refusé ; d1 sur le cylindre : construit) ; une face par arête ; `chamfer_angle` depuis le cylindre (limite 0,5 / tan 60°) et depuis le disque ; `chamfer_geometry` ; `equal` faux puis vrai après `compact` | sans le contrôle : 0,5 construit |
+| `tests_io_brep_json.legacy_plane_box_split` | `split` de la dalle par x = 1,5 : refus `split: `, face nommée, modèle inchangé ; relue, 10 faces, `check` ok | sans le contrôle propre à `split` : message « section: » |
+| `tests_io_brep_json.legacy_natural_face_grown` | côté d'un poteau (bornes naturelles) à boîte v [0, 1] : relu [−0,2 ; 2,2], plus naturel, boîte englobante dans [0, 2], `check` ok, texte stable | sans le correctif : la face reste naturelle |
+| `tests_io_brep_json.beyond_bounds_advice` | conseil `read_brep` pour la dalle ; pour un cylindre à boîte d'un demi-tour, l'autre conseil, et le même refus après relecture | conseil `read_brep` toujours : échoue |
+| `tests_io_brep_json.beyond_bounds_narrow_bump` | bosse étroite (sonde p10) vue, section refusée ; relue, boîte couvrant la bosse, mêmes arêtes que sur une face à boîte large | sans les nœuds dans `beyond_bounds` : non vue ; sans ceux d'`unbounded_box` : hors boîte après relecture |
 | `test_brep_json.py::test_old_file_plane_box_grown` | le scénario d'usage en Python : un fichier aux boîtes réduites dans le JSON, relu, coupé juste | sans la croissance : le refus du booléen |
 | `test_brep_ops.py::test_chamfer_past_the_axis` | refus, raison, limite ; 0,999 × limite construit | sans le contrôle : « DID NOT RAISE » |
 
 Chaque échec sans correctif a été constaté (correctif neutralisé, test recompilé
 et lancé, correctif rétabli).
 
-Comptes en local (Release, env `dev-3.13`, macOS arm64) : ctest **1059/1059**
-(dont les deux cas nouveaux) ; pytest **198 passed** (dont les deux nouveaux).
+Comptes en local (Release, env `dev-3.13`, macOS arm64), après la relecture :
+ctest **1063/1063** (dont les six cas nouveaux) ; pytest **198 passed** (dont les
+deux nouveaux). La même suite avec une sonde dans `check` (retirée avant le
+commit) qui signale toute face hors de sa boîte : seules les deux faces voulues du
+test `legacy_plane_box_grown_when_read` côté ctest, aucune côté pytest.
 
 ## 7. Invariants
 
-- Garanti : un booléen ou une section ne commence pas sur un opérande dont une
-  face a un contour hors de la boîte de sa surface.
+- Garanti : un booléen, une section ou une découpe ne commence pas sur un
+  opérande dont une face a une pcourbe qui sort de la boîte de sa surface en un
+  de ses échantillons : 33 points par arête et, pour une B-spline, ses nœuds et
+  4 points par intervalle. Une pcourbe de degré 1 est donc toujours vue (ses
+  extrêmes sont à ses nœuds) ; une B-spline non rationnelle aux pôles dans la
+  boîte n'est jamais signalée à tort.
+- Non garanti : une sortie plus étroite que l'écart entre deux échantillons, à
+  l'intérieur d'un intervalle de nœuds d'une B-spline de degré 2 ou plus, ou entre
+  deux des 33 points d'une autre pcourbe, peut échapper (cas construits à la main
+  seulement ; la relecture JSON et `make_face` échantillonnent de même).
 - Garanti : un chanfrein dont le contact replie au-delà du centre de courbure de
   l'arête (à une station de l'arête) n'est pas construit.
 - Non garanti : `check` ne signale pas la face hors de sa boîte (§ 9, point 2).
@@ -194,3 +238,93 @@ Comptes en local (Release, env `dev-3.13`, macOS arm64) : ctest **1059/1059**
 4. **La limite d'un chanfrein à un angle donnée sur d1**, même quand le pli est
    sur l'autre face. *Recommandé* : d1 est la seule distance que l'appelant donne.
    Oui / non ?
+
+## 10. Relecture de d4d7aac
+
+Relecture indépendante : aucun défaut bloquant, « à corriger avant le push, texte
+surtout ». Chaque constat de code a son test, constaté en échec sans le correctif
+(correctif neutralisé, test recompilé et lancé, correctif rétabli).
+
+**I1. `split` refuse aussi, contrairement à ce que disait la note.**
+Cause : les deux `split` appellent `section`, qui refuse ; la note (§ 2.4, § 5) et
+`News.md` disaient `split` non couvert. Sur master, `split` découpait la dalle à
+la boîte trop petite en 8 faces au lieu de 10, sans erreur.
+Correctif : textes accordés (§ 2.2, § 2.4, § 5, `News.md`) ; `split` fait le
+contrôle lui-même avant la section, pour que le refus porte son nom (« split: … »,
+comme le booléen depuis la PR 267 ; local, la section refuserait de même).
+Test : `tests_io_brep_json.legacy_plane_box_split` (refus, `split: `, face nommée,
+modèle inchangé ; relue, 10 faces, `check` ok). Sans le contrôle propre à `split` :
+le message commence par « section: », le test échoue.
+
+**M1. Faux négatif de `beyond_bounds` : une bosse entre deux échantillons.**
+Cause : 33 points par co-arête seulement ; `unbounded_box` (64 points par arête)
+avait la même limite à la lecture.
+Correctif : une B-spline non rationnelle aux pôles dans la boîte est dedans (sans
+échantillon) ; sinon les 33 points, plus, pour une B-spline, ses nœuds et 4 points
+par intervalle. `unbounded_box` (lecture et `make_face`) échantillonne de même les
+nœuds de l'arête B-spline, pour que la relecture répare ce que le refus voit. La
+garantie du § 7 dit ce qui est réellement couvert.
+Test : `tests_io_brep_json.beyond_bounds_narrow_bump` (le cas de la sonde p10 : la
+face vue hors de sa boîte, la section refusée ; relue, la boîte couvre la bosse et
+la section trouve les mêmes arêtes que sur la face à boîte large). Sans
+l'échantillonnage des nœuds dans `beyond_bounds` : la face n'est pas vue ; sans
+celui d'`unbounded_box` : elle reste hors de sa boîte après relecture.
+Suite complète refaite avec ce correctif et la sonde de `check` : voir le § 6.
+Le poteau de rayon 0,02 de la sonde ne coupe pas la face même quand sa boîte la
+couvre (0 arête dans les deux cas) : le test prend un poteau de rayon 0,1 ; ce
+point est signalé à part, hors de cette PR.
+
+**M2. Les nombres de triangles du cône d'avant la PR 266 ne se reproduisent pas.**
+Cause : ils dépendaient de la construction (ordre des sommets du profil, sens de
+son plan : 1 156 à 1 514 aux options par défaut, 310 à 2 568 à une flèche de
+10⁻²).
+Correctif : `News.md` et § 4 ne donnent que les nombres nouveaux (208 et 84,
+reproduits dans les quatre constructions) et disent que le compte d'avant était
+nettement plus grand et dépendait de la construction. Texte seul.
+
+**M3. Une face de bornes naturelles grandie avec la marge de 10 %.**
+Cause : la marge est la règle de `make_face` (`unbounded_box` : un dixième de
+l'étendue du contour de chaque côté, comme le lecteur STEP), mais une face de
+bornes naturelles est sa surface entière : sa boîte grandie (le côté d'un poteau
+[0, 2] relu avec [−0,2 ; 2,2]) devenait celle de la face pour `bounding_box` et
+la classification.
+Correctif : la marge gardée (la règle de `make_face`, dite dans la note et le
+commentaire de `grow_boxes`), la face grandie n'est plus de bornes naturelles :
+ses fils la bornent.
+Test : `tests_io_brep_json.legacy_natural_face_grown` (boîte [−0,2 ; 2,2], face
+plus naturelle, boîte englobante du poteau dans [0, 2], `check` ok, texte stable
+en écrire, relire, écrire). Sans le correctif : la face reste naturelle.
+
+**M4. Le conseil « read_brep » quand la relecture ne répare pas.**
+Cause : un seul message pour toutes les faces hors de leur boîte.
+Correctif : `refuse_beyond_bounds` essaie la croissance de la lecture
+(`detail::grown_surface`, partagée avec le lecteur) : si elle répare la face, le
+conseil `read_brep` ; sinon « build the face again with make_face, on a surface
+whose box covers it ». Le message dit ce qui est faux : « the box of the surface
+of a face does not cover its boundary ».
+Tests : `beyond_bounds_advice` (dalle : conseil `read_brep` ; cylindre dont la
+boîte ne couvre qu'un demi-tour : pas de `read_brep`, l'autre conseil, et la
+relecture donne le même refus mot pour mot) ; `legacy_plane_box_grown_when_read`
+garde le conseil `read_brep`. Sans le correctif (conseil `read_brep` toujours) :
+`beyond_bounds_advice` échoue.
+
+**M5. `thick.h` lisait un refus de la section comme « pas d'intersection ».**
+Cause : `const bool meet = r && (…)`.
+Correctif : un refus de la section fait refuser `offset_solid` / `make_thick`
+(« the self-intersection of the offset cannot be checked: » suivi du message de la
+section), au lieu de sauter le contrôle.
+Test : aucun. Le cas n'a pas pu être construit : les faces décalées sont faites
+par `make_face`, qui grandit leur boîte ; une face décalée hors de sa boîte ne se
+présente pas par l'API. La suite complète passe avec le changement.
+Autres appelants de `section` ou du booléen (recherche) : `boolean.h` propage ;
+`thick.h` (`cut` de `make_thick`) propage ; `blend.h` et `face_blend.h` (poche
+avalée) lisent un refus comme « pas avalé », le côté prudent, gardé ; les liaisons
+Python propagent.
+
+**M6. La boîte d'un cône qui dépasse son sommet est gardée à la relecture.**
+Règle de `make_face` antérieure à cette PR ; non traité, cité au § 2.4.
+
+Remarques sans correction demandée : le refus explicite du booléen double celui de
+sa section interne (gardé : il nomme `boolean` et refuse avant la copie) ;
+`std::span` plutôt que `std::initializer_list` dans `refuse_beyond_bounds` : pas
+de gain, gardé.
