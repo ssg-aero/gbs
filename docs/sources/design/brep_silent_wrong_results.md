@@ -197,10 +197,36 @@ corriger chacun laisserait les suivants. `onto_parameter_bounds(u, a, b)`
 - plus loin : l'exception, comme avant. Un paramètre réellement hors de
   l'intervalle n'est pas masqué : la bande vaut 100 ulp relatifs.
 
+La fonction rend un `std::optional<T>` : vide pour un refus, l'appelant lève
+(`if (auto w = …) u = *w; else throw …`). Elle n'a ni valeur sentinelle ni test
+qu'une compilation en `-ffast-math` plierait : la première version rendait un NaN
+pour « refusé », et sous `-ffast-math` le test `w != w` disparaissait, tout
+paramètre étant alors évalué, souvent sur la mauvaise borne (relecture de
+5a7cf7a, § 10 ter, I1). Le test d'appartenance s'écrit
+`!(u < a − knot_eps) && !(u > b + knot_eps)` : un u NaN y passe, évalué comme
+avant, sans test de NaN. Une cible de test à part, `tests_parameter_bounds_fast_math`
+(`-ffast-math` sur clang et GCC, `/fp:fast` sur MSVC), le vérifie.
+
 Couvert : toutes les évaluations de ces classes, donc A1, A2 et D3 et les autres
-échantillonnages de même forme. Non couvert : `isoU` et `isoV` d'une surface
-(insertion de nœud, pas une évaluation) et les autres courbes (primitives,
-composites), qui ne bornent pas leur paramètre de cette façon.
+échantillonnages de même forme ; et, avec la même fonction, les opérations qui
+reçoivent un paramètre que ces évaluations acceptent (§ 10 ter, M2) : `isoU` et
+`isoV` d'une surface (le paramètre ramené avant l'insertion de nœud), les
+paramètres imposés d'un loft (`bssbuild.h`), les bornes d'une arête
+(`make_edge`, les deux formes : ramenées sur celles de la courbe) et le contrôle
+`PCurveRangeMismatch` de `check`. Le message de l'exception donne les valeurs sous
+leur forme exacte la plus courte (`std::format`), où le dépassement se voit
+(« 1000.00000000003 out of bounds [ 0 , 1000 ] » au lieu de « 1000.000000 … »).
+Non couverts, et pourquoi :
+- les autres classes de courbes (primitives, composites) ne bornent pas leur
+  paramètre de cette façon ;
+- les comparaisons de nœuds à `knot_eps` (`knotsfunctions.ixx`,
+  `basisfunctions.ixx`, `bsctools.h`, `bsstools.h`, `curvescheck.h`,
+  `bscanalysis.h`) comparent deux nœuds ou deux bornes entre eux, pas un
+  paramètre à un intervalle ; `bsctools.h` et `curvebreaks.h` sont déjà relatives ;
+- `to_nurbs.h:197` (rogner une B-spline sur [a, b] quand l'intervalle diffère) et
+  `brep_json.h:277` (nœuds qui couvrent un intervalle, à la lecture) : un écart de
+  quelques ulp y coûte au plus un rognage exact ou une écriture sous une autre
+  forme, pas un refus ni un résultat faux.
 
 **Mesure** : la suite complète a tourné avec une sonde (retirée avant le commit)
 qui signale chaque paramètre ramené sur une borne. ctest : les deux tests
@@ -208,17 +234,25 @@ nouveaux, et un seul test existant,
 `tests_brep_fillet.contacts_leaving_a_bspline_face` (98 paramètres, de 4·10⁻¹⁴
 au-delà de bornes comme 3,2 : la recherche par bissection d'un contact qui
 quitte sa face, « a hair past the bounds »). Ses 48 congés et chanfreins,
-comparés avec et sans la bande relative : volumes identiques aux 17 chiffres,
-mêmes nombres de faces. pytest : aucun paramètre ramené. Aucun résultat des
+comparés avec et sans la bande relative : 47 volumes identiques, un différent de
+2,6·10⁻¹⁶ en relatif (le congé de rayon 0,2 de l'arête 15 : 3,4738642981693433
+contre 3,4738642981693424), mêmes nombres de faces et d'arêtes, `check` ok. pytest : aucun paramètre ramené. Aucun résultat des
 suites existantes ne change.
 
 ### 3 bis.3 Ce qui reste
 
-- La rainure de clavette coupée à l'échelle 1000 exactement, à la tolérance par
-  défaut, est maintenant refusée proprement (« a section edge does not split a
-  face ») au lieu de lever. À 999, 3000, ou à 1000 avec une tolérance de 10⁻⁵,
-  elle est construite, au volume exact. C'est un défaut à part (une coïncidence
-  numérique de la section), non traité ici.
+- La rainure de clavette (un bloc et un stade coupés) est refusée à certaines
+  échelles, à la tolérance par défaut : 800, 1000, 1010 et 1500 (« a section
+  edge does not split a face »), 5000 (« singular or incomplete intersection ») ;
+  construite au volume exact aux 21 autres échelles essayées de 1 à 100 000 (dont
+  999 et 3000, dans le test). À l'échelle 1000, le refus n'est pas monotone en
+  tolérance (10⁻⁵, 3·10⁻⁶, 5·10⁻⁷ et 10⁻⁷ construits, 2·10⁻⁷ refusé), et l'échelle 1
+  avec une tolérance de 10⁻⁹ est construite : une coïncidence numérique propre à
+  certaines valeurs, non le rapport de la tolérance à la taille. Défaut antérieur :
+  à ces échelles, l'exception le masquait avant cette PR. Le refus est propre
+  (modèle inchangé). Limite connue, non traitée ici (cause probable, non
+  confirmée : l'extrémité d'une arête de section à la jonction tangente d'une
+  ligne et d'un arc du stade).
 - Une exception d'évaluation qui traverserait encore un booléen n'y est pas
   convertie en refus : § 9 bis, point 6.
 
@@ -267,7 +301,8 @@ commentaire), 6 du rapport.
 | `tests_io_brep_json.beyond_bounds_narrow_bump` | bosse étroite (sonde p10) vue, section refusée ; relue, boîte couvrant la bosse, mêmes arêtes que sur une face à boîte large | sans les nœuds dans `beyond_bounds` : non vue ; sans ceux d'`unbounded_box` : hors boîte après relecture |
 | `tests_io_brep_json.legacy_plane_box_offset_and_thick` | `offset_solid` et `make_thick` de la dalle refusés à l'entrée, `EdgeOffSurface`, à leur nom, face nommée, conseil `read_brep`, modèle inchangé ; relue, décalée et évidée aux volumes exacts | sans le contrôle d'entrée : l'ancien refus, d'un autre code |
 | `tests_brep_fillet.fillet_at_a_large_scale` | nervure à dépouille de 0,5°, arêtes du haut congées à 0,4 de la demi-largeur, aux échelles 1, 100 et 1000 : construite, `check` ok, volume relatif à l'échelle identique (10⁻⁷ à l'échelle 1, dont la tolérance vaut 10⁻⁶ de la pièce ; 10⁻⁹ entre 100 et 1000) | sans la bande relative : refus à l'échelle 1000 (A1) |
-| `tests_brep_boolean.large_scale_parameters` | plaque et nervure fusionnées, bloc et rainure coupés, pointe étroite coupée par un poteau exact, aux échelles 1, 100, 1000 (rainure : 999 et 3000) : construits, `check` ok, volumes relatifs à 10⁻⁸ (pointe : 10⁻⁶) de ceux de l'échelle 1, et aux formes fermées à 10⁻⁷ | sans la bande relative : l'exception sort de `fuse` (A2) |
+| `tests_brep_boolean.large_scale_parameters` | plaque et nervure fusionnées, bloc et rainure coupés, pointe étroite coupée par un poteau exact, aux échelles 1, 100, 1000 (rainure : 999 et 3000) : construits, `check` ok, volumes relatifs à 10⁻⁸ de ceux de l'échelle 1, et aux formes fermées à 10⁻⁷ | sans la bande relative : l'exception sort de `fuse` (A2) |
+| `tests_parameter_bounds` (4 cas) et `tests_parameter_bounds_fast_math` (le même source en `-ffast-math`) | `onto_parameter_bounds` : tel quel sous `knot_eps`, sur la borne la plus proche dans la bande, refus au-delà, pour ±inf et des bornes inversées (NaN évalué comme avant, hors fast-math) ; `value` et dérivées de `BSCurve`, `BSCurveRational`, `CurveTrimmed`, `BSSurface` ; `isoU`, `isoV` ; loft à paramètre imposé ; `make_edge` (deux formes) ; le message de l'exception | sentinelle NaN de 5a7cf7a : la cible fast-math échoue (4 cas sur 4), l'autre passe ; tolérance absolue d'`isoU`, du loft, de `make_edge`, ancien message : échecs |
 | `test_brep_json.py::test_old_file_plane_box_grown` | le scénario d'usage en Python : un fichier aux boîtes réduites dans le JSON, relu, coupé juste | sans la croissance : le refus du booléen |
 | `test_brep_ops.py::test_chamfer_past_the_axis` | refus, raison, limite ; 0,999 × limite construit | sans le contrôle : « DID NOT RAISE » |
 
@@ -275,8 +310,8 @@ Chaque échec sans correctif a été constaté (correctif neutralisé, test reco
 et lancé, correctif rétabli).
 
 Comptes en local (Release, env `dev-3.13`, macOS arm64), après l'ajout du 30 nov.
-2026 : ctest **1066/1066** (dont les neuf cas nouveaux) ; pytest **198 passed**
-(dont les deux nouveaux). La même suite avec une sonde dans `check` (retirée avant le
+2026, après la relecture de 5a7cf7a : ctest **1074/1074** (dont les dix-sept cas
+nouveaux) ; pytest **198 passed** (dont les deux nouveaux). La même suite avec une sonde dans `check` (retirée avant le
 commit) qui signale toute face hors de sa boîte : seules les deux faces voulues du
 test `legacy_plane_box_grown_when_read` côté ctest, aucune côté pytest.
 
@@ -316,8 +351,20 @@ Validés le 30 nov. 2026, selon les recommandations :
 5. **La tolérance relative de l'évaluation des B-splines** (§ 3 bis) : un
    paramètre au-delà des bornes de plus de `knot_eps` mais d'au plus `knot_eps`
    fois leur grandeur est ramené sur la borne au lieu de lever. C'est un
-   changement du cœur de gbs (`bscurve.h`, `bssurf.h`, `curvetrimmed.h`), sans
-   effet sur ce qui s'évaluait déjà (mesuré). *Recommandé* : oui. Oui / non ?
+   changement du cœur de gbs (`bscurve.h`, `bssurf.h`, `curvetrimmed.h`, et
+   `isoU`, `isoV`, loft, `make_edge`, `check` alignés), sans effet sur ce qui
+   s'évaluait déjà (mesuré, bit pour bit sous `knot_eps`).
+   - La bande : 50 à 100 ulp de la grandeur des bornes, la mesure de l'arrondi de
+     a + (b − a)·k / n. Sur un intervalle court loin de zéro ([10⁶ ; 10⁶ + 10⁻⁶]),
+     elle vaut 2,2 % de l'intervalle, mais un ulp y vaut 1,2·10⁻¹⁰ et l'intervalle
+     n'a que 8 600 valeurs représentables : aucun calcul n'y est plus précis que la
+     bande. La borner par l'espacement des nœuds demanderait une recherche
+     d'intervalle dans le chemin chaud ; non retenu. En `float`, même rapport
+     relatif (bande de 0,012 sur [0, 1000]).
+   - La forme : un `std::optional` plutôt qu'un NaN sentinelle, pour qu'une
+     compilation en `-ffast-math` (un consommateur des en-têtes) ne plie pas le
+     refus.
+   *Recommandé* : oui. Oui / non ?
 6. **Une exception d'évaluation de gbs qui traverse un booléen ou une section**
    (`OutOfBoundsEval` et ses dérivées, qui ne dérivent pas de `BRepError`) :
    aujourd'hui, comme toute exception qui n'est pas `BRepError`, elle repasse
@@ -326,7 +373,8 @@ Validés le 30 nov. 2026, selon les recommandations :
    la géométrie de gbs d'une exception étrangère (rappel, allocation), qui
    continuerait de passer. *Recommandé* : oui, dans une PR à part (elle touche la
    sémantique de toutes les opérations, et cette PR supprime déjà la cause connue
-   à l'échelle 1000). Non fait ici. Oui / non ?
+   à l'échelle 1000 ; aucun cas connu ne le déclenche plus, hormis la rainure du
+   § 3 bis.3, qui est déjà un refus). Non fait ici. Oui / non ?
 
 ## 10. Relecture de d4d7aac
 
@@ -467,3 +515,63 @@ Correctif : `make_face` échantillonne les arêtes 3D ; les pcourbes sont
 
 Non traités, comme demandé : D1 à D3 de la relecture (antérieurs, identiques sur
 master), reportés dans le rapport.
+
+## 10 ter. Relecture de 5a7cf7a
+
+« À corriger avant le push. » Chaque correctif de code a son test, constaté en
+échec sans lui.
+
+**I1. La sentinelle NaN disparaissait sous `-ffast-math`.**
+Cause : `onto_parameter_bounds` rendait un NaN pour « refusé », et l'appelant
+testait `w != w` : sous `-ffast-math`, le compilateur suppose qu'il n'y a pas de
+NaN et plie ce test ; tout paramètre était évalué, la moitié sur la mauvaise borne
+(sonde de la relecture : 6 millions sur 12).
+Correctif : la fonction rend un `std::optional<T>` ; le test d'appartenance
+s'écrit par négation (`!(u < a − eps) && !(u > b + eps)`), qui laisse passer un u
+NaN comme avant sans tester de NaN ; l'appelant lève quand l'optionnel est vide.
+Test : `tests_parameter_bounds`, compilé deux fois (cible
+`tests_parameter_bounds_fast_math`, `-ffast-math`, `/fp:fast` sous MSVC) : hors
+bande → levée ; dans la bande → borne la plus proche ; ±inf → levée ; bornes
+inversées → refus. Avec la sentinelle NaN remise dans la nouvelle signature, la
+cible fast-math échoue (4 cas sur 4) et l'autre passe. `/fp:fast` de MSVC : non
+vérifié (pas de MSVC ici).
+Coût : banc de la relecture (appel virtuel, médianes), trois passes entrelacées
+avec 5a7cf7a et 14458de : `BSCurve::value` 26,9 à 28,8 ns contre 28,1 à 28,9 et
+27,8 à 28,8 ; `BSSurface::derivatives(1,1)` 102 à 119 ns contre 122 à 124 et 113
+à 119 : dans le bruit (machine chargée, charge 7 à 11).
+
+**I2. La rainure de clavette n'est pas refusée qu'à l'échelle 1000.**
+Correctif : texte (§ 3 bis.3, commentaire du test) : refusée à 800, 1000, 1010,
+1500 et 5000, construite à 21 autres échelles de 1 à 100 000, non monotone en
+tolérance, antérieure ; rangée dans les limites connues, non corrigée.
+
+**M1. « Volumes identiques aux 17 chiffres » inexact.**
+Correctif : texte (§ 3 bis.2) : 47 identiques, un à 2,6·10⁻¹⁶ relatif.
+
+**M2. Des sites gardaient la tolérance absolue pour un paramètre que `value`
+accepte.**
+Correctif : `isoU`, `isoV`, les paramètres imposés du loft, `make_edge` (deux
+formes, les bornes ramenées sur celles de la courbe) et le contrôle
+`PCurveRangeMismatch` de `check` passent par `onto_parameter_bounds`. Ce qui reste
+à `knot_eps` (comparaisons de nœuds, `to_nurbs`, `brep_json`) est dit au § 3 bis.2
+avec la raison.
+Test : `tests_parameter_bounds.curves_and_surfaces` (`isoU`, `isoV` à 1000 + 3
+ulp et à −1,1·10⁻¹³) et `loft_and_edges` (loft, `make_edge`). Sans le correctif :
+`isoU` lève, le loft refuse, `make_edge` refuse (`InvalidBounds`). `check` : sans
+test propre (une arête aux bornes au-delà de sa pcourbe ne se construit plus par
+`make_edge`).
+
+**M3. Message de l'exception illisible** (« 1000.000000 out of bounds
+[0.000000, 1000.000000] »).
+Correctif : `std::format("{}")`, la forme exacte la plus courte. Aucun test ni
+message ailleurs ne dépendait de l'ancien texte (recherche dans les tests C++ et
+Python).
+Test : `tests_parameter_bounds.message`.
+
+**M4. `News.md`** : en C++ comme en Python, `value` et `derivatives` ne lèvent
+plus pour un dépassement de quelques ulp ; la bande exacte est dite.
+
+**M5.** Rien à changer ; l'argument de la bande et le choix de la forme sont au
+§ 9 bis, point 5.
+
+**M6. Marge du test de la pointe** : 10⁻⁶ ramené à 10⁻⁸ (écart mesuré 8,9·10⁻¹⁰).
