@@ -675,3 +675,50 @@ TEST(tests_brep_full_round_sets, refusals)
         expect_valid(m, unwrap(fillet(m, s, edges, 0.49 * y)));
     }
 }
+
+TEST(tests_brep_full_round_sets, one_face_on_both_sides_in_pieces)
+{
+    // a U of one face (walls and floor of one B-spline of degree 1) closed by a flat top, split
+    // across at x = 1 (the U and the top each in two faces): the same faces on both sides with
+    // sets, not handled; unified as the refusal says (one face on each side and one in the
+    // middle), the full round of one face on both sides is built
+    Model<T> m;
+    const T w = 0.5, h = 1., L = 2.;
+    const auto u = std::make_shared<BSCurve<T, 3>>(points_vector<T, 3>{{0., -w / 2., h}, {0., -w / 2., 0.}, {0., w / 2., 0.}, {0., w / 2., h}},
+                                                   std::vector<T>{0., 0., 1. / 3., 2. / 3., 1., 1.}, 1);
+    const auto a = unwrap(make_vertex(m, point<T, 3>{0., -w / 2., h})), b = unwrap(make_vertex(m, point<T, 3>{0., w / 2., h}));
+    const std::vector<EdgeId> e{unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{u}, 0., 1., a, b)), unwrap(make_edge(m, b, a))};
+    const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, X, Y}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+    const auto s = explore<SolidId>(m, unwrap(make_prism(m, f, point<T, 3>{L, 0., 0.})).shape).front();
+    (void)unwrap(split(m, ShapeId{s}, std::shared_ptr<Surface<T, 3>>{std::make_shared<Plane<T>>(ax2<T, 3>{{{1., 0., 0.}, X, Y}}, std::array<T, 4>{-5., 5., -5., 5.})}));
+    auto sets = [&] {
+        Sets r{s, {}, {}, {}};
+        for (auto g : explore<FaceId>(m, ShapeId{s}))
+        {
+            if (dynamic_cast<const Plane<T> *>(m.face(g).surface.get()))
+            {
+                // (the top: at the height h, along x; the ends, at x = 0 and L, have their two vertices there too)
+                std::vector<T> xs;
+                for (auto v : explore<VertexId>(m, ShapeId{g}))
+                    xs.push_back(m.vertex(v).pnt[0]);
+                if (std::ranges::contains(faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[2] - h) < 1e-12; }), g) &&
+                    std::ranges::max(xs) - std::ranges::min(xs) > 0.5)
+                    r.mid.push_back(g);
+            }
+            else
+                r.f1.push_back(g), r.f2.push_back(g);
+        }
+        return r;
+    };
+    const auto w2 = sets();
+    ASSERT_EQ(w2.mid.size(), 2u);
+    ASSERT_EQ(w2.f1.size(), 2u);
+    (void)refused(m, w2, "give one face on each side and one in the middle (unify_faces merges");
+    auto uses = m.shell(m.solid(s).outer).faces;
+    (void)unify_faces(m, uses, 1e-6);
+    const auto w3 = sets();
+    ASSERT_EQ(w3.mid.size(), 1u);
+    ASSERT_EQ(w3.f1.size(), 1u);
+    const auto r = unwrap(fillet_full_round(m, s, w3.f1, w3.mid, w3.f2));
+    expect_valid(m, r);
+}

@@ -593,6 +593,44 @@ TEST(tests_brep_stop, blends)
         });
         MESSAGE("fillet_full_round: " << nr << " stop points");
     }
+    // a full round on sets of faces (stage 8, PR 7): a wall bent in L, each flank a plane, a
+    // cylinder and a plane; the stop points of its pieces and of the chain of blends
+    {
+        Model<T> mw;
+        const T L = 2., rho = 1., W = 0.5;
+        const point<T, 3> X{1., 0., 0.};
+        auto line = [&](const point<T, 3> &a, const point<T, 3> &b) { return unwrap(make_edge(mw, a, b)); };
+        auto arc = [&](const point<T, 3> &c, T rad, T a1, T a2, const point<T, 3> &n) {
+            return unwrap(make_edge(mw, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(rad, rad, ax2<T, 3>{{c, n, X}}, a1, a2)}));
+        };
+        const std::vector<EdgeId> e{line({-L, 0., 0.}, {0., 0., 0.}), arc({0., rho, 0.}, rho, -pi / 2., 0., Z), line({rho, rho, 0.}, {rho, rho + L, 0.}),
+                                    line({rho, rho + L, 0.}, {rho + W, rho + L, 0.}), line({rho + W, rho + L, 0.}, {rho + W, rho, 0.}),
+                                    arc({0., rho, 0.}, rho + W, 0., pi / 2., {0., 0., -1.}), line({0., -W, 0.}, {-L, -W, 0.}), line({-L, -W, 0.}, {-L, 0., 0.})};
+        const auto f = unwrap(make_face(mw, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(mw, e))));
+        const auto wall = explore<SolidId>(mw, unwrap(make_prism(mw, f, point<T, 3>{0., 0., 1.})).shape).front();
+        std::vector<FaceId> f1, top, f2;
+        for (auto g : explore<FaceId>(mw, ShapeId{wall}))
+        {
+            std::vector<point<T, 3>> p;
+            for (auto v : explore<VertexId>(mw, ShapeId{g}))
+                p.push_back(mw.vertex(v).pnt);
+            const bool upright = std::ranges::any_of(p, [](const auto &q) { return q[2] < 1e-12; }) && std::ranges::any_of(p, [](const auto &q) { return q[2] > 1. - 1e-12; });
+            if (std::ranges::all_of(p, [](const auto &q) { return q[2] > 1. - 1e-12; }))
+                top.push_back(g);
+            else if (upright && std::ranges::all_of(p, [&](const auto &q) { return std::abs(q[1]) < 1e-9 || std::abs(q[0] - rho) < 1e-9; }))
+                f1.push_back(g);
+            else if (upright && std::ranges::all_of(p, [&](const auto &q) { return std::abs(q[1] + W) < 1e-9 || std::abs(q[0] - rho - W) < 1e-9; }))
+                f2.push_back(g);
+        }
+        REQUIRE(f1.size() == 3u);
+        REQUIRE(f2.size() == 3u);
+        const auto nw = expect_stops(mw, "fillet_full_round", [&](Model<T> &x, StopRequested stop) {
+            FilletOptions<T> o;
+            o.stop = std::move(stop);
+            return fillet_full_round(x, wall, f1, top, f2, o);
+        });
+        MESSAGE("fillet_full_round on sets of faces: " << nw << " stop points");
+    }
     expect_stops(m, "chamfer", [&](Model<T> &x, StopRequested stop) {
         FilletOptions<T> o;
         o.stop = std::move(stop);

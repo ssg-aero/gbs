@@ -240,6 +240,10 @@ namespace gbs::brep
         template <std::floating_point T>
         inline constexpr T nearly_tangent = T(0.05);
 
+        /// What a refusal of a full round on sets of faces that is not handled says to do instead (PR 7).
+        template <std::floating_point T>
+        inline constexpr const char *instead = "fillet the edges of the middle with the sides instead, at a radius under half its width";
+
         /// What a nearly tangent end face would need to be a rounded end (`cap_of` measuring only): the largest gap and turn, the radius of the ball.
         template <std::floating_point T>
         struct CapMeasure
@@ -2916,12 +2920,12 @@ namespace gbs::brep
             for (const auto &[v, es] : at)
             {
                 if (es.size() > 2)
-                    blend_detail::refuse<T>(op, "the edges of the middle with the first side branch (not handled)", {v});
+                    blend_detail::refuse<T>(op, "the edges of the middle with the first side branch (not handled); " + std::string(instead<T>), {v});
                 if (es.size() == 1)
                     tips.push_back(v);
             }
             if (tips.size() != 2)
-                blend_detail::refuse<T>(op, "the edges of the middle with the first side are not one chain (not handled)", {c.f[1].front()});
+                blend_detail::refuse<T>(op, "the edges of the middle with the first side are not one chain (not handled); " + std::string(instead<T>), {c.f[1].front()});
             {
                 VertexId v = tips[0];
                 std::set<EdgeId> left{gs.begin(), gs.end()};
@@ -2930,7 +2934,7 @@ namespace gbs::brep
                     const auto &es = at.at(v);
                     const auto it = std::ranges::find_if(es, [&](EdgeId e) { return left.contains(e); });
                     if (it == es.end())
-                        blend_detail::refuse<T>(op, "the edges of the middle with the first side are not one chain (not handled)", {c.f[1].front()});
+                        blend_detail::refuse<T>(op, "the edges of the middle with the first side are not one chain (not handled); " + std::string(instead<T>), {c.f[1].front()});
                     const auto &ed = m.edge(*it);
                     c.guide.push_back(*it);
                     c.along.push_back(ed.v1 == v);
@@ -3006,7 +3010,7 @@ namespace gbs::brep
                     blend_detail::refuse<T>(op, "a middle narrowing to a point (its sides meet at an end of it: not handled; fillet_faces takes such a face)",
                                             {c.f[1].front()});
                 if (!on_other.contains(v))
-                    blend_detail::refuse<T>(op, "an end of the middle that does not join its edges with the sides (not handled)", {c.f[1].front()});
+                    blend_detail::refuse<T>(op, "an end of the middle that does not join its edges with the sides (not handled); " + std::string(instead<T>), {c.f[1].front()});
                 // the setup of the faces at that end, for `end_faces`
                 Setup<T> &q = c.end[j];
                 const auto &ge = m.edge(c.guide[j == 0 ? 0 : c.guide.size() - 1]);
@@ -3024,7 +3028,7 @@ namespace gbs::brep
             }
             for (auto e : rim)
                 if (!used.contains(e))
-                    blend_detail::refuse<T>(op, "a middle meeting a face other than the sides along its length (not handled)", {e});
+                    blend_detail::refuse<T>(op, "a middle meeting a face other than the sides along its length (not handled); " + std::string(instead<T>), {e});
             return c;
         }
 
@@ -3143,7 +3147,7 @@ namespace gbs::brep
                         if (std::ranges::contains(sv.users(e), p.f[2]))
                             best = e;
                 if (!best)
-                    blend_detail::refuse<T>(op, "a face of the second side that meets no face of the middle (not handled)", {p.f[2]});
+                    blend_detail::refuse<T>(op, "a face of the second side that meets no face of the middle (not handled); " + std::string(instead<T>), {p.f[2]});
                 q.guide[1] = *best;
             }
             const auto &ed2 = m.edge(q.guide[1]);
@@ -3356,7 +3360,7 @@ namespace gbs::brep
                     return ps;
                 }
             }
-            blend_detail::refuse<T>(op, "the contacts of the full round pass from face to face in a way not settled (not handled)", {c.f[1].front()});
+            blend_detail::refuse<T>(op, "the contacts of the full round pass from face to face in a way not settled (not handled); " + std::string(instead<T>), {c.f[1].front()});
         }
 
         /**
@@ -3394,7 +3398,7 @@ namespace gbs::brep
                     {
                         const auto r = split_edge(m, e, p.tb);
                         if (!r)
-                            blend_detail::refuse<T>(op, "an edge of the middle with the first side that cannot be split where the contacts pass to other faces",
+                            blend_detail::refuse<T>(op, "an edge of the middle with the first side that cannot be split where the contacts pass to other faces; " + std::string(instead<T>),
                                                     {c.guide[i]});
                         sub[mine[n]] = r->first;
                         e = r->second;
@@ -3448,7 +3452,7 @@ namespace gbs::brep
                                 w = end_vertex(j);
                         }
                         if (!w)
-                            blend_detail::refuse<T>(op, "the contacts do not pass from face to face of a side across their edge (not handled)", {e});
+                            blend_detail::refuse<T>(op, "the contacts do not pass from face to face of a side across their edge (not handled); " + std::string(instead<T>), {e});
                         *v = *w;
                     }
                 }
@@ -3473,21 +3477,21 @@ namespace gbs::brep
                         if (std::ranges::none_of(in, std::identity{}))
                             continue;
                         if (mine.empty())
-                            blend_detail::refuse<T>(op, "a face of a side along the middle that holds no contact (it lies within the full round: not handled)",
+                            blend_detail::refuse<T>(op, "a face of a side along the middle that holds no contact (it lies within the full round: not handled); " + std::string(instead<T>),
                                                     {k == 0 ? c.f[0].front() : c.f[2].front()});
                         // (rotated so that the run does not wrap round: it starts at r0)
                         std::size_t r0 = 0;
                         while (r0 < n && !(in[r0] && !in[(r0 + n - 1) % n]))
                             ++r0;
                         if (r0 == n)
-                            blend_detail::refuse<T>(op, "a face of a side all along the middle (not handled)", {c.f[1].front()});
+                            blend_detail::refuse<T>(op, "a face of a side all along the middle (not handled); " + std::string(instead<T>), {c.f[1].front()});
                         std::rotate(cs.begin(), cs.begin() + std::ptrdiff_t(r0), cs.end());
                         std::rotate(in.begin(), in.begin() + std::ptrdiff_t(r0), in.end());
                         std::size_t len = 0;
                         while (len < n && in[len])
                             ++len;
                         if (std::any_of(in.begin() + std::ptrdiff_t(len), in.end(), [](bool b) { return b; }))
-                            blend_detail::refuse<T>(op, "a face of a side meeting the middle along edges apart (not handled)", {c.f[1].front()});
+                            blend_detail::refuse<T>(op, "a face of a side meeting the middle along edges apart (not handled); " + std::string(instead<T>), {c.f[1].front()});
                         // the direction of the run along the chain: that of its first co-edge
                         bool forward;
                         {
