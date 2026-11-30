@@ -158,7 +158,10 @@ namespace gbs::brep
     {
         T tol{brep_default_tolerance<T>}; ///< tolerance of the result; the contacts of a chamfer within tol / 10 of the exact ones
         T approx_tol{T(1e-5)};            ///< approximated surfaces: deviation from the exact blend
-        T angular_tol{T(1e-5)};           ///< approximated fillets: sine of the angle of their normal to that of the exact blend
+        /// approximated fillets: sine of the angle of their normal to that of the exact blend; a full
+        /// round (`fillet_full_round`): also how near tangent to both sides an end face must be to
+        /// be a rounded end, and the ball to that face along its circle
+        T angular_tol{T(1e-5)};
         IntersectOptions<T> intersect{};  ///< intersection of the offset surfaces (its tol is raised to `tol` / 10 at least)
         T extension{T(1)};                ///< length of the blend past each end of an open edge, in radius (fillet) or largest distance (chamfer)
         std::vector<Setback<T>> setbacks{}; ///< setbacks of fillets at vertex blends (`fillet` only), each at least the automatic one
