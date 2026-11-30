@@ -5,7 +5,7 @@
 | PR | branche `fix/brep-silent-wrong-results` (sur master 1f75993) |
 | Origine | relecture de la PR 263 (issue #260), constat « important » ; rapport d'usage de la documentation sur master 1f75993 (défauts 1, 4, 7, 8, 9) ; relecture de la PR 6 du palier 8 (afecb90), défauts antérieurs A1 et A2, et D3 de la relecture de 87401b0 (ajout du 30 nov. 2026) |
 | Fichiers | `gbs/gbsconstants.h` (`onto_parameter_bounds`), `gbs/bscurve.h`, `gbs/bssurf.h`, `gbs/curvetrimmed.h`, `tests/tests_brep_boolean.cpp`, `gbs-brep/closure.h` (`detail::beyond_bounds`), `gbs-brep/builders.h` (`detail::grown_surface`, échantillonnage d'`unbounded_box`), `gbs-brep/section.h` (`section_detail::refuse_beyond_bounds`, les deux `section`), `gbs-brep/split.h`, `gbs-brep/thick.h` (refus de la section propagé), `gbs-brep/boolean.h`, `gbs-io/brep_json.h` (`Reader::grow_boxes`, en-tête), `gbs-brep/fillet.h` (`contact_pcurve`, `chamfer_law`), `gbs-brep/model.h` et `gbs-brep/full_round.h` (commentaires d'en-tête), `tests/tests_io_brep_json.cpp`, `tests/tests_brep_fillet.cpp`, `python/tests/test_brep_json.py`, `python/tests/test_brep_ops.py`, `News.md`, `docs/sources/design/brep8_pr05_full_round_seam.md` (statut validé), cette note |
-| Statut | § 9 validé (30 nov. 2026) ; § 9 bis à valider (ajout du 30 nov. 2026 : grandes échelles) ; relectures de d4d7aac et de 87401b0 traitées (§ 10, § 10 bis) |
+| Statut | Validé (§ 9 et § 9 bis, 30 nov. 2026) ; relectures de d4d7aac, 87401b0 et 5a7cf7a et CI de la PR 269 traitées (§ 10 à § 10 quater) |
 
 ## 1. Objectif
 
@@ -346,12 +346,15 @@ Validés le 30 nov. 2026, selon les recommandations :
 4. **La limite d'un chanfrein à un angle donnée sur d1**, la seule distance que
    l'appelant donne, même quand le pli est sur l'autre face.
 
-## 9 bis. Points à valider (ajout du 30 nov. 2026)
+## 9 bis. Points validés (30 nov. 2026)
 
-5. **La tolérance relative de l'évaluation des B-splines** (§ 3 bis) : un
+Ajoutés et validés le 30 nov. 2026, selon les recommandations :
+
+5. **La tolérance relative des bornes de paramètre dans le cœur** (§ 3 bis) : un
    paramètre au-delà des bornes de plus de `knot_eps` mais d'au plus `knot_eps`
-   fois leur grandeur est ramené sur la borne au lieu de lever. C'est un
-   changement du cœur de gbs (`bscurve.h`, `bssurf.h`, `curvetrimmed.h`, et
+   fois leur grandeur est ramené sur la borne au lieu de lever, sous sa forme sans
+   NaN (`std::optional`), pour qu'une compilation en fast math ne plie pas le
+   refus. Changement du cœur de gbs (`bscurve.h`, `bssurf.h`, `curvetrimmed.h`, et
    `isoU`, `isoV`, loft, `make_edge`, `check` alignés), sans effet sur ce qui
    s'évaluait déjà (mesuré, bit pour bit sous `knot_eps`).
    - La bande : 50 à 100 ulp de la grandeur des bornes, la mesure de l'arrondi de
@@ -361,20 +364,14 @@ Validés le 30 nov. 2026, selon les recommandations :
      bande. La borner par l'espacement des nœuds demanderait une recherche
      d'intervalle dans le chemin chaud ; non retenu. En `float`, même rapport
      relatif (bande de 0,012 sur [0, 1000]).
-   - La forme : un `std::optional` plutôt qu'un NaN sentinelle, pour qu'une
-     compilation en `-ffast-math` (un consommateur des en-têtes) ne plie pas le
-     refus.
-   *Recommandé* : oui. Oui / non ?
-6. **Une exception d'évaluation de gbs qui traverse un booléen ou une section**
-   (`OutOfBoundsEval` et ses dérivées, qui ne dérivent pas de `BRepError`) :
-   aujourd'hui, comme toute exception qui n'est pas `BRepError`, elle repasse
-   après retour arrière (sémantique documentée depuis la PR 267). La faire
-   devenir un refus `NonGeneric` (modèle inchangé) distinguerait une exception de
-   la géométrie de gbs d'une exception étrangère (rappel, allocation), qui
-   continuerait de passer. *Recommandé* : oui, dans une PR à part (elle touche la
-   sémantique de toutes les opérations, et cette PR supprime déjà la cause connue
-   à l'échelle 1000 ; aucun cas connu ne le déclenche plus, hormis la rainure du
-   § 3 bis.3, qui est déjà un refus). Non fait ici. Oui / non ?
+6. **La conversion des exceptions d'évaluation de gbs en refus** : une exception
+   d'évaluation de gbs (`OutOfBoundsEval` et ses dérivées, qui ne dérivent pas de
+   `BRepError`) qui traverse un booléen ou une section deviendra un refus
+   `NonGeneric`, modèle inchangé, **dans une PR à part** ; les exceptions
+   étrangères (rappel, allocation) continuent de passer après retour arrière,
+   comme documenté depuis la PR 267. Non fait ici : cette PR supprime déjà la
+   cause connue à l'échelle 1000, et aucun cas connu ne le déclenche plus, hormis
+   la rainure du § 3 bis.3, qui est déjà un refus.
 
 ## 10. Relecture de d4d7aac
 
