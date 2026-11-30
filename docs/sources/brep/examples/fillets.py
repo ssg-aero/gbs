@@ -544,11 +544,11 @@ def verify():
     assert why == brep.RefusalReason.too_large and math.isnan(limit)
     for radius in (0.51, 0.6, 1.0):
         code, why, limit = reason(brep.fillet, m, r["post"], [r["crown"]], radius)
-        assert code == nonG and why == brep.RefusalReason.curvature and abs(limit - 0.5) < 1e-12
+        assert code == nonG and why == brep.RefusalReason.curvature and abs(limit - 0.5) < 1e-12, (radius, code, why, limit)
     # the limit itself (0.4999999999999998 here, read on the margins): refused, as too_large here;
     # a limit read one bit over the radius of curvature would give curvature
     code, why, limit = reason(brep.fillet, m, r["post"], [r["crown"]], limit)
-    assert code == nonG and why in (brep.RefusalReason.too_large, brep.RefusalReason.curvature)
+    assert code == nonG and why in (brep.RefusalReason.too_large, brep.RefusalReason.curvature), (code, why, limit)
     assert brep.check(m, brep.fillet(m, r["post"], [r["crown"]], 0.4995)).ok()
     # the domed post: the spandrel of radius 0.49 turned round the axis (Pappus)
     rr = 0.49

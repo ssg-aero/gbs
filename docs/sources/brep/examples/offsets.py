@@ -381,7 +381,7 @@ def verify():
             brep.offset_solid(m, k, d)
             assert False
         except brep.BRepError as error:
-            assert error.code == brep.BuildErrc.non_generic_configuration
+            assert error.code == brep.BuildErrc.non_generic_configuration, (d, str(error))
             assert "the offset folds" in str(error) or "a pole whose offset is not a point (the apex of a cone)" in str(error), str(error)
     assert counts(m) == before
     try:

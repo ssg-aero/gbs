@@ -38,7 +38,9 @@ the Python GIL.
 
 The counts of triangles in this chapter come from the platform that rendered it (macOS on Apple
 silicon). The triangulation depends on the last bits of the floating-point arithmetic, so another
-platform or compiler may give a few triangles more or fewer.
+platform or compiler may give other counts, of the same order; what holds everywhere are the
+relations between them (on these simple shapes, more triangles at a finer deflection; more with
+`min_angle`).
 
 ## Options
 
