@@ -1,11 +1,11 @@
-# Résultats faux sans refus : booléen sur une face hors de sa boîte, chanfrein au-delà de l'axe
+# Résultats faux sans refus et robustesse aux grandes échelles : booléen sur une face hors de sa boîte, chanfrein au-delà de l'axe, paramètres au bout de leur intervalle
 
 | | |
 |---|---|
 | PR | branche `fix/brep-silent-wrong-results` (sur master 1f75993) |
-| Origine | relecture de la PR 263 (issue #260), constat « important » ; rapport d'usage de la documentation sur master 1f75993 (défauts 1, 4, 7, 8, 9) |
-| Fichiers | `gbs-brep/closure.h` (`detail::beyond_bounds`), `gbs-brep/builders.h` (`detail::grown_surface`, échantillonnage d'`unbounded_box`), `gbs-brep/section.h` (`section_detail::refuse_beyond_bounds`, les deux `section`), `gbs-brep/split.h`, `gbs-brep/thick.h` (refus de la section propagé), `gbs-brep/boolean.h`, `gbs-io/brep_json.h` (`Reader::grow_boxes`, en-tête), `gbs-brep/fillet.h` (`contact_pcurve`, `chamfer_law`), `gbs-brep/model.h` et `gbs-brep/full_round.h` (commentaires d'en-tête), `tests/tests_io_brep_json.cpp`, `tests/tests_brep_fillet.cpp`, `python/tests/test_brep_json.py`, `python/tests/test_brep_ops.py`, `News.md`, `docs/sources/design/brep8_pr05_full_round_seam.md` (statut validé), cette note |
-| Statut | À valider (§ 9) ; relectures de d4d7aac et de 87401b0 traitées (§ 10, § 10 bis) |
+| Origine | relecture de la PR 263 (issue #260), constat « important » ; rapport d'usage de la documentation sur master 1f75993 (défauts 1, 4, 7, 8, 9) ; relecture de la PR 6 du palier 8 (afecb90), défauts antérieurs A1 et A2, et D3 de la relecture de 87401b0 (ajout du 30 nov. 2026) |
+| Fichiers | `gbs/gbsconstants.h` (`onto_parameter_bounds`), `gbs/bscurve.h`, `gbs/bssurf.h`, `gbs/curvetrimmed.h`, `tests/tests_brep_boolean.cpp`, `gbs-brep/closure.h` (`detail::beyond_bounds`), `gbs-brep/builders.h` (`detail::grown_surface`, échantillonnage d'`unbounded_box`), `gbs-brep/section.h` (`section_detail::refuse_beyond_bounds`, les deux `section`), `gbs-brep/split.h`, `gbs-brep/thick.h` (refus de la section propagé), `gbs-brep/boolean.h`, `gbs-io/brep_json.h` (`Reader::grow_boxes`, en-tête), `gbs-brep/fillet.h` (`contact_pcurve`, `chamfer_law`), `gbs-brep/model.h` et `gbs-brep/full_round.h` (commentaires d'en-tête), `tests/tests_io_brep_json.cpp`, `tests/tests_brep_fillet.cpp`, `python/tests/test_brep_json.py`, `python/tests/test_brep_ops.py`, `News.md`, `docs/sources/design/brep8_pr05_full_round_seam.md` (statut validé), cette note |
+| Statut | § 9 validé (30 nov. 2026) ; § 9 bis à valider (ajout du 30 nov. 2026 : grandes échelles) ; relectures de d4d7aac et de 87401b0 traitées (§ 10, § 10 bis) |
 
 ## 1. Objectif
 
@@ -13,6 +13,11 @@ Deux opérations donnaient un résultat faux sans rien dire, `check` passant sur
 résultat. Elles refusent maintenant (ou donnent le bon résultat), avec un message
 qui dit quoi faire. Aucune API ne change : seulement des refus à la place de
 résultats faux, et des commentaires d'en-tête accordés au comportement.
+
+Ajout du 30 nov. 2026 (§ 3 bis) : à l'échelle 1000, un paramètre calculé
+quelques ulp au-delà du bout de son intervalle faisait lever l'évaluation d'une
+B-spline ; un congé était refusé (A1) et un booléen laissait échapper
+l'exception (A2, D3). Ils se construisent maintenant.
 
 ## 2. Booléen sur une face qui sort de la boîte de sa surface
 
@@ -157,6 +162,66 @@ dans le test), une borne ailleurs, comme la limite de courbure du congé.
 Vérifié : 0,999 × limite est construit avec le volume attendu à 10⁻⁶ (le poteau
 symétrique ; `chamfer_angle` à 0,28 sous la limite 0,5 / tan 60° = 0,2887).
 
+## 3 bis. Paramètres au bout de leur intervalle, aux grandes échelles
+
+### 3 bis.1 Le défaut
+
+Une B-spline (courbe, surface, courbe restreinte) refusait d'évaluer un paramètre
+au-delà de ses bornes de plus de `knot_eps` = 2,2·10⁻¹⁴, une valeur **absolue**.
+Or les paramètres sont souvent calculés : a + (b − a)·k / n avec k = n, ou
+u₁ + u₂ − t pour une co-arête inversée. À la grandeur 1000, l'arrondi de ces
+calculs vaut plusieurs ulp, 1,1·10⁻¹³ chacun : le paramètre sort des bornes, et
+l'évaluation lève `OutOfBoundsCurveEval`.
+- **A1** (relecture de la PR 6) : une nervure à dépouille de 0,5° à l'échelle
+  1000, ses arêtes du haut congées : refus « Curve eval -0.000000 out of bounds
+  [0, 1000.038] » (`check` → `uv_polygon_adaptive` → `coedge_uv`, u = −1,1·10⁻¹³).
+- **A2** : une plaque et une nervure en stade fusionnées, un bloc et une rainure
+  de clavette coupés, à l'échelle 1000 : l'exception « Curve eval 1000.000001
+  out of bounds » sortait de `fuse` et de `cut`
+  (`intersect_detail::fit_primitive_pcurve`, la pcourbe d'une ligne
+  d'intersection vérifiée en a + (b − a)·1000 / 1000).
+- **D3** (relecture de 87401b0) : une plaque à pointe étroite coupée par un
+  poteau, à l'échelle 1000 : même exception, même cause.
+
+### 3 bis.2 Correctif
+
+La cause est la tolérance absolue, pas un appel en particulier : il y a des
+dizaines d'échantillonnages de la forme a + (b − a)·k / n dans gbs et gbs-brep, et
+corriger chacun laisserait les suivants. `onto_parameter_bounds(u, a, b)`
+(`gbsconstants.h`), appelée par `value` et `derivatives` des courbes B-spline
+(rationnelles ou non), de `CurveTrimmed` et des surfaces B-spline :
+- u à moins de `knot_eps` des bornes : tel quel, comme avant (rien ne change pour
+  ce qui s'évaluait déjà) ;
+- au-delà, d'au plus `knot_eps` fois la grandeur des bornes (max(1, |a|, |b|)) :
+  ramené sur la borne la plus proche (l'évaluation à la borne même) ;
+- plus loin : l'exception, comme avant. Un paramètre réellement hors de
+  l'intervalle n'est pas masqué : la bande vaut 100 ulp relatifs.
+
+Couvert : toutes les évaluations de ces classes, donc A1, A2 et D3 et les autres
+échantillonnages de même forme. Non couvert : `isoU` et `isoV` d'une surface
+(insertion de nœud, pas une évaluation) et les autres courbes (primitives,
+composites), qui ne bornent pas leur paramètre de cette façon.
+
+**Mesure** : la suite complète a tourné avec une sonde (retirée avant le commit)
+qui signale chaque paramètre ramené sur une borne. ctest : les deux tests
+nouveaux, et un seul test existant,
+`tests_brep_fillet.contacts_leaving_a_bspline_face` (98 paramètres, de 4·10⁻¹⁴
+au-delà de bornes comme 3,2 : la recherche par bissection d'un contact qui
+quitte sa face, « a hair past the bounds »). Ses 48 congés et chanfreins,
+comparés avec et sans la bande relative : volumes identiques aux 17 chiffres,
+mêmes nombres de faces. pytest : aucun paramètre ramené. Aucun résultat des
+suites existantes ne change.
+
+### 3 bis.3 Ce qui reste
+
+- La rainure de clavette coupée à l'échelle 1000 exactement, à la tolérance par
+  défaut, est maintenant refusée proprement (« a section edge does not split a
+  face ») au lieu de lever. À 999, 3000, ou à 1000 avec une tolérance de 10⁻⁵,
+  elle est construite, au volume exact. C'est un défaut à part (une coïncidence
+  numérique de la section), non traité ici.
+- Une exception d'évaluation qui traverserait encore un booléen n'y est pas
+  convertie en refus : § 9 bis, point 6.
+
 ## 4. Textes d'en-tête (rapport d'usage, défauts 4, 7, 8, 9)
 
 - `BuildError::limit` (`model.h`) : la limite est **exclusive** ; à la limite même,
@@ -188,6 +253,7 @@ commentaire), 6 du rapport.
 | `offset_solid`, `make_thick` sur un tel modèle | refus « no branch of the intersection of the offsets… » | refus `EdgeOffSurface` à l'entrée, face nommée, à leur nom, avec le conseil |
 | `offset_solid`, `make_thick` dont une section de contrôle refuse | contrôle d'auto-intersection sauté | refus, avec le message de la section |
 | `chamfer`, `chamfer_angle`, `chamfer_geometry`, distance ≥ rayon de courbure de l'arête dans une face | construit, faux | refus `TooLarge`, avec `limit` |
+| une évaluation de B-spline à quelques ulp relatifs au-delà de ses bornes (grandes échelles) | `OutOfBoundsCurveEval` / `OutOfBoundsSurface…Eval`, qui sortait des booléens et faisait refuser les congés | évaluée à la borne |
 
 ## 6. Tests
 
@@ -200,15 +266,17 @@ commentaire), 6 du rapport.
 | `tests_io_brep_json.beyond_bounds_advice` | conseil `read_brep` pour la dalle ; pour un cylindre à boîte d'un demi-tour, l'autre conseil, et le même refus après relecture | conseil `read_brep` toujours : échoue |
 | `tests_io_brep_json.beyond_bounds_narrow_bump` | bosse étroite (sonde p10) vue, section refusée ; relue, boîte couvrant la bosse, mêmes arêtes que sur une face à boîte large | sans les nœuds dans `beyond_bounds` : non vue ; sans ceux d'`unbounded_box` : hors boîte après relecture |
 | `tests_io_brep_json.legacy_plane_box_offset_and_thick` | `offset_solid` et `make_thick` de la dalle refusés à l'entrée, `EdgeOffSurface`, à leur nom, face nommée, conseil `read_brep`, modèle inchangé ; relue, décalée et évidée aux volumes exacts | sans le contrôle d'entrée : l'ancien refus, d'un autre code |
+| `tests_brep_fillet.fillet_at_a_large_scale` | nervure à dépouille de 0,5°, arêtes du haut congées à 0,4 de la demi-largeur, aux échelles 1, 100 et 1000 : construite, `check` ok, volume relatif à l'échelle identique (10⁻⁷ à l'échelle 1, dont la tolérance vaut 10⁻⁶ de la pièce ; 10⁻⁹ entre 100 et 1000) | sans la bande relative : refus à l'échelle 1000 (A1) |
+| `tests_brep_boolean.large_scale_parameters` | plaque et nervure fusionnées, bloc et rainure coupés, pointe étroite coupée par un poteau exact, aux échelles 1, 100, 1000 (rainure : 999 et 3000) : construits, `check` ok, volumes relatifs à 10⁻⁸ (pointe : 10⁻⁶) de ceux de l'échelle 1, et aux formes fermées à 10⁻⁷ | sans la bande relative : l'exception sort de `fuse` (A2) |
 | `test_brep_json.py::test_old_file_plane_box_grown` | le scénario d'usage en Python : un fichier aux boîtes réduites dans le JSON, relu, coupé juste | sans la croissance : le refus du booléen |
 | `test_brep_ops.py::test_chamfer_past_the_axis` | refus, raison, limite ; 0,999 × limite construit | sans le contrôle : « DID NOT RAISE » |
 
 Chaque échec sans correctif a été constaté (correctif neutralisé, test recompilé
 et lancé, correctif rétabli).
 
-Comptes en local (Release, env `dev-3.13`, macOS arm64), après la relecture :
-ctest **1064/1064** (dont les sept cas nouveaux, après la relecture de 87401b0) ;
-pytest **198 passed** (dont les deux nouveaux). La même suite avec une sonde dans `check` (retirée avant le
+Comptes en local (Release, env `dev-3.13`, macOS arm64), après l'ajout du 30 nov.
+2026 : ctest **1066/1066** (dont les neuf cas nouveaux) ; pytest **198 passed**
+(dont les deux nouveaux). La même suite avec une sonde dans `check` (retirée avant le
 commit) qui signale toute face hors de sa boîte : seules les deux faces voulues du
 test `legacy_plane_box_grown_when_read` côté ctest, aucune côté pytest.
 
@@ -231,21 +299,34 @@ test `legacy_plane_box_grown_when_read` côté ctest, aucune côté pytest.
   au-delà de ses sommets (stations hors de [u1, u2] non contrôlées : le
   prolongement est découpé ensuite).
 
-## 9. Points à valider
+## 9. Points validés
 
-1. **Refuser en amont plutôt que réparer la face dans le booléen** : le booléen
-   pourrait grandir lui-même la boîte des copies (plan, cylindre, cône). Le refus
-   laisse la réparation à la lecture, seul chemin par lequel ces faces arrivent,
-   et ne modifie rien en silence. *Recommandé* : le refus. Oui / non ?
-2. **Un `Issue::PCurveBeyondBounds` dans `check`** (une valeur ajoutée à
-   l'énumération publique, liée en Python) pour qu'une telle face ne passe plus
-   `check` : une PR à part. *Recommandé* : oui, à part, avant la v1.0.
-3. **Le seuil r ≤ 10⁻⁶ du chanfrein**, plutôt qu'une longueur de contact
-   rapportée à la tolérance. *Recommandé* : le seuil relatif, indépendant de
-   l'échelle. Oui / non ?
-4. **La limite d'un chanfrein à un angle donnée sur d1**, même quand le pli est
-   sur l'autre face. *Recommandé* : d1 est la seule distance que l'appelant donne.
-   Oui / non ?
+Validés le 30 nov. 2026, selon les recommandations :
+
+1. **Le booléen refuse plutôt que de réparer la face** ; la réparation se fait à
+   la lecture (`read_brep`), seul chemin par lequel ces faces arrivent.
+2. **Un `Issue` dédié dans `check`** pour une face hors de la boîte de sa
+   surface : oui, dans une PR à part, avant la v1.0.
+3. **Le seuil relatif r ≤ 10⁻⁶ du chanfrein**, indépendant de l'échelle.
+4. **La limite d'un chanfrein à un angle donnée sur d1**, la seule distance que
+   l'appelant donne, même quand le pli est sur l'autre face.
+
+## 9 bis. Points à valider (ajout du 30 nov. 2026)
+
+5. **La tolérance relative de l'évaluation des B-splines** (§ 3 bis) : un
+   paramètre au-delà des bornes de plus de `knot_eps` mais d'au plus `knot_eps`
+   fois leur grandeur est ramené sur la borne au lieu de lever. C'est un
+   changement du cœur de gbs (`bscurve.h`, `bssurf.h`, `curvetrimmed.h`), sans
+   effet sur ce qui s'évaluait déjà (mesuré). *Recommandé* : oui. Oui / non ?
+6. **Une exception d'évaluation de gbs qui traverse un booléen ou une section**
+   (`OutOfBoundsEval` et ses dérivées, qui ne dérivent pas de `BRepError`) :
+   aujourd'hui, comme toute exception qui n'est pas `BRepError`, elle repasse
+   après retour arrière (sémantique documentée depuis la PR 267). La faire
+   devenir un refus `NonGeneric` (modèle inchangé) distinguerait une exception de
+   la géométrie de gbs d'une exception étrangère (rappel, allocation), qui
+   continuerait de passer. *Recommandé* : oui, dans une PR à part (elle touche la
+   sémantique de toutes les opérations, et cette PR supprime déjà la cause connue
+   à l'échelle 1000). Non fait ici. Oui / non ?
 
 ## 10. Relecture de d4d7aac
 
