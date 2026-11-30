@@ -95,7 +95,9 @@ Each side and the middle may be a set of faces joined tangentially (a flank of p
 blade in patches): the guide is a chain of edges, and the breaks of the three sets need not fall at the same places
 along it; the fillet is one face per piece where the faces holding the contacts are the same, merged where they lie on
 one primitive (a half cylinder, a part of a torus and a half cylinder round the bend of a wall). Each set must hold its
-whole tangent chain along the middle: otherwise refused, the message naming the faces to add to each set. With one
+whole tangent chain along the middle: otherwise refused (reason partial_chain), the message naming the faces to add to
+each set ("add to faces1 FaceId(i), ...; and to middle ...; and to faces2 ..."), BRepError.shapes holding them in that
+order. Breaks of two sets within 100 tol of each other are taken as one place. With one
 face each, the same face on both sides (a blade of one patch) is split between its two edges with the middle face and
 merged again. Refused (BRepError): a middle face that has no edge with a side; the faces of a side, or of the middle, not
 joined tangentially (a ridge: fillet the edges of the middle faces instead); sets of faces round a loop, or the same

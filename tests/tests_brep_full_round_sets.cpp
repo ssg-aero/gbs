@@ -148,13 +148,16 @@ namespace
      * or a half cylinder tangent to both flanks (`rounded`). Its top the middle, its flanks the
      * sides (three faces each, joined tangentially).
      */
-    Sets l_wall(Model<T> &m, T delta = 0., bool rounded = false)
+    Sets l_wall(Model<T> &m, T delta = 0., bool rounded = false, T advance = 0.)
     {
         const T R = rho + W + delta;
         const std::array<point<T, 3>, 4> in{{{-L, 0., 0.}, {0., 0., 0.}, {rho, rho, 0.}, {rho, rho + L, 0.}}};
         const std::array<point<T, 3>, 4> out{{{-L, -W, 0.}, {-delta, -W, 0.}, {rho + W, rho + delta, 0.}, {rho + W, rho + L, 0.}}};
         std::vector<EdgeId> e{line(m, in[0], in[1]), arc(m, {0., rho, 0.}, rho, -pi / 2., 0.), line(m, in[2], in[3])};
-        e.push_back(rounded ? arc(m, {rho + W / 2., rho + L, 0.}, W / 2., 0., pi) : line(m, in[3], out[3]));
+        // (a rounded end; `advance`: its centre that much back along the leg, the arc through the
+        // ends of the flanks meeting them at a sine of advance / its radius: nearly tangent)
+        const T re = std::hypot(W / 2., advance), a0 = std::atan2(advance, W / 2.);
+        e.push_back(rounded ? arc(m, {rho + W / 2., rho + L - advance, 0.}, re, a0, pi - a0) : line(m, in[3], out[3]));
         e.push_back(line(m, out[3], out[2]));
         e.push_back(arc(m, {-delta, rho + delta, 0.}, R, 0., pi / 2., {0., 0., -1.}));
         e.push_back(line(m, out[1], out[0]));
@@ -629,8 +632,8 @@ TEST(tests_brep_full_round_sets, refusals)
 {
     {
         // the stadium wall, a plane on each side: its flanks go on round the loop (it was "a middle
-        // face with holes: split it"); given whole, a chain round a loop, not handled yet: the
-        // edges of the top filleted at a radius under half its width instead
+        // face with holes: split it"), not handled yet; given whole, the same: the edges of the
+        // top filleted at a radius under half its width instead
         Model<T> m;
         const auto w = stadium_wall(m);
         ASSERT_EQ(w.f1.size(), 4u);
@@ -641,12 +644,10 @@ TEST(tests_brep_full_round_sets, refusals)
                     return std::vector<FaceId>{f};
             return std::vector<FaceId>{};
         };
+        // (a plane each side: the sets completed go round the loop, said at once, usage report of PR 7)
         const Sets part{w.solid, plane(w.f1), w.mid, plane(w.f2)};
-        const auto res = refused(m, part, "the sides or the middle go on tangentially past the faces given");
-        const auto done = completed(part, res);
-        ASSERT_EQ(done.f1.size(), 4u);
-        ASSERT_EQ(done.f2.size(), 4u);
-        const auto loop = refused(m, done, "fillet the edges of the middle with the sides instead, at a radius under half its width");
+        (void)refused(m, part, "round a loop (not handled yet): fillet the edges of the middle with the sides instead, at a radius under half its width");
+        const auto loop = refused(m, w, "fillet the edges of the middle with the sides instead, at a radius under half its width");
         std::vector<EdgeId> edges;
         for (auto e : explore<EdgeId>(m, ShapeId{w.mid.front()}))
             edges.push_back(e);
@@ -721,4 +722,403 @@ TEST(tests_brep_full_round_sets, one_face_on_both_sides_in_pieces)
     ASSERT_EQ(w3.f1.size(), 1u);
     const auto r = unwrap(fillet_full_round(m, s, w3.f1, w3.mid, w3.f2));
     expect_valid(m, r);
+}
+
+// ---- code review of PR 7 and usage report of its documentation
+
+namespace
+{
+    /// A straight rib standing alone along x, 3 long, W wide, H high: its flanks and its top in one face each.
+    Sets rib(Model<T> &m)
+    {
+        const T y = W / 2.;
+        Sets r{extrude(m, {line(m, {0., -y, 0.}, {3., -y, 0.}), line(m, {3., -y, 0.}, {3., y, 0.}), line(m, {3., y, 0.}, {0., y, 0.}), line(m, {0., y, 0.}, {0., -y, 0.})}, H), {}, {}, {}};
+        return r;
+    }
+
+    /// The face of s holding the middle of the polyline pts, cut along it.
+    std::vector<FaceId> cut(Model<T> &m, SolidId s, const point<T, 3> &at, const std::vector<point<T, 3>> &pts)
+    {
+        const auto f = face_near(m, s, at);
+        REQUIRE(f.valid());
+        const auto &srf = *m.face(f).surface;
+        std::vector<VertexId> vs;
+        for (const auto &p : pts)
+            vs.push_back(unwrap(make_vertex(m, p)));
+        std::vector<FaceCut<T>> cuts;
+        for (std::size_t i = 0; i + 1 < pts.size(); ++i)
+        {
+            const auto e = unwrap(make_edge(m, vs[i], vs[i + 1]));
+            const auto &ed = m.edge(e);
+            const auto a = extrema_surf_pnt(srf, pts[i], 1e-12, std::array<std::size_t, 2>{20, 20});
+            const auto b = extrema_surf_pnt(srf, pts[i + 1], 1e-12, std::array<std::size_t, 2>{20, 20});
+            cuts.push_back({e, std::make_shared<BSCurve<T, 2>>(points_vector<T, 2>{{a[0], a[1]}, {b[0], b[1]}}, std::vector<T>{ed.u1, ed.u1, ed.u2, ed.u2}, 1)});
+        }
+        return unwrap(split_face(m, f, cuts)).faces;
+    }
+
+    std::vector<FaceId> cut(Model<T> &m, SolidId s, const point<T, 3> &p, const point<T, 3> &q)
+    {
+        return cut(m, s, 0.5 * (p + q), std::vector<point<T, 3>>{p, q});
+    }
+
+    /// The sets of a rib cut in pieces: the faces of its top and of its flanks.
+    void collect(const Model<T> &m, Sets &r)
+    {
+        const T y = W / 2.;
+        r.mid = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[2] - H) < 1e-12; });
+        r.f1 = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[1] + y) < 1e-12; });
+        r.f2 = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[1] - y) < 1e-12; });
+    }
+
+    /// The volume a full round takes off the rib (closed form: the rib given is a box).
+    T rib_taken(const Model<T> &m, SolidId r)
+    {
+        return 3. * W * H - volume(m, r);
+    }
+
+    constexpr T rib_closed_form = (W / 2.) * (W / 2.) * (2. - pi / 2.) * 3.;
+
+    FilletOptions<T> with_tol(T tol)
+    {
+        FilletOptions<T> o;
+        o.tol = tol;
+        return o;
+    }
+}
+
+TEST(tests_brep_full_round_sets, breaks_nearly_aligned)
+{
+    // (review 1) the flanks cut upright at x = 1.5 and 1.5 + eps, eps from 10 to 100 tol: the
+    // contacts pass to the next faces within 100 tol of each other, taken as one place: built
+    const T y = W / 2.;
+    int advised = 0;
+    for (T tol : {1e-7, 1e-6})
+        for (T eps : {1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4})
+        {
+            INFO("tol " << tol << ", eps " << eps);
+            Model<T> m;
+            auto r = rib(m);
+            (void)cut(m, r.solid, {1.5, -y, 0.}, {1.5, -y, H});
+            (void)cut(m, r.solid, {1.5 + eps, y, 0.}, {1.5 + eps, y, H});
+            collect(m, r);
+            auto res = fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, with_tol(tol));
+            if (!res)
+            {
+                // (within 1 % of 100 tol at the vertex of the guide: the breaks too near for the
+                // blends, not near enough to be one place; refused, saying to raise tol, done)
+                MESSAGE(res.error().message);
+                const auto &msg = res.error().message;
+                const auto at = msg.find("raise tol over ");
+                REQUIRE(at != std::string::npos);
+                CHECK_EQ(msg.find("a contact ends") < at, false);
+                res = fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, with_tol(std::stod(msg.substr(at + 15)) * 1.05));
+                ++advised;
+            }
+            REQUIRE(res.has_value());
+            expect_valid(m, *res);
+            CHECK(std::abs(rib_taken(m, *res) - rib_closed_form) < 1e-8);
+        }
+    MESSAGE(advised << " refusals followed");
+    CHECK(advised <= 2);
+}
+
+TEST(tests_brep_full_round_sets, breaks_nearly_aligned_on_the_guide)
+{
+    // (review 1) the top cut across at x = 1.5 + eps, the first flank at x = 1.5: an edge of the
+    // guide eps long, between 10 and 100 tol (the fillet of edges of that chain is refused the
+    // same way, stage 4): refused, naming the two faces of the middle whose edge with the first
+    // side is that short, with what to do; done as it says (the top unified), built
+    const T y = W / 2.;
+    for (T eps : {1e-6, 5e-6, 2e-5})
+    {
+        INFO("eps " << eps);
+        Model<T> m;
+        auto r = rib(m);
+        (void)cut(m, r.solid, {1.5 + eps, -y, H}, {1.5 + eps, y, H});
+        (void)cut(m, r.solid, {1.5, -y, 0.}, {1.5, -y, H});
+        collect(m, r);
+        const auto res = refused(m, r, "unify_faces", with_tol(1e-6));
+        CHECK_EQ(res.error().message.find("a contact ends at a vertex of a face"), std::string::npos);
+        for (auto g : r.mid)
+            CHECK(std::ranges::contains(res.error().shapes, ShapeId{g}));
+        auto uses = m.shell(m.solid(r.solid).outer).faces;
+        (void)unify_faces(m, uses, 1e-6);
+        collect(m, r);
+        REQUIRE_EQ(r.mid.size(), 1u);
+        const auto built = unwrap(fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, with_tol(1e-6)));
+        expect_valid(m, built);
+    }
+}
+
+TEST(tests_brep_full_round_sets, crossing_found_precisely)
+{
+    // (review 2) the first flank cut obliquely from (x = 1, z = 0) to (x = 2, z = 1): the contact,
+    // at z = H - W/2, crosses the cut at x = 1.75. The vertex of the result there on the cut
+    // within tol / 10 of it, the volume within 1e-9 of the closed form, and built at tol = 1e-8
+    const T y = W / 2.;
+    for (T tol : {1e-7, 1e-8})
+    {
+        INFO("tol " << tol);
+        Model<T> m;
+        auto r = rib(m);
+        (void)cut(m, r.solid, {1., -y, 0.}, {2., -y, H});
+        collect(m, r);
+        const auto res = fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, with_tol(tol));
+        if (!res)
+            MESSAGE(res.error().message);
+        REQUIRE(res.has_value());
+        expect_valid(m, *res);
+        CHECK(std::abs(rib_taken(m, *res) - rib_closed_form) < 1e-9);
+        // the vertex of the contact on the cut (x = 1 + z): its distance to the cut line
+        T gap = std::numeric_limits<T>::infinity();
+        for (auto v : explore<VertexId>(m, ShapeId{*res}))
+        {
+            const auto p = m.vertex(v).pnt;
+            if (std::abs(p[1] + y) < 1e-6 && std::abs(p[2] - (H - W / 2.)) < 1e-3)
+                gap = std::min(gap, std::abs(p[0] - (1. + p[2])) / std::sqrt(2.));
+        }
+        MESSAGE("vertex off the cut by " << gap);
+        CHECK(gap <= tol / 10.);
+    }
+}
+
+TEST(tests_brep_full_round_sets, contacts_joined_when_merged)
+{
+    // (review 3) the top cut obliquely: the fillets of the pieces merged into one cylinder, the
+    // edges of their contacts joined: the vertices and edges of the solid with the top unified first
+    Model<T> m;
+    const auto w = oblique_rib(m);
+    const auto r = unwrap(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, tight()));
+    Model<T> m2;
+    const auto w2 = oblique_rib(m2);
+    auto uses = m2.shell(m2.solid(w2.solid).outer).faces;
+    (void)unify_faces(m2, uses, 1e-6);
+    const auto top = faces_where(m2, w2.solid, [](const point<T, 3> &p) { return std::abs(p[2] - H) < 1e-12; });
+    const auto r2 = unwrap(fillet_full_round(m2, w2.solid, w2.f1, top, w2.f2, tight()));
+    expect_valid(m, r);
+    CHECK_EQ(explore<VertexId>(m, ShapeId{r}).size(), explore<VertexId>(m2, ShapeId{r2}).size());
+    CHECK_EQ(explore<EdgeId>(m, ShapeId{r}).size(), explore<EdgeId>(m2, ShapeId{r2}).size());
+}
+
+TEST(tests_brep_full_round_sets, blade_narrow_band)
+{
+    // (review 4) the blade cut at v = 1/2 and 1/2 + w on its three faces: a band of patches
+    // narrower than the contacts are apart along the guide; built, or refused cleanly with what to do
+    for (T w : {1e-3, 3e-3, 1e-2})
+    {
+        INFO("band " << w);
+        Model<T> m;
+        const auto b = blade(m, {0.5, 0.5 + w});
+        const auto before = census(m);
+        const auto res = fillet_full_round(m, b.solid, b.suction, b.trailing, b.pressure);
+        if (!res)
+        {
+            MESSAGE(res.error().message);
+            CHECK_EQ(res.error().message.find("out of bounds"), std::string::npos);
+            CHECK_NE(res.error().message.find("unify_faces"), std::string::npos);
+            CHECK_EQ(census(m), before);
+            continue;
+        }
+        expect_valid(m, *res);
+    }
+}
+
+TEST(tests_brep_full_round_sets, nearly_tangent_end)
+{
+    // (review 5) the L wall, its far end an arc meeting the flanks at a sine of 0.01: the
+    // refusal of its free end gives the angular_tol and the tol of a rounded end (PR 6), the
+    // faces named; raised as it says, the rounded end is built
+    Model<T> m;
+    const auto w = l_wall(m, 0., true, 0.01 * W / 2.);
+    const auto res = refused(m, w, "raise angular_tol over", tight());
+    const auto &msg = res.error().message;
+    auto value_after = [&](const std::string &what) {
+        const auto at = msg.find(what);
+        REQUIRE(at != std::string::npos);
+        return std::stod(msg.substr(at + what.size()));
+    };
+    FilletOptions<T> o = tight();
+    o.angular_tol = value_after("raise angular_tol over ") * 1.05;
+    if (msg.find(" and tol over ") != std::string::npos)
+        o.tol = value_after(" and tol over ") * 1.05;
+    const auto r = unwrap(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o));
+    expect_valid(m, r);
+    std::size_t spheres = 0;
+    for (auto f : explore<FaceId>(m, ShapeId{r}))
+        spheres += dynamic_cast<const SphericalSurface<T> *>(m.face(f).surface.get()) != nullptr;
+    CHECK_EQ(spheres, 1u);
+}
+
+TEST(tests_brep_full_round_sets, band_without_contact)
+{
+    // (review 6, 9) the first flank cut along its length just under the top: a band along the
+    // middle that holds no contact. Given with the face under it: refused, naming the band,
+    // whatever their order, advising unify_faces; unified, built. Given alone (one face per
+    // set): the contact runs off it, onto the face under it, which the refusal says to add
+    const T y = W / 2.;
+    for (bool band_first : {true, false})
+    {
+        Model<T> m;
+        auto r = rib(m);
+        (void)cut(m, r.solid, {0., -y, H - 0.01}, {3., -y, H - 0.01});
+        collect(m, r);
+        const auto band = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[1] + y) < 1e-12 && p[2] >= H - 0.01 - 1e-12; });
+        REQUIRE_EQ(band.size(), 1u);
+        std::ranges::sort(r.f1, [&](FaceId a, FaceId) { return (a == band.front()) == band_first; });
+        const auto res = refused(m, r, "unify_faces", tight());
+        CHECK(std::ranges::contains(res.error().shapes, ShapeId{band.front()}));
+        auto uses = m.shell(m.solid(r.solid).outer).faces;
+        (void)unify_faces(m, uses, 1e-6);
+        collect(m, r);
+        REQUIRE_EQ(r.f1.size(), 1u);
+        const auto built = unwrap(fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, tight()));
+        expect_valid(m, built);
+        CHECK(std::abs(rib_taken(m, built) - rib_closed_form) < 1e-9);
+    }
+    {
+        Model<T> m;
+        auto r = rib(m);
+        (void)cut(m, r.solid, {0., -y, H - 0.01}, {3., -y, H - 0.01});
+        collect(m, r);
+        const auto band = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[1] + y) < 1e-12 && p[2] >= H - 0.01 - 1e-12; });
+        const Sets one{r.solid, band, r.mid, r.f2};
+        const auto res = refused(m, one, "add to faces1", tight());
+        const auto done = completed(one, res);
+        REQUIRE_EQ(done.f1.size(), 2u);
+        // (the band and the face under it: the refusal of the band, then unified as it says)
+        const auto again = refused(m, done, "unify_faces", tight());
+        (void)again;
+    }
+}
+
+TEST(tests_brep_full_round_sets, face_off_the_middle_holding_a_contact)
+{
+    // (review 7) a V cut in the first flank from the floor, its apex above the contact line: the
+    // contact passes onto the V and back, the V does not reach the middle; refused, naming the
+    // V, advising unify_faces (coplanar faces); unified, built
+    const T y = W / 2.;
+    Model<T> m;
+    auto r = rib(m);
+    (void)cut(m, r.solid, {0.3, -y, 0.3}, std::vector<point<T, 3>>{{1.2, -y, 0.}, {1.5, -y, 0.8}, {1.8, -y, 0.}});
+    collect(m, r);
+    const auto vee = face_near(m, r.solid, {1.5, -y, 0.4});
+    const auto res = refused(m, r, "unify_faces", tight());
+    CHECK(std::ranges::contains(res.error().shapes, ShapeId{vee}));
+    auto uses = m.shell(m.solid(r.solid).outer).faces;
+    (void)unify_faces(m, uses, 1e-6);
+    collect(m, r);
+    const auto built = unwrap(fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, tight()));
+    expect_valid(m, built);
+}
+
+TEST(tests_brep_full_round_sets, face_given_twice)
+{
+    // (review 8) the rim of a disc given twice in the middle: the same as given once (a loop of
+    // one face, PR 4), not a set of faces
+    Model<T> m;
+    const auto c = unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(1., 1., ax2<T, 3>{{{0., 0., 0.}, Z, X}}, 0., 2. * pi)}));
+    const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-5., 5., -5., 5.}), unwrap(make_wire(m, std::vector<EdgeId>{c}))));
+    const auto s = explore<SolidId>(m, unwrap(make_prism(m, f, point<T, 3>{0., 0., 0.3})).shape).front();
+    std::vector<FaceId> bottom, top, rim;
+    for (auto g : explore<FaceId>(m, ShapeId{s}))
+        if (!dynamic_cast<const Plane<T> *>(m.face(g).surface.get()))
+            rim.push_back(g);
+        else if (std::ranges::contains(faces_where(m, s, [](const point<T, 3> &p) { return p[2] > 0.29; }), g))
+            top.push_back(g);
+        else
+            bottom.push_back(g);
+    REQUIRE_EQ(rim.size(), 1u);
+    const auto once = unwrap(fillet_full_round(m, s, bottom, rim, top));
+    const auto twice = fillet_full_round(m, s, std::vector<FaceId>{bottom.front(), bottom.front()}, std::vector<FaceId>{rim.front(), rim.front()}, top);
+    if (!twice)
+        MESSAGE(twice.error().message);
+    REQUIRE(twice.has_value());
+    CHECK(std::abs(volume(m, *twice) - volume(m, once)) < 1e-12);
+}
+
+TEST(tests_brep_full_round_sets, geometry_of_one_face_each)
+{
+    // (usage 1) full_round_geometry takes one face per set: its refusal of a side that goes on
+    // does not say to add faces to it, but to give the sets to fillet_full_round, which builds them
+    Model<T> m;
+    const auto w = l_wall(m);
+    const auto leg = faces_where(m, w.solid, [](const point<T, 3> &p) { return p[0] <= 1e-9 && p[1] <= 1e-9; });
+    FaceId a, b;
+    for (auto f : w.f1)
+        if (std::ranges::contains(leg, f))
+            a = f;
+    for (auto f : w.f2)
+        if (std::ranges::contains(leg, f))
+            b = f;
+    const auto g = full_round_geometry(m, w.solid, a, w.mid.front(), b);
+    REQUIRE_FALSE(g.has_value());
+    MESSAGE(g.error().message);
+    CHECK_NE(g.error().message.find("fillet_full_round"), std::string::npos);
+    CHECK_EQ(g.error().message.find("add to faces1"), std::string::npos);
+    expect_valid(m, unwrap(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2)));
+}
+
+TEST(tests_brep_full_round_sets, rounded_end_in_a_set)
+{
+    // (usage 2) the half cylinder of the rounded end of the L wall given with the first flank
+    // (it is tangent to it): refused, naming it, saying to leave it out; left out, built
+    Model<T> m;
+    const auto w = l_wall(m, 0., true);
+    const auto end = face_near(m, w.solid, {rho + W / 2., rho + L + W / 2., H / 2.});
+    REQUIRE(end.valid());
+    auto with = w;
+    with.f1.push_back(end);
+    const auto res = refused(m, with, "leave it out", tight());
+    CHECK(std::ranges::contains(res.error().shapes, ShapeId{end}));
+    expect_valid(m, unwrap(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, tight())));
+}
+
+TEST(tests_brep_full_round_sets, same_set_on_both_sides)
+{
+    // (usage 3) the same set given as both sides by mistake: a message of its own
+    Model<T> m;
+    const auto w = l_wall(m);
+    (void)refused(m, Sets{w.solid, w.f1, w.mid, w.f1}, "the same faces given as both sides");
+}
+
+TEST(tests_brep_full_round_sets, loop_said_at_once)
+{
+    // (usage 5) the stadium wall, a plane on each side: the sets, completed, would go round a
+    // loop, not handled yet: said at the first refusal, with what to do instead
+    Model<T> m;
+    const auto w = stadium_wall(m);
+    auto plane = [&](const std::vector<FaceId> &fs) {
+        for (auto f : fs)
+            if (dynamic_cast<const Plane<T> *>(m.face(f).surface.get()))
+                return std::vector<FaceId>{f};
+        return std::vector<FaceId>{};
+    };
+    (void)refused(m, Sets{w.solid, plane(w.f1), w.mid, plane(w.f2)}, "round a loop (not handled yet)");
+}
+
+TEST(tests_brep_full_round_sets, reasons)
+{
+    // (usage 6) the refusal of a set given in part has the reason of a chain blended in part; a
+    // contact running off its face keeps no reason (too large would mean a radius to reduce, PR 3)
+    Model<T> m;
+    const auto w = l_wall(m);
+    const auto leg = faces_where(m, w.solid, [](const point<T, 3> &p) { return p[0] <= 1e-9 && p[1] <= 1e-9; });
+    std::vector<FaceId> a;
+    for (auto f : w.f1)
+        if (std::ranges::contains(leg, f))
+            a.push_back(f);
+    const auto r1 = fillet_full_round(m, w.solid, a, w.mid, w.f2);
+    REQUIRE_FALSE(r1.has_value());
+    CHECK_EQ(r1.error().reason, RefusalReason::PartialChain);
+    // (a rib lower than the radius: its flanks 0.3 high, its top 0.8 wide)
+    Model<T> m2;
+    const T y = 0.4;
+    const auto s = extrude(m2, {line(m2, {0., -y, 0.}, {3., -y, 0.}), line(m2, {3., -y, 0.}, {3., y, 0.}), line(m2, {3., y, 0.}, {0., y, 0.}), line(m2, {0., y, 0.}, {0., -y, 0.})}, 0.3);
+    const auto r2 = fillet_full_round(m2, s, faces_where(m2, s, [&](const point<T, 3> &p) { return std::abs(p[1] + y) < 1e-12; }),
+                                      faces_where(m2, s, [](const point<T, 3> &p) { return std::abs(p[2] - 0.3) < 1e-12; }),
+                                      faces_where(m2, s, [&](const point<T, 3> &p) { return std::abs(p[1] - y) < 1e-12; }));
+    REQUIRE_FALSE(r2.has_value());
+    MESSAGE(r2.error().message);
+    CHECK_EQ(r2.error().reason, RefusalReason::Unspecified);
 }

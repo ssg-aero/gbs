@@ -400,6 +400,11 @@ def test_fillet_full_round_face_sets():
         brep.fillet_full_round(m, s, faces1[:1], top, faces2)
     assert "to faces1 FaceId(" in str(err.value)
     assert set(err.value.shapes) == set(faces1) - set(faces1[:1])
+    assert err.value.reason == brep.RefusalReason.partial_chain   # (the faces of faces1 first in shapes, then middle, then faces2)
+    # full_round_geometry takes one face each: it says to give the sets to fillet_full_round
+    with pytest.raises(brep.BRepError, match="give the sets of faces to fillet_full_round") as err:
+        brep.full_round_geometry(m, s, faces1[0], top[0], faces2[0])
+    assert "add to faces1" not in str(err.value)
     assert "set of faces joined tangentially" in brep.fillet_full_round.__doc__
 
 
