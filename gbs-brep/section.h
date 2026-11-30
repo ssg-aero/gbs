@@ -24,6 +24,8 @@
 #include <gbs/intersect/surface_surface.h>
 
 #include <algorithm>
+#include <initializer_list>
+#include <string>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -578,10 +580,46 @@ namespace gbs::brep
         }
     }
 
+    namespace section_detail
+    {
+        /**
+         * The refusal of the operation `op` on shapes holding a face whose boundary runs beyond
+         * the bounds of its surface (`detail::beyond_bounds`), naming that face: the curves of the
+         * operation in its region beyond the bounds would be missed, a result wrong without a word.
+         * The advice depends on what reading the model again does: a plane, a cylinder or a cone
+         * beyond its box in its open directions only is repaired by `read_brep` (its box grown,
+         * `detail::grown_surface`); another face (a closed direction, a sphere, a B-spline) needs
+         * its shape built again, the face on a surface whose box covers it (a face of a solid
+         * cannot be replaced alone). nullopt when there is none.
+         */
+        template <std::floating_point T>
+        auto refuse_beyond_bounds(const Model<T> &m, std::initializer_list<ShapeId> shapes, const std::string &op) -> std::optional<BuildError>
+        {
+            for (const auto &s : shapes)
+                for (auto f : explore<FaceId>(m, s))
+                    if (detail::beyond_bounds(m, f))
+                    {
+                        const auto grown = detail::grown_surface(m, f);
+                        const bool read_repairs = grown != m.face(f).surface && !detail::beyond_bounds(m, f, *grown);
+                        return BuildError{BuildErrc::EdgeOffSurface,
+                                          op + ": the box of the surface of a face does not cover its boundary" +
+                                              (read_repairs ? " (a plane, cylinder or cone of a model written before make_face grew their box): "
+                                                              "read the model again with read_brep, which grows it, or build the shape again (the "
+                                                              "face with make_face, which grows it)"
+                                                            : ": build the shape again, the face on a surface whose box covers its boundary "
+                                                              "(make_face does not grow a closed direction, a sphere, a torus or a B-spline)"),
+                                          {f}};
+                    }
+            return std::nullopt;
+        }
+    }
+
     /**
      * @brief Section of the shapes `a` and `b`: the edges where their faces meet, with their
      * pcurves on both faces, chained into wires (one compound). The shapes are not modified,
-     * except that the section edges reuse their vertices.
+     * except that the section edges reuse their vertices. Refused (`EdgeOffSurface`, naming the
+     * face): a face whose boundary runs beyond the bounds of its surface (as `boolean`), whose
+     * curves there would be missed.
      */
     template <std::floating_point T>
     [[nodiscard]] auto section(Model<T> &m, const ShapeId &a, const ShapeId &b, std::type_identity_t<SectionOptions<T>> opts = {})
@@ -589,6 +627,8 @@ namespace gbs::brep
     {
         if (!m.alive(a) || !m.alive(b))
             return detail::fail(BuildErrc::InvalidId, "section: dead or invalid shape");
+        if (auto err = section_detail::refuse_beyond_bounds(m, {a, b}, "section"))
+            return std::unexpected(std::move(*err));
         SectionResult<T> res;
         const auto fas = explore<FaceId>(m, a), fbs = explore<FaceId>(m, b);
         section_detail::VertexPool<T> pool{m, {}, opts.tol};
@@ -627,7 +667,8 @@ namespace gbs::brep
 
     /**
      * @brief Section of the shape `a` by the surface `tool` on its parameter box `tool_box`
-     * (its bounds by default): a plane of cut, a contour of machining…
+     * (its bounds by default): a plane of cut, a contour of machining… Refused as the section
+     * of two shapes for a face of `a` whose boundary runs beyond the bounds of its surface.
      */
     template <std::floating_point T>
     [[nodiscard]] auto section(Model<T> &m, const ShapeId &a, std::type_identity_t<std::shared_ptr<Surface<T, 3>>> tool,
@@ -638,6 +679,8 @@ namespace gbs::brep
             return detail::fail(BuildErrc::InvalidId, "section: dead or invalid shape");
         if (!tool)
             return detail::fail(BuildErrc::NullSurface, "section: no cutting surface");
+        if (auto err = section_detail::refuse_beyond_bounds(m, {a}, "section"))
+            return std::unexpected(std::move(*err));
         SectionResult<T> res;
         section_detail::VertexPool<T> pool{m, {}, opts.tol};
         for (auto v : explore<VertexId>(m, a))

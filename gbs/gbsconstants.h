@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <optional>
 
 // =============================================================================
 // gbs tuning constants — single source of truth
@@ -26,6 +27,35 @@ namespace gbs
     // Scaled off the machine epsilon so it tracks the working precision.
     template <typename T>
     inline constexpr T knot_eps = std::numeric_limits<T>::epsilon() * 100;
+
+    // The band of the bounds [a, b] of a parameter: knot_eps times their magnitude (at least 1):
+    // a parameter computed at a large scale (a + (b - a) * k / n with k = n, u1 + u2 - t) lies
+    // a few ulps past its end, 1.1e-13 each at the magnitude 1000.
+    template <typename T>
+    [[nodiscard]] constexpr T parameter_band(T a, T b) noexcept
+    {
+        const T ma = a < T(0) ? -a : a, mb = b < T(0) ? -b : b;
+        const T m = ma > mb ? ma : mb;
+        return knot_eps<T> * (m > T(1) ? m : T(1));
+    }
+
+    // The parameter u at which a curve or a surface defined on [a, b] evaluates it: as it is
+    // within knot_eps of the bounds (as always, a NaN u too); beyond that, but within
+    // parameter_band(a, b), brought onto the nearest bound; nullopt further (out of bounds: the
+    // caller throws). No sentinel value and no test that a fast-math build would fold away: the
+    // refusal is the empty optional, and a NaN u fails both comparisons of the first test.
+    template <typename T>
+    [[nodiscard]] constexpr std::optional<T> onto_parameter_bounds(T u, T a, T b) noexcept
+    {
+        if (!(u < a - knot_eps<T>) && !(u > b + knot_eps<T>))
+            return u;
+        const T band = parameter_band(a, b);
+        if (u < a && u >= a - band)
+            return a;
+        if (u > b && u <= b + band)
+            return b;
+        return std::nullopt;
+    }
 
     // ---- BREP tolerances (gbs-brep) ----------------------------------------
     // Default geometric tolerance of a vertex / edge / face created by a BREP

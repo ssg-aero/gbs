@@ -1,6 +1,7 @@
 #include <doctest_gtest.hpp>
 #include <gbs-brep/fillet.h>
 #include <gbs-brep/blend.h>
+#include <gbs-brep/equal.h>
 #include <gbs-brep/boolean.h>
 #include <gbs-brep/sweep.h>
 #include <gbs-io/step/reader.h>
@@ -1099,6 +1100,132 @@ TEST(tests_brep_fillet, chamfer_closed_and_concave)
         const auto f = unwrap(chamfer(m, s, std::vector{e}, face_toward(m, s, e, Y), 0.2, 0.3));
         expect_solid(m, f, 9, 3. + 0.2 * 0.3 / 2., 1e-9);
     }
+}
+
+TEST(tests_brep_fillet, chamfer_past_the_axis)
+{
+    // the top circle of a post of radius 0.5: the contact on the disc is the circle of radius 0.5 - d,
+    // which shrinks to the centre at d = 0.5 and comes back on the far side beyond (built before, check
+    // ok, the volume wrong; at d = 1 the cylinder kept whole). Refused from 0.5 on, `TooLarge`, the limit
+    // 0.5 (exclusive); the model as it was. The variants: two distances, at an angle, one face per edge
+    const T R = 0.5, h = 2.;
+    Model<T> m;
+    const auto s = cylinder(m, R, h);
+    const T v0 = volume(m, s);
+    const auto top = edge_near(m, s, {R * std::cos(1.), R * std::sin(1.), h});
+    const auto disc = face_toward(m, s, top, Z), side = face_toward(m, s, top, -1. * X); // (at the middle of the edge, its parameter pi)
+    REQUIRE(disc != side);
+    auto faces = m.template ids<FaceId>().size(), edges = m.template ids<EdgeId>().size();
+    // (the counts after the last solid built: a refusal adds nothing)
+    auto built = [&](SolidId c, std::size_t n, T vol) {
+        expect_solid(m, c, n, vol, 1e-6);
+        faces = m.template ids<FaceId>().size(), edges = m.template ids<EdgeId>().size();
+    };
+    auto refused = [&](const BuildResult<SolidId> &r, T limit, const std::string &what) {
+        INFO(what);
+        REQUIRE_FALSE(r.has_value());
+        INFO(r.error().message);
+        ASSERT_EQ(r.error().code, BuildErrc::NonGeneric);
+        ASSERT_EQ(r.error().reason, RefusalReason::TooLarge);
+        ASSERT_NEAR(r.error().limit, limit, 1e-6 * limit);
+        ASSERT_TRUE(std::ranges::contains(r.error().shapes, ShapeId{top}));
+        ASSERT_TRUE(std::ranges::contains(r.error().shapes, ShapeId{disc}));
+        ASSERT_EQ(m.template ids<FaceId>().size(), faces);
+        ASSERT_EQ(m.template ids<EdgeId>().size(), edges);
+    };
+    auto removed = [&](T a, T b) { return 2. * pi * (R - b / 3.) * a * b / 2.; }; // (a along the side, b on the disc)
+    for (const T d : {0.5, 0.51, 0.7, 1.})
+        refused(chamfer(m, s, std::vector{top}, d), R, "d " + std::to_string(d));
+    // just below the limit, built
+    for (const T d : {0.49, 0.999 * R})
+        built(unwrap(chamfer(m, s, std::vector{top}, d)), 4, v0 - removed(d, d));
+    // two distances: the limit is that of the distance on the disc, the other as it is
+    refused(chamfer(m, s, std::vector{top}, disc, 0.6, 0.1), R, "d1 on the disc");
+    built(unwrap(chamfer(m, s, std::vector{top}, side, 0.6, 0.1)), 4, v0 - removed(0.6, 0.1));
+    // one face per edge
+    refused(chamfer(m, s, std::vector{top}, std::vector{disc}, 0.6, 0.1), R, "face per edge");
+    // at an angle from the side: d2 = d1 tan(angle) on the disc, the limit that of d1
+    const T a = pi / 3.;
+    refused(chamfer_angle(m, s, std::vector{top}, side, 0.3, a), R / std::tan(a), "at an angle from the side");
+    built(unwrap(chamfer_angle(m, s, std::vector{top}, side, 0.28, a)), 4, v0 - removed(0.28, 0.28 * std::tan(a)));
+    // at an angle from the disc: d1 on it
+    refused(chamfer_angle(m, s, std::vector{top}, disc, 0.6, pi / 6.), R, "at an angle from the disc");
+    // "the model as it was": the same live entities; the tables keep the entries erased, so equal
+    // to a copy taken before only once both are compacted (as said in the header of StopRequested)
+    {
+        Model<T> before = m;
+        refused(chamfer(m, s, std::vector{top}, 0.7), R, "copy");
+        ASSERT_FALSE(brep::equal(m, before));
+        Model<T> a = m, b = before;
+        (void)a.compact(), (void)b.compact();
+        ASSERT_TRUE(brep::equal(a, b));
+    }
+    // the geometry alone refuses too
+    const auto g = chamfer_geometry(m, s, top, disc, 0.7, 0.7);
+    REQUIRE_FALSE(g.has_value());
+    ASSERT_EQ(g.error().reason, RefusalReason::TooLarge);
+    ASSERT_NEAR(g.error().limit, R, 1e-6);
+}
+
+namespace
+{
+    /// A stadium rib of draft a at the scale S (half width yt = 0.25 S at its top z = h = S, the centres of its
+    /// half cone ends at x = 0 and x = L = 2 S), sewn from its faces; its top face.
+    std::pair<SolidId, FaceId> drafted_rib(Model<T> &m, T S, T a)
+    {
+        const T L = 2. * S, yt = 0.25 * S, h = S, yb = yt + h * std::tan(a);
+        auto line = [&](const point<T, 3> &p, const point<T, 3> &q) { return unwrap(make_edge(m, p, q)); };
+        auto arc = [&](T r, const point<T, 3> &c, T a1, T a2) {
+            return unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{c, Z, X}}, a1, a2)}));
+        };
+        auto flat = [&](T y, T z) {
+            const std::vector<EdgeId> e{line({0., -y, z}, {L, -y, z}), arc(y, {L, 0., z}, -pi / 2., pi / 2.), line({L, y, z}, {0., y, z}),
+                                        arc(y, {0., 0., z}, pi / 2., 3. * pi / 2.)};
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        };
+        auto quad = [&](const std::vector<point<T, 3>> &p) {
+            std::vector<EdgeId> e;
+            for (std::size_t k = 0; k < p.size(); ++k)
+                e.push_back(line(p[k], p[(k + 1) % p.size()]));
+            const auto n = cross(p[1] - p[0], p[2] - p[0]), x = p[1] - p[0];
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{p[0], n / norm(n), x / norm(x)}}, std::array<T, 4>{-10., 10., -10., 10.}), unwrap(make_wire(m, e))));
+        };
+        auto end = [&](bool right) {
+            return unwrap(make_face(m, std::make_shared<ConicalSurface<T>>(yb, -a, ax2<T, 3>{{{right ? L : 0., 0., 0.}, Z, right ? X : T(-1) * X}},
+                                                                            std::array<T, 4>{-pi / 2., pi / 2., 0., h})));
+        };
+        const auto top = flat(yt, h);
+        const std::vector<FaceId> faces{quad({{0., -yb, 0.}, {L, -yb, 0.}, {L, -yt, h}, {0., -yt, h}}), quad({{L, yb, 0.}, {0., yb, 0.}, {0., yt, h}, {L, yt, h}}),
+                                        end(true), end(false), top, flat(yb, 0.)};
+        SewOptions<T> so;
+        so.tol = 1e-9 * S;
+        return {unwrap(make_solid(m, unwrap(sew(m, faces, so)).shells.front())), top};
+    }
+}
+
+TEST(tests_brep_fillet, fillet_at_a_large_scale)
+{
+    // a rib with a draft of 0.5 degree, its top edges filleted at 0.4 of its half width: at the scale 1000,
+    // a parameter of a pcurve computed a few ulps past its end (-1.1e-13 for the bound 0, beyond the
+    // absolute knot_eps, 2.2e-14) threw, and the fillet refused ("Curve eval -0.000000 out of bounds").
+    // The same volume, relative to the scale, at 1, 100 and 1000
+    std::vector<T> rel;
+    for (const T S : {1., 100., 1000.})
+    {
+        INFO("scale " << S);
+        Model<T> m;
+        const auto [s, top] = drafted_rib(m, S, 0.5 * pi / 180.);
+        REQUIRE(check(m, ShapeId{s}).ok());
+        const auto r = fillet(m, s, explore<EdgeId>(m, ShapeId{top}), 0.4 * 0.25 * S);
+        if (!r)
+            INFO(r.error().message);
+        REQUIRE(r.has_value());
+        REQUIRE(check(m, ShapeId{*r}).ok());
+        rel.push_back(volume(m, *r) / (S * S * S));
+    }
+    // (the default tolerance, 1e-6, is 1e-6 of the part at the scale 1: its volume within 1e-8 there)
+    ASSERT_NEAR(rel[0], rel[1], 1e-7);
+    ASSERT_NEAR(rel[2], rel[1], 1e-9);
 }
 
 TEST(tests_brep_fillet, fillet_approximated)

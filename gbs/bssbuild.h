@@ -263,7 +263,7 @@ namespace gbs
                 if (std::ranges::adjacent_find(vi, std::greater_equal<T>{}) != vi.end())
                     throw std::invalid_argument("loft: the parameters must increase strictly.");
                 const auto [s1, s2] = spine.bounds();
-                if (vi.front() < s1 - knot_eps<T> || vi.back() > s2 + knot_eps<T>)
+                if (!onto_parameter_bounds(vi.front(), s1, s2) || !onto_parameter_bounds(vi.back(), s1, s2)) // (as the spine evaluates them)
                     throw std::invalid_argument("loft: the parameters must lie within the spine's.");
             }
             using bsc_type = typename std::conditional<rational,BSCurveRational<T, dim>,BSCurve<T, dim>>::type;

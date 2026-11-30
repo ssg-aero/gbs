@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-seam` (sur master 774653b) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3.5 et § 9 ; note de la PR 4, [brep8_pr04_full_round_loops.md](brep8_pr04_full_round_loops.md), § 9, point 4 (voie A) |
 | Fichiers | `gbs-brep/full_round.h` (`SeamMove`, `moved_surface`, `move_seam`), `tests/tests_brep_full_round.cpp`, `gbs-occt/tests/tests_brep2_occt.cpp`, `docs/sources/design/brep_palier8_face_blends.md` (bilan), `News.md`, cette note |
-| Statut | À valider (§ 9) ; revues de code de 44e4d31, de8ebcc et a93783a traitées (§ 10) |
+| Statut | Validé (§ 9, 29 nov. 2026) ; revues de code de 44e4d31, de8ebcc et a93783a traitées (§ 10) |
 
 ## 1. Objectif
 
@@ -185,7 +185,11 @@ coutures en vert.
 | note, illustration | 1 |
 | **Total** | **7** |
 
-## 9. Points à valider
+## 9. Points validés
+
+Validés le 29 nov. 2026 : les points 1 à 5 selon les recommandations ; le point 6
+comme recommandé, le refus gardé avec son conseil, le déplacement de la couture
+de F₁ seulement si le cas se présente.
 
 1. **La voie A** : la couture de F₂ déplacée sur la copie, la boucle partant
    de la station de F₁. *Recommandé* : `blend.h` inchangé, le cas du tube
@@ -202,7 +206,7 @@ coutures en vert.
 5. **La géométrie seule refuse toujours** (§ 2.1). *Recommandé* : sans copie,
    pas de couture à déplacer ; ses contacts ne s'exprimeraient pas dans les
    paramètres de la face donnée.
-6. **Le refus selon l'ordre des côtés** (à trancher) : seule la couture de F₂
+6. **Le refus selon l'ordre des côtés** : seule la couture de F₂
    est déplacée. Quand F₂ n'est pas une bande et que F₁ en est une (le haut
    d'un tube en deux bandes, paroi extérieure d'abord : l'arête entre les
    bandes de la paroi intérieure coupée par la fusion), le congé est refusé

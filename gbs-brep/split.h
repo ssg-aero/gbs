@@ -598,12 +598,16 @@ namespace gbs::brep
     /**
      * @brief Splits the faces of `shape` along its section by `tool` (a shape): the shells and
      * solids keep their uses, a split face being replaced by its pieces. `tool` is not modified,
-     * except that the section reuses its vertices.
+     * except that the section reuses its vertices. Refused as `section` (`EdgeOffSurface`, naming
+     * the face): a face whose boundary runs beyond the bounds of its surface.
      */
     template <std::floating_point T>
     [[nodiscard]] auto split(Model<T> &m, const ShapeId &shape, const ShapeId &tool, std::type_identity_t<SectionOptions<T>> opts = {})
         -> BuildResult<SplitResult<T>>
     {
+        // (the refusal of a face beyond its box named after the split, as the section would refuse it)
+        if (auto err = section_detail::refuse_beyond_bounds(m, {shape, tool}, "split"))
+            return std::unexpected(std::move(*err));
         auto sec = section(m, shape, tool, opts);
         if (!sec && sec.error().code == BuildErrc::Cancelled) // (stopped during the section: the stop of the split)
             return std::unexpected(detail::cancelled("split"));
@@ -618,6 +622,9 @@ namespace gbs::brep
                              std::optional<std::array<T, 4>> tool_box = std::nullopt, std::type_identity_t<SectionOptions<T>> opts = {})
         -> BuildResult<SplitResult<T>>
     {
+        // (the refusal of a face beyond its box named after the split, as the section would refuse it)
+        if (auto err = section_detail::refuse_beyond_bounds(m, {shape}, "split"))
+            return std::unexpected(std::move(*err));
         auto sec = section(m, shape, std::move(tool), tool_box, opts);
         if (!sec && sec.error().code == BuildErrc::Cancelled) // (stopped during the section: the stop of the split)
             return std::unexpected(detail::cancelled("split"));

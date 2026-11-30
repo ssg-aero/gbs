@@ -5,7 +5,11 @@
  *
  * Design: docs/sources/design/io_brep_json.md.
  *
- * What is read back is the model that was written, not a copy of its shapes (`brep::equal` to it):
+ * What is read back is the model that was written, not a copy of its shapes (`brep::equal` to it;
+ * one exception, a file written before issue #260: a face on a plane, a cylinder or a cone whose
+ * box does not cover its boundary gets a copy of its surface with the box `make_face` gives it,
+ * and is no longer of natural bounds, else a section or a boolean would miss what crosses the face
+ * beyond the box):
  * - every table (vertices, edges, wires, faces, shells, solids, compounds) at the same size, the
  *   dead entities included (`null` in the file, dead again once read): every id stays valid, an
  *   id held outside the model (an application's document) designates the same entity.
@@ -1759,6 +1763,33 @@ namespace gbs::io
                 }
             }
 
+            /**
+             * The faces on a plane, a cylinder or a cone whose box does not cover their boundary
+             * (`brep::detail::beyond_bounds`; written before `make_face` grew it, issue #260): the
+             * box grown as `make_face` grows it (`brep::detail::grown_surface`: a tenth of the extent
+             * of the boundary wider on each side, the rule of `make_face`; the face given a copy of
+             * the surface, and no longer of natural bounds), else the region of the face beyond it is
+             * out of reach of a section or a boolean. The other faces, and the faces of the files
+             * written since, as they are; a face the growth cannot repair (a closed direction, a
+             * sphere, a torus, a B-spline) too: a boolean or a section refuses it.
+             */
+            void grow_boxes()
+            {
+                for (auto fid : m_.template ids<brep::FaceId>())
+                {
+                    if (!brep::detail::beyond_bounds(m_, fid))
+                        continue;
+                    auto &fc = m_.face(fid);
+                    auto grown = brep::detail::grown_surface(m_, fid);
+                    if (grown == fc.surface)
+                        continue;
+                    fc.surface = std::move(grown);
+                    // (a face of natural bounds is its whole surface: with the margin of the box, it is
+                    // now bounded by its wires)
+                    fc.natural_bounds = false;
+                }
+            }
+
         public:
             explicit Reader(std::string_view source) : source_{source} {}
 
@@ -1832,6 +1863,7 @@ namespace gbs::io
                 table<brep::ShapeType::Shell>(*f[10], at / table_keys[4]);
                 table<brep::ShapeType::Solid>(*f[11], at / table_keys[5]);
                 table<brep::ShapeType::Compound>(*f[12], at / table_keys[6]);
+                grow_boxes();
                 return std::move(m_);
             }
         };

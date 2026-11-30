@@ -1,6 +1,7 @@
 #pragma once
 #include <stdexcept>
 #include <array>
+#include <format>
 #include <string>
 
 namespace gbs{
@@ -9,7 +10,7 @@ namespace gbs{
     {
     public:
         explicit OutOfBoundsEval(T v, const std::array<T, 2> &bounds, const char *eval_msg ="Eval ") :
-            std::domain_error{ std::string{eval_msg} +  std::to_string(v) + " out of bounds [ " +  std::to_string(bounds[0]) + " , "  + std::to_string(bounds[1]) + " ] error."}
+            std::domain_error{ std::format("{}{} out of bounds [ {} , {} ] error.", eval_msg, v, bounds[0], bounds[1]) } // (the shortest exact form: an excess of an ulp shows)
             { }
 
     };

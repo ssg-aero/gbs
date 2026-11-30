@@ -243,7 +243,7 @@ namespace gbs::brep
                             continue;
                         }
                         const auto [p1, p2] = ce.pcurve->bounds();
-                        if (p1 > e.u1 + knot_eps<T> || p2 < e.u2 - knot_eps<T>)
+                        if (!onto_parameter_bounds(e.u1, p1, p2) || !onto_parameter_bounds(e.u2, p1, p2)) // (as the pcurve evaluates them)
                         {
                             add(wid, Issue::PCurveRangeMismatch);
                             all_pcurves = false;
