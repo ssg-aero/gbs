@@ -92,6 +92,7 @@
 #include <gbs-brep/face_blend.h>
 #include <gbs-brep/split.h>
 #include <gbs-brep/unify.h>
+#include <gbs/bsstools.h>
 
 #include <algorithm>
 #include <array>
@@ -436,12 +437,32 @@ namespace gbs::brep
         }
 
         /**
-         * The geometry of the full round of the setup q (file header): an `EdgeBlend` on the
-         * parameter of the guide, its contacts on F1 and F2, its spine the centres of the balls.
+         * A seam to move round a loop (PR 5 of stage 8): two closed sides whose contacts cross their
+         * seams at different stations. The loop starts where the contact of one side crosses its
+         * seam; the other side, `side` (0: F1, 2: F2), gets its seam moved on the copy to the
+         * parameter `u0` of its direction `d` (the parameter of its contact there), its surface
+         * then over [u0, u0 + period] in d, and its contact given in those parameters.
          */
         template <std::floating_point T>
-        auto geometry(const Model<T> &m, const Setup<T> &q, const FilletOptions<T> &o, const std::string &op) -> EdgeBlend<T>
+        struct SeamMove
         {
+            bool wanted{};
+            std::size_t side{2}, d{};
+            T u0{}, period{};
+        };
+
+        /**
+         * The geometry of the full round of the setup q (file header): an `EdgeBlend` on the
+         * parameter of the guide, its contacts on F1 and F2, its spine the centres of the balls.
+         * `move`: where given, two closed sides whose seams the contacts cross at different
+         * stations are not refused: the seam of one is to be moved (`SeamMove`), its contact given
+         * on its surface over the moved parameters; without it (`full_round_geometry`), refused.
+         */
+        template <std::floating_point T>
+        auto geometry(const Model<T> &m, const Setup<T> &q, const FilletOptions<T> &o, const std::string &op, SeamMove<T> *move = nullptr) -> EdgeBlend<T>
+        {
+            if (move)
+                *move = SeamMove<T>{};
             using fillet_detail::unit;
             const EdgeId eid = q.guide[0];
             const auto &ed = m.edge(eid), &ed2 = m.edge(q.guide[1]);
@@ -477,6 +498,17 @@ namespace gbs::brep
                         gap = d, t2 = u;
                 }
                 gap = std::numeric_limits<T>::infinity();
+                // (a point of the other edge on the plane within rounding, its vertex there: a
+                // crossing, which the signs either side could miss; seams apart put the middle of the
+                // guide across the vertex of the other edge, PR 5)
+                const T hz = T(1e-12) * (T(1) + norm(p));
+                for (int i = 0; i <= n2; ++i)
+                {
+                    const T u = ed2.u1 + (ed2.u2 - ed2.u1) * T(i) / T(n2);
+                    if (std::abs(h_of(u)) <= hz)
+                        if (const T dd = norm(ed2.curve->value(u) - p); dd < gap)
+                            gap = dd, t2 = u;
+                }
                 for (int i = 0; i < n2; ++i)
                 {
                     T u0 = ed2.u1 + (ed2.u2 - ed2.u1) * T(i) / T(n2), u1 = ed2.u1 + (ed2.u2 - ed2.u1) * T(i + 1) / T(n2);
@@ -518,6 +550,20 @@ namespace gbs::brep
             };
             // a guide whose tangent turns at a knot (a polyline): no ball rolls round the kink, refused
             // before the march (which, from the inscribed circle, could step over it; code review)
+            // (the curve of the guide at u, its derivative of order d: round a loop u taken modulo the
+            // period, on an open edge within it; a knot close to an end checked on both sides of it
+            // without evaluating past the curve, code review of PR 5)
+            auto on_edge = [&](T u, std::size_t d) {
+                if (q.closed)
+                {
+                    const T p = ed.u2 - ed.u1;
+                    if (u < ed.u1 || u > ed.u2)
+                        u = ed.u1 + std::fmod(std::fmod(u - ed.u1, p) + p, p);
+                }
+                else
+                    u = std::clamp(u, ed.u1, ed.u2);
+                return ed.curve->value(u, d);
+            };
             std::vector<T> kinks = fillet_detail::edge_weak_knots(*ed.curve, 1);
             // (an edge on a surface, the top of a prism: the knots of its pcurve, and where it
             // crosses the knots of the surface)
@@ -537,7 +583,7 @@ namespace gbs::brep
                 if (!(k > ed.u1 && k < ed.u2))
                     continue;
                 const T h = T(1e-9) * (ed.u2 - ed.u1);
-                const auto d0 = unit(ed.curve->value(k - h, 1)), d1 = unit(ed.curve->value(k + h, 1));
+                const auto d0 = unit(on_edge(k - h, 1)), d1 = unit(on_edge(k + h, 1));
                 if (const T turn = std::atan2(norm(cross(d0, d1)), d0 * d1); turn > o.angular_tol)
                     blend_detail::refuse<T>(op,
                                             std::string("no ball touches the three faces where the guide kinks (its tangent turns by ") +
@@ -584,7 +630,9 @@ namespace gbs::brep
             const T scale = T(1) + norm(ed.curve->value(tm)) + r0;
             auto solve = [&](T t, const std::array<T, 10> &start) -> std::optional<std::array<T, 10>> {
                 const auto e = guide->value(t);
-                const auto te = unit(guide->value(std::clamp(t, lo + T(1e-9) * (hi - lo), hi - T(1e-9) * (hi - lo)), 1));
+                // (round a loop the tangent at its ends too: clamped, it tilts the plane of the
+                // station there, its contacts off the seams by 1e-9, PR 5)
+                const auto te = q.closed ? unit(on_edge(t, 1)) : unit(guide->value(std::clamp(t, lo + T(1e-9) * (hi - lo), hi - T(1e-9) * (hi - lo)), 1));
                 thick_detail::Vec<T> x(10);
                 for (int i = 0; i < 10; ++i)
                     x[i] = start[std::size_t(i)];
@@ -765,6 +813,14 @@ namespace gbs::brep
                 const T period = b - a;
                 std::optional<T> start;
                 bool movable = false; // (the start set by a closed B-spline side)
+                // (each crossing: the side, its direction, the station, whether a closed B-spline)
+                struct Crossing
+                {
+                    std::size_t k, d;
+                    T t;
+                    bool bspline;
+                };
+                std::vector<Crossing> crossings;
                 for (std::size_t k : {std::size_t{0}, std::size_t{2}})
                 {
                     const auto *sv = dynamic_cast<const SeamlessSurface<T> *>(sup[k].surface.get());
@@ -810,14 +866,62 @@ namespace gbs::brep
                         // (at either end of the loop: its start)
                         if (!(*cross > a + T(1e-9) * period && *cross < b - T(1e-9) * period))
                             cross = a;
-                        if (start && std::abs(*start - *cross) > T(1e-9) * period)
-                            blend_detail::refuse<T>(op,
-                                                    "the sides close across seams that the contacts cross at different stations of the loop: not handled "
-                                                    "(the loop has one vertex, where it starts; align the seams of the sides)",
-                                                    {q.f[0], q.f[2]});
-                        start = cross;
-                        movable = movable || sv != nullptr;
+                        crossings.push_back({k, d, *cross, sv != nullptr});
                     }
+                }
+                // one station for all, or the seam of one side moved (PR 5): the loop from the
+                // crossing of F1 (at the vertex of the guide, for a side made by an extrusion or a
+                // revolution), the seam of F2 moved to where its contact is there; the other way
+                // when F1 does not close
+                // (apart: at stations whose contacts on a side are farther than tol from each other;
+                // closer, the seams are aligned within tol, the path of aligned seams)
+                const bool apart = std::ranges::any_of(crossings, [&](const Crossing &c) {
+                    if (!(std::abs(c.t - crossings.front().t) > T(1e-9) * period))
+                        return false;
+                    const auto b0 = ball_of(raw(c.t)), b1 = ball_of(raw(crossings.front().t));
+                    return norm(b1.p[c.k] - b0.p[c.k]) > tol || norm(b1.p[crossings.front().k] - b0.p[crossings.front().k]) > tol;
+                });
+                if (apart)
+                {
+                    const auto keep = std::ranges::find_if(crossings, [](const Crossing &c) { return c.k == 0; });
+                    const auto moved = std::ranges::find_if(crossings, [](const Crossing &c) { return c.k == 2; });
+                    const bool one_each = crossings.size() == 2 && keep != crossings.end() && moved != crossings.end();
+                    if (!move || !one_each)
+                        blend_detail::refuse<T>(op,
+                                                "the sides close across seams that the contacts cross at different stations of the loop: not handled "
+                                                "(the loop has one vertex, where it starts; align the seams of the sides)",
+                                                {q.f[0], q.f[2]});
+                    start = keep->t;
+                    movable = true;
+                    const auto per = fillet_detail::periods_of(*sup[2].surface, tol);
+                    const T seam = sup[2].surface->bounds()[2 * moved->d];
+                    const auto b2 = ball_of(raw(keep->t));
+                    T u0 = b2.uv[2][moved->d];
+                    u0 = seam + std::fmod(std::fmod(u0 - seam, per[moved->d]) + per[moved->d], per[moved->d]);
+                    // (a knot of F2, or its seam, within 1e-8 of a period and tol / 2 in space: the
+                    // seam put on it; just past it, the moved surface would keep a span of that
+                    // length at its end, where the march stalls and the contact runs off; code
+                    // review of PR 5)
+                    {
+                        auto ks = surface_knots_below(*sup[2].surface, moved->d, std::size_t{1000});
+                        ks.push_back(seam), ks.push_back(seam + per[moved->d]);
+                        T best = u0, gap = std::numeric_limits<T>::infinity();
+                        for (const T k : ks)
+                            if (const T dk = std::abs(k - u0); dk < gap && dk <= T(1e-8) * per[moved->d])
+                            {
+                                auto at = b2.uv[2];
+                                at[moved->d] = k;
+                                if (norm(sup[2].surface->value(at[0], at[1]) - b2.p[2]) <= tol / T(2))
+                                    gap = dk, best = k;
+                            }
+                        u0 = best >= seam + per[moved->d] ? seam : best;
+                    }
+                    *move = SeamMove<T>{true, 2, moved->d, u0, per[moved->d]};
+                }
+                else if (!crossings.empty())
+                {
+                    start = crossings.front().t;
+                    movable = std::ranges::any_of(crossings, [](const Crossing &c) { return c.bspline; });
                 }
                 // (a periodic side alone keeps the start at the vertex of the guide: its contact
                 // crosses its seam there, or the refusal above)
@@ -970,15 +1074,24 @@ namespace gbs::brep
             };
             auto curve_speed_jumps = [&](T t) {
                 const T h = T(1e-9) * loop_period;
-                return speed_jumps({guide->value(t - h, 1), guide->value(t + h, 1)}, {guide->value(t - h, 2), guide->value(t + h, 2)}, loop_period);
+                auto at = [&](T u, std::size_t d) { return q.closed ? on_edge(u, d) : guide->value(std::clamp(u, lo, hi), d); };
+                return speed_jumps({at(t - h, 1), at(t + h, 1)}, {at(t - h, 2), at(t + h, 2)}, loop_period);
             };
             auto surface_speed_jumps = [&](const Surface<T, 3> &sf, point<T, 2> uv, std::size_t d, T x) {
                 const auto bd = sf.bounds();
                 const T span = bd[2 * d + 1] - bd[2 * d], h = T(1e-9) * span;
+                // (a knot on a bound, the seam of a face moved there (PR 5): across it modulo the
+                // period of a closed face, on one side of it otherwise)
+                const T per = fillet_detail::periods_of(sf, tol)[d];
                 std::array<point<T, 3>, 2> d1, d2;
                 for (int side = 0; side < 2; ++side)
                 {
-                    uv[d] = x + (side == 0 ? -h : h);
+                    T y = x + (side == 0 ? -h : h);
+                    if (per > T(0) && y > bd[2 * d + 1])
+                        y -= per;
+                    else if (per > T(0) && y < bd[2 * d])
+                        y += per;
+                    uv[d] = std::clamp(y, bd[2 * d], bd[2 * d + 1]);
                     d1[std::size_t(side)] = d == 0 ? sf.value(uv[0], uv[1], 1, 0) : sf.value(uv[0], uv[1], 0, 1);
                     d2[std::size_t(side)] = d == 0 ? sf.value(uv[0], uv[1], 2, 0) : sf.value(uv[0], uv[1], 0, 2);
                 }
@@ -1030,7 +1143,13 @@ namespace gbs::brep
                         for (std::size_t d = 0; d < 2; ++d)
                         {
                             const T p = fillet_detail::view_periods(*sup[k].surface)[d];
-                            for (const T x : surface_knots_below(*sup[k].surface, d, 2))
+                            // (and the seam of a closed side, where its parameters may kink too: a
+                            // rational circle from one of its joints; crossed within the loop where
+                            // the seam of the other side is moved, PR 5)
+                            auto xs = surface_knots_below(*sup[k].surface, d, 2);
+                            if (p > T(0))
+                                xs.push_back(sup[k].surface->bounds()[2 * d]);
+                            for (const T x : xs)
                             {
                                 auto wrap = [&](T y) { return p > T(0) ? y - p * std::round(y / p) : y; };
                                 auto g = [&](T t) { return wrap(ball_of(raw(t)).uv[k][d] - x); };
@@ -1339,7 +1458,8 @@ namespace gbs::brep
                 // (the curvature vector of the guide just before and just after t)
                 auto guide_jumps = [&](T t) {
                     auto kappa = [&](T u) {
-                        const auto d1 = guide->value(u, 1), d2 = guide->value(u, 2);
+                        const auto at = [&](std::size_t d) { return q.closed ? on_edge(u, d) : guide->value(std::clamp(u, lo, hi), d); };
+                        const auto d1 = at(1), d2 = at(2);
                         const T v2 = d1 * d1;
                         return (d2 - ((d2 * d1) / v2) * d1) / v2;
                     };
@@ -1409,9 +1529,34 @@ namespace gbs::brep
                 }
             }
 
-            // (the contacts on a side seen past its seam, brought into the bounds of the face)
+            // (the contacts on a side seen past its seam, brought into the bounds of the face; the side
+            // whose seam moves, into [u0, u0 + period], the parameters of its surface once moved)
             for (std::size_t k = 0; k < 2; ++k)
-                if (const auto *sv = dynamic_cast<const SeamlessSurface<T> *>(sup[2 * k].surface.get()))
+                if (move && move->wanted && 2 * k == move->side)
+                {
+                    const auto &pc0 = rb.contacts[k].pcurve;
+                    // (its smaller end at u0: the contact runs the period one way or the other)
+                    const T x = std::min(pc0->value(rb.t1)[move->d], pc0->value(rb.t2)[move->d]);
+                    point<T, 2> shift{};
+                    shift[move->d] = -move->period * std::round((x - move->u0) / move->period);
+                    auto pc = shifted_pcurve(pc0, shift);
+                    if (!pc)
+                        blend_detail::refuse<T>(op, "the contact on a side whose seam moves is not a B-spline (not handled)", {q.f[2 * k]});
+                    // (the seam put on a knot a little off the contact: its poles past [u0, u0 +
+                    // period] by as much brought onto it, as `into_bounds`)
+                    if (auto *bs = dynamic_cast<BSCurve<T, 2> *>(pc.get()))
+                    {
+                        auto poles = bs->poles();
+                        const T lo2 = move->u0, hi2 = move->u0 + move->period, eps = T(2e-8) * move->period;
+                        for (auto &x : poles)
+                            if ((x[move->d] < lo2 && x[move->d] >= lo2 - eps) || (x[move->d] > hi2 && x[move->d] <= hi2 + eps))
+                                x[move->d] = std::clamp(x[move->d], lo2, hi2);
+                        pc = std::make_shared<BSCurve<T, 2>>(poles, bs->knotsFlats(), bs->degree());
+                    }
+                    rb.contacts[k].pcurve = pc;
+                    rb.contacts[k].curve = std::make_shared<CurveOnSurface<T, 3>>(pc, rb.contacts[k].support);
+                }
+                else if (const auto *sv = dynamic_cast<const SeamlessSurface<T> *>(sup[2 * k].surface.get()))
                 {
                     auto pc = fillet_detail::into_bounds(rb.contacts[k].pcurve, *sv, tol);
                     if (!pc)
@@ -1587,6 +1732,338 @@ namespace gbs::brep
             for (const auto &[x, v] : to)
                 m.erase(x);
         }
+        /**
+         * The closed curve c on [u1, u2] starting at t instead (u1 < t < u2), parametrized over
+         * [t, t + u2 - u1], the same points at the same parameters modulo the period: a B-spline
+         * trimmed at t and its two pieces joined the other way round, the first one moved by
+         * c(u2) - c(u1) (zero for a closed curve; a period for the pcurve of a seam-crossing loop on
+         * a closed surface), exact; an ellipse on the turn from t; a curve on a surface its 2D curve
+         * so, on `onto` where given (the surface whose seam moved: the 2D curve then in its moved
+         * parameters). c itself for t at an end; nullptr for another curve.
+         */
+        template <std::floating_point T, std::size_t dim>
+        auto restarted(const std::shared_ptr<Curve<T, dim>> &c, T u1, T u2, T t, const Surface<T, 3> *from = nullptr,
+                       const std::shared_ptr<Surface<T, 3>> &onto = nullptr) -> std::shared_ptr<Curve<T, dim>>
+        {
+            const T eps = T(1e-12) * (T(1) + u2 - u1);
+            if (!c || t <= u1 + eps || t >= u2 - eps)
+                return c;
+            auto go = [&](const auto &bs) -> std::shared_ptr<Curve<T, dim>> {
+                using C = std::remove_cvref_t<decltype(bs)>;
+                auto before = bs, after = bs;
+                before.trim(u1, t);
+                after.trim(t, u2);
+                if constexpr (dim == 2)
+                {
+                    const auto wrap = bs.value(u2) - bs.value(u1);
+                    if (norm(wrap) > T(0))
+                        translate(before, wrap);
+                }
+                const auto joined = join(after, before);
+                // (its ends on t and t + u2 - u1 exactly: the join adds the ranges, a few units in
+                // the last place off, and an evaluation at the end of the edge then throws)
+                auto k = joined.knotsFlats();
+                const T end = t + (u2 - u1), ek = T(1e-12) * (T(1) + std::abs(end));
+                for (auto &x : k)
+                    if (std::abs(x - t) <= ek)
+                        x = t;
+                    else if (std::abs(x - end) <= ek)
+                        x = end;
+                return std::make_shared<C>(joined.poles(), k, joined.degree());
+            };
+            if (const auto *b = dynamic_cast<const BSCurve<T, dim> *>(c.get()))
+                return go(*b);
+            if (const auto *b = dynamic_cast<const BSCurveRational<T, dim> *>(c.get()))
+                return go(*b);
+            if constexpr (dim == 3)
+            {
+                if (const auto *e = dynamic_cast<const EllipseCurve<T> *>(c.get()))
+                    return std::make_shared<EllipseCurve<T>>(e->radius1(), e->radius2(), e->frame(), t, t + (u2 - u1));
+                if (const auto *cs = dynamic_cast<const CurveOnSurface<T, 3> *>(c.get()))
+                    if (auto pc = restarted<T, 2>(cs->p_basisCurve(), u1, u2, t))
+                    {
+                        // (a loop across the seam of its surface: on the surface whose seam moved,
+                        // whose parameters run on past it; another closed surface cannot)
+                        const auto p1 = cs->p_basisCurve()->value(u1), p2 = cs->p_basisCurve()->value(u2);
+                        if (norm(p2 - p1) == T(0))
+                            return std::make_shared<CurveOnSurface<T, 3>>(pc, cs->p_basisSurface());
+                        if (from && onto && cs->p_basisSurface().get() == from)
+                            return std::make_shared<CurveOnSurface<T, 3>>(pc, onto);
+                        if (dynamic_cast<const ElementarySurface<T> *>(cs->p_basisSurface().get()))
+                            return std::make_shared<CurveOnSurface<T, 3>>(pc, cs->p_basisSurface());
+                    }
+            }
+            return nullptr;
+        }
+
+        /// The B-spline surface bs with its parameters u and v swapped (its poles transposed).
+        template <typename S>
+        auto transposed(const S &bs) -> S
+        {
+            const auto nu = bs.nPolesU(), nv = bs.nPolesV();
+            auto poles = bs.poles();
+            decltype(poles) t(poles.size());
+            for (std::size_t j = 0; j < nv; ++j)
+                for (std::size_t i = 0; i < nu; ++i)
+                    t[j + i * nv] = poles[i + j * nu];
+            return S{t, bs.knotsFlatsV(), bs.knotsFlatsU(), bs.degreeV(), bs.degreeU()};
+        }
+
+        /**
+         * The surface s with its seam in the direction mv.d moved to mv.u0 (PR 5 of stage 8), over
+         * [u0, u0 + period] in that direction, the same points at the same parameters modulo the
+         * period: a primitive on another turn of its box (`with_box`); a B-spline closing in u
+         * without being periodic split at u0 (`split_u`) and its two pieces joined the other way
+         * round (`join`), the first one after its period, exact; one closing in v so, transposed
+         * before and after. Refused otherwise (another surface).
+         */
+        template <std::floating_point T>
+        auto moved_surface(const std::shared_ptr<Surface<T, 3>> &s, const SeamMove<T> &mv, FaceId f, const std::string &op) -> std::shared_ptr<Surface<T, 3>>
+        {
+            if (const auto *es = dynamic_cast<const ElementarySurface<T> *>(s.get()))
+            {
+                auto box = es->bounds();
+                box[2 * mv.d] = mv.u0, box[2 * mv.d + 1] = mv.u0 + mv.period;
+                return es->with_box(box);
+            }
+            auto go = [&](const auto &bs0) -> std::shared_ptr<Surface<T, 3>> {
+                using S = std::remove_cvref_t<decltype(bs0)>;
+                // (closing in v: moved in u on the transposed surface, transposed back)
+                const S bs = mv.d == 0 ? bs0 : transposed(bs0);
+                const auto [u1, u2, v1, v2] = bs.bounds();
+                if (!(std::abs(u2 - u1 - mv.period) <= T(1e-9) * (T(1) + mv.period)))
+                    blend_detail::refuse<T>(op, "a side whose seam would move does not close over its bounds (not handled): align the seams of the sides", {f});
+                const T eps = T(1e-12) * (T(1) + u2 - u1);
+                if (mv.u0 <= u1 + eps || mv.u0 >= u2 - eps)
+                    return s;
+                const auto [first, second] = split_u(bs, mv.u0);
+                auto ku = first.knotsFlatsU();
+                for (auto &k : ku)
+                    k += u2 - u1;
+                const S after{first.poles(), ku, first.knotsFlatsV(), first.degreeU(), first.degreeV()};
+                const S j = join(second, after);
+                // (its ends on u0 and u0 + period exactly: the join adds the ranges, a few units in
+                // the last place off, and a contact on the seam then evaluates out of bounds)
+                auto kj = j.knotsFlatsU();
+                const T end = mv.u0 + (u2 - u1), ek = T(1e-12) * (T(1) + std::abs(end));
+                for (auto &x : kj)
+                    if (std::abs(x - mv.u0) <= ek)
+                        x = mv.u0;
+                    else if (std::abs(x - end) <= ek)
+                        x = end;
+                const S joined{j.poles(), kj, j.knotsFlatsV(), j.degreeU(), j.degreeV()};
+                return std::make_shared<S>(mv.d == 0 ? joined : transposed(joined));
+            };
+            if (const auto *bs = dynamic_cast<const BSSurface<T, 3> *>(s.get()))
+                return go(*bs);
+            if (const auto *bs = dynamic_cast<const BSSurfaceRational<T, 3> *>(s.get()))
+                return go(*bs);
+            blend_detail::refuse<T>(op, "a side whose seam would move is neither a primitive nor a B-spline (not handled): align the seams of the sides", {f});
+        }
+
+        /**
+         * The seam edge and the other closed edge of the side f, a band between its closed edge
+         * top with M and one other closed edge, joined by its seam edge (one wire: those two edges
+         * and the seam twice), the side whose seam `move_seam` moves; nullopt otherwise.
+         */
+        template <std::floating_point T>
+        auto band_edges(const Model<T> &m, FaceId f, EdgeId top) -> std::optional<std::array<EdgeId, 2>>
+        {
+            if (m.face(f).wires.size() != 1)
+                return std::nullopt;
+            const auto &old = m.wire(m.face(f).wires.front()).coedges;
+            if (old.size() != 4)
+                return std::nullopt;
+            std::optional<EdgeId> seam, bottom;
+            for (const auto &ce : old)
+            {
+                const auto n = std::ranges::count_if(old, [&](const CoEdge<T> &x) { return x.edge == ce.edge; });
+                if (n == 2)
+                    seam = ce.edge;
+                else if (ce.edge != top)
+                    bottom = ce.edge;
+            }
+            if (!seam || !bottom || m.edge(top).v1 != m.edge(top).v2 || m.edge(*bottom).v1 != m.edge(*bottom).v2 || !std::ranges::contains(old, top, &CoEdge<T>::edge))
+                return std::nullopt;
+            return std::array<EdgeId, 2>{*seam, *bottom};
+        }
+
+        /**
+         * The seam of the side mv.side moved on the copy ns (PR 5 of stage 8), before M collapses:
+         * the side a band between its edge with M and one other closed edge, joined by its seam
+         * edge (one wire: those two edges and the seam twice); refused otherwise. Its surface
+         * moved (`moved_surface`); its edge with M replaced by the same closed edge starting where
+         * the new seam meets it (a temporary curve: the edge is replaced by the guide when M
+         * collapses); its other closed edge starting there (`restarted`: its curve, and its pcurve in
+         * its other face, exact), its vertex on the new seam; the new seam the segment at u0 on the
+         * moved surface; the face built again on them
+         * (`make_face_use`, its pcurves projected), in the place of the side in the shell. The
+         * setup qc updated: the new face, the new edge with M.
+         */
+        template <std::floating_point T>
+        void move_seam(Model<T> &m, SolidId ns, Setup<T> &qc, const SeamMove<T> &mv, T tol, const std::string &op)
+        {
+            const FaceId f = qc.f[mv.side];
+            const EdgeId top = qc.guide[mv.side == 0 ? 0 : 1];
+            // (the seam moved is that of the side given second: given first, the seam of the other
+            // would be the one moved, advised only if the other is a band; code review of a8861f9)
+            auto not_a_band = [&] [[noreturn]] () {
+                const bool other_band = band_edges(m, qc.f[mv.side == 0 ? 2 : 0], qc.guide[mv.side == 0 ? 1 : 0]).has_value();
+                blend_detail::refuse<T>(op,
+                                        std::string("a side whose seam would move is not a band between its edge with the middle face and one other closed edge (not handled): ") +
+                                            (other_band ? "give this side first (the seam of the other is then the one moved), or align the seams of the sides"
+                                                        : "align the seams of the sides"),
+                                        {f});
+            };
+            const auto band = band_edges(m, f, top);
+            if (!band)
+                not_a_band();
+            const auto old = m.wire(m.face(f).wires.front()).coedges;
+            const auto [seam, bottom] = *band;
+            const auto srf = moved_surface(m.face(f).surface, mv, f, op);
+            const std::size_t d = mv.d;
+            // (the parameter of a closed edge of the side where its pcurve there reaches u0, modulo the period)
+            auto at_u0 = [&](const CoEdge<T> &ce) -> T {
+                const auto &e = m.edge(ce.edge);
+                auto g = [&](T t) {
+                    const T y = ce.pcurve->value(t)[d] - mv.u0;
+                    return y - mv.period * std::round(y / mv.period);
+                };
+                constexpr int n = 512;
+                for (int i = 0; i < n; ++i)
+                {
+                    T lo = e.u1 + (e.u2 - e.u1) * T(i) / T(n), hi = e.u1 + (e.u2 - e.u1) * T(i + 1) / T(n), glo = g(lo);
+                    const T ghi = g(hi);
+                    if (std::abs(glo) <= T(1e-13) * mv.period)
+                        return lo;
+                    if (!(glo * ghi < T(0)) || std::abs(ghi - glo) > mv.period / T(2))
+                        continue;
+                    for (int j = 0; j < 80 && hi - lo > T(1e-15) * (T(1) + std::abs(e.u2 - e.u1)); ++j)
+                    {
+                        const T mid = (lo + hi) / T(2), gm = g(mid);
+                        if (gm * glo > T(0))
+                            lo = mid, glo = gm;
+                        else
+                            hi = mid;
+                    }
+                    return (lo + hi) / T(2);
+                }
+                not_a_band();
+            };
+            const auto &ct = *std::ranges::find(old, top, &CoEdge<T>::edge);
+            const auto &cb = *std::ranges::find(old, bottom, &CoEdge<T>::edge);
+            const T t_top = at_u0(ct), t_bot = at_u0(cb);
+            const T v_top = ct.pcurve->value(t_top)[1 - d], v_bot = cb.pcurve->value(t_bot)[1 - d];
+            // the edge with M from where the new seam meets it
+            const Edge<T> et = m.edge(top);
+            const T len = et.u2 - et.u1;
+            const auto vt = m.add(Vertex<T>{et.curve->value(t_top), et.tol});
+            const auto top2 = m.add(Edge<T>{std::make_shared<fillet_detail::LoopCurve<T>>(et.curve, et.u1, et.u2, t_top, t_top + len), t_top, t_top + len, vt, vt, et.tol});
+            for (auto w : m.face(qc.f[1]).wires)
+                for (auto &ce : m.wire(w).coedges)
+                    if (ce.edge == top)
+                        ce.edge = top2;
+            // (the vertex of the other closed edge ending another edge of the solid than the old seam:
+            // the seam of another closed face there, a wall in two bands one on the other; the
+            // vertex stays, the edge is split at the new seam instead, code review of PR 5)
+            const VertexId vb_old = m.edge(bottom).v1;
+            bool pinned = false;
+            {
+                const blend_detail::SolidView<T> sv0{m, ns};
+                for (const auto &fu : sv0.faces())
+                    if (fu.face != f)
+                        for (auto wid : m.face(fu.face).wires)
+                            for (const auto &ce : m.wire(wid).coedges)
+                                if (ce.edge != bottom && ce.edge != seam && (m.edge(ce.edge).v1 == vb_old || m.edge(ce.edge).v2 == vb_old))
+                                    pinned = true;
+            }
+            // the other closed edge starting where the new seam meets it: its curve and its pcurve in
+            // its other face restarted there (exact); its pcurve on the side computed again with it
+            if (!pinned)
+            {
+                auto &eb = m.edge(bottom);
+                const T lb = eb.u2 - eb.u1;
+                auto c = restarted<T, 3>(eb.curve, eb.u1, eb.u2, t_bot, m.face(f).surface.get(), srf);
+                if (!c)
+                    blend_detail::refuse<T>(op, "the other closed edge of a side whose seam would move is on a curve that cannot start elsewhere (not handled): align the seams of the sides",
+                                            {bottom});
+                const blend_detail::SolidView<T> sv0{m, ns};
+                for (const auto &fu : sv0.faces())
+                {
+                    if (fu.face == f)
+                        continue;
+                    for (auto wid : m.face(fu.face).wires)
+                        for (auto &ce : m.wire(wid).coedges)
+                            if (ce.edge == bottom)
+                            {
+                                auto pc = restarted<T, 2>(ce.pcurve, eb.u1, eb.u2, t_bot);
+                                if (!pc)
+                                    blend_detail::refuse<T>(op, "the other closed edge of a side whose seam would move has a pcurve that cannot start elsewhere (not handled): align the seams of the sides",
+                                                            {bottom});
+                                ce.pcurve = pc;
+                            }
+                }
+                const auto vb = m.add(Vertex<T>{c->value(t_bot), std::max(eb.tol, m.vertex(eb.v1).tol)});
+                auto &eb2 = m.edge(bottom);
+                eb2.curve = c, eb2.u1 = t_bot, eb2.u2 = t_bot + lb, eb2.v1 = vb, eb2.v2 = vb;
+                // (the bounds of the curve restarted: exactly those, see `restarted`)
+                if (const auto bc = c->bounds(); std::abs(bc[1] - eb2.u2) <= T(1e-12) * (T(1) + std::abs(eb2.u2)))
+                    eb2.u2 = std::min(eb2.u2, bc[1]);
+            }
+            // pinned: split where the new seam meets it (`split_edge`, in the wires of both faces)
+            const VertexId vb_new = pinned ? unwrap(split_edge(m, bottom, t_bot)).vertex : m.edge(bottom).v1;
+            // the new seam: the segment at u0 from the other edge up to the edge with M
+            point<T, 2> pb{}, pt{};
+            pb[d] = mv.u0, pb[1 - d] = v_bot, pt[d] = mv.u0, pt[1 - d] = v_top;
+            const auto seg = std::make_shared<BSCurve<T, 2>>(points_vector<T, 2>{pb, pt}, std::vector<T>{0., 0., 1., 1.}, 1);
+            const auto e_seam = m.add(Edge<T>{std::make_shared<CurveOnSurface<T, 3>>(seg, srf), T(0), T(1), vb_new, vt, m.edge(seam).tol});
+            // the wire of the side, the same co-edges in the same senses: the edge with M, the new
+            // seam in the sense of the old one (from the edge with M down, or up), the other closed
+            // edge from its new vertex
+            const bool seam_down = m.edge(seam).v1 == et.v1;
+            std::vector<OrientedEdge> oes;
+            for (const auto &ce : old)
+            {
+                if (ce.edge == top)
+                    oes.push_back({top2, ce.orient});
+                else if (ce.edge == seam)
+                {
+                    const bool down = (ce.orient == Orientation::Forward) == seam_down;
+                    oes.push_back({e_seam, down ? Orientation::Reversed : Orientation::Forward});
+                }
+                else if (!pinned)
+                    oes.push_back({ce.edge, ce.orient});
+                else
+                {
+                    // (its two pieces as `split_edge` left them in the wire of the side, from the new seam)
+                    std::vector<OrientedEdge> run;
+                    for (const auto &x : m.wire(m.face(f).wires.front()).coedges)
+                        if (x.edge != top && x.edge != seam)
+                            run.push_back({x.edge, x.orient});
+                    auto start_of = [&](const OrientedEdge &x) { return x.orient == Orientation::Forward ? m.edge(x.edge).v1 : m.edge(x.edge).v2; };
+                    std::ranges::rotate(run, std::ranges::find_if(run, [&](const OrientedEdge &x) { return start_of(x) == vb_new; }));
+                    oes.insert(oes.end(), run.begin(), run.end());
+                }
+            }
+            const auto w = unwrap(make_wire_ordered(m, oes, tol));
+            MakeFaceOptions<T> fo;
+            fo.tol = std::max(tol, m.face(f).tol);
+            const auto fu = unwrap(make_face_use(m, srf, w, std::vector<WireId>{}, fo));
+            // in the place of the side in the shell
+            const blend_detail::SolidView<T> sv{m, ns};
+            const auto sh = sv.shell_of(f);
+            for (auto &u : m.shell(sh).faces)
+                if (u.face == f)
+                    u = FaceUse{fu.face, fu.orient == Orientation::Forward ? u.orient : (u.orient == Orientation::Forward ? Orientation::Reversed : Orientation::Forward)};
+            for (auto wid : m.face(f).wires)
+                m.erase(wid);
+            m.erase(f);
+            m.erase(seam);
+            m.erase(top);
+            qc.f[mv.side] = fu.face;
+            qc.guide[mv.side == 0 ? 0 : 1] = top2;
+        }
+
         /**
          * One face on both sides (the setup q on the copy ns): split along the isoparametric
          * line halfway between its two edges with M, which must be isoparametric in the same
@@ -1766,11 +2243,11 @@ namespace gbs::brep
         -> BuildResult<EdgeBlend<T>>
     {
         const std::string op = "full_round_geometry";
-        return fillet_detail::guarded(op, [&] {
+        return blend_detail::without_reason(fillet_detail::guarded(op, [&] {
             const std::array<FaceId, 1> f1{face1}, fm{middle}, f2{face2};
             const auto q = full_round_detail::setup(m, s, std::span<const FaceId>{f1}, std::span<const FaceId>{fm}, std::span<const FaceId>{f2}, o, op);
             return full_round_detail::geometry(m, q, o, op);
-        });
+        }));
     }
 
     /**
@@ -1803,7 +2280,7 @@ namespace gbs::brep
                                          const FilletOptions<T> &o = {}) -> BuildResult<SolidId>
     {
         const std::string op = "fillet_full_round";
-        return blend_detail::guarded(m, op, [&] {
+        return blend_detail::without_reason(blend_detail::guarded(m, op, [&] {
             const auto q = full_round_detail::setup(m, s, faces1, middle, faces2, o, op);
             const auto size = detail::arena_size(m);
             detail::ShapeCopier<T> copier{m, Placement<T>{}};
@@ -1828,13 +2305,26 @@ namespace gbs::brep
                     qc.f[0] = sp.pieces[0], qc.f[2] = sp.pieces[1];
                     cut_ends = sp.ends;
                 }
+                // two closed sides whose seams the contacts cross apart: the seam of F2 moved (PR 5)
+                full_round_detail::SeamMove<T> mv;
+                const auto g0 = full_round_detail::geometry(m, q, o, op, &mv);
+                if (mv.wanted)
+                    full_round_detail::move_seam(m, ns, qc, mv, o.tol, op);
                 full_round_detail::collapse(m, ns, qc);
                 const std::array<EdgeId, 1> edges{qc.guide[0]};
                 auto r = blend_detail::blend(
                     m, ns, std::span<const EdgeId>{edges},
                     [&](SolidId, EdgeId e, detail::ShapeCopier<T> &c, const FilletOptions<T> &oe) {
-                        // (the geometry on the solid given; its faces and its edge those of the copy blended)
-                        auto g = full_round_detail::geometry(m, q, oe, op);
+                        // (the geometry on the solid given; its faces and its edge those of the copy blended;
+                        // the contact on a side whose seam moved in its parameters)
+                        // (computed once, with the plan, for the options given; again for others)
+                        // (every option the geometry reads: a new one read there goes here too, code review of PR 5)
+                        const auto &ia = oe.intersect, &ib = o.intersect;
+                        const bool same = oe.tol == o.tol && oe.approx_tol == o.approx_tol && oe.angular_tol == o.angular_tol && oe.extension == o.extension &&
+                                          ia.tol == ib.tol && ia.angular_tol == ib.angular_tol && ia.max_pairs == ib.max_pairs && ia.closed_forms == ib.closed_forms &&
+                                          ia.max_turn == ib.max_turn;
+                        full_round_detail::SeamMove<T> mv2;
+                        auto g = same ? g0 : full_round_detail::geometry(m, q, oe, op, &mv2);
                         g.edge = e;
                         g.contacts[0].face = c.copy(qc.f[0]);
                         g.contacts[1].face = c.copy(qc.f[2]);
@@ -1851,7 +2341,7 @@ namespace gbs::brep
             {
                 throw BuildFailure(detail::to_originals(e.error(), {&copier}));
             }
-        });
+        }));
     }
 
     template <std::floating_point T>

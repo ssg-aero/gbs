@@ -68,6 +68,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numbers>
+#include <gbs/bselementary.h>
 #include <sstream>
 #include <string>
 
@@ -1407,6 +1408,52 @@ TEST(tests_brep2_occt, full_round_loops)
         // form, as OCCT's own)
         expect_same(m, ShapeId{*g}, ref, "full_round_disc", 1e-8, Faces::fewer, true, 1e-10);
     }
+    // the end of a tube (radii 0.7 and 1, height 1), its walls closed B-splines (rational circles
+    // extruded) whose seams are a quarter of a turn apart (PR 5: the seam of the inner wall moved
+    // on the copy), against the ring of the tube up to the centres fused with the torus
+    {
+        Model<double> m;
+        const double ro = 1., ri = 0.7, h = 1., r = 0.15;
+        auto loop = [&](double R, double a0, bool reversed) {
+            auto c = std::make_shared<BSCurveRational<double, 3>>(build_circle_arc<double>(R, a0, a0 + 2. * std::numbers::pi, ax2<double, 3>{{{0., 0., 0.}, Z, X}}));
+            if (reversed)
+                c->reverse();
+            const auto [u1, u2] = c->bounds();
+            const auto v = unwrap(make_vertex(m, c->value(u1)));
+            return unwrap(make_wire(m, std::vector<EdgeId>{unwrap(make_edge(m, std::shared_ptr<Curve<double, 3>>{c}, u1, u2, v, v))}));
+        };
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<double>>(ax2<double, 3>{{{0., 0., 0.}, Z, X}}, std::array<double, 4>{-2., 2., -2., 2.}), loop(ro, 0., false),
+                                        std::vector<WireId>{loop(ri, 0.5 * std::numbers::pi, true)}));
+        const auto s = gbs_solid(m, make_prism(m, f, point<double, 3>{0., 0., h}));
+        auto near = [&](double x, double y, double z) {
+            for (auto g : explore<FaceId>(m, ShapeId{s}))
+            {
+                const auto y2 = extrema_surf_pnt(*m.face(g).surface, point<double, 3>{x, y, z}, 1e-12, std::array<std::size_t, 2>{20, 20});
+                if (y2[2] < 1e-7)
+                    return g;
+            }
+            return FaceId{};
+        };
+        const auto outer = near(-ro, 0., 0.5), inner = near(-ri, 0., 0.5), top = near(0., -0.85, h);
+        REQUIRE((outer.valid() && inner.valid() && top.valid()));
+        const auto g = fillet_full_round(m, s, std::vector<FaceId>{outer}, std::vector<FaceId>{top}, std::vector<FaceId>{inner});
+        INFO((g ? std::string{} : g.error().message));
+        REQUIRE(g.has_value());
+        const auto outer_cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0., 0., 0.), gp_Dir(0., 0., 1.)), ro, h - r).Shape();
+        const auto inner_cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0., 0., 0.), gp_Dir(0., 0., 1.)), ri, h - r).Shape();
+        BRepAlgoAPI_Cut ring(outer_cyl, inner_cyl);
+        ring.Build();
+        REQUIRE(ring.IsDone());
+        const auto tor = BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(0., 0., h - r), gp_Dir(0., 0., 1.)), 0.5 * (ro + ri), r).Shape();
+        BRepAlgoAPI_Fuse fu(ring.Shape(), tor);
+        fu.Build();
+        REQUIRE(fu.IsDone());
+        const auto ref = unified(fu.Shape());
+        CHECK(BRepCheck_Analyzer(ref).IsValid());
+        // (the volumes within 1e-8, the contacts written to STEP within 1e-9; the faces of gbs
+        // fewer: OCCT keeps its torus in two faces)
+        expect_same(m, ShapeId{*g}, ref, "full_round_tube_moved_seam", 1e-8, Faces::fewer, true, 1e-9);
+    }
     // the shaft, radius 1, length 2, a groove 0.4 wide and 0.3 deep at its middle
     {
         Model<double> m;
@@ -1441,7 +1488,11 @@ TEST(tests_brep2_occt, full_round_loops)
         REQUIRE(c2.IsDone());
         const auto ref = unified(c2.Shape());
         CHECK(BRepCheck_Analyzer(ref).IsValid());
-        expect_same(m, ShapeId{*g}, ref, "full_round_groove", 1e-8, Faces::same);
+        // (the walls of the groove are planes, the sides of the profile normal to the axis: as for
+        // the disc, the contacts that bound them, curves on the torus, are written to STEP as
+        // B-splines within approx_tol, and by default 1e-5 the planes read back 1.2e-6 short in
+        // volume; within 1e-10, the solid read back is within 2e-10 of OCCT's)
+        expect_same(m, ShapeId{*g}, ref, "full_round_groove", 1e-8, Faces::same, true, 1e-10);
     }
 }
 

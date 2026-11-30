@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -292,6 +293,7 @@ namespace gbs::brep
         NotSameParameter,     ///< an edge is not parametrized like its pcurves
         InvalidOptions,       ///< an option out of its range (a degree, a number of samples, an angle of a mesh)
         UnsupportedVersion,   ///< a file written in a newer version of its format than the reader knows
+        Cancelled,            ///< the caller asked the operation to stop (`StopRequested`): the model is left as it was
     };
 
     [[nodiscard]] inline constexpr const char *to_string(BuildErrc c) noexcept
@@ -331,6 +333,54 @@ namespace gbs::brep
         case BuildErrc::NotSameParameter: return "not same parameter";
         case BuildErrc::InvalidOptions: return "invalid options";
         case BuildErrc::UnsupportedVersion: return "unsupported version";
+        case BuildErrc::Cancelled: return "cancelled";
+        }
+        std::unreachable();
+    }
+
+    /**
+     * @brief What a refusal of a blend (`fillet`, `chamfer` and the operations built on them) comes from,
+     * beyond its code (`NonGeneric` mostly): what the user may change, for a message in the user's words.
+     * `Unspecified` for the other failures. The English text of `BuildError::message` stays the detail.
+     */
+    enum class RefusalReason : std::uint8_t
+    {
+        Unspecified,    ///< not a refusal of a blend, or no reason given
+        TooLarge,       ///< the radius or distance is too large for a face next to the edge (a contact runs off its face, a blend wider than a face)
+        Curvature,      ///< the radius exceeds a radius of curvature of a face on the side of the ball (`BuildError::limit`: the largest one that fits)
+        TangentFaces,   ///< the faces of the edge are tangent along it, or nearly
+        PartialChain,   ///< a chain of tangent edges blended in part (blend the whole chain)
+        MixedConvexity, ///< an edge convex in places and concave in others, a mitre or a corner of convex and concave edges
+        Overflow,       ///< the blend rolls over a sharp edge next to it, or cuts through a pocket it cannot fill
+        Vertex,         ///< the blends at a vertex or at an end of their edges do not meet or end as handled
+        Seam,           ///< a contact crossing a seam that cannot be crossed
+        RadiusLaw,      ///< the radius law of a variable fillet (no envelope, a kink, not positive at an end)
+        Approximation,  ///< a curve or a surface of the blend cannot be approximated within the tolerance
+        FaceNotOfEdge,  ///< the face given for the first distance of a chamfer is not a face of the edge
+        InvalidResult,  ///< the result is not a valid solid
+        Unsupported,    ///< a combination of options not handled (a law of rho with a varying radius, a constant chord with a G2 section)
+        Geometry,       ///< another failure of the geometry of the blend (a centre line, a section, an edge to split)
+    };
+
+    [[nodiscard]] inline constexpr const char *to_string(RefusalReason r) noexcept
+    {
+        switch (r)
+        {
+        case RefusalReason::Unspecified: return "unspecified";
+        case RefusalReason::TooLarge: return "too large";
+        case RefusalReason::Curvature: return "curvature";
+        case RefusalReason::TangentFaces: return "tangent faces";
+        case RefusalReason::PartialChain: return "partial chain";
+        case RefusalReason::MixedConvexity: return "mixed convexity";
+        case RefusalReason::Overflow: return "overflow";
+        case RefusalReason::Vertex: return "vertex";
+        case RefusalReason::Seam: return "seam";
+        case RefusalReason::RadiusLaw: return "radius law";
+        case RefusalReason::Approximation: return "approximation";
+        case RefusalReason::FaceNotOfEdge: return "face not of edge";
+        case RefusalReason::InvalidResult: return "invalid result";
+        case RefusalReason::Unsupported: return "unsupported";
+        case RefusalReason::Geometry: return "geometry";
         }
         std::unreachable();
     }
@@ -341,6 +391,8 @@ namespace gbs::brep
         BuildErrc code;
         std::string message;
         std::vector<ShapeId> shapes;
+        RefusalReason reason{};                                     ///< what a refusal of a blend comes from (`Unspecified` otherwise)
+        double limit{std::numeric_limits<double>::quiet_NaN()};     ///< the limit of the size asked, when known (`Curvature`: the largest radius that fits); NaN otherwise
     };
 
     template <typename V>
@@ -359,6 +411,57 @@ namespace gbs::brep
         explicit BuildFailure(BuildError e) : BRepError{std::string(to_string(e.code)) + ": " + e.message}, m_error{std::move(e)} {}
         [[nodiscard]] auto error() const noexcept -> const BuildError & { return m_error; }
     };
+
+    /**
+     * @brief Cooperative stop of a long operation (a boolean, a mesh, the reading of a file, a
+     * sweep, a blend), given in its options as `stop`: the operation calls it between two steps of
+     * its work (two pairs of faces, two faces, two passes of the refinement of a face, two faces of
+     * a file) and, when it returns true, stops there and fails with `BuildErrc::Cancelled`, the
+     * model left as it was. Empty by default: nothing is called, the operation goes to its end.
+     *
+     * It is called from the thread that runs the operation, often (thousands of times a second at
+     * most), so it must be cheap and safe to call while another thread asks for the stop: reading
+     * an atomic flag, or `std::stop_token::stop_requested`
+     * (`opts.stop = [t = source.get_token()] { return t.stop_requested(); }`). Once it has
+     * returned true, it should keep doing so. It should not throw: an exception it throws counts as
+     * a request to stop (the operation fails with `Cancelled`, the model as it was), and is lost.
+     */
+    using StopRequested = std::function<bool()>;
+
+    namespace detail
+    {
+        /// Has the caller of an operation asked it to stop (`StopRequested`)? A callback that throws
+        /// asks it, so that every operation leaves the model as it was.
+        [[nodiscard]] inline bool stop_requested(const StopRequested &stop) noexcept
+        {
+            if (!stop)
+                return false;
+            try
+            {
+                return stop();
+            }
+            catch (...)
+            {
+                return true;
+            }
+        }
+
+        /// The error of the operation `op` stopped on request.
+        [[nodiscard]] inline auto cancelled(std::string_view op) -> BuildError
+        {
+            return BuildError{BuildErrc::Cancelled, std::string{op} + ": stopped on request", {}};
+        }
+
+        /**
+         * A point where the operation `op` may stop: throws `BuildFailure` (`Cancelled`) when its
+         * caller asked for it, for the operation to catch, roll the model back and return.
+         */
+        inline void stop_point(const StopRequested &stop, std::string_view op)
+        {
+            if (stop_requested(stop))
+                throw BuildFailure(cancelled(op));
+        }
+    }
 
     template <std::floating_point T>
     class Model
@@ -396,7 +499,7 @@ namespace gbs::brep
                 return static_cast<std::uint32_t>(items.size() - 1);
             }
             [[nodiscard]] bool is_alive(std::uint32_t i) const noexcept { return i < items.size() && alive[i]; }
-            void erase(std::uint32_t i)
+            void erase(std::uint32_t i) noexcept
             {
                 if (is_alive(i))
                 {
@@ -599,9 +702,10 @@ namespace gbs::brep
 
         // ---- removal --------------------------------------------------------
 
-        /// Marks the entity dead. Other ids stay valid; no cascade.
+        /// Marks the entity dead (nothing if it is already dead, or beyond the tables). Other ids
+        /// stay valid; no cascade. Allocates nothing and does not throw.
         template <ShapeType K>
-        void erase(Id<K> h)
+        void erase(Id<K> h) noexcept
         {
             table<K>().erase(h.index);
             m_names[slot(K)].erase(h.index);
@@ -779,6 +883,23 @@ namespace gbs::brep
         /// Marks every key below `next` as given, as in the model a reader restores
         /// (gbs-io/brep_json.h): newPart() then gives `next` or more, setInstance() accepts them.
         void reservePartKeys(std::uint64_t next) noexcept { m_next_part = std::max(m_next_part, next); }
+
+        /**
+         * Gives back the keys from `next` on, `nextPart()` before an operation that failed once it
+         * has erased what it added (the rollback of `read_step`): newPart() gives `next` again.
+         * Throws when an instance of a living shape still uses one of these keys.
+         */
+        void releasePartKeys(std::uint64_t next)
+        {
+            next = std::max<std::uint64_t>(next, 1);
+            if (next >= m_next_part)
+                return;
+            for (const auto &tbl : m_instances)
+                for (const auto &[i, inst] : tbl)
+                    if (inst.part >= next)
+                        throw BRepError("releasePartKeys: a key is still used by an instance");
+            m_next_part = next;
+        }
 
         /// Records that a shape is an instance of a part, placed by `place`; nullopt removes it.
         void setInstance(const ShapeId &s, std::optional<InstanceOf<T>> inst)

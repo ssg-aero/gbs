@@ -65,6 +65,9 @@ namespace gbs::brep
         T tol{brep_default_tolerance<T>};
         IntersectOptions<T> intersect{};
         bool unify{true}; ///< adjacent faces of the result on one surface merged into one face (`unify_faces`)
+        /// asked between two pairs of faces intersected, two faces split, two faces classified (and
+        /// two solids of the other operand): true stops the operation (`Cancelled`, the model as it was)
+        StopRequested stop{};
     };
 
     /// Operand a face of the result comes from.
@@ -298,13 +301,15 @@ namespace gbs::brep
                     m.erase(v);
         }
 
-        /// Position of a face against the solids of an operand: inside if inside one of them.
+        /// Position of a face against the solids of an operand: inside if inside one of them (the
+        /// stop asked between two solids: `BuildFailure`, `Cancelled`).
         template <std::floating_point T>
-        auto locate(const Model<T> &m, FaceId f, const std::vector<SolidId> &solids, T tol) -> std::optional<Location>
+        auto locate(const Model<T> &m, FaceId f, const std::vector<SolidId> &solids, T tol, const StopRequested &stop = {}) -> std::optional<Location>
         {
             Location r = Location::Out;
             for (auto s : solids)
             {
+                detail::stop_point(stop, "boolean");
                 const auto l = classify(m, f, s, tol);
                 if (!l)
                     return std::nullopt;
@@ -326,6 +331,8 @@ namespace gbs::brep
                  std::size_t first_vertex, detail::ShapeCopier<T> &copy_a, detail::ShapeCopier<T> &copy_b) -> BuildResult<BooleanResult<T>>
         {
             const T tol = opts.tol;
+            auto stopped = [&] { return detail::stop_requested(opts.stop); };
+            auto cancelled = [] { return std::unexpected(detail::cancelled("boolean")); };
             // ---- copies, so that the operands are not modified (one copier each, as `copy_shape`:
             //      an entity shared by both operands copied into each)
             const auto ca = copy_a.copy(a), cb = copy_b.copy(b);
@@ -335,8 +342,11 @@ namespace gbs::brep
             //         border of the common region, its pieces off the other surface intersected with
             //         it only on the patches where they cross it
             SectionOptions<T> so{tol, opts.intersect};
+            so.stop = opts.stop;
+            if (stopped())
+                return cancelled();
             {
-                auto r = split_partial_coincidences(m, ca, cb, tol);
+                auto r = split_partial_coincidences(m, ca, cb, tol, opts.stop);
                 if (!r)
                     return std::unexpected(r.error());
                 so.restricted = std::move(*r);
@@ -390,6 +400,8 @@ namespace gbs::brep
             std::map<std::uint32_t, std::vector<std::uint32_t>> pieces; // of the coincident faces
             for (auto &[index, c] : cuts)
             {
+                if (stopped())
+                    return cancelled();
                 // (an edge shared by two coincident faces of the other operand is imprinted by both)
                 std::vector<FaceCut<T>> unique;
                 for (auto &fc : c)
@@ -435,11 +447,13 @@ namespace gbs::brep
                 for (auto sh : explore<ShellId>(m, shape))
                     for (const auto &fu : m.shell(sh).faces)
                     {
+                        if (stopped())
+                            return cancelled();
                         // a piece of a coincident face lies on a piece of a face it coincides with, within
                         // the confusion radius, beyond the tolerance of the classification
                         const auto c = carriers.find(fu.face.index);
                         const auto on_other = c != carriers.end() ? same_side(m, fu, other_shape, tol, &c->second) : std::nullopt;
-                        const auto where = on_other ? std::optional{Location::On} : locate(m, fu.face, *other, tol);
+                        const auto where = on_other ? std::optional{Location::On} : locate(m, fu.face, *other, tol, opts.stop);
                         if (!where)
                             return fail_non_generic<T>("a face without inside");
                         bool keep{}, flip{};
@@ -482,6 +496,8 @@ namespace gbs::brep
             }
             // ---- 5 bis. faces of one domain unified: the pieces of a face, coplanar or coaxial faces
             //         of both operands, faces split along a seam
+            if (stopped())
+                return cancelled();
             if (opts.unify)
             {
                 std::vector<FaceUse> uses;
@@ -498,6 +514,8 @@ namespace gbs::brep
                 for (const auto &u : uses)
                     kept.push_back({u.face, u.orient, origin.at(u.face.index)});
             }
+            if (stopped())
+                return cancelled();
             std::map<std::uint32_t, std::vector<std::size_t>> by_edge;
             for (std::size_t k = 0; k < kept.size(); ++k)
                 for (auto e : explore<EdgeId>(m, ShapeId{kept[k].face}))
@@ -515,6 +533,8 @@ namespace gbs::brep
             std::vector<std::pair<ShellId, T>> outers, voids;
             for (auto &[r, sh] : shells)
             {
+                if (stopped())
+                    return cancelled();
                 const auto id = m.add(sh);
                 if (!is_closed(m, id))
                     return detail::fail(BuildErrc::ShellNotClosed, "boolean: a shell of the result is open", {id});
@@ -601,6 +621,9 @@ namespace gbs::brep
             if (!r)
             {
                 detail::rollback(m, size);
+                // (a stop seen by a step, the section among them: the stop of the boolean)
+                if (r.error().code == BuildErrc::Cancelled)
+                    return std::unexpected(detail::cancelled("boolean"));
                 return std::unexpected(named(std::move(r.error())));
             }
             return r;
@@ -608,6 +631,8 @@ namespace gbs::brep
         catch (const BuildFailure &e)
         {
             detail::rollback(m, size);
+            if (e.error().code == BuildErrc::Cancelled)
+                return std::unexpected(detail::cancelled("boolean"));
             auto err = named(e.error());
             err.message = "boolean: " + err.message;
             return std::unexpected(std::move(err));
@@ -616,6 +641,11 @@ namespace gbs::brep
         {
             detail::rollback(m, size);
             return fail_non_generic<T>(e.what());
+        }
+        catch (...) // (any other exception goes through, the model as it was)
+        {
+            detail::rollback(m, size);
+            throw;
         }
     }
 
