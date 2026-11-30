@@ -1379,7 +1379,12 @@ the message names the faces to add, set by set. Here one plane of each flank is 
 
 Added to their sets, they give the solid above. This is also the way to find a set from one of
 its faces: give that face, read the faces to add. `BRepError.shapes` holds all the faces to add in
-one tuple, in the order of the message; which set each one goes to is in the message only. A face
+one tuple, those of `faces1` first, then those of the middle, then those of `faces2`, in the
+order of the message, whose form is stable: `add to faces1 FaceId(i), FaceId(j); and to middle
+…; and to faces2 …`. Its `reason` is `partial_chain`. When the sets, completed, would go round a
+loop (not handled yet, below), the refusal says so at once. A contact running off a side given
+in part away from the middle (a band of the flank along the top given alone) is refused as for one
+face, the message naming the faces joined tangentially to that side to add. A face
 of a set that is not joined tangentially to the others (the bottom of the wall given with a flank)
 is refused as `invalid_id`, the face named in `shapes`.
 
@@ -1387,8 +1392,8 @@ is refused as `invalid_id`, the face named in `shapes`.
 end face tangent to both sides is a [rounded end](#rounded-ends). The same wall ending on a half
 cylinder at y = 2: a quarter of a sphere closes the fillet, 13 faces, the volume taken off π r³ / 6
 more, 0.168153364273, within the same tolerances (the end seen from beyond, below). The end face,
-tangent to both flanks, is not part of a set: given with a side, it is refused with the message of
-a middle narrowing to a point (its sides meet there); leave it out.
+tangent to both flanks, is not part of a set: given with a side, it is refused, named, the message
+saying to leave it out.
 
 ```{literalinclude} ../examples/full_round_sets.py
 :start-after: "# [rounded_end]"
@@ -1404,7 +1409,8 @@ a middle narrowing to a point (its sides meet there); leave it out.
 its suction side, its pressure side and the face of its trailing edge each cut at the middle of
 their span, as read from a file in patches: the three cuts are at the same parameter, but the
 contacts of the ball cross them at different stations along the trailing edge, 2.5e-3 and 1.3e-2
-apart. The chain is cut wherever a contact passes to the next face of its set, and each piece is
+apart. The chain is cut wherever a contact passes to the next face of its set (found to the
+precision of the stations, on which side of the edge crossed the contact is), and each piece is
 the full round of three faces: five pieces here, five B-spline faces, not merged. The solid is the
 blade uncut, filleted, within 2e-8 in volume (the approximation of the skins, `approx_tol`):
 
@@ -1456,11 +1462,20 @@ each give, within 1e-12 in volume:
 - a chain round a loop, whose middle or sides are sets (the edge of a thin wall drawn as a
   stadium, its flanks two planes and two half cylinders each), not handled yet: fillet the edges
   of the middle with the sides, at a radius under half its width. With one face on each side,
-  that wall is refused first for its incomplete sets, then, the faces added, for the loop;
-- the same face on both sides with sets of faces, not handled yet: one face on each side and one
-  in the middle (`unify_faces` merges faces that lie on one surface). The same set given twice by
-  mistake gets this message too;
-- an end of the chain in several faces, as for one face: `unify_faces` first.
+  that wall is refused for the loop at once, its sets complete or not;
+- the same faces given as both sides: a message of its own, saying that `faces1` and `faces2` are
+  the faces on either side of the middle, and that a face on both sides (a blade of one patch) in
+  several faces is not handled yet: one face on each side and one in the middle (`unify_faces`
+  merges faces that lie on one surface);
+- an end of the chain in several faces, as for one face: `unify_faces` first;
+- a face of a side along the middle that holds no contact (a band narrower than the ball), or a
+  face of a side holding a contact without reaching the middle (the contact passing onto it and
+  back): the faces named, merge them with the faces of the side next to them (`unify_faces`, faces
+  on one surface);
+- breaks of the middle and of the first side within 100 `tol` of each other along their edge: the
+  faces named, merge the faces on either side of one break (`unify_faces`), or move it further.
+  Breaks of two sets within 100 `tol` of each other elsewhere are taken as one place, built; at 100
+  `tol` within 1 %, refused, saying how far to raise `tol`.
 
 ```{literalinclude} ../examples/full_round_sets.py
 :start-after: "# [ridge]"
@@ -1470,7 +1485,7 @@ each give, within 1e-12 in volume:
 
 `full_round_geometry` takes one face on each side and one in the middle: on a chain, build the
 fillet with `fillet_full_round`. Given one face of each set of the L wall, it refuses, its message
-naming the faces `fillet_full_round` would need.
+saying to give the sets to `fillet_full_round` and naming the faces they would need.
 
 ## Variable chamfers, distance and angle
 
@@ -1606,7 +1621,7 @@ fold is on the other face; with a law, it is on its largest value. 0.49 is built
 | `too_large` | the radius or the distance: a contact runs off its face, the blend is wider than a face next to the edge |
 | `curvature` | the radius: it exceeds a radius of curvature of a face on the side of the ball; `limit` gives the bound |
 | `tangent_faces` | the edge: its faces are tangent along it, or nearly |
-| `partial_chain` | the edges: blend the whole chain of tangent edges |
+| `partial_chain` | the edges: blend the whole chain of tangent edges; a full round on sets of faces: add the faces named to their sets |
 | `mixed_convexity` | the edges: one is convex in places and concave in others, or a mitre or a corner mixes convex and concave edges |
 | `overflow` | the radius: the blend rolls over a sharp edge next to it, or cuts through a pocket it cannot fill |
 | `vertex` | the blends at a vertex or at an end of their edges do not meet or end as handled (setbacks, corners) |
@@ -1623,7 +1638,7 @@ The reasons come with `fillet`, `chamfer` and the operations built on them (`cha
 `fillet_chordal`, the `*_geometry` functions). Every other failure has the reason `unspecified`:
 `empty_input`, `invalid_bounds`, a stop. `fillet_faces` keeps the reasons of the fillets of edges
 it is built on, but its own refusals stay `unspecified`, as every refusal of `fillet_full_round`,
-which has no radius to change. `BRepError.reason` is `None` and `limit` NaN for an error without
+which has no radius to change, but a set given in part (`partial_chain`). `BRepError.reason` is `None` and `limit` NaN for an error without
 a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
 
 ## Limits

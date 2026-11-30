@@ -348,12 +348,12 @@ def verify():
     assert abs(given - exact_volume(m, rounded) - taken_end) < 5e-9
     assert abs(given - exact_volume(m, brep.fillet_full_round(m, rs, *r["r_sets"], tight)) - taken_end) < 2e-10
 
-    # the end face given in a set: refused (as a middle narrowing to a point), built without it
+    # the end face given in a set: refused, naming it, saying to leave it out; built without it
     r_inner, r_top, r_outer = r["r_sets"]
     end = [x for x in brep.explore_faces(m, rs) if x not in r_inner + r_top + r_outer
            and type(m.face(x).surface).__name__ == "CylindricalSurface"]
     code, message, shapes = refusal(brep.fillet_full_round, m, rs, r_inner + end, r_top, r_outer)
-    assert len(end) == 1 and "narrowing to a point" in message and shapes == tuple(r_top), message   # (the middle named)
+    assert len(end) == 1 and "leave it out of faces1" in message and shapes == tuple(end), message
     # a rounded end in two faces: unify_faces first, as for one face
     m3 = brep.Model()
     sp, *sets = l_wall(m3, split_end=True)
@@ -407,12 +407,13 @@ def verify():
     assert "fillet the edges of the middle faces with the sides instead" in message and count() == before
     assert len(r["edges"]) == 2 and brep.check(m, r["ridged"]).ok()
 
-    # refused for now, saying what to do: the same set on both sides; full_round_geometry takes one
-    # face each (its message gives the faces fillet_full_round would need)
+    # refused, saying what to do: the same set on both sides (a message of its own); full_round_geometry
+    # takes one face each (its message says to give the sets to fillet_full_round, the faces named)
     code, message, _ = refusal(brep.fillet_full_round, m, s, inner, top, inner)
-    assert code == brep.BuildErrc.non_generic_configuration and "the same face on both sides with sets of faces" in message
+    assert code == brep.BuildErrc.non_generic_configuration and "the same faces given as both sides" in message
     code, message, shapes = refusal(brep.full_round_geometry, m, s, inner[0], top[0], outer[0])
-    assert message.startswith("brep: non-generic configuration: full_round_geometry:") and "add to faces1" in message
+    assert message.startswith("brep: non-generic configuration: full_round_geometry:") and "add to faces1" not in message
+    assert "give the sets of faces to fillet_full_round" in message and set(shapes) == set(inner[1:] + outer[1:]), message
     assert count() == before
 
 
