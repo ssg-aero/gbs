@@ -13,10 +13,10 @@ namespace gbs
         CurveTrimmed(const std::shared_ptr<Curve<T, dim>> &p_crv, T u1, T u2) : p_crv_{p_crv}, bounds_{u1,u2} {}
         virtual auto value(T u, size_t d = 0) const -> std::array<T, dim> override
         {
-            if (u < this->bounds()[0] - knot_eps<T>|| u > this->bounds()[1] + knot_eps<T>)
-            {
+            if (const auto w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]))
+                u = *w;
+            else
                 throw OutOfBoundsCurveEval(u,this->bounds());
-            }
             return p_crv_->value(u,d);
         }
         virtual auto bounds() const -> std::array<T, 2> override

@@ -78,6 +78,20 @@ if ( MSVC )
         SET_OUT_DIR(tests_doc_geometry_examples ${CMAKE_BINARY_DIR})
 endif ( MSVC )
 
+# the bounds of the evaluation of a parameter, also with fast floating point: a refusal must not rest on a
+# NaN or an infinity that the optimizer may fold away (tests_parameter_bounds.cpp; GBS_TEST_FAST_MATH
+# leaves out the assertions that make or test a NaN or an infinity, which that build may assume away)
+add_executable(tests_parameter_bounds_fast_math tests_parameter_bounds.cpp)
+target_link_libraries(tests_parameter_bounds_fast_math PRIVATE gbs_testing Eigen3::Eigen TBB::tbb ${GBS_MODULES})
+target_compile_definitions(tests_parameter_bounds_fast_math PRIVATE GBS_TESTS_IN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/in" GBS_TEST_FAST_MATH)
+if(MSVC)
+        target_compile_options(tests_parameter_bounds_fast_math PRIVATE /fp:fast)
+        SET_OUT_DIR(tests_parameter_bounds_fast_math ${CMAKE_BINARY_DIR})
+else()
+        target_compile_options(tests_parameter_bounds_fast_math PRIVATE -ffast-math)
+endif()
+doctest_discover_tests(tests_parameter_bounds_fast_math TEST_SUFFIX " (fast math)")
+
 # the macros it defines must come before every header, the precompiled ones too
 set_source_files_properties(tests_system_macros.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 

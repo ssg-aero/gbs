@@ -293,7 +293,7 @@ namespace gbs::brep
         NotSameParameter,     ///< an edge is not parametrized like its pcurves
         InvalidOptions,       ///< an option out of its range (a degree, a number of samples, an angle of a mesh)
         UnsupportedVersion,   ///< a file written in a newer version of its format than the reader knows
-        Cancelled,            ///< the caller asked the operation to stop (`StopRequested`): the model is left as it was
+        Cancelled,            ///< the caller asked the operation to stop (`StopRequested`): the model is left as it was (`StopRequested`: its live entities, not `brep::equal`)
     };
 
     [[nodiscard]] inline constexpr const char *to_string(BuildErrc c) noexcept
@@ -346,8 +346,8 @@ namespace gbs::brep
     enum class RefusalReason : std::uint8_t
     {
         Unspecified,    ///< not a refusal of a blend, or no reason given
-        TooLarge,       ///< the radius or distance is too large for a face next to the edge (a contact runs off its face, a blend wider than a face)
-        Curvature,      ///< the radius exceeds a radius of curvature of a face on the side of the ball (`BuildError::limit`: the largest one that fits)
+        TooLarge,       ///< the radius or distance is too large for a face next to the edge (a contact runs off its face, a blend wider than a face, the contact of a chamfer folding past the centre of curvature of its edge: `BuildError::limit` then)
+        Curvature,      ///< the radius exceeds a radius of curvature of a face on the side of the ball (`BuildError::limit`: the radius it must stay strictly below)
         TangentFaces,   ///< the faces of the edge are tangent along it, or nearly
         PartialChain,   ///< a chain of tangent edges blended in part (blend the whole chain)
         MixedConvexity, ///< an edge convex in places and concave in others, a mitre or a corner of convex and concave edges
@@ -392,7 +392,14 @@ namespace gbs::brep
         std::string message;
         std::vector<ShapeId> shapes;
         RefusalReason reason{};                                     ///< what a refusal of a blend comes from (`Unspecified` otherwise)
-        double limit{std::numeric_limits<double>::quiet_NaN()};     ///< the limit of the size asked, when known (`Curvature`: the largest radius that fits); NaN otherwise
+        /// The limit of the size asked, when known; NaN otherwise. Exclusive: a size strictly below
+        /// it may be built, the limit itself is refused (often for another reason: a fillet at the
+        /// radius of curvature of a face, `TooLarge`). A bound, not a promise: exact on a primitive,
+        /// read on the most curved point elsewhere; an application proposing the largest size takes
+        /// a margin (0.999 of it). `Curvature`: the radius; `TooLarge` for a chamfer whose contact
+        /// folds past the centre of curvature of its edge: the distance (the largest of a law, the
+        /// first distance of a chamfer at an angle, the distance on the face named otherwise).
+        double limit{std::numeric_limits<double>::quiet_NaN()};
     };
 
     template <typename V>
@@ -425,6 +432,11 @@ namespace gbs::brep
      * (`opts.stop = [t = source.get_token()] { return t.stop_requested(); }`). Once it has
      * returned true, it should keep doing so. It should not throw: an exception it throws counts as
      * a request to stop (the operation fails with `Cancelled`, the model as it was), and is lost.
+     *
+     * "The model as it was", after a stop as after any failure: the same live entities, equal to
+     * those before the call; the tables keep the entries the operation added and erased (dead), so
+     * `brep::equal` to a copy taken before the call is false until `Model::compact()` is called on
+     * both (or the ids beyond the former sizes ignored).
      */
     using StopRequested = std::function<bool()>;
 

@@ -2581,6 +2581,14 @@ namespace gbs::brep
      * sets of faces of `fillet_faces` are not handled yet); the same face on both sides (a blade
      * of one patch) is split between its two edges with the middle face and merged again. A middle
      * face round a loop (the rim of a disc, the bottom of a groove round a shaft) has no end face.
+     * Round a loop whose two sides close across seams that the contacts cross at different stations
+     * (the end of a tube whose walls have their seams turned; PR 5: `brep8_pr05_full_round_seam.md`),
+     * the loop starts where the contact of the first side (`faces1`) crosses its seam and the seam of
+     * the second side is moved there on the copy, that side built again on it (`full_round_geometry`,
+     * without a copy, refuses such seams). The second side must then be a band between its edge with
+     * the middle face and one other closed edge: otherwise refused (`NonGeneric`, naming it, "not a
+     * band"), advising to give it first when the first side is a band (its seam is then the one
+     * moved), to align the seams of the sides otherwise.
      *
      * Refused (`InvalidId`): a side or the middle empty, a face dead or not of the solid, a face
      * both a side and the middle, a middle face with no edge with a side. `InvalidBounds`: a

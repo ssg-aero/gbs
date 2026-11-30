@@ -1064,8 +1064,12 @@ namespace gbs::brep
                     if (!section_detail::boxes_overlap(boxes[i], boxes[j]) || std::ranges::any_of(fv[i], [&](std::uint32_t v) { return fv[j].contains(v); }))
                         continue;
                     const auto r = section(m, ShapeId{nf[i]}, ShapeId{nf[j]}, sopt);
-                    const bool meet = r && (!r->edges.empty() || !r->points.empty() || !r->coincident.empty() || !r->boundary_edges.empty());
                     detail::rollback(m, built);
+                    // (a section refused is not a section found empty: the offset is not known to be valid)
+                    if (!r)
+                        refuse<T>("the self-intersection of the offset cannot be checked: " + r.error().message,
+                                  {source(ShapeId{nf[i]}), source(ShapeId{nf[j]})});
+                    const bool meet = !r->edges.empty() || !r->points.empty() || !r->coincident.empty() || !r->boundary_edges.empty();
                     if (meet)
                         refuse<T>("the offset intersects itself", {source(ShapeId{nf[i]}), source(ShapeId{nf[j]})});
                 }
@@ -1100,7 +1104,8 @@ namespace gbs::brep
      * @brief The solid `s` offset by `d` along its outward normal (d > 0 grows it, d < 0 shrinks
      * it), with sharp joints: each face on its offset surface, each sharp edge the intersection
      * of the offsets of its faces, continued past the faces as needed (`thick.h`). The solid is
-     * not modified; on failure the model is left as it was.
+     * not modified; on failure the model is left as it was. Refused as `boolean` (`EdgeOffSurface`,
+     * naming the face): a face whose boundary runs beyond the bounds of its surface.
      */
     template <std::floating_point T>
     [[nodiscard]] auto offset_solid(Model<T> &m, SolidId s, std::type_identity_t<T> d, const OffsetOptions<T> &o = {}) -> BuildResult<SolidId>
@@ -1111,6 +1116,9 @@ namespace gbs::brep
             return detail::fail(BuildErrc::InvalidBounds, "offset_solid: a tolerance not positive or a distance not finite", {s});
         if (std::abs(d) <= o.tol)
             return detail::fail(BuildErrc::InvalidBounds, "offset_solid: a distance within the tolerance", {s});
+        // (a face beyond the box of its surface: its offset would be cut to the box, the joints missed)
+        if (auto err = section_detail::refuse_beyond_bounds(m, {ShapeId{s}}, "offset_solid"))
+            return std::unexpected(std::move(*err));
         return thick_detail::guarded(m, "offset_solid", [&] { return BuildResult<SolidId>{thick_detail::offset_faces(m, s, [d](FaceId) { return d; }, o)}; });
     }
 
@@ -1119,7 +1127,7 @@ namespace gbs::brep
      * `s` minus its offset by -t, the removed faces offset by 0 (`cut`; they lie on the faces of
      * `s`, and the boolean of coincident faces opens the shell there). A negative t grows outward:
      * the offset by |t| minus `s`. Without a removed face, a closed hollow solid. On failure the
-     * model is left as it was.
+     * model is left as it was. Refused as `offset_solid` for a face beyond the bounds of its surface.
      */
     template <std::floating_point T>
     [[nodiscard]] auto make_thick(Model<T> &m, SolidId s, std::span<const FaceId> removed, std::type_identity_t<T> t, const OffsetOptions<T> &o = {})
@@ -1131,6 +1139,8 @@ namespace gbs::brep
             return detail::fail(BuildErrc::InvalidBounds, "make_thick: a tolerance not positive or a thickness not finite", {s});
         if (std::abs(t) <= o.tol)
             return detail::fail(BuildErrc::InvalidBounds, "make_thick: a thickness within the tolerance", {s});
+        if (auto err = section_detail::refuse_beyond_bounds(m, {ShapeId{s}}, "make_thick"))
+            return std::unexpected(std::move(*err));
         const auto faces = explore<FaceId>(m, ShapeId{s});
         for (auto f : removed)
             if (!std::ranges::contains(faces, f))

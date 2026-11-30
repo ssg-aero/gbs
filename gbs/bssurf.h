@@ -821,9 +821,13 @@ namespace gbs
 
         virtual auto derivatives(T u, T v, size_t nu, size_t nv, std::array<T, dim>* SKL) const -> void override
         {
-            if (u < m_bounds[0] - knot_eps<T> || u > m_bounds[1] + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(u, m_bounds[0], m_bounds[1]))
+                u = *w;
+            else
                 throw OutOfBoundsSurfaceUEval<T>(u, this->boundsU());
-            if (v < m_bounds[2] - knot_eps<T> || v > m_bounds[3] + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(v, m_bounds[2], m_bounds[3]))
+                v = *w;
+            else
                 throw OutOfBoundsSurfaceVEval<T>(v, this->boundsV());
             if constexpr (rational)
                 // A4.4 quotient rule on the weighted (dim+1) poles; one A2.3 pass
@@ -1061,7 +1065,9 @@ namespace gbs
         auto isoU(T u) const
         {
             auto [u1, u2, v1, v2] = this->bounds();
-            if (u < u1 - knot_eps<T> || u > u2 + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(u, u1, u2)) // (as `value`: a few ulps past a bound, on it)
+                u = *w;
+            else
                 throw OutOfBoundsSurfaceIsoU<T>(u,{u1, u2});
             // Proceed knot insertion on a copy, using forward declaration
             using srfType = typename std::conditional<rational, BSSurfaceRational<T,dim>, BSSurface<T,dim>>::type;
@@ -1082,7 +1088,9 @@ namespace gbs
         auto isoV(T v) const
         {
             auto [u1, u2, v1, v2] = this->bounds();
-            if (v < v1 - knot_eps<T> || v > v2 + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(v, v1, v2))
+                v = *w;
+            else
                 throw OutOfBoundsSurfaceIsoV<T>(v,{v1, v2});
             // Proceed knot insertion on a copy, using forward declaration
             using srfType = typename std::conditional<rational, BSSurfaceRational<T,dim>, BSSurface<T,dim>>::type;
@@ -1101,9 +1109,13 @@ namespace gbs
         BSSurface(const BSSurfaceGeneral<T, dim, false> &s)  : BSSurfaceGeneral<T, dim, false>{s} {}
         virtual auto value(T u, T v, size_t du = 0, size_t dv = 0) const -> std::array<T, dim> override
         {
-            if (u < this->bounds()[0] - knot_eps<T> || u > this->bounds()[1] + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]))
+                u = *w;
+            else
                 throw OutOfBoundsSurfaceUEval<T>(u,this->boundsU());
-            if (v < this->bounds()[2] - knot_eps<T> || v > this->bounds()[3] + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(v, this->bounds()[2], this->bounds()[3]))
+                v = *w;
+            else
                 throw OutOfBoundsSurfaceVEval<T>(v,this->boundsV());
 
             return eval_value_decasteljau(u, v, this->knotsFlatsU(), this->knotsFlatsV(), this->poles(), this->degreeU(), this->degreeV(), du, dv);
@@ -1132,9 +1144,13 @@ namespace gbs
                         size_t degV) : BSSurfaceGeneral<T, dim, true>{merge_weights(poles, weights), flat_knots(knotsU, multsU), flat_knots(knotsV, multsV), degU, degV} {}
         virtual auto value(T u, T v, size_t du = 0, size_t dv = 0) const -> std::array<T, dim> override
         {
-            if (u < this->bounds()[0] - knot_eps<T> || u > this->bounds()[1] + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(u, this->bounds()[0], this->bounds()[1]))
+                u = *w;
+            else
                 throw OutOfBoundsSurfaceUEval<T>(u,this->boundsU());
-            if (v < this->bounds()[2] - knot_eps<T> || v > this->bounds()[3] + knot_eps<T>)
+            if (const auto w = onto_parameter_bounds(v, this->bounds()[2], this->bounds()[3]))
+                v = *w;
+            else
                 throw OutOfBoundsSurfaceVEval<T>(v,this->boundsV());
 
             if (du == 0 && dv == 0)

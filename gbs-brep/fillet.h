@@ -3502,10 +3502,20 @@ namespace gbs::brep
          * toward the face), the move of the edge brought onto the tangent plane, the step halved
          * where it does not converge; interpolated (cubic); n doubled from 8 until the pcurve is
          * within `acc` of the feet at the middles, which are then the new stations.
+         *
+         * With `asked` (the distance whose limit a refusal gives; NaN: not checked), the contact
+         * of a chamfer must run along the edge, not fold past the centre of curvature of the edge
+         * on the side of the face (the top circle of a post chamfered by its radius or more: the
+         * contact on the disc would shrink to its centre, then come back on the far side). At a
+         * station t, the contact C moves along the edge e at the rate r = 1 - (C - e) . e'' / |e'|^2
+         * of the edge (C - e normal to e'); r <= 1e-6 at a station of the edge is refused,
+         * `TooLarge`, with the limit `asked` / (1 - r) at the station of the smallest r: the
+         * distances scaled by l give r = 1 - l (1 - r) (exact on a plane, a bound elsewhere).
          */
         template <std::floating_point T>
         auto contact_pcurve(const Side<T> &sd, const Surface<T, 3> &s, const Curve<T, 3> &e, const Edge<T> &ed, T lo, T hi,
-                            const std::function<T(T)> &dist, T acc, T tol, const std::string &op, EdgeId eid) -> std::shared_ptr<Curve<T, 2>>
+                            const std::function<T(T)> &dist, T acc, T tol, const std::string &op, EdgeId eid,
+                            T asked = std::numeric_limits<T>::quiet_NaN()) -> std::shared_ptr<Curve<T, 2>>
         {
             // the seed: the pcurve of the edge at its middle moved by d along the face, away from it
             const T tm = (ed.u1 + ed.u2) / T(2), d = dist(tm);
@@ -3581,7 +3591,29 @@ namespace gbs::brep
                     dev = std::max(dev, norm(s.value(y[0], y[1]) - s.value(mid[i][0], mid[i][1])));
                 }
                 if (dev <= acc)
+                {
+                    if (!std::isnan(asked))
+                    {
+                        // the rate of the contact along the edge, at the stations of the edge
+                        T worst = std::numeric_limits<T>::infinity();
+                        auto rate = [&](T x, const point<T, 2> &q) {
+                            if (x < ed.u1 - T(1e-9) * (ed.u2 - ed.u1) || x > ed.u2 + T(1e-9) * (ed.u2 - ed.u1))
+                                return;
+                            const auto d1 = e.value(x, 1), d2 = e.value(x, 2);
+                            worst = std::min(worst, T(1) - ((s.value(q[0], q[1]) - e.value(x)) * d2) / (d1 * d1));
+                        };
+                        for (std::size_t i = 0; i <= n; ++i)
+                            rate(t[i], uv[i]);
+                        for (std::size_t i = 0; i < n; ++i)
+                            rate(tt[i], mid[i]);
+                        if (!(worst > T(1e-6)))
+                            refuse<T>(BuildErrc::NonGeneric, RefusalReason::TooLarge, op,
+                                      "the contact on a face folds past the centre of curvature of the edge (the distance is not below the radius of "
+                                      "curvature of the edge in that face)",
+                                      {eid, sd.face}, asked / (T(1) - worst));
+                    }
                     return pc;
+                }
                 if (2 * n > 4096)
                     break;
                 std::vector<T> t2(2 * n + 1);
@@ -3602,7 +3634,7 @@ namespace gbs::brep
         auto contact_pcurve(const Side<T> &sd, const Surface<T, 3> &s, const Curve<T, 3> &e, const Edge<T> &ed, T lo, T hi, T d, T acc, T tol,
                             const std::string &op, EdgeId eid) -> std::shared_ptr<Curve<T, 2>>
         {
-            return contact_pcurve(sd, s, e, ed, lo, hi, std::function<T(T)>{[d](T) { return d; }}, acc, tol, op, eid);
+            return contact_pcurve(sd, s, e, ed, lo, hi, std::function<T(T)>{[d](T) { return d; }}, acc, tol, op, eid, d);
         }
 
         /// The circle through p, q, w: centre, unit normal, radius; nullopt for aligned points.
@@ -3981,10 +4013,12 @@ namespace gbs::brep
             }
             const T acc = std::min(o.approx_tol, io_tol);
             std::array<std::vector<BSCurve<T, 2>>, 2> parts; // the pcurve of each contact piece by piece
-            auto contact = [&](std::size_t k, const std::function<T(T)> &dist) -> std::shared_ptr<Curve<T, 2>> {
+            // (`asked`: the distance a refusal for a contact folding past the centre of curvature of
+            // the edge gives the limit of, the largest of its law: d1 for a chamfer at an angle)
+            auto contact = [&](std::size_t k, const std::function<T(T)> &dist, T asked) -> std::shared_ptr<Curve<T, 2>> {
                 for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
                 {
-                    const auto pc = contact_pcurve(st.sides[k], *sup[k], *rb.spine, ed, cuts[i], cuts[i + 1], dist, acc, tol, op, eid);
+                    const auto pc = contact_pcurve(st.sides[k], *sup[k], *rb.spine, ed, cuts[i], cuts[i + 1], dist, acc, tol, op, eid, asked);
                     parts[k].push_back(*std::dynamic_pointer_cast<BSCurve<T, 2>>(pc));
                 }
                 return std::make_shared<BSCurve<T, 2>>(parts[k].size() == 1 ? parts[k].front() : joined(parts[k]));
@@ -3997,9 +4031,9 @@ namespace gbs::brep
                 ct.curve = std::make_shared<CurveOnSurface<T, 3>>(ct.pcurve, ct.support);
                 check_on_face(m, st.sides[k], *ct.pcurve, ed, ed.u1, ed.u2, tol, op, eid);
             };
-            set_contact(0, contact(0, D1.d));
+            set_contact(0, contact(0, D1.d, D1.dmax));
             if (D2)
-                set_contact(1, contact(1, D2->d));
+                set_contact(1, contact(1, D2->d, D2->dmax));
             else
             {
                 // the other distance: where the line at the angle from the tangent plane of the
@@ -4057,7 +4091,7 @@ namespace gbs::brep
                     (*found)[t] = {x[0], x[1], x[2]};
                     return norm(p1 + x[0] * dir - e);
                 };
-                set_contact(1, contact(1, d2));
+                set_contact(1, contact(1, d2, D1.dmax));
             }
             if (cuts.size() == 2)
             {
