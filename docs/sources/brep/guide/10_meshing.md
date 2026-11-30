@@ -50,6 +50,10 @@ platform or compiler may give a few triangles more or fewer.
 | `max_points` | 200000 | most points of a face; beyond, the refinement of the face stops and the face is listed in `Mesh.incomplete` |
 | `min_angle` | 20° (in radians) | triangles whose smallest angle is under it are refined, the angle measured in the scaled parameter space of the face; 0 is none |
 
+In C++, `MeshOptions::stop` stops a long mesh on request, between two faces and two passes of the
+refinement of a face (`Cancelled`; see [Stopping a long operation](12_cpp.md#stopping-a-long-operation));
+it is not exposed in Python.
+
 The default deflection is relative to the whole shape: 1e-3 of the diagonal of
 `exact_bounding_box(model, shape, tol=1e-6)`, the extrema of each coordinate along the edges and
 inside the faces, sampled then refined by Brent's method:
@@ -78,10 +82,10 @@ triangles against the surface; a face stopped at `max_points` is listed in `inco
 not in `folded`.
 
 `min_angle` keeps the triangles from getting too thin. It costs triangles on the faces that need
-few: a cone at a deflection of 1e-2 has 2568 triangles with the default 20°, and 64 without it. Its
-side is the exact fan from its apex to its base circle either way (32 triangles); the rest is on
-its base, a disc of revolution with its pole at the centre, filled with triangles of 20° or more
-instead of a fan. At a deflection of 6e-3 the same cone has 524 triangles (see [Limits](#limits)).
+few: a cone at a deflection of 1e-2 has 84 triangles with the default 20°, and 62 without it. Its
+side is the exact fan from its apex to its base circle either way (32 triangles); its base, a
+planar disc, gets 52 triangles of 20° or more with points inside, against 30 thin triangles
+across the polygon of its circle without it.
 
 ```{literalinclude} ../examples/meshing.py
 :pyobject: cone
@@ -94,7 +98,7 @@ instead of a fan. At a deflection of 6e-3 the same cone has 524 triangles (see [
 ```
 
 ```{image} ../images/me_cone.png
-:alt: Two cones at a deflection of 1e-2 seen from below: on the left, with the smallest angle of 20 degrees, the base filled with small triangles, crowded along the radius of its seam; on the right, without it, the base a fan from its centre; the side a fan from the apex in both
+:alt: Two cones at a deflection of 1e-2 seen from below: on the left, with the smallest angle of 20 degrees, the base filled with triangles of fair shape round a few inner points; on the right, without it, the base cut by long thin triangles across the polygon of its circle; the side a fan from the apex in both
 ```
 
 ## The mesh
@@ -287,10 +291,10 @@ check it first (see [Checking and editing](04_checking_and_editing.md)).
   until every face along it accepts its segments as sides of its triangles (see
   [the architecture](../architecture/meshing.md#edges-cut-once-shared)). A face that narrows
   between two of its own edges (a thin slot) can still see the chord of one edge cross the other.
-- **The count of triangles is not always monotone in the deflection**: the cone of
-  [Options](#options), meshed at 25 deflections from 2e-3 to 3e-2, has 524 triangles at 6e-3 and
-  2658 at 7e-3, most of them on its flat base of revolution, the mesh complete and not folded each
-  time.
+- **The count of triangles is not always monotone in the deflection**: up to 2.21 times more
+  triangles at a coarser deflection on the NASA Rotor 37 compressor of the design note
+  `brep3_mesh_convergence.md` (§ 5.3). The cone of [Options](#options), whose base is a planar
+  disc, is monotone: 208, 84 and 32 triangles over 25 deflections from 2e-3 to 3e-2.
 - **`min_angle` costs triangles**: on a cylinder and a cone, the default 20° gives two to three
   times the triangles of OpenCascade at the same deflection (424 against 212 on a cylinder; 252
   without it).

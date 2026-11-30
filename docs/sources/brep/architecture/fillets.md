@@ -112,6 +112,11 @@ circles; a ruled B-spline otherwise.
   6.216), and the STEP writer also writes any cone of negative angle as the same cone of positive
   angle (`brep4_pr06_fillet_topology.md` § 4.7).
 
+One reference face per edge: `chamfer(m, s, edges, faces, d1, d2)` takes `faces[i]` for
+`edges[i]`, so that edges without a common face are chamfered in one call; the overload with one
+face for all the edges stays (design note `brep_blend_gui_needs.md` § 4). Each edge is the
+chamfer of its own reference face; the rest of the topology is unchanged.
+
 ### Variable chamfers, distance and angle
 
 The chamfers whose distances follow laws (`BlendLaw`, which `RadiusLaw` becomes, kept as an alias), and the
@@ -161,6 +166,20 @@ Decisions and their reasons:
 - **Edge tolerances raised to those of the faces.** After a boolean, a face can be looser than
   `tol`; contacts created at `tol` broke the order edge ≥ face that `check` demands
   (`brep4_pr07_fillet_corners.md` § 4.5).
+- **Contacts ending on the boundary of a B-spline face.** The contacts and end curves are made on
+  the faces continued; where they end off the boundary of a B-spline face, the pcurves are
+  trimmed to their edges and their poles brought onto the bounds when the curve so moved stays
+  within 100 `tol` of the edge (the reach a blend accepts at its ends), the edge as loose as the
+  move. `check` and the tolerances of the new edges take the surface on its bounds within 1e-5 of
+  their range. Seven of the fourteen edges of `occt_loft.stp` failed there with *Surface U eval
+  out of bounds* (`brep_blend_gui_needs.md` § 2).
+- **A reason with each refusal.** The refusals of the blends carry a `RefusalReason` beside their
+  code, set where each refusal is made, and for a radius beyond a radius of curvature the limit:
+  the radius at which the offset of a face folds, read on the margins of the offsets searched
+  anyway, so that the refusal costs what a fillet built does (`brep_blend_gui_needs.md` § 3).
+- **Stopped on request.** `FilletOptions::stop` is asked between two edges blended and between the
+  stages of `fillet` and `chamfer`; when it returns true the copy is erased and the operation
+  fails with `Cancelled` (`brep_cooperative_stop.md`).
 
 ## Corners
 
@@ -709,7 +728,16 @@ face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida,
    groove). The geometry is not extended; the loop starts at the vertex of the guide and closes,
    the balls at both ends compared within 10 `tol`. Where the contact of a side closed by a seam
    (a B-spline closed but not periodic) crosses it, the loop starts there, the guide read beyond
-   its vertex; two sides whose contacts cross their seams at different stations are refused.
+   its vertex. Where the contacts of the two sides cross their seams at different stations, the
+   loop starts where the contact of the first side crosses its seam, and the seam of the second
+   side is moved there on the copy: a primitive is put on another turn of its box, a closed
+   B-spline split at the new seam and joined the other way round (exact), a B-spline closing in v
+   moved transposed; the side is built again on it, its pcurves projected, and its other closed
+   edge restarted at the new seam, its curve and pcurves exact. Seams apart by less than the
+   tolerance take the path of aligned seams. The side moved must be a band between its edge with
+   M and one other closed edge; otherwise the refusal advises to give it first when the other
+   side is a band, to align the seams otherwise (design note `brep8_pr05_full_round_seam.md`).
+   `full_round_geometry`, which has no copy to change, still refuses such seams.
    The topology is that of a closed edge on the reduced copy. The use of the guide by F₂ on the
    copy is the use of F₂ for its edge with M, reversed if the guide runs against it, not the use
    by M: the bottom of a disc is reversed in its shell and its rim is not, and taken from M the
@@ -748,7 +776,10 @@ within 5.4e-10 of Pappus in 16 orientations of its faces in the shell and both o
 sides; the end of a tube within 2e-10; the groove of a shaft within 1.4e-10 (1.6e-11 with the
 sides swapped); a curved rib, exact torus, within 2.7e-15; a hairpin narrowing to 0.004 accepted;
 the edge of a fin 0.004 thick round the seam of its trailing edge, a smooth skin 4.8e-6 from
-the sections. The straight rib takes 6 to 9 ms with the new march instead of 2.
+the sections. The straight rib takes 6 to 9 ms with the new march instead of 2. Seams at
+different places (#268): the end of a tube whose seams are a quarter of a turn apart gives the
+solid of aligned seams; OpenCascade, the ring fused with the torus, within 1e-8. The guide checks
+it at four angles between the seams, in both orders, within 1e-9 of Pappus (`full_round.py`).
 
 ## Known limits
 
@@ -766,7 +797,8 @@ that target.
 | Full round fillets, to come: several faces on a side or in the middle (a chain of guides); the rounded end of a rib, its end face tangent to the flanks | Below the target: CATIA and SolidWorks take sets of faces, and end a rounded rib in a quarter of a sphere | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 points 4, 11 |
 | Full round fillets, refused by nature: a middle face ending in a point or in a prow (several faces at an end), where the radius tends to zero | `fillet_faces` takes a face ending in a point | `brep8_pr03_full_round.md` § 9 point 4 |
 | Full round fillets, refused for now and worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides whose edges with the middle face are not isoparametric in one direction, whose cut does not cross its contour exactly twice, or that closes across a seam | Below the target | `brep8_pr03_full_round.md` § 9 points 4, 10 |
-| Full round fillets: the arc of circle only (no conic or G2 section); a guide that kinks refused (round the kink or split the middle face first); two closed sides whose seams the contacts of a loop cross at different stations refused (align the seams) | Below the target | `brep8_pr03_full_round.md` § 9 point 12; `brep8_pr04_full_round_loops.md` § 3.1, § 3.2 |
+| Full round fillets: the arc of circle only (no conic or G2 section); a guide that kinks refused (round the kink or split the middle face first) | Below the target | `brep8_pr03_full_round.md` § 9 point 12; `brep8_pr04_full_round_loops.md` § 3.1 |
+| Full round fillets round a loop whose sides have their seams at different stations: the side whose seam moves must be a band between its edge with the middle face and one other closed edge, a primitive or a B-spline closing over its box, its other closed edge on a curve that can start elsewhere; `full_round_geometry` refuses every such loop | Below the target | `brep8_pr05_full_round_seam.md` |
 | `fillet_faces` over a strip on the far side: a dovetail groove is refused with the message of an invalid copy, which does not name the cause | The message below the target | `brep_face_blend_far_side.md` § 1, § 5 |
 | A chain of tangent edges blended in part is refused, not completed | Below the target: CATIA and SolidWorks complete it | `brep4_pr06_fillet_topology.md` § 9 point 3 |
 | Vertex blends tangent (G1) only: curvature 14.3 on the side of the corner (0.5, 0.7, 0.9), 3.75 inside | Below the target: curvature continuity is an option of CATIA | `brep6_pr03_vertex_blends.md` § 8, `brep_palier6_vertex_blends.md` § 0 |
@@ -785,7 +817,7 @@ that target.
 | An edge with a kink (G0, the closure of the blade root) gives a thin lune (3.4e-5 wide) rather than a blend at the scale of the tolerance | Not compared | `brep5_pr02_variable_topology.md` § 7 |
 | A linear law continued with its slope can fall to zero past a vertex: refused; a smaller `extension` avoids it | Not compared | `brep5_pr01_variable_geometry.md` § 5 |
 | A setback assumes the parameter of the fillet follows that of the edge (true of the fillets of stages 4 and 5) | Not compared | `brep6_pr03_vertex_blends.md` § 8 |
-| The reference face of an unequal chamfer is the same for every edge | Below OpenCascade, which takes one face per edge | `brep4_pr06_fillet_topology.md` § 9 point 1 |
+| The reason of a refusal (`RefusalReason`, `BuildError::limit`) is set by the blends of edges only; `fillet_faces` itself and `fillet_full_round` give `Unspecified`. The limit is known for a radius beyond a radius of curvature only | Below the target | `brep_blend_gui_needs.md` § 3 |
 | `angular_tol` cannot go much below 1e-6: the normal of the approximated fillets reaches a plateau there | Not compared | `brep4_pr05_fillet_geometry.md` § 4.4; measured by `fillets.py` |
 | `fill_n_sided`: the least bending energy is not the sphere (4 to 8 % on an octant without a guide sphere); precision limited to a few 1e-6 by the weight of the sides; regular domain, slow near corners whose angles differ from it; a hole not convex at a corner refused | Not compared | `brep6_pr02_nsided.md` § 8, `gbs/nsided.h` |
 | Python: `FilletOptions.intersect` and `BlendLune.deviation` are not exposed | Python only | `python/gbsBindBrepOps.cpp` |

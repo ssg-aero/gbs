@@ -437,7 +437,7 @@ The five elementary solids are planar faces swept: `make_prism` extrudes a face 
 The sweeps keep the elementary surfaces: the side of the cylinder is a `CylindricalSurface`, the
 sphere a `SphericalSurface`, the torus a `ToroidalSurface`, the side of the cone a
 `ConicalSurface`. The base of the cone, the revolution of a segment normal to the axis, is a
-rational B-spline surface. The volumes are those of the formulas within 1e-7; the cylinder is the
+`Plane`, as the disks of the cylinder. The volumes are those of the formulas within 1e-7; the cylinder is the
 farthest (6e-8), its disks being bounded by projected pcurves. Sweeps have their own chapter:
 [Sweeps](05_sweeps.md).
 

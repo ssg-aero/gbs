@@ -825,7 +825,10 @@ def verify():
         assert counts(m7) == before
     assert m7.name(f1) == ""
     # the codes and issues of the tables
-    assert len(brep.BuildErrc.__members__) == 33 and len(brep.Issue.__members__) == 25
+    assert len(brep.BuildErrc.__members__) == 34 and len(brep.Issue.__members__) == 25
+    assert brep.BuildErrc.cancelled.value == 33 and len(brep.RefusalReason.__members__) == 15
+    # an error without a code has no reason either; the limit is NaN by default
+    assert brep.BRepError.reason is None and math.isnan(brep.BRepError.limit)
     # classify: a Location, never a BuildResult; classify_face gives None for a face without inside
     m8 = brep.Model()
     d8 = brep.cut(m8, plate(m8, 4.0, 3.0, 0.5), cylinder(m8, [2.0, 1.5, -0.5], 0.6, 1.5)).solids[0]

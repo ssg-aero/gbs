@@ -134,10 +134,17 @@ self-intersection of wires (`BRepCheck_Wire`) and the intersections between face
 
 In C++, the builders and operations return a `BuildResult`, a `std::expected` holding the result or
 a `BuildError` (a code, a message and the entities involved). In Python, every failure raises
-`brep.BRepError`, a subclass of `RuntimeError`, with two attributes:
+`brep.BRepError`, a subclass of `RuntimeError`, with four attributes:
 
 - `code`: a `brep.BuildErrc`, or `None` for an error that has no code;
-- `shapes`: the identifiers of the entities involved, possibly none.
+- `shapes`: the identifiers of the entities involved, possibly none;
+- `reason`: a `brep.RefusalReason`, what a refusal of a fillet or a chamfer comes from
+  (`RefusalReason.unspecified` for every other failure with a code, `None` without a code);
+- `limit`: the limit of the size asked (a radius) when the refusal knows it, NaN otherwise.
+
+`reason` and `limit` are for an interface that tells the user what to change; the chapter
+[Fillets and chamfers](../guide/08_fillets_and_chamfers.md#the-reason-of-a-refusal) lists the
+reasons.
 
 The message starts with `brep: `, then the code and the reason, as in
 `brep: invalid id: invalid vertex id 10000`.
@@ -179,6 +186,7 @@ The message starts with `brep: `, then the code and the reason, as in
 | `not_same_parameter` | an edge is not parametrized like its pcurves | `mesh` |
 | `invalid_options` | an option out of its range: a degree, a number of samples, an angle of a mesh | `make_face` (`pcurve_degree`), `mesh` |
 | `unsupported_version` | a file written in a newer version of its format than the reader knows | `read_brep` |
+| `cancelled` | the caller asked the operation to stop (C++: the `stop` of its options); the model is left as it was | booleans, `section`, `split`, sweeps, `make_pipe`, fillets and chamfers, `mesh`, `read_step` |
 
 The meanings come from `BuildErrc` in `gbs-brep/model.h`; the last column lists where the code is
 raised in the sources (`gbs-brep/`, `gbs-io/`).
@@ -235,11 +243,11 @@ the model are those before it.
 | `offset_face`, `offset_solid`, `make_thick` | yes |
 | `fillet`, `chamfer` | yes |
 | `read_step` | yes (the unit of the model too) |
-| `section` | no: its result is added to the model, and what it added before a failure stays |
+| `section` | no: its result is added to the model, and what it added before a failure stays; stopped on request, it erases what it added |
 | `split`, `split_face` | no |
 
-`section` and `split` record no table size and erase nothing (`gbs-brep/section.h`,
-`gbs-brep/split.h`). Even when it succeeds, `section` adds its vertices, edges, wires and compound
+`section` and `split` record no table size and erase nothing on a failure
+(`gbs-brep/section.h`, `gbs-brep/split.h`), except `section` when it is stopped on request. Even when it succeeds, `section` adds its vertices, edges, wires and compound
 to the model, while it modifies neither operand:
 
 ```{literalinclude} ../examples/concepts.py

@@ -253,7 +253,9 @@ stays closed. The pieces share the surface of the face and take its place in its
 | `split_face` | `tol=1e-6` |
 
 In C++, `BooleanOptions::intersect` and `SectionOptions::intersect` also set the options of the
-intersections (`max_pairs`, `angular_tol`); they are not exposed in Python.
+intersections (`max_pairs`, `angular_tol`), and `BooleanOptions::stop` and `SectionOptions::stop`
+stop a long boolean, section or split on request (`cancelled`, the model as it was; see
+[Stopping a long operation](12_cpp.md#stopping-a-long-operation)); they are not exposed in Python.
 
 ## Errors
 

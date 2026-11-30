@@ -139,9 +139,10 @@ def kind(m, f):
     return type(m.face(f).surface).__name__
 
 
-def circle_wire(m, radius, z=0.0):
-    """The wire of one closed edge on the circle of axis z, at the height z, its seam at x > 0."""
-    frame = [[0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
+def circle_wire(m, radius, z=0.0, turn=0.0):
+    """The wire of one closed edge on the circle of axis z, at the height z, its seam at the angle
+    `turn` from x (radians)."""
+    frame = [[0.0, 0.0, z], [0.0, 0.0, 1.0], [math.cos(turn), math.sin(turn), 0.0]]
     circle = gbs.EllipseCurve(radius, radius, frame, 0.0, 2.0 * math.pi)
     v = brep.make_vertex(m, list(circle.value(0.0)))
     return brep.make_wire(m, [brep.make_edge(m, circle, 0.0, 2.0 * math.pi, v, v)])
@@ -166,14 +167,34 @@ def disc(m, radius, thickness):
     return s, flat(0.0), rim, flat(thickness)
 
 
-def tube(m, outer, inner, height):
-    """A tube of axis z on z = 0. Returns the solid, its outer wall, its end at z = `height` (a
-    ring of two wires) and its inner wall."""
-    ring = brep.make_face(m, gbs.Plane(), circle_wire(m, outer), [circle_wire(m, inner)])
+def tube(m, outer, inner, height, turn=0.0):
+    """A tube of axis z on z = 0, the seam of its inner wall turned by `turn` from that of its
+    outer wall (radians). Returns the solid, its outer wall, its end at z = `height` (a ring of two
+    wires) and its inner wall."""
+    ring = brep.make_face(m, gbs.Plane(), circle_wire(m, outer), [circle_wire(m, inner, turn=turn)])
     s = brep.explore_solids(m, brep.make_prism(m, ring, [0.0, 0.0, height]).shape)[0]
     wall = lambda r: next(f for f in brep.explore_faces(m, s) if kind(m, f) == "CylindricalSurface"
                           and abs(m.face(f).surface.radius() - r) < 1e-12)
     return s, wall(outer), face_where(m, s, lambda p: abs(p[2] - height) < 1e-12), wall(inner)
+
+
+def radial_hole(m, s, radius, depth, z):
+    """`s` with a blind hole of axis y, of radius `radius`, drilled from y = -1.2 to y = -1.2 +
+    `depth` at the height z: the hole of a pin in the wall of a tube."""
+    frame = [[0.0, -1.2, z], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
+    circle = gbs.EllipseCurve(radius, radius, frame, 0.0, 2.0 * math.pi)
+    v = brep.make_vertex(m, list(circle.value(0.0)))
+    wire = brep.make_wire(m, [brep.make_edge(m, circle, 0.0, 2.0 * math.pi, v, v)])
+    r = 2.0 * radius
+    drill = brep.make_face(m, gbs.Plane(frame, [-r, r, -r, r]), wire)
+    pin = brep.explore_solids(m, brep.make_prism(m, drill, [0.0, depth, 0.0]).shape)[0]
+    return brep.explore_solids(m, brep.cut(m, s, pin).shape)[0]
+
+
+def cylinder_face(m, s, radius):
+    """The face of `s` on the cylinder of axis z of radius `radius`."""
+    return next(f for f in brep.explore_faces(m, s) if kind(m, f) == "CylindricalSurface"
+                and abs(m.face(f).surface.radius() - radius) < 1e-12)
 
 
 def grooved_shaft(m):
@@ -320,6 +341,26 @@ def chapter():
     print(surfaces(m, tube_end).count("ToroidalSurface"))             # 1
     # [/tube]
 
+    # [seams]
+    # the seam of the inner wall a quarter of a turn from that of the outer wall
+    turned, t_outer, t_end, t_inner = tube(m, 1.0, 0.7, 1.0, turn=math.pi / 2)
+    turned_end = brep.fillet_full_round(m, turned, [t_outer], [t_end], [t_inner])
+    print(surfaces(m, turned_end).count("ToroidalSurface"))           # 1
+    # [/seams]
+
+    # [not_band]
+    pinned = radial_hole(m, turned, 0.08, 0.3, 0.5)   # a hole in the outer wall
+    p_outer, p_inner = cylinder_face(m, pinned, 1.0), cylinder_face(m, pinned, 0.7)
+    p_end = face_where(m, pinned, lambda p: abs(p[2] - 1.0) < 1e-12)
+    try:
+        brep.fillet_full_round(m, pinned, [p_inner], [p_end], [p_outer])
+    except brep.BRepError as error:
+        print(error)   # ... a side whose seam would move is not a band ...:
+        #                give this side first (the seam of the other is then
+        #                the one moved), or align the seams of the sides
+    pinned_end = brep.fillet_full_round(m, pinned, [p_outer], [p_end], [p_inner])
+    # [/not_band]
+
     # [shaft]
     sh, low_wall, groove_floor, high_wall = grooved_shaft(m)
     shaft = brep.fillet_full_round(m, sh, [low_wall], [groove_floor], [high_wall])
@@ -358,7 +399,8 @@ def chapter():
                 n=n, n_faces=n_faces, cone=cone, o=o, o_faces=o_faces, cut=cut, blade=blade, blade_faces=(suction, trailing, pressure),
                 rounded=rounded, one=one, same=same, low=(low, a1, t, a2),
                 disc=dc, disc_faces=(under, rim, over), rounded_disc=rounded_disc, other_order=other_order,
-                tube=tb, tube_faces=(outer, end, inner), tube_end=tube_end, shaft0=sh,
+                tube=tb, tube_faces=(outer, end, inner), tube_end=tube_end, turned=turned, turned_faces=(t_outer, t_end, t_inner),
+                turned_end=turned_end, pinned=pinned, pinned_faces=(p_outer, p_end, p_inner), pinned_end=pinned_end, shaft0=sh,
                 shaft_faces=(low_wall, groove_floor, high_wall), shaft=shaft, cr=cr, cr_faces=(inside, cr_top, outside),
                 curved=curved, kinked=(kr, k1, kt, k2))
 
@@ -458,6 +500,40 @@ def verify():
     o, e, i = r["tube_faces"]
     # the other order: the same solid, within the tolerance of the volume (4.5e-10 apart)
     assert abs(volume(m, brep.fillet_full_round(m, r["tube"], [i], [e], [o])) - volume(m, f)) < 1e-9
+    # seams a quarter of a turn apart: the same solid as with aligned seams, in both orders; the
+    # geometry alone still refuses them
+    o, e, i = r["turned_faces"]
+    for f in (r["turned_end"], brep.fillet_full_round(m, r["turned"], [i], [e], [o])):
+        assert brep.check(m, f).ok() and faces(m, f) == 4
+        assert sorted(surfaces(m, f)) == sorted(surfaces(m, r["tube_end"]))
+        assert abs(volume(m, f) - expected) < 1e-9
+    for turn in (0.3, 1.0, math.pi, 5.5):
+        s, o2, e2, i2 = tube(m, 1.0, 0.7, 1.0, turn=turn)
+        assert abs(volume(m, brep.fillet_full_round(m, s, [o2], [e2], [i2])) - expected) < 1e-9
+    code, message = refusal(brep.full_round_geometry, m, r["turned"], o, e, i)
+    assert code == brep.BuildErrc.non_generic_configuration and "align the seams of the sides" in message
+    # the outer wall with a hole is not a band: refused second, built first (the inner seam moved);
+    # the hole takes off the volume of a rod of 0.1 less the bulge of the wall into it
+    o, e, i = r["pinned_faces"]
+    code, message = refusal(brep.fillet_full_round, m, r["pinned"], [i], [e], [o])
+    assert code == brep.BuildErrc.non_generic_configuration
+    assert "is not a band" in message and "give this side first" in message
+    try:
+        brep.fillet_full_round(m, r["pinned"], [i], [e], [o])
+    except brep.BRepError as error:
+        assert list(error.shapes) == [o] and error.reason == brep.RefusalReason.unspecified
+    hole = volume(m, r["turned"]) - volume(m, r["pinned"])
+    assert abs(hole - (math.pi * 0.08 ** 2 * 0.1 - math.pi * 0.08 ** 4 / 8.0)) < 2e-7
+    f = r["pinned_end"]
+    assert brep.check(m, f).ok() and surfaces(m, f).count("ToroidalSurface") == 1
+    assert abs(volume(m, f) - (expected - hole)) < 1e-9
+    # aligned seams: no seam moves, the side with a hole is taken in either order
+    aligned = radial_hole(m, r["tube"], 0.08, 0.3, 0.5)
+    a_o, a_i = cylinder_face(m, aligned, 1.0), cylinder_face(m, aligned, 0.7)
+    a_e = face_where(m, aligned, lambda p: abs(p[2] - 1.0) < 1e-12)
+    for sides in ((a_o, a_i), (a_i, a_o)):
+        f = brep.fillet_full_round(m, aligned, [sides[0]], [a_e], [sides[1]])
+        assert brep.check(m, f).ok() and abs(volume(m, f) - (expected - hole)) < 1e-9
     # the groove of a shaft: concave, matter added on the floor of radius 0.7, both orders
     a, c = spandrel(0.2)
     expected = volume(m, r["shaft0"]) + 2.0 * math.pi * 2.0 * a * (0.7 + c)
@@ -549,6 +625,20 @@ def render(out=None):
     # loops: the middle face goes all the way round
     pair("fr_disc.png", r["disc"], r["rounded_disc"], (2.6, 0.0, 0.0), [(1.3, -4.5, 2.6), (1.3, 0.0, 0.15), (0.0, 0.0, 1.0)], 1.3)
     pair("fr_tube.png", r["tube"], r["tube_end"], (2.6, 0.0, 0.0), [(1.3, -4.5, 3.6), (1.3, 0.0, 0.5), (0.0, 0.0, 1.0)], 1.3)
+    # the tube whose inner seam is turned by a quarter of a turn, its seams in red (seen from above
+    # its end, where both show), then its end rounded, then the tube with a hole in its outer wall
+    p = rd.plotter()
+    for k, x in enumerate((r["turned"], r["turned_end"], r["pinned_end"])):
+        move = brep.Placement.frame([2.6 * k, 0.0, 0.0], [1, 0, 0], [0, 1, 0], [0, 0, 1])
+        shown = brep.copy_shape(m, x, move) if k else x
+        rd.add_shape(p, m, shown, options=fine)
+        for e in rd.seam_edges(m, shown):
+            p.add_mesh(rd.edge_lines(m, brep.EdgeId(e), seams=True), color="#d62728", line_width=8,
+                       render_lines_as_tubes=True)
+    p.camera_position = [(4.6, -5.5, 5.0), (2.6, 0.0, 0.5), (0.0, 0.0, 1.0)]
+    p.reset_camera()
+    p.camera.zoom(1.35)
+    rd.save(p, out / "fr_seams.png")
     pair("fr_shaft.png", r["shaft0"], r["shaft"], (2.6, 0.0, 0.0), [(1.3, -5.5, 2.4), (1.3, 0.0, 1.2), (0.0, 0.0, 1.0)], 1.3)
     pair("fr_curved_rib.png", r["cr"], r["curved"], (3.8, 0.0, 0.0), [(2.4, -6.0, 6.0), (2.4, 1.1, 0.5), (0.0, 0.0, 1.0)], 1.25)
 

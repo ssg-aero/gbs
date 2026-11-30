@@ -82,7 +82,7 @@ primitives nor B-splines are approximated.
 
 | Edge of the profile | `make_prism` along d | `make_revolution` around an axis |
 |---|---|---|
-| segment | `Plane` if normal to d, else an exact B-spline | in a half plane of the axis: `CylindricalSurface` if parallel to it, `ConicalSurface` if oblique; on the axis: no face; otherwise (normal to the axis, for one) an exact rational B-spline |
+| segment | `Plane` if normal to d, else an exact B-spline | in a half plane of the axis: `CylindricalSurface` if parallel to it, `ConicalSurface` if oblique, `Plane` if normal to it (a disc, a ring, a sector); on the axis: no face; otherwise an exact rational B-spline |
 | circle | `CylindricalSurface` if d is along its axis, else an exact rational B-spline | in a plane of the axis: `SphericalSurface` if centred on it, `ToroidalSurface` if not; otherwise an exact rational B-spline |
 | B-spline, other primitive | the exact NURBS extrusion | the exact NURBS revolution |
 | any other curve | a cubic B-spline interpolated within `approx_tol` | the same |
@@ -96,9 +96,11 @@ to the vector); the two other sides and the wall of the hole become exact B-spli
 :dedent: 4
 ```
 
-A segment normal to the axis of a revolution sweeps a flat ring. A natural face of a plane cannot
-have the shape of a ring: its boundary is the rectangle of the parameters of the plane. The ring
-is therefore the exact rational B-spline surface of revolution, which is planar.
+A segment normal to the axis of a revolution sweeps a planar face: a disc when the segment
+touches the axis, a ring otherwise, bounded by the circles its ends describe; a sector or a part
+of a ring, bounded by two radii too, for a partial turn. A plane has no seam: a boolean or a fillet
+meets the face whole, as it meets the end of a cylinder. These planar faces come first among the
+faces of the result.
 
 A curve that is neither a primitive nor a B-spline is interpolated by a cubic B-spline on the
 parameter of its edge, the number of points doubled from 64 up to 4096 intervals until the
@@ -134,7 +136,7 @@ axis, an oblique segment, a quarter circle centred on the axis, and a last segme
 :dedent: 4
 ```
 
-Five edges give five faces: a rational B-spline (the disk at the bottom), a cylinder, a torus, a
+Five edges give five faces: a plane (the disk at the bottom), a cylinder, a torus, a
 cone and a sphere. The segment on the axis sweeps nothing. A complete turn has no end faces: the
 profile meets itself. The volume is that of a cylinder, a quarter of torus, a truncated cone and a
 half sphere: 25.2815960332..., which `volume` gives within 1e-9 of it.
@@ -143,10 +145,19 @@ half sphere: 25.2815960332..., which `volume` gives within 1e-9 of it.
 :alt: The profile and the axis in red, then the solid of revolution: a cylinder, a torus, a cone and a sphere
 ```
 
+The disk at the bottom being a plane, the circle between it and the cylinder takes a fillet or a
+chamfer as the circle of an extruded cylinder does ([Fillets and chamfers](08_fillets_and_chamfers.md)):
+
+```{literalinclude} ../examples/sweeps.py
+:start-after: "# [disk_fillet]"
+:end-before: "# [/disk_fillet]"
+:dedent: 4
+```
+
 ### A partial turn
 
 An angle in (0, 2π) leaves two end faces, copies of the profile at the start and turned by the
-angle at the end:
+angle at the end; the disk at the bottom becomes a sector, the third plane:
 
 ```{literalinclude} ../examples/sweeps.py
 :start-after: "# [partial]"
@@ -286,7 +297,9 @@ to `approx_tol / ρ`, where ρ is the largest distance of the profile from the s
 
 `make_prism` and `make_revolution` have an `approx_tol` in C++ (`SweepOptions::approx_tol`, 1e-5
 by default), for the curves that are neither primitives nor B-splines. It is not exposed in
-Python: these sweeps always use 1e-5 there.
+Python: these sweeps always use 1e-5 there. `SweepOptions::stop` and `PipeOptions::stop` stop a
+long sweep on request in C++ (`Cancelled`, the model as it was; see
+[Stopping a long operation](12_cpp.md#stopping-a-long-operation)); not in Python either.
 
 ## Errors
 
@@ -323,7 +336,6 @@ faces. The other refusals of a pipe:
 
 | Limit | Status |
 |---|---|
-| A segment normal to the axis of a revolution gives a B-spline ring, not a planar face | below the target: a natural face of a plane cannot be a ring |
 | `approx_tol` of `make_prism` and `make_revolution` not exposed in Python | binding to add |
 | Pipe: the path must be G1; no mitred corners, no variable section, no second rail, no twist law | below the target; OCCT (`BRepOffsetAPI_MakePipeShell`) handles corners |
 | Pipe: the self-intersection test works on polylines of the profile; an overlap smaller than their error (about 2 % of ρ for a circle) can escape | below the target |

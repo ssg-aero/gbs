@@ -121,6 +121,10 @@ See [the chapter of the guide](../concepts/invariants_and_errors.md).
 .. autoclass:: pygbs.gbs.brep.BuildErrc
    :members:
    :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.RefusalReason
+   :members:
+   :undoc-members:
 ```
 
 ## Building shapes

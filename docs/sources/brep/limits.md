@@ -58,7 +58,6 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 
 | Limit | Status | Source |
 |---|---|---|
-| The revolution of a segment normal to the axis gives a rational B-spline with a pole, not a plane. | Below target | `brep2_pr08_sweep_offset.md` § 7 |
 | `make_prism` and `make_revolution` keep the profile face alive in the model. | By design | `sweep.h` |
 | A curve that cannot be approximated in 4096 spans is refused. | Below target | `brep2_pr08_sweep_offset.md` § 7 |
 | Pipe: G1 paths only; no mitred corners, variable section, second rail or twist law. | Below target | `brep_palier4.md` § 1.2; `brep4_pr02_pipe.md` § 4.5 |
@@ -81,14 +80,15 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Fillets between two faces: over two strips the smaller one, without a refusal; a chamfer ending on another chamfer refused; a strip that is not next to the common edges, and strips on both sides of a common edge, refused. | Below target | `brep8_pr01_face_blends.md` § 8; `brep8_pr02_partial_strips_laws.md` § 10 |
 | Full round fillets, to come: several faces on a side or in the middle; the rounded end of a rib, where CATIA and SolidWorks build a quarter of a sphere. | Below target | `brep_palier8_face_blends.md` § 9; `brep8_pr03_full_round.md` § 9 |
 | Full round fillets, refused by nature: a middle face ending in a point or in a prow, where the radius tends to zero. | By nature | `brep8_pr03_full_round.md` § 9 point 4 |
-| Full round fillets, refused for now, worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides when it cannot be cut halfway between its edges with the middle face; a guide that kinks; two closed sides whose seams the contacts of a loop cross at different places. | Below target | `brep8_pr03_full_round.md` § 9 points 4, 10; `brep8_pr04_full_round_loops.md` § 3.1, § 3.2 |
+| Full round fillets, refused for now, worked round by splitting the face: a middle face with a hole or meeting a side along several edges; the same face on both sides when it cannot be cut halfway between its edges with the middle face; a guide that kinks. | Below target | `brep8_pr03_full_round.md` § 9 points 4, 10; `brep8_pr04_full_round_loops.md` § 3.1 |
+| Full round fillets round a loop whose sides have their seams at different places: the side whose seam moves must be a band between its edge with the middle face and one other closed edge (give the other side first, or align the seams); `full_round_geometry` refuses every such loop. | Below target | `brep8_pr05_full_round_seam.md` |
 | Full round fillets: circular section only. | Below target | `brep8_pr03_full_round.md` § 9 point 12 |
 | A tangent chain taken in part is refused, not propagated. | Below target | `brep4_pr06_fillet_topology.md` § 9.3 |
 | Vertex blends are G1 only (curvature 14.3 at the side against 3.75 inside); no corner mode chosen by the user. | Below target | `brep6_pr03_vertex_blends.md` § 8; `brep_palier6_vertex_blends.md` § 1.2 |
 | Mitres only for two blends at a vertex of three edges; fillets and chamfers are not mixed in one operation; mixed convex and concave mitres or spheres refused. | Below target | `brep6_pr01_mitres.md` § 8 |
 | Three chamfers at a corner meet at a point; OpenCascade adds a triangular facet (d³/12 less). What CATIA and SolidWorks do is not checked. | By design, not compared | `brep6_pr01_mitres.md` § 7, § 9.1 |
 | End curves are always interpolated B-splines, even where an exact arc exists. | Below target | `brep4_pr06_fillet_topology.md` § 8; `brep4_pr07_fillet_corners.md` § 8 |
-| One reference face for all the edges of an unequal chamfer; OpenCascade takes one per edge. | Below OCCT | `brep4_pr06_fillet_topology.md` § 9.1 |
+| The reason of a refusal (`RefusalReason`) is given by the fillets and chamfers of edges only: `fillet_faces` itself and `fillet_full_round` say `unspecified`. | Below target | `brep_blend_gui_needs.md` § 3 |
 | Vanishing fillets are not handled with a law; a linear law continued with its slope can turn negative (refused: reduce `extension`); a G0 edge gives a thin lune. | Below target | `brep5_pr01_variable_geometry.md` § 5, § 7; `brep5_pr02_variable_topology.md` § 7 |
 | A grazing edge (about 19°) on a B-spline support is refused; around closed non-periodic faces, only a looping contact crosses the seam. | Below target | `brep4_pr06_fillet_topology.md` § 8; `brep4_pr07_fillet_corners.md` § 8 |
 | Empirical thresholds in vertex blends (a volume jump of about 1e-4 where they switch); up to 128 spans, 400 MB and 5 s for a corner; a setback assumes the parameter of the fillet follows that of its edge. | Below target | `brep6_pr03_vertex_blends.md` § 7, § 8 |
@@ -96,6 +96,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | `fill_n_sided` is not the sphere on an octant (4 to 8 % without a guide sphere); its precision is a few 1e-6; a non-convex corner of the hole is refused. | Below target | `brep6_pr02_nsided.md` § 8 |
 | Tee of equal cylinders, blade root, crossed cylinders: valid in gbs, invalid or off the rolling ball in OpenCascade. | Above OCCT | `brep4_pr06_fillet_topology.md` § 7; `brep4_pr07_fillet_corners.md` § 7; `brep4_pr05_fillet_geometry.md` § 8 |
 | `FilletOptions.intersect` and `BlendLune.deviation`: not exposed. | Python | `gbsBindBrepOps.cpp` |
+| A chamfer of the circle of a disc face with a distance of its radius or more is built, `check` passing, with a wrong volume (a post of radius 0.5: 1.2e-2 off at 0.5, the whole cylinder kept at 1.0), instead of a refusal. | Below target (a wrong result) | found while writing this guide |
 
 ## Meshing
 
@@ -103,7 +104,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 |---|---|---|
 | The deflection is tested at 4 points per triangle: up to 4 % over it on the test faces, 29 % on a large B-spline face with long triangles (OpenCascade: 69 % over on the torus). | Below target; above OCCT | `brep_palier3_mesh.md` § 9.2, § 9.5 |
 | One scaling of the parameter space per face; quality judged in the scaled space (narrow triangles in 3D near the poles); the boundary is never refined by the triangulation, only cut beforehand for each face along it, which leaves a face thin between two of its own edges incomplete at loose deflections. | Below target | `brep_palier3_mesh.md` § 9.5; `brep3_pr03_faces.md` § 2.3, § 5.1; `brep3_mesh_convergence.md` § 7 |
-| The count of triangles is not always monotone in the deflection: 5 times more on the cone of the guide at 7e-3 than at 6e-3. | Below target | [Meshing](guide/10_meshing.md#limits); `brep3_mesh_convergence.md` § 5.3 |
+| The count of triangles is not always monotone in the deflection: up to 2.21 times more at a coarser deflection on Rotor 37. | Below target | [Meshing](guide/10_meshing.md#limits); `brep3_mesh_convergence.md` § 5.3 |
 | `min_angle` is not guaranteed (a triangle whose circumcentre falls on the boundary is left) and its face is not reported. | Below target | `mesh.h`; [Meshing](guide/10_meshing.md) |
 | `min_angle` 20°: 2 to 3 times the triangles of OpenCascade on cylinders and cones (it has no such criterion). An angle of 0.35 with a loose deflection can fold a triangle; `min_angle` 30° gives defective meshes. | Below target | `brep_palier3_mesh.md` § 9.2, § 10 |
 | No volume mesh, quadrangles, remeshing or repair; no adjacency. | Below target | `brep_palier3_mesh.md` § 1.2 |
@@ -135,6 +136,8 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | `find_package(GBS)` requires libIGES, even without IGES. | Below target | `cmake/GbsConfig.cmake.in` |
 | Header-only: every translation unit instantiates the templates; each example file of the C++ chapter takes 14 to 43 s to compile in Release. | Below target | measured on `tests_doc_examples` |
 | The model accessors, `unwrap`, `copy_shape`, `coedge_uv` and `classify` throw `BuildFailure` instead of returning a `BuildResult`. | By design | `brep_pr03_builders_wire.md` § 3.1; `brep_pr10_python.md` § 8 |
+| The cooperative stop (`stop` of the options, `BuildErrc::Cancelled`) is in C++ only; Python has the code but no `stop` option. Not stopped yet: `check`, the volume and area integrals, the writing of STEP and of exact files, the offsets and thick solids, the `*_geometry` functions of the blends. | Below target | `brep_cooperative_stop.md`; [Using the C++ API](guide/12_cpp.md#stopping-a-long-operation) |
+| The message of an operation stopped on request can name another operation than the one called: `fuse` says `boolean`, `fillet_faces` says `fillet`. | Below target | found while writing this guide |
 
 ## Defects found while writing this guide
 

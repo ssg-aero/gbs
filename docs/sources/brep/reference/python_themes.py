@@ -5,7 +5,7 @@ THEMES = [
      ["Model", "ShapeType", "Orientation", "VertexId", "EdgeId", "WireId", "FaceId", "ShellId", "SolidId", "CompoundId",
       "Vertex", "Edge", "CoEdge", "Wire", "Face", "FaceUse", "Shell", "Solid", "Compound", "IdRemap", "shape_type",
       "InstanceOf", "new_part", "set_instance", "instance", "equal", "first_difference"]),
-    ("Errors", "concepts/invariants_and_errors", ["BRepError", "BuildErrc"]),
+    ("Errors", "concepts/invariants_and_errors", ["BRepError", "BuildErrc", "RefusalReason"]),
     ("Building shapes", "guide/02_building_shapes",
      ["make_vertex", "make_edge", "make_degenerate_edge", "make_wire", "make_wire_ordered", "MakeFaceOptions", "make_face",
       "make_face_from_pcurves", "make_face_use", "sew", "SewReport", "sewn_shell", "SewnShell", "make_solid", "make_compound"]),

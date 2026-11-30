@@ -210,7 +210,11 @@ The reading is partial by default because a file in which one face out of a thou
 still useful, and the report says exactly what is missing (design note `step_reader.md`
 question 8). On any failure of the whole reading, the entities created are erased and the unit is
 restored (`detail::arena_size` and `detail::rollback`, shared with the builders); the model is
-left as it was (design note `step_pr06_topology.md` § 3.5 and § 7).
+left as it was (design note `step_pr06_topology.md` § 3.5 and § 7), the part keys of the
+assemblies read given back (`Model::releasePartKeys`). The same rollback follows a stop asked by
+the caller (`StepReadOptions::stop`, between two faces built, two instances placed and before the
+final check: `cancelled`; design note `brep_cooperative_stop.md`); out of memory, the reading
+fails the same way instead of letting the exception go on.
 
 ### Assemblies flattened, and their provenance
 
@@ -569,9 +573,10 @@ two tests fail: the equality sees what the writer and the reader would lose toge
 ### Not covered
 
 Writing a part of a model (copy the shapes into a new model with `copy_shape`), saving by
-increments, compression, `long double`, and the classes refused above. The points where a
-cooperative stop will be checked are in place (each entity, each geometry); the mechanism is not
-there yet.
+increments, compression, `long double`, and the classes refused above. The writer and the reader
+of exact files do not take the cooperative stop of the long operations yet (`StopRequested`,
+design note `brep_cooperative_stop.md`); the points where it will be asked are in place (each
+entity, each geometry).
 
 ## Entities
 

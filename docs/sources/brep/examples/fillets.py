@@ -22,6 +22,7 @@ brep = gbs.brep
 # the blade on its hub is the one of the gallery of examples
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "examples"))
 import gbs_examples  # noqa: E402
+from getting_started import cylinder  # noqa: E402
 
 
 def prism(m, points, height):
@@ -158,6 +159,14 @@ def chapter():
     print(faces(m, cut), round(volume(m, cut), 9))     # 9 0.946
     # [/chamfers]
 
+    # [face_per_edge]
+    near = edge_near(m, plain, (0.0, 0.75, 0.0))       # along y, at the bottom
+    bottom = face_at(m, plain, 0.0)
+    # 0.2 on faces[i] for edges[i]: the top for one, the bottom for the other
+    both = brep.chamfer(m, plain, [edge, near], [top, bottom], 0.2, 0.3)
+    print(round(volume(m, both), 9))                   # 2.91
+    # [/face_per_edge]
+
     # [geometry]
     g = brep.fillet_geometry(m, block, outside[0], 0.3)
     print(type(g.surface).__name__, g.exact, g.convex)
@@ -293,11 +302,27 @@ def chapter():
         print(error)            # ... a blend wider than a face at an end ...
     # [/error]
 
+    # [reason]
+    post = cylinder(m, [0.0, 0.0, 0.0], 0.5, 2.0)      # a post of radius 0.5
+    crown = edge_near(m, post, (0.0, 0.5, 2.0))        # the circle of its top
+    try:
+        brep.fillet(m, post, [crown], 0.6)
+    except brep.BRepError as error:
+        print(error.reason)          # RefusalReason.curvature
+        print(f"{error.limit:.9f}")  # 0.500000000: the radius of the post
+    domed = brep.fillet(m, post, [crown], 0.49)        # below the limit
+    try:
+        brep.fillet(m, wide, sides, 1.1)
+    except brep.BRepError as error:
+        print(error.reason, error.limit)   # RefusalReason.too_large nan
+    # [/reason]
+
     return dict(m=m, block=block, rounded=rounded, part=part, outside=outside, inner=inner, cube=cube, soap=soap,
                 plain=plain, edge=edge, top_face=top, bevel=bevel, cut=cut, tee=tee, saddle=saddle,
                 x=x, y=y, longer=longer, peak=peak, hollow=hollow, law=law, varied=varied, slab=slab, rim=rim,
                 edged=edged, swelling=swelling, sphere=sphere, edges=edges, tall=tall, mitre=mitre, blended=blended,
-                vertex=v, suitcase=suitcase, hub=hub, root=root, footed=footed, wide=wide, sides=sides, ch=ch)
+                vertex=v, suitcase=suitcase, hub=hub, root=root, footed=footed, wide=wide, sides=sides, ch=ch,
+                near=near, bottom=bottom, both=both, post=post, crown=crown, domed=domed)
 
 
 def _both(r1, r2):
@@ -343,6 +368,20 @@ def verify():
     # chamfers: d1 d2 / 2 along 1.5, then three prisms of d^2 / 2 less their overlaps at the corner
     assert math.isclose(volume(m, r["bevel"]), 3.0 - 0.2 * 0.3 / 2 * 1.5, rel_tol=1e-12)
     assert brep.check(m, r["bevel"]).ok() and math.isclose(volume(m, r["bevel"]), 2.955, rel_tol=1e-12)
+    # one face of d1 per edge: two prisms of d1 d2 / 2 along 1.5, on edges without a common face
+    both = r["both"]
+    assert brep.check(m, both).ok() and faces(m, both) == 8
+    assert math.isclose(volume(m, both), 3.0 - 2.0 * 0.2 * 0.3 / 2 * 1.5, rel_tol=1e-12)
+    assert math.isclose(volume(m, both), 2.91, rel_tol=1e-12)
+    points = {tuple(round(c, 12) for c in m.vertex(v).pnt) for v in brep.explore_vertices(m, both)}
+    assert {(1.8, 0.0, 1.0), (2.0, 0.0, 0.7), (0.2, 0.0, 0.0), (0.0, 0.0, 0.3)} <= points
+    try:
+        brep.chamfer(m, r["plain"], [r["edge"], r["near"]], [r["bottom"], r["top_face"]], 0.2, 0.3)
+        raise AssertionError("not refused")
+    except brep.BRepError as error:
+        assert error.code == brep.BuildErrc.invalid_id and error.reason == brep.RefusalReason.face_not_of_edge
+        assert list(error.shapes) == [r["edge"], r["bottom"]] and math.isnan(error.limit)
+    refused(brep.BuildErrc.invalid_options, brep.chamfer, m, r["plain"], [r["edge"], r["near"]], [r["top_face"]], 0.2, 0.3)
     # three chamfers at a corner: three prisms d^2 / 2 less their overlaps (inclusion-exclusion), a point
     d = 0.2
     assert brep.check(m, r["cut"]).ok() and faces(m, r["cut"]) == 9
@@ -494,6 +533,30 @@ def verify():
     nonG, bounds, ids = brep.BuildErrc.non_generic_configuration, brep.BuildErrc.invalid_bounds, brep.BuildErrc.invalid_id
     msg = refused(nonG, brep.fillet, m, r["wide"], r["sides"], 1.1)
     assert "a blend wider than a face at an end of its edge" in msg
+    # the reason of a refusal and its limit: the radius of the post, which a fillet must stay below
+    def reason(f, *args):
+        try:
+            f(*args)
+        except brep.BRepError as error:
+            return error.code, error.reason, error.limit
+        raise AssertionError("not refused")
+    code, why, limit = reason(brep.fillet, m, r["wide"], r["sides"], 1.1)
+    assert why == brep.RefusalReason.too_large and math.isnan(limit)
+    for radius in (0.51, 0.6, 1.0):
+        code, why, limit = reason(brep.fillet, m, r["post"], [r["crown"]], radius)
+        assert code == nonG and why == brep.RefusalReason.curvature and abs(limit - 0.5) < 1e-12
+    code, why, limit = reason(brep.fillet, m, r["post"], [r["crown"]], limit)  # the limit itself
+    assert code == nonG and why == brep.RefusalReason.too_large
+    assert brep.check(m, brep.fillet(m, r["post"], [r["crown"]], 0.4995)).ok()
+    # the domed post: the spandrel of radius 0.49 turned round the axis (Pappus)
+    rr = 0.49
+    spandrel = (1.0 - math.pi / 4.0) * rr * rr
+    centroid = 0.5 - rr * (10.0 - 3.0 * math.pi) / (12.0 - 3.0 * math.pi)
+    assert brep.check(m, r["domed"]).ok()
+    assert math.isclose(volume(m, r["domed"]), math.pi * 0.25 * 2.0 - 2.0 * math.pi * centroid * spandrel, rel_tol=1e-8)
+    # the reason of a refusal that is not one of a blend
+    code, why, limit = reason(brep.fillet, m, r["wide"], [], 0.1)
+    assert code == brep.BuildErrc.empty_input and why == brep.RefusalReason.unspecified
     brep.fillet(m, r["wide"], r["sides"], 0.99)  # under half the face: accepted
     brep.fillet(m, r["wide"], r["sides"][:1], 1.1)  # one edge alone: nothing overlaps
     msg = refused(nonG, brep.fillet, m, r["wide"], r["sides"][:1], 2.5)
@@ -582,6 +645,15 @@ def render(out=None):
     rd.add_shape(p, m, moved, options=fine)
     rd.frame(p)
     rd.save(p, out / "fi_chamfers.png")
+
+    # the box with the top edge at x = 2 and the bottom edge at x = 0 chamfered, 0.2 on the top and
+    # on the bottom, seen from the side of y = 0 where the sections show
+    p = rd.plotter()
+    rd.add_shape(p, m, r["both"], options=fine)
+    p.camera_position = [(1.0, -5.0, 1.3), (1.0, 0.75, 0.5), (0.0, 0.0, 1.0)]
+    p.reset_camera()
+    p.camera.zoom(1.3)
+    rd.save(p, out / "fi_chamfer_faces.png")
 
     # the geometry of three blends of the L-shaped block, continued past the vertices
     p = rd.plotter()

@@ -672,7 +672,7 @@ def verify():
         volume = brep.signed_volume(m, m.solid(s).outer)
         assert math.isclose(volume, exact[name], rel_tol=1e-7), (name, volume)
     kinds = {name: sorted({type(m.face(f).surface).__name__ for f in brep.explore_faces(m, s)}) for name, s in r["solids"].items()}
-    assert kinds == {"box": ["Plane"], "cylinder": ["CylindricalSurface", "Plane"], "cone": ["BSSurfaceRational3d", "ConicalSurface"],
+    assert kinds == {"box": ["Plane"], "cylinder": ["CylindricalSurface", "Plane"], "cone": ["ConicalSurface", "Plane"],
                      "sphere": ["SphericalSurface"], "torus": ["ToroidalSurface"]}, kinds
 
 

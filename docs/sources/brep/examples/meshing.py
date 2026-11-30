@@ -172,7 +172,7 @@ def tutorial(out: pathlib.Path):
     for a in (math.radians(20.0), 0.0):
         o = brep.MeshOptions(deflection=1e-2, min_angle=a)
         km = brep.mesh(m, k, o)
-        print(len(km.triangles), km.open_sides())    # 2568 0, then 64 0
+        print(len(km.triangles), km.open_sides())    # 84 0, then 62 0
     # [/min_angle]
     r.update(cone=k)
 
@@ -327,12 +327,18 @@ def verify():
     assert limited.folded == []          # stopped early: listed in incomplete only
     cone_meshes = [brep.mesh(m, r["cone"], brep.MeshOptions(deflection=1e-2, min_angle=a))
                    for a in (math.radians(20.0), 0.0)]
-    assert all(near(len(x.triangles), e) for x, e in zip(cone_meshes, (2568, 64)))
+    assert all(near(len(x.triangles), e) for x, e in zip(cone_meshes, (84, 62)))
     assert all(x.open_sides() == 0 and x.folded == [] for x in cone_meshes)
-    # not monotone in the deflection (Limits): 524 triangles at 6e-3, 2658 at 7e-3, complete each time
-    finer, coarser = (brep.mesh(m, r["cone"], brep.MeshOptions(deflection=d)) for d in (6e-3, 7e-3))
-    assert near(len(finer.triangles), 524) and near(len(coarser.triangles), 2658)
-    assert finer.incomplete == coarser.incomplete == [] and finer.folded == coarser.folded == []
+    # the side, the fan from the apex (32 triangles) either way; the planar base, 52 or 30
+    per_face = [{type(m.face(fr.face).surface).__name__: fr.count for fr in x.faces} for x in cone_meshes]
+    assert per_face == [{"ConicalSurface": 32, "Plane": 52}, {"ConicalSurface": 32, "Plane": 30}]
+    # monotone in the deflection, since its base is a plane: 208, 84 and 32 triangles over 25
+    # deflections from 2e-3 to 3e-2, complete each time (524 at 6e-3 and 2658 at 7e-3 on its base
+    # of revolution before)
+    sweep = [brep.mesh(m, r["cone"], brep.MeshOptions(deflection=float(d))) for d in np.geomspace(2e-3, 3e-2, 25)]
+    counts = [len(x.triangles) for x in sweep]
+    assert counts == sorted(counts, reverse=True) and sorted(set(counts)) == [32, 84, 208]
+    assert all(x.incomplete == [] and x.folded == [] for x in sweep)
     for bad, code in (((-1.0, 0.5, 0.0, 0.0), brep.BuildErrc.invalid_tolerance),
                       ((0.0, 0.5, -1.0, 0.0), brep.BuildErrc.invalid_tolerance),
                       ((0.0, 0.0, 0.0, 0.0), brep.BuildErrc.invalid_options),

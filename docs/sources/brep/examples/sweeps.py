@@ -199,15 +199,24 @@ def tutorial():
     knob = brep.make_revolution(m, profile, *Z_AXIS)  # angle 2 pi
     solid = brep.explore_solids(m, knob.shape)[0]
     print(surface_kinds(m, solid))
-    # BSSurfaceRational3d, CylindricalSurface, ToroidalSurface,
-    # ConicalSurface, SphericalSurface: 1 each
+    # Plane, CylindricalSurface, ToroidalSurface, ConicalSurface,
+    # SphericalSurface: 1 each
     print(volume(m, solid))                            # 25.281596...
     # [/revolution]
+
+    # [disk_fillet]
+    # the circle between the disk at the bottom and the cylinder
+    rim = next(e for e in brep.explore_edges(m, solid)
+               if m.edge(e).v1 == m.edge(e).v2
+               and m.vertex(m.edge(e).v1).pnt[2] == 0.0)
+    footed = brep.fillet(m, solid, [rim], 0.2)
+    print(brep.check(m, footed).ok())                  # True
+    # [/disk_fillet]
 
     # [partial]
     turned = brep.make_revolution(m, profile, *Z_AXIS, 1.5 * math.pi)
     three_quarters = brep.explore_solids(m, turned.shape)[0]
-    print(surface_kinds(m, three_quarters)["Plane"])   # 2: the end faces
+    print(surface_kinds(m, three_quarters)["Plane"])   # 3: the base, the ends
     print(volume(m, three_quarters) / volume(m, solid))   # 0.75
     # [/partial]
 
@@ -266,7 +275,7 @@ def tutorial():
         print(error.code)       # BuildErrc.non_generic_configuration
     # [/errors]
 
-    return dict(m=m, plate=plate, part=part, sweep=sweep, leaning=leaning, profile=profile, solid=solid,
+    return dict(m=m, plate=plate, part=part, sweep=sweep, leaning=leaning, profile=profile, solid=solid, footed=footed,
                 three_quarters=three_quarters, section=section, hollow=hollow, pipe=pipe, bent=bent,
                 bend=bend, coil=coil, spiral=spiral, loop=loop, ring=closed_tube, corner=corner)
 
@@ -314,19 +323,26 @@ def verify():
     # revolution of the knob: one face per edge off the axis, exact surfaces
     solid = r["solid"]
     assert brep.check(m, solid).ok()
-    assert surface_kinds(m, solid) == {"BSSurfaceRational3d": 1, "CylindricalSurface": 1, "ToroidalSurface": 1,
+    assert surface_kinds(m, solid) == {"Plane": 1, "CylindricalSurface": 1, "ToroidalSurface": 1,
                                        "ConicalSurface": 1, "SphericalSurface": 1}
     torus = math.pi * (0.5 * 1.5**2 + 3.0 * math.pi * 0.25 / 4.0 + (0.125 - 0.125 / 3.0))
     exact = 4.0 * math.pi + torus + math.pi * (1.5**2 + 1.5 + 1.0) / 3.0 + 2.0 / 3.0 * math.pi
     assert math.isclose(volume(m, solid), exact, rel_tol=1e-9)
+    # the circle at the foot of the knob filleted (a contact crossing the seam of a B-spline disk was
+    # refused): the spandrel of 0.2 turned round the axis at its centroid (Pappus)
+    footed, rr = r["footed"], 0.2
+    centroid = 2.0 - rr * (10.0 - 3.0 * math.pi) / (12.0 - 3.0 * math.pi)
+    assert brep.check(m, footed).ok() and len(brep.explore_faces(m, footed)) == 6
+    assert math.isclose(volume(m, footed), exact - 2.0 * math.pi * centroid * (1.0 - math.pi / 4.0) * rr * rr,
+                        rel_tol=1e-8)
     tq = r["three_quarters"]
-    assert brep.check(m, tq).ok() and surface_kinds(m, tq)["Plane"] == 2
+    assert brep.check(m, tq).ok() and surface_kinds(m, tq)["Plane"] == 3  # a sector, two ends
     assert len(brep.explore_faces(m, tq)) == 7
     assert math.isclose(volume(m, tq), 0.75 * exact, rel_tol=1e-9)
     # a face with a hole turned completely: a cavity; by half a turn: none
     hollow = r["hollow"]
     assert brep.check(m, hollow).ok() and len(m.solid(hollow).voids) == 1
-    assert surface_kinds(m, hollow) == {"BSSurfaceRational3d": 2, "CylindricalSurface": 2, "ToroidalSurface": 1}
+    assert surface_kinds(m, hollow) == {"Plane": 2, "CylindricalSurface": 2, "ToroidalSurface": 1}  # two annuli
     assert math.isclose(volume(m, hollow), 2.0 * math.pi * 2.0 * (4.0 - math.pi / 4.0), rel_tol=1e-9)
     half = brep.explore_solids(m, brep.make_revolution(m, r["section"], *Z_AXIS, math.pi).shape)[0]
     assert len(m.solid(half).voids) == 0 and brep.check(m, half).ok()

@@ -77,11 +77,12 @@ closed form (core, slabs, quarter cylinders, eight eighths of a ball) within 1e-
 
 ## Chamfers
 
-`chamfer` has two forms. `chamfer(model, solid, edges, distance)` puts the same distance on both
-faces of each edge. `chamfer(model, solid, edges, face, d1, d2)` puts `d1` on `face`, the
+`chamfer` has three forms. `chamfer(model, solid, edges, distance)` puts the same distance on
+both faces of each edge. `chamfer(model, solid, edges, face, d1, d2)` puts `d1` on `face`, the
 reference face, and `d2` on the other face of each edge; the reference face must be a face of
-every edge given. Laws along the edges and a chamfer by distance and angle are
-[below](#variable-chamfers-distance-and-angle).
+every edge given. `chamfer(model, solid, edges, faces, d1, d2)` takes one reference face per edge,
+`faces[i]` for `edges[i]` ([below](#one-reference-face-per-edge)). Laws along the edges and a
+chamfer by distance and angle are [below](#variable-chamfers-distance-and-angle).
 
 ```{literalinclude} ../examples/fillets.py
 :start-after: "# [chamfers]"
@@ -105,6 +106,31 @@ there has not been checked (design note `brep6_pr01_mitres.md` § 7).
 
 The surface of a chamfer is a plane between two straight contacts in a plane, a plane, a cylinder
 or a cone between two coaxial circles, and a ruled B-spline otherwise.
+
+### One reference face per edge
+
+Edges without a common face, the top edge at one end of the box and the bottom edge at the other,
+cannot share a reference face. Give a list of faces, as long as the list of edges: `d1` goes on
+`faces[i]` for the edge `edges[i]`, `d2` on its other face. This is how an interface passes the
+face the user picked for each edge, in one operation.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [face_per_edge]"
+:end-before: "# [/face_per_edge]"
+:dedent: 4
+```
+
+Each edge loses its prism of section $0.2 \times 0.3 / 2$ along 1.5: the volume is 2.91. The
+top edge has its 0.2 on the top face, the bottom edge on the bottom face:
+
+```{image} ../images/fi_chamfer_faces.png
+:alt: A box seen from the side, its top edge on the right and its bottom edge on the left chamfered, each with the shorter distance on the horizontal face
+```
+
+A face that is not a face of its edge is refused with `invalid_id` and the reason
+`face_not_of_edge` ([Errors](#errors)), naming the edge and the face; a list of faces of another
+length than the list of edges with `invalid_options`. Python and C++ take two numbers here, not
+laws.
 
 ## Inspecting a blend
 
@@ -1012,11 +1038,44 @@ or concave, the floor of a groove round a shaft, where the fillet adds matter:
 :alt: Left, a shaft with a square groove round it; right, the same shaft with the floor of the groove replaced by half a torus tangent to both walls
 ```
 
-The loop starts at the vertex of the guide, or where a contact crosses the seam of a closed side
-(a B-spline closed but not periodic); two sides whose contacts cross their seams at different
-places of the loop are refused, with a message that says to align their seams. The edge of a thin
-fin, whose middle face is the closed B-spline face round a blade profile, is filleted round its
-loop the same way.
+The edge of a thin fin, whose middle face is the closed B-spline face round a blade profile, is
+filleted round its loop the same way.
+
+**Seams at different places.** The loop starts at the vertex of the guide, or where the contact of
+the first side crosses its seam. The seams of the two sides need not be aligned: in a file read
+from another system, the walls of a tube often have their seams turned from one another. The seam
+of the second side is then moved, on the copy, to where the loop starts: a cylinder, a cone, a
+sphere or a torus is put on another turn of its box, a closed B-spline is split at the new seam and
+joined the other way round, both exactly. The fillet is the same as with aligned seams, and so is
+the result: here the seam of the inner wall is a quarter of a turn from that of the outer wall
+(the seams in red on the left).
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [seams]"
+:end-before: "# [/seams]"
+:dedent: 4
+```
+
+```{image} ../images/fr_seams.png
+:alt: Left, a tube seen from above its end, the seam of its outer wall in red on the right and the seam of its inner wall in red at the back; middle, the same tube with its end replaced by half a torus, the seams of both walls now at the same place; right, the same with a small blind hole in the outer wall
+```
+
+The side whose seam moves must be a band: its edge with the middle face and one other closed edge,
+nothing else. The outer wall with a hole in it is not, so it must not be the second side. The
+message says which side to give first, or to align the seams when neither side is a band; the
+error names the side at fault in `shapes`:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [not_band]"
+:end-before: "# [/not_band]"
+:dedent: 4
+```
+
+The inner seam moved, the outer wall keeps its hole and its seam (right, above): the volume is
+that of the tube of the previous example less the hole, within 1e-9. With aligned seams nothing
+moves, and the wall with a hole may be either side. `full_round_geometry` does not move seams: it
+refuses sides whose seams the contacts cross at different places, saying to align them; build the
+fillet with `fillet_full_round`, or inspect it on a copy whose seams are aligned.
 
 **Exact surfaces.** Whatever the faces, the centres and the radii of the balls are read at 17
 stations: on a line with a constant radius, the fillet is a cylinder; on a line with a radius
@@ -1104,8 +1163,12 @@ Refused, the model left as it was:
   - a face that bends along the guide more than the ball (the nose of a fin tighter than half its
     thickness, a corner of a side tighter than the ball): the line of the centres would fold back;
     the message gives the radius of curvature found and names the face;
-  - a guide that kinks, as above; two closed sides whose seams the contacts cross at different
-    places of a loop;
+  - a guide that kinks, as above;
+  - round a loop whose sides have their seams at different places: a second side that is not a
+    band between its edge with the middle face and one other closed edge, its seam a curve or a
+    pcurve that cannot start elsewhere, a side neither a primitive nor a B-spline, or one that does
+    not close over its box; the message says to give that side first when the other is a band, to
+    align the seams otherwise; `full_round_geometry` refuses every such loop;
   - a contact off its face: a rib lower than the radius, as above;
   - the **rounded end** of a rib, its end face tangent to the flanks: CATIA and SolidWorks end
     the fillet there in a quarter of a sphere, gbs does not build it yet;
@@ -1161,7 +1224,12 @@ Source: design note `brep7_pr01_variable_chamfers.md`, § 3 to § 5.
 | `setbacks` | `()` | the setbacks of fillets at vertex blends (`fillet` only) |
 | `section` | circular | the section of the fillets: `BlendSection.circular()`, `conic(rho)`, `g2()` |
 
-The options of the intersection of the offset faces (`intersect` in C++) are not in Python.
+The options of the intersection of the offset faces (`intersect` in C++) are not in Python, nor
+is `stop`: in C++, `FilletOptions::stop`, a `StopRequested` (empty by default), is asked between
+two edges blended and between the stages of `fillet`, `chamfer`, `chamfer_angle` and
+`fillet_chordal`; when it returns true the operation fails with `BuildErrc::Cancelled`, the model
+as it was. The `*_geometry` functions do not ask it. See
+[the cooperative stop](12_cpp.md#stopping-a-long-operation).
 
 ```{literalinclude} ../examples/fillets.py
 :start-after: "# [options]"
@@ -1187,7 +1255,9 @@ An operation that cannot be done raises `brep.BRepError` and leaves the model as
 | `non_generic_configuration` | a radius beyond a radius of curvature of a face on the side of the ball; a contact off its face (a blend wider than the face); faces tangent along the edge; a chain blended in part; blends wider than a face at an end of their edge; a mitre or a corner that cannot be built; a setback too short, too long, or at a vertex with no vertex blend; a radius law not positive at an end of the continued blend; a result that is not a valid solid |
 | `invalid_id` | an edge not of the solid, given twice, used by one face only or twice by one face (a seam), or degenerate; the reference face of a chamfer not a face of the edge |
 | `invalid_bounds` | a radius or a distance not beyond `tol`; tolerances not positive; a negative extension; a point of a law off its edge, on an edge not filleted, or two radii at one point; a setback on a chamfer |
+| `invalid_options` | a list of reference faces of a chamfer not as long as its list of edges |
 | `empty_input` | no edge given |
+| `cancelled` | the operation was asked to stop (C++ only, `FilletOptions::stop`; see [Options](#options)) |
 
 Two fillets on the vertical edges at x = 0 of a box 3 × 2 × 1, at a radius of 1.1:
 
@@ -1209,6 +1279,62 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
 `extension`: it is refused (*not positive at an end of the blend*). The same law with `extension`
 0 is accepted.
 
+### The reason of a refusal
+
+The code says little to the user: most refusals of a blend are `non_generic_configuration`. The
+message says more, in English, for a developer. An interface reads two more attributes of
+`BRepError` (of `BuildError` in C++) to tell the user what to change, in the user's own words:
+
+- `reason`, a `RefusalReason`: what the refusal comes from;
+- `limit`, the limit of the size asked when it is known, NaN otherwise. For a radius beyond a
+  radius of curvature, it is the radius at which the offset of the face folds: the radius of a
+  cylinder, the smaller of the two faces when both fold. A radius must stay strictly below it.
+
+A post of radius 0.5 rounded at its top: a fillet of 0.6 would fold the offset of its side.
+
+```{literalinclude} ../examples/fillets.py
+:start-after: "# [reason]"
+:end-before: "# [/reason]"
+:dedent: 4
+```
+
+The limit costs nothing more: it is read on the offsets the fillet searched anyway. At the limit
+itself the ball no longer has a centre line (the offset of the side shrinks to the axis): that
+radius is refused too, as `too_large`. 0.4995 is built.
+
+The limit is a bound, not a promise: a smaller radius can still be refused for another reason.
+It is exact on a primitive (the radius of a cylinder, of a sphere); on another surface it is as
+precise as the search for its most curved point (within 1e-3 of b²/a on a half ellipse). That
+curvature is the one of the whole surface of the face, continued past the edge: a very small
+limit tells of a very curved place of that surface, not always under the contact. It is known
+only for `curvature`; a `too_large` would need the width of the face along the contact, and gives
+NaN.
+
+| `RefusalReason` | What to change |
+|---|---|
+| `too_large` | the radius or the distance: a contact runs off its face, the blend is wider than a face next to the edge |
+| `curvature` | the radius: it exceeds a radius of curvature of a face on the side of the ball; `limit` gives the bound |
+| `tangent_faces` | the edge: its faces are tangent along it, or nearly |
+| `partial_chain` | the edges: blend the whole chain of tangent edges |
+| `mixed_convexity` | the edges: one is convex in places and concave in others, or a mitre or a corner mixes convex and concave edges |
+| `overflow` | the radius: the blend rolls over a sharp edge next to it, or cuts through a pocket it cannot fill |
+| `vertex` | the blends at a vertex or at an end of their edges do not meet or end as handled (setbacks, corners) |
+| `seam` | a contact crosses a seam that cannot be crossed |
+| `radius_law` | the law of a variable fillet: no envelope, a kink, not positive at an end |
+| `approximation` | the tolerances: a curve or a surface of the blend is not reached within them |
+| `face_not_of_edge` | the reference face of a chamfer is not a face of its edge |
+| `invalid_result` | the result is not a valid solid |
+| `unsupported` | the options: a combination not handled (a law of rho with a varying radius, a constant chord with a G2 section) |
+| `geometry` | another failure of the geometry of the blend (a centre line, a section, an edge to split) |
+| `unspecified` | not a refusal of a blend, or no reason given |
+
+The reasons come with `fillet`, `chamfer` and the operations built on them (`chamfer_angle`,
+`fillet_chordal`, the `*_geometry` functions). Every other failure has the reason `unspecified`:
+`empty_input`, `invalid_bounds`, a stop. `fillet_faces` keeps the reasons of the fillets of edges
+it is built on, but its own refusals stay `unspecified`, as every refusal of `fillet_full_round`,
+which has no radius to change. `BRepError.reason` is `None` and `limit` NaN for an error without
+a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
+
 ## Limits
 
 - The sections of the fillets: an arc of circle, a conic, a constant chord, a G2 quartic. A
@@ -1227,18 +1353,22 @@ A steep linear law, continued with its slope past a vertex, can fall to zero wit
   - refused for now, worked round by splitting the face first: a middle face with a hole, or
     meeting a side along several edges; a guide that kinks.
 
-  A middle face that goes round a loop, the rim of a disc or the end of a tube, is filleted.
+  A middle face that goes round a loop, the rim of a disc or the end of a tube, is filleted,
+  whether the seams of its sides are aligned or not; when they are not, the side whose seam moves
+  must be a band, and `full_round_geometry` refuses them.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.
 - A mitre joins two blends at a vertex of three edges only; one operation does not mix fillets
   and chamfers.
-- The reference face of an unequal chamfer is the same for all its edges.
 - A fillet that rolls over a sharp edge next to it (an overflow) is refused. A fillet that passes
   under a small face swallows it (see [above](#pockets-swallowed-by-a-fillet)), but not under a
   chamfer, across the seam of a face, or between the two ends of one edge.
 - An edge that meets the face at its end at a grazing angle (19° in the case measured) can need
   the blend continued further than a B-spline face allows: it is refused.
+- A chamfer of the circle of a disc face at a distance of its radius or more is not refused: the
+  result passes `check` with a wrong volume (on a post of radius 0.5, 1.2e-2 off at 0.5, the
+  cylinder left whole at 1.0). Keep the distance below the radius of the disc.
 
 The architecture page lists every limit with its status against CATIA, SolidWorks and
 OpenCascade: [Fillets: known limits](../architecture/fillets.md#known-limits).

@@ -144,7 +144,10 @@ the C++ form of `explore_edges`, `explore_faces`... (see [Exploring a shape](03_
 
 A function that can fail on valid input returns a `BuildResult<V>`, that is
 `std::expected<V, BuildError>`. A `BuildError` holds a `code` (`BuildErrc`), a `message`, and the
-`shapes` involved when there are some. `to_string(code)` gives the name of a code.
+`shapes` involved when there are some; for a refusal of a fillet or a chamfer, also a `reason`
+(`RefusalReason`) and a `limit` (NaN when unknown), as
+[in Python](08_fillets_and_chamfers.md#the-reason-of-a-refusal). `to_string(code)` gives the name
+of a code, `to_string(reason)` that of a reason.
 
 ```{literalinclude} ../examples/cpp/model_and_errors.cpp
 :language: cpp
@@ -215,7 +218,9 @@ These functions throw `BuildFailure` (design note `brep_pr10_python.md` § 8, po
 The booleans, the fillets and chamfers, and the STEP reader and writer catch the exceptions
 thrown inside them and return them as their error. A boolean keeps the code and the shapes of a
 `BuildFailure` and prefixes its message with `boolean:`; another `BRepError` becomes `NonGeneric`
-(`gbs-brep/boolean.h`, function `boolean`).
+(`gbs-brep/boolean.h`, function `boolean`). Out of memory, a boolean, a section or a sweep
+erases what it added and lets the `std::bad_alloc` go on, the model as it was; the blends, the
+mesh and the STEP reader return a failure instead, the model as it was too.
 
 ## Getting started, in C++
 
@@ -391,8 +396,10 @@ $(1 - \pi/4) r^2$ times the height, within 1e-8.
 
 `chamfer(m, solid, edges, d)` cuts the edges at the distance `d` on both faces;
 `chamfer(m, solid, edges, f, d1, d2)` at `d1` on the face `f` and `d2` on the other face of each
-edge. The example checks the corners of the second chamfer: at 0.1 from the edge on the top face,
-at 0.3 on the side face.
+edge; `chamfer(m, solid, edges, faces, d1, d2)` takes a span or a vector of faces, `d1` on
+`faces[i]` for `edges[i]`. The example checks the corners of the second chamfer: at 0.1 from the
+edge on the top face, at 0.3 on the side face; the third chamfers two edges without a common face,
+the top edge on the top face and a bottom edge on the bottom face.
 
 ```{literalinclude} ../examples/cpp/operations.cpp
 :language: cpp
@@ -406,6 +413,67 @@ holds the tolerances (`tol`, `approx_tol`, `angular_tol`), the options of the in
 length of the blend past the open ends of an edge (`extension`) and the setbacks of the vertex
 blends. A radius that varies along the edges is given by a `RadiusLaw` in place of the radius (see
 [Fillets and chamfers](08_fillets_and_chamfers.md)).
+
+## Stopping a long operation
+
+A boolean of many solids, the mesh of a large part or the reading of a large file take seconds.
+An interface runs them in a worker thread and offers a Cancel button: the operation must stop
+soon after the click, and leave the model as it was. Their options have a last field `stop`, a
+`StopRequested` (a `std::function<bool()>`), empty by default. The operation calls it between
+two steps of its work; when it returns true, the operation stops there and fails with
+`BuildErrc::Cancelled` and the message `<operation>: stopped on request`, the model as it was.
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [stop]"
+:end-before: "// [/stop]"
+:dedent: 4
+```
+
+The stop was asked before the call here, so that the example is reproducible: `fuse` stops at
+its first stop point. The message names `boolean`, which `fuse` calls. The model has the same
+entities as before (its tables keep the entries erased, dead: compare the counts, not
+`brep::equal`).
+
+The callback is called often, from the thread of the operation: it must be cheap and safe while
+another thread asks for the stop. Read a `std::stop_token`, as above, or an atomic flag. Once it
+has returned true, it should keep doing so. An exception it throws counts as a request to stop,
+and is lost:
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [stop_count]"
+:end-before: "// [/stop_count]"
+:dedent: 4
+```
+
+With a `std::jthread`, the token is that of the thread, and its destructor asks for the stop:
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [stop_thread]"
+:end-before: "// [/stop_thread]"
+:dedent: 4
+```
+
+| Options | Operations | Asked between |
+|---|---|---|
+| `BooleanOptions::stop` | `boolean`, `fuse`, `cut`, `common` | two pairs of faces intersected, two faces split, two faces classified |
+| `SectionOptions::stop` | `section`, `split` | two pairs of faces |
+| `SweepOptions::stop` | `make_prism`, `make_revolution` | two edges of the profile, and before the sewing |
+| `PipeOptions::stop` | `make_pipe` | two pieces of the path swept by each edge of the profile |
+| `FilletOptions::stop` | `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal`; `fillet_faces` and `fillet_full_round` through the fillet they build | two edges blended, the stages of the operation |
+| `MeshOptions::stop` | `mesh` | two faces, two passes of the refinement of a face |
+| `step::StepReadOptions::stop` | `read_step`, `read_step_file` | two faces built, two instances placed, before the final check |
+
+The longest time between two stop points measured on the tests: 17 ms on a boolean of 62 solids,
+27 ms on the mesh of its result, 97 ms on the reading of a STEP file of 7.7 MB, 258 ms on a
+boolean of two close B-spline blades (design note `brep_cooperative_stop.md`). Not stopped yet:
+`check`, the volume and area integrals, the writing of STEP and of exact files, the
+`*_geometry` functions of the blends, the offsets and thick solids. `section`, which keeps what
+it added when it fails otherwise, erases it when it is stopped. Python has the code
+(`BuildErrc.cancelled`) but no `stop` option: a Python callback called from the thread of the
+operation, without the GIL, needs care of its own.
 
 ## Meshes and STL files
 
@@ -508,7 +576,9 @@ differences:
 |---|---|
 | `brep.Model()` | `gbs::brep::Model<double>` |
 | `explore_edges(m, s)`, `explore_faces`, `explore_solids`... | `explore<EdgeId>(m, s)`, `explore<FaceId>`, `explore<SolidId>`... |
-| raises `BRepError` with `code` and `shapes` | returns a `BuildResult`; `unwrap` throws `BuildFailure` |
+| raises `BRepError` with `code`, `shapes`, `reason` and `limit` | returns a `BuildResult`; `unwrap` throws `BuildFailure` |
+| `brep.RefusalReason.too_large` | `RefusalReason::TooLarge` |
+| no `stop` in the options | `stop` in the options of the long operations |
 | `BuildErrc.non_generic_configuration` | `BuildErrc::NonGeneric` |
 | `m.edge(e)` returns a copy; `m.set_edge(e, edge)` writes | `m.edge(e)` returns a reference |
 | `MeshOptions(deflection=0.005)` | `MeshOptions<double>{.deflection = 0.005}` |
@@ -529,6 +599,7 @@ and the [C++ reference](../reference/cpp.md) documents them.
 | `find_package(GBS)` looks for libIGES, also for a project that writes no IGES file. | `cmake/GbsConfig.cmake.in` |
 | Header-only: every translation unit that calls the kernel compiles the templates it uses. The examples of this page take 14 to 43 s each to compile in Release (clang, Apple M5 Max); the one with the booleans, the fillets and the sections takes the longest. | measured on the target `tests_doc_examples` |
 | Not every function reports its failures by a `BuildResult`: the accessors of the model, `unwrap`, `copy_shape`, `coedge_uv` and `classify` throw. | design note `brep_pr10_python.md` § 8, point 4 |
+| The cooperative stop is in C++ only, and not yet in `check`, the integrals, the writers, the offsets and the geometry of the blends. | design note `brep_cooperative_stop.md` |
 
 ## See also
 
@@ -542,4 +613,6 @@ and the [C++ reference](../reference/cpp.md) documents them.
   [`brep_pr03_builders_wire.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_pr03_builders_wire.md)
   (results and errors, deduction of `T`),
   [`brep_pr10_python.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_pr10_python.md)
-  (the Python bindings, `BuildFailure`).
+  (the Python bindings, `BuildFailure`),
+  [`brep_cooperative_stop.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep_cooperative_stop.md)
+  (the cooperative stop of the long operations).

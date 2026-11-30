@@ -366,6 +366,20 @@ def verify():
         assert False
     except brep.BRepError as error:
         assert error.code == brep.BuildErrc.unsupported_entity
+    # a reading that fails gives back the part keys it took: assembly.stp with the surface of its
+    # cylinder unknown takes four keys when read partially, none when the strict reading fails
+    text = (STEP_DIR / "assembly.stp").read_text()
+    assert text.count("CYLINDRICAL_SURFACE(") == 1
+    text = text.replace("CYLINDRICAL_SURFACE(", "UNKNOWN_SURFACE(")
+    for strict, taken in ((False, 4), (True, 0)):
+        keys = brep.Model()
+        first = brep.new_part(keys)
+        try:
+            brep.read_step_text(keys, text, strict=strict)
+            assert not strict
+        except brep.BRepError as error:
+            assert strict and error.code == brep.BuildErrc.unsupported_entity
+        assert brep.new_part(keys) == first + 1 + taken
     # errors of the whole reading
     for call, code in ((lambda: brep.read_step_text(brep.Model(), "not a step file"), brep.BuildErrc.invalid_file),
                        (lambda: brep.read_step(brep.Model(), STEP_DIR / "no_such_file.stp"), brep.BuildErrc.invalid_file),

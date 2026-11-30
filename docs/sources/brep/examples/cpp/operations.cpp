@@ -1,5 +1,5 @@
-// Booleans and sections (chapter 6), fillets and chamfers (chapter 8), in
-// C++. Shown in docs/sources/brep/guide/12_cpp.md; built and run by the test
+// Booleans and sections (chapter 6), fillets and chamfers (chapter 8), and
+// the cooperative stop of the long operations, in C++. Shown in docs/sources/brep/guide/12_cpp.md; built and run by the test
 // target tests_doc_examples.
 
 #include <gbs-brep/brep>
@@ -10,6 +10,9 @@
 #include <array>
 #include <memory>
 #include <numbers>
+#include <stdexcept>
+#include <stop_token>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -81,6 +84,16 @@ namespace
                 }))
                 return f;
         return {};
+    }
+
+    // The number of live entities of each type: what a failed operation
+    // leaves as it was (the tables keep the entries it erased, dead).
+    auto counts(const Model<T> &m) -> std::array<std::size_t, 7>
+    {
+        std::array<std::size_t, 7> n{};
+        for (std::size_t i = 0; i < n.size(); ++i)
+            n[i] = m.count(static_cast<ShapeType>(i));
+        return n;
     }
 
     // Whether `s` has a vertex at p.
@@ -179,7 +192,24 @@ TEST_CASE("fillets and chamfers in C++")
     const auto uneven = chamfer(m, block, std::vector{top}, f, 0.1, 0.3);
     REQUIRE(uneven.has_value());
     CHECK(volume_of(m, *uneven) == doctest::Approx(4. - 0.5 * 0.03 * 2.));
+    // one face of d1 per edge: the top for the top edge at y = 0, the
+    // bottom for the bottom edge at y = 2 (no face in common)
+    const auto low = edge_between(m, block, {0., 2., 0.}, {2., 2., 0.});
+    const FaceId under = face_at_height(m, block, 0.);
+    const auto both = chamfer(m, block, std::vector{top, low},
+                              std::vector{f, under}, 0.1, 0.3);
+    REQUIRE(both.has_value());
+    CHECK(volume_of(m, *both) == doctest::Approx(4. - 2. * 0.5 * 0.03 * 2.));
     // [/chamfer]
+    CHECK(check(m, *both).ok());
+    CHECK(has_vertex(m, *both, {0., 1.9, 0.}));     // 0.1 on the bottom face
+    CHECK(has_vertex(m, *both, {0., 2., 0.3}));     // 0.3 on the side face
+    // a face that is not a face of its edge: the reason says so
+    const auto wrong = chamfer(m, block, std::vector{top, low},
+                               std::vector{under, f}, 0.1, 0.3);
+    REQUIRE_FALSE(wrong.has_value());
+    CHECK(wrong.error().code == BuildErrc::InvalidId);
+    CHECK(wrong.error().reason == RefusalReason::FaceNotOfEdge);
     CHECK(volume_of(m, *bevelled) ==
           doctest::Approx(3.96).epsilon(1e-8));
     CHECK(volume_of(m, *uneven) == doctest::Approx(3.97).epsilon(1e-8));
@@ -187,4 +217,56 @@ TEST_CASE("fillets and chamfers in C++")
     CHECK(has_vertex(m, *uneven, {0., 0., 0.7}));   // 0.3 on the side face
     CHECK(m.alive(block));          // the solid given is left as it was
     CHECK(volume_of(m, block) == doctest::Approx(4.).epsilon(1e-12));
+}
+
+TEST_CASE("cooperative stop in C++")
+{
+    // [stop]
+    Model<T> m;
+    const auto block = box(m, 2., 2., 1.);
+    const auto peg = cylinder(m, {1., 1., 0.5}, 0.5, 1.5);
+    const auto before = counts(m);
+
+    // what a Cancel button sets, from the thread of the interface
+    std::stop_source cancel;
+    BooleanOptions<T> opts;
+    opts.stop = [t = cancel.get_token()] { return t.stop_requested(); };
+    cancel.request_stop();
+    const auto stopped = fuse(m, block, peg, opts);
+    REQUIRE_FALSE(stopped.has_value());
+    CHECK(stopped.error().code == BuildErrc::Cancelled);
+    CHECK(stopped.error().message == "boolean: stopped on request");
+    CHECK(counts(m) == before);                     // the model as it was
+    // [/stop]
+
+    // [stop_count]
+    // the stop points of a fillet: asked a few times, the third time true
+    const auto corner = edge_between(m, block, {2., 2., 0.}, {2., 2., 1.});
+    int calls = 0;
+    FilletOptions<T> fo;
+    fo.stop = [&calls] { return ++calls == 3; };
+    const auto rounded = fillet(m, block, std::vector{corner}, 0.3, fo);
+    REQUIRE_FALSE(rounded.has_value());
+    CHECK(rounded.error().code == BuildErrc::Cancelled);
+    CHECK(calls == 3);
+    // a callback that throws counts as a request to stop
+    fo.stop = []() -> bool { throw std::runtime_error{"lost"}; };
+    CHECK(fillet(m, block, std::vector{corner}, 0.3, fo).error().code ==
+          BuildErrc::Cancelled);
+    CHECK(counts(m) == before);
+    // [/stop_count]
+
+    // [stop_thread]
+    // the operation in a worker thread, stopped by the thread that owns it
+    std::jthread worker{[&m, block, peg](std::stop_token token) {
+        BooleanOptions<T> o;
+        o.stop = [token] { return token.stop_requested(); };
+        const auto r = cut(m, block, peg, o);
+        // done, or stopped with the model as it was
+        CHECK((r.has_value() || r.error().code == BuildErrc::Cancelled));
+    }};
+    worker.request_stop();   // the destructor of a jthread asks it too
+    worker.join();
+    // [/stop_thread]
+    CHECK(check(m, block).ok());
 }

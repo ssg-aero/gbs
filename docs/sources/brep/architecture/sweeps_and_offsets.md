@@ -33,12 +33,16 @@ swept by one edge as a parameter.
 
    | Edge | Prism along d | Revolution around the axis |
    |---|---|---|
-   | segment | a **plane** if normal to d; else the exact NURBS extrusion | in a half plane of the axis: a **cylinder** (parallel to it), a **cone** (oblique); normal to the axis: the NURBS revolution (an annulus); on the axis: nothing |
+   | segment | a **plane** if normal to d; else the exact NURBS extrusion | in a half plane of the axis: a **cylinder** (parallel to it), a **cone** (oblique); normal to the axis: a **plane** (a disc, an annulus, a sector), bounded by wires (below); on the axis: nothing |
    | circle | a **cylinder** if its axis is along d; else the NURBS extrusion | in a plane of the axis: a **sphere** (centre on the axis), a **torus** (off it) |
    | B-spline, other primitive | the exact NURBS extrusion (`build_extrusion`) | the exact NURBS revolution (`build_revolution`) |
    | any other curve | the extrusion of its interpolation | the revolution of its interpolation |
 
-   An edge lies on the axis when 9 points of it are within `tol` of it.
+   An edge lies on the axis when 9 points of it are within `tol` of it. A segment normal to the
+   axis is the exception to the natural faces: its face is bounded by the circles its ends
+   describe (and, for a partial turn, by the two radii at its ends), their pcurves on the plane
+   interpolated within 1e-10 of the radius. These planar faces are made and sewn first, so that
+   their edges survive the sewing; they come first among the faces of the result.
 3. **Approximation of the other curves.** A curve that is neither a primitive nor a B-spline is
    interpolated by a cubic B-spline on the parameter of the edge, the number of points doubled from
    64 to 4096 until the interpolation is within `approx_tol` of the curve (middles, quarters, and
@@ -61,8 +65,11 @@ swept by one edge as a parameter.
 - **Primitives where the geometry allows it.** The swept faces stay analytic: STEP writes them as
   they are, and the booleans that follow use their closed-form intersections (design note
   `brep2_pr08_sweep_offset.md` § 3.1).
-- **A segment normal to the axis gives a NURBS revolution, not a plane.** An annulus cannot be the
-  natural face of a plane, whose iso lines are straight (same note, § 7, comment 6).
+- **A segment normal to the axis gives a plane bounded by wires.** An annulus cannot be the natural
+  face of a plane, whose iso lines are straight; the NURBS revolution chosen first (same note, § 7,
+  comment 6) had a seam and a pole: a boolean kept a piece crossed by its seam as two faces on one
+  surface, and a fillet of a circle of a cylinder of revolution was refused (issue #257, design
+  note `brep_blend_gui_needs.md` § 1). The volumes stay exact within 1e-11.
 - **Sewing rather than edges shared by construction.** The faces are natural faces, built one by
   one, then sewn. Sewing handles the seams, the poles and the edges on the axis without special
   cases, and it is the tested sewing of stage 1 (same note, § 3.2).
@@ -371,7 +378,6 @@ before the shells are formed.
 
 | Limit | Status | Source |
 |---|---|---|
-| A segment normal to the axis of a revolution gives a NURBS face, not a plane | below the target | design note `brep2_pr08_sweep_offset.md` § 7, comment 6 |
 | A curve neither primitive nor B-spline that 4096 intervals do not approximate within `approx_tol` is refused | below the target | same note, § 7, comment 1 |
 | `approx_tol` of `make_prism` and `make_revolution` is not exposed in Python | below the target | `python/gbsBindBrepOps.cpp` (`make_prism`, `make_revolution`) |
 | Pipe: G1 paths only, no mitred corners; no variable section, no two rails, no imposed twist | below the target | design notes `brep_palier4.md` § 1.2, § 8, question 4; `brep4_pr02_pipe.md` § 4.5 |
