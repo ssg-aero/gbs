@@ -225,7 +225,7 @@ def chapter():
         brep.fillet_full_round(m, s, inner[:1], top, outer[:1])     # a plane on each side
     except brep.BRepError as error:
         print(error)    # ... the sides or the middle go on tangentially past the faces given
-        #                 (...): add to faces1 FaceId(6) and FaceId(7); and to faces2 FaceId(2) and FaceId(3)
+        #                 (...): add to faces1 FaceId(6), FaceId(7); and to faces2 FaceId(2), FaceId(3)
         print(error.shapes)
         # (FaceId(6), FaceId(7), FaceId(2), FaceId(3)): the faces to add, all sets together
     # [/incomplete]

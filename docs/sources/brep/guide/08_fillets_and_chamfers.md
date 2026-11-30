@@ -1473,9 +1473,16 @@ each give, within 1e-12 in volume:
   back): the faces named, merge them with the faces of the side next to them (`unify_faces`, faces
   on one surface);
 - breaks of the middle and of the first side within 100 `tol` of each other along their edge: the
-  faces named, merge the faces on either side of one break (`unify_faces`), or move it further.
-  Breaks of two sets within 100 `tol` of each other elsewhere are taken as one place, built; at 100
-  `tol` within 1 %, refused, saying how far to raise `tol`.
+  faces named, merge the faces on either side of one break (`unify_faces`), or move it further;
+- breaks of two sets between `tol` and 200 `tol` apart along the guide (measured: from about 10
+  to 100 `tol` on flanks cut upright, from 1 to 100 `tol` on the bend of the L wall at `tol` =
+  1e-5; built under 10 and over 100 `tol`), where the blends of the pieces cannot be joined within
+  the tolerances: refused, the faces named, saying to lower `tol` under the distance over 200 (and
+  `approx_tol` under the radius of the ball times `angular_tol` when it is not), or, when a face of a
+  set is narrower than the breaks round it, to merge it with its neighbours (`unify_faces`). Breaks
+  within `tol` of each other are one place. Every solid returned keeps its fillets tangent within
+  `angular_tol` at their joints and the ends of its edges within 2 `tol` of their vertices: a result
+  that would not is refused the same way.
 
 ```{literalinclude} ../examples/full_round_sets.py
 :start-after: "# [ridge]"
