@@ -529,23 +529,17 @@ def chapter():
     # [/keyway]
 
     # [nearly_tangent]
-    # the ends of the flanks meet an arc 2.5e-11 too wide: 1.4e-5 rad from tangent
+    # the ends of the flanks meet an arc 2.5e-11 too wide: a sine of 1.4e-5 from tangent
     nt, nt1, nt_top, nt2 = lone_rib(m, wide_end(0.25 + 2.5e-11))
     opts = brep.FilletOptions()
     try:
         brep.fillet_full_round(m, nt, [nt1], [nt_top], [nt2], opts)
     except brep.BRepError as error:
-        print(error)   # ... the end face there is nearly tangent to both sides (1.41e-05 rad
-        #                from them, over angular_tol) ...: to round it, raise angular_tol over
-        #                that angle (then tol over the gap the next refusal shows, if any)
-    opts.angular_tol = 2e-5
-    try:
-        brep.fillet_full_round(m, nt, [nt1], [nt_top], [nt2], opts)
-    except brep.BRepError as error:
-        print(error)   # ... the circle is up to 3.54e-06 off the end face; fillet the edges of
-        #                the middle face instead ... (or, an end face meant as rounded, raise
-        #                tol over that gap)
-    opts.tol = 4e-6
+        print(error)   # fillet_full_round: an end face nearly tangent to both sides (the sine of
+        #                its angle with them 1.41e-05, over angular_tol = 1e-05): ...; to round it,
+        #                raise angular_tol over 1.41e-05 and tol over 3.54e-06 (the circle of its
+        #                last ball up to 3.54e-06 off it, over tol = 1e-06) (its free end: ...)
+    opts.angular_tol, opts.tol = 2e-5, 4e-6       # both at once, over the values given
     nearly = brep.fillet_full_round(m, nt, [nt1], [nt_top], [nt2], opts)
     print(brep.check(m, nearly).ok(), surfaces(m, nearly).count("SphericalSurface"))
     # True 2
@@ -556,8 +550,9 @@ def chapter():
     try:
         brep.fillet_full_round(m, sp, [sp1], [sp_top], [sp2])
     except brep.BRepError as error:
-        print(error)   # ... a rounded end of several faces (not handled): unify them
-        #                first (unify_faces), the end then one face tangent to both sides
+        print(error)   # ... a rounded end of several faces (not handled): unify them first
+        #                (unify_faces); the faces that lie on one surface then make one face, a
+        #                rounded end if it is tangent to both sides
     brep.unify_faces(m, m.shell(m.solid(sp).outer).faces)    # in place, on the solid
     sp1, sp_top, sp2 = flanks_and(m, sp, 0.5, 1.0)           # (the faces, found again)
     unified = brep.fillet_full_round(m, sp, [sp1], [sp_top], [sp2])
@@ -804,16 +799,16 @@ def verify():
     f = brep.fillet_full_round(m, e, [a1], [t], [a2], tight)
     assert brep.check(m, f).ok() and faces(m, f) == 8 and surfaces(m, f).count("SphericalSurface") == 2
     assert abs(volume(m, f) - (stadium_volume(L, w, 1.0) - rounded_off(L, r_))) < 1e-9
-    # the nearly tangent end: the angle, then the gap, named; the tolerances raised over them, built
+    # the nearly tangent end: the angle and the gap given in one refusal, first; both tolerances
+    # raised over them, built
     before = count()
     nt, (a1, t, a2) = r["nt"], r["nt_faces"]
     code, message = refusal(brep.fillet_full_round, m, nt, [a1], [t], [a2])
-    assert code == brep.BuildErrc.non_generic_configuration and "nearly tangent to both sides (1.41e-05 rad" in message, message
-    assert "raise angular_tol over that angle" in message
-    o = brep.FilletOptions(angular_tol=2e-5)
-    code, message = refusal(brep.fillet_full_round, m, nt, [a1], [t], [a2], o)
-    assert code == brep.BuildErrc.non_generic_configuration and "up to 3.54e-06 off the end face" in message, message
-    assert "raise tol over that gap" in message and count() == before
+    assert code == brep.BuildErrc.non_generic_configuration, message
+    # (first, after the code and the operation, the end face nearly tangent: what the caller acts on)
+    head = "fillet_full_round: an end face nearly tangent to both sides (the sine of its angle with them 1.41e-05, over angular_tol = 1e-05)"
+    assert message.split("configuration: ", 1)[-1].startswith(head), message
+    assert "raise angular_tol over 1.41e-05 and tol over 3.54e-06" in message and count() == before
     assert brep.check(m, r["nearly"]).ok() and faces(m, r["nearly"]) == 8
     assert surfaces(m, r["nearly"]).count("SphericalSurface") == 2
     # the end in two faces: refused, unify_faces advised; unified, built

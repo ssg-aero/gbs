@@ -1265,11 +1265,12 @@ the end (the rounded tip of a rib that narrows), and the top may slope before it
 **Nearly tangent.** `angular_tol` decides which ends are rounded: the end face must be tangent to
 both sides within it at their edges (the sine of the angle), and the ball tangent to the end face
 along its circle within it. A file written by another system often has ends a little off: here
-the arc of the end is 2.5e-11 too wide and meets the flanks 1.4e-5 rad from tangent, over the
-default 1e-5. Such an end is neither rounded nor free (the fillet would meet it at a grazing
-angle): the refusal gives the angle. Raise `angular_tol` over it; the next refusal then gives the
-largest gap between the circle of the ball and the end face; raise `tol` over it, and the rounded
-end is built:
+the arc of the end is 2.5e-11 too wide and meets the flanks at a sine of 1.4e-5 from tangent,
+over the default 1e-5. Such an end is neither rounded nor free (the fillet would meet it at a
+grazing angle). The refusal says so first, with the current `angular_tol`, and gives at once
+what a rounded end there needs: `angular_tol` over the angle, and `tol` over the largest gap
+between the circle of the ball and the end face when that gap is over `tol`. Raise both, and the
+rounded end is built at the first try:
 
 ```{literalinclude} ../examples/full_round.py
 :start-after: "# [nearly_tangent]"
@@ -1287,12 +1288,18 @@ end does.
 - an end face tangent to one side only (rounded on one side, sharp on the other): fillet the
   edges of the middle face instead, at a radius under half its width;
 - a rounded end in several faces (an arc split by a vertex in the sketch): merge them first with
-  `unify_faces`, then fillet;
-- a rounded end the last ball does not touch along a circle: an end face not of revolution
-  about the ball (half an ellipse) or of another radius; the message gives the largest gap, to
-  fillet the edges instead or, for an end meant as rounded, to raise `tol` over it;
+  `unify_faces`, then fillet; the faces on one surface become one face, a rounded end if it is
+  tangent to both sides (a piece coplanar with a flank merges into the flank instead, and the
+  end may then be tangent to one side only, refused as such);
+- a rounded end the last ball does not touch along a circle: the message gives the largest gap
+  (or the largest turn of the end face, as a sine) and the current `tol` (or `angular_tol`). Up to
+  5 % of the radius of the ball (a sine of 0.05, about 3°, for the turn), the end is taken for a
+  rounded end drawn loosely: the message says to raise the tolerance over that value, or to
+  fillet the edges instead. Beyond, the end face is not of revolution about the axis of the ball
+  (half an ellipse): the message says that a rounded end does not apply, and to fillet the edges;
 - a rounded end not coaxial with the last ball (sides of different drafts, an end face askew):
-  the message gives how far from its edge the contact on the second side meets the end face;
+  the message gives how far from its edge the contact on the second side meets the end face,
+  with the same choice;
 - a circle of contact that leaves the end face (the end face ends higher or lower than the
   ball there).
 

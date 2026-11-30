@@ -762,8 +762,12 @@ face M between two faces F₁ and F₂ by the fillet tangent to the three (Vida,
    [`brep8_pr06_rounded_end.md`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/design/brep8_pr06_rounded_end.md)).
    At each end of M, the end face E is compared with F₁ and F₂ at the vertices of M on the
    guides: the sine of the angle of their normals against `angular_tol`. Tangent to both, E is a
-   rounded end; tangent to one, refused; nearly tangent to both (up to 10°), a free end, whose
-   refusal, if any, names the angle; tangent to neither, a free end as before. The last ball is
+   rounded end; tangent to one, refused; nearly tangent to both (a sine up to 0.05, about 3°), a
+   free end, whose refusal, if any, starts with that end and gives the `angular_tol` and the
+   `tol` that would make it a rounded end (the ball measured there as if it were one); tangent to
+   neither, a free end as before. A gap or a turn up to 5 % of the radius (0.05 of a sine) is a
+   rounded end drawn loosely, its refusal advising to raise the tolerance; beyond, a rounded end
+   does not apply. The last ball is
    that of the station where the contact on F₁ crosses the edge E ∩ F₁ (Gauss-Newton on the two
    curves); it must touch F₂ on the edge E ∩ F₂ within `tol` (E coaxial with the ball), and E
    along the circle through its two contacts, within `tol` in space and `angular_tol` in normal
