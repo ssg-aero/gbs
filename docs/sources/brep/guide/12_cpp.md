@@ -459,6 +459,20 @@ each set and `BuildError::shapes` holding them
 :dedent: 4
 ```
 
+Round a loop, the call is the same. A wall whose edge is a stadium, each flank two planes and two
+half cylinders: `full_round_sets` completes the sets from a plane of each flank and the top, and
+returns them as a `std::array` of three `std::vector<FaceId>`, the faces given first. The fillet is
+a half cylinder on each run and half a torus round each end, the volume taken off the closed form
+within 1e-9. `full_round_geometry` takes the sets too and returns a
+`std::vector<EdgeBlend<T>>`, one per piece:
+
+```{literalinclude} ../examples/cpp/operations.cpp
+:language: cpp
+:start-after: "// [full_round_loop]"
+:end-before: "// [/full_round_loop]"
+:dedent: 4
+```
+
 ## Stopping a long operation
 
 A boolean of many solids, the mesh of a large part or the reading of a large file take seconds.
