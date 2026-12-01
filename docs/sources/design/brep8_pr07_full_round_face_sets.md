@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-face-sets` (sur master 91ae6fb) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3, § 7 (ligne 7), § 8 question 6 ; cadrage validé le 30 nov. 2026 (scénario et onze décisions, § 9) |
 | Fichiers | `gbs-brep/full_round.h` (`missing_faces`, `refuse_missing`, `end_faces`, `Chain`, `chain_setup`, `Piece`, `Range`, `piece_setup`, `side_along`, `pieces_of`, `reduce`, `merge_primitives`, `chain_round`, `check_given`, `check_sets`, `inward`, `nearly_tangent_end`, `runs_off`, `full_round_reason` ; `geometry` sur une plage du guide), `gbs-brep/unify.h` (`join_smooth_edges` : sommets `only`, ajout non cassant), `tests/tests_brep_full_round_sets.cpp` (nouveau), `tests/tests_brep_full_round.cpp` (une attente de refus), `tests/tests_brep_stop.cpp`, `docs/sources/brep/examples/full_round.py` (un message de refus rendu faux), `gbs-occt/tests/tests_brep2_occt.cpp`, `python/gbsBindBrepOps.cpp` (docstring), `python/tests/test_brep_ops.py`, `docs/sources/examples/gbs_examples.py` (galerie), `docs/sources/design/brep_palier8_face_blends.md` (statut, plan, bilan), `docs/sources/brep/limits.md`, `News.md`, cette note |
-| Statut | Implémentée ; relectures et vérifications traitées (§ 10 à 10 sexies) ; § 9 à valider |
+| Statut | Implémentée ; relectures et vérifications traitées (§ 10 à 10 sexies) ; § 9 validé le 1ᵉʳ déc. 2026 |
 
 ## 1. Objectif
 
@@ -315,7 +315,7 @@ Non garantis :
 | tests C++, Python, OCCT, galerie, note, News | 4 | 4 |
 | **Total** | **16 à 18** | **≈ 13** |
 
-## 9. Points à valider
+## 9. Points validés
 
 **Décisions du cadrage, validées le 30 nov. 2026** (toutes appliquées) :
 
@@ -335,7 +335,9 @@ Non garantis :
     conseil vérifié (`unify_faces`). Fait.
 11. Résultat : `SolidId`. Fait.
 
-**Points nouveaux** (recommandation, puis la question) :
+**Points nouveaux, validés le 1ᵉʳ déc. 2026** : chaque recommandation est retenue telle quelle
+(le point 14, `BuildError::roles`, dans une PR à part ; le point 18, avec les deux corrections
+reportées). Le texte garde la recommandation, puis la question posée :
 
 12. **Le contact de M qui change de face ailleurs qu'aux sommets du guide coupe aussi un
     morceau** (§ 2.5). Une peau a alors une face de plus : l'aube coupée a cinq congés. *Recommandé :
@@ -536,7 +538,7 @@ chemin d'un refus seulement, après un point d'arrêt coopératif.
 
 Rejoué : les 216 constructions du mur en L de la relecture (`-pr07d-lwall2.cpp`). Aucune lentille ; les constructions qui en portaient sont refusées (« lune » ; 32 d'après la vérification de 3581403, et non 33). Le § 10 quinquies remplace ces comptes.
 
-Point 18 (à valider) : **corriger la lune retournée dans `blend.h`** (palier 5), dans une PR à
+Point 18 (validé) : **corriger la lune retournée dans `blend.h`** (palier 5), dans une PR à
 part. *Recommandé : oui.* En attendant, le mur en L à coude décalé à `tol` = 10⁻⁷, et le mur à bout
 arrondi à l'échelle 10³ aux options par défaut, sont refusés avec le conseil du congé des arêtes.
 Ils étaient rendus avec une face d'aire nulle. *Accepter ce refus dans la PR 7 ?*
@@ -570,7 +572,7 @@ Sur le mur en L, aucune construction rendue ne porte de lune plus étroite que `
 invalide ; G1 au plus 10⁻⁵. Ce n'était pas vrai des lunes de 1 à 2 `tol` de large, gardées et
 inutilisables (§ 10 sexies).
 
-Point 18 (à valider), mis à jour au § 10 sexies.
+Point 18 (validé), mis à jour au § 10 sexies.
 
 ### 10 sexies. Vérification de 1108561
 
