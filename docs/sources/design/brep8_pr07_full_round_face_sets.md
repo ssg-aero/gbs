@@ -550,15 +550,32 @@ d'emblée ou après le conseil suivi une fois) :
 | Balayage | Cas | Construits sur dce1e51 | Construits ici | Perdus | Cause des pertes |
 |---|---|---|---|---|---|
 | nervure (`-pr07d-ribs2.cpp`) | 1 224 | 1 185 | 1 185 | 0 | — |
-| mur en L (`-pr07d-lwall2.cpp`) | 216 | 192 | 178 | 14 | refus « lune » : 13 lentilles retournées que dce1e51 rendait, 1 lune étroite dont les voisines ne se joignent pas |
+| mur en L (`-pr07d-lwall2.cpp`) | 216 | 192 | 178 | 14 | refus « lune » : la ligne brisée à 1 025 points ne tenait pas l'écart quand `tol` descend à 3·10⁻⁸ de la taille (corrigé au § 10 sexies ; les voisines se joignaient en G1, à 2,7·10⁻⁷ au plus) |
 
-Sur le mur en L, aucune construction rendue ne porte de lune (12 ou 14 faces, aucune à 16) ; aucune
-n'est invalide ; G1 au plus 10⁻⁵ ; les autres lentilles retournées de dce1e51 sont retirées, leurs
-voisines se joignant en G1.
+Sur le mur en L, aucune construction rendue ne porte de lune plus étroite que `tol` ; aucune n'est
+invalide ; G1 au plus 10⁻⁵. Ce n'était pas vrai des lunes de 1 à 2 `tol` de large, gardées et
+inutilisables (§ 10 sexies).
 
-Point 18 (à valider), mis à jour : **les lunes de `blend.h` (palier 5)**. Une lune plus étroite que
-`tol` dont les voisines se joignent en G1 est retirée par la PR 7 ; une lune retournée, ou dont les
-voisines ne se joignent pas, est refusée avec le conseil du congé des arêtes (sans conseil qui
-construise à l'échelle 10⁻³, `limits.md`). *Recommandé :* corriger dans `blend.h` le choix de poser
-une lune entre deux sections à moins de `tol` (les joindre directement), dans une PR à part.
-*Accepter ces retraits et ces refus dans la PR 7 ?*
+Point 18 (à valider), mis à jour au § 10 sexies.
+
+### 10 sexies. Vérification de 1108561
+
+| Constat | Cause | Correctif | Test (échec avant) |
+|---|---|---|---|
+| **1** 14 constructions du mur en L perdues par rapport à dce1e51 | la ligne brisée de `drop_lunes` avait 1 025 points fixes : sa flèche (environ 1,2 `tol` à `tol` = 10⁻⁷ de la taille) dépassait le contrôle dès `tol` = 3·10⁻⁸ de la taille. Les voisines se joignaient en G1 (2,7·10⁻⁷ au plus) : la cause écrite au § 10 quinquies était fausse | ligne brisée adaptative : un segment est coupé en deux tant que son milieu est à plus de `tol`/4 de la projection du milieu de l'arête (au plus 2¹⁵ segments, point d'arrêt coopératif à chaque tour) ; l'écart est mesuré aux points, aux milieux et aux quarts des segments, et la tolérance de l'arête le couvre | `no_lune_narrower_than_tol` à `tol` 3·10⁻⁸ (échoue sur 1108561) ; balayage `-pr07d-lwall2.cpp` |
+| **2** lune gardée de 1,3 à 1,8 `tol` : `check` passe, maillage et STEP échouent | `narrow_of` ne voyait que les lunes plus étroites que `tol` | `lune_of` : une face faite de deux arêtes entre les mêmes sommets, à moins de `lune_width` = 10 `tol` l'une de l'autre ; retirée si l'écart reste dans ce que le contrôle admet (3 `tol`, + `approx_tol` sur les peaux) et si les voisines sont tangentes à `angular_tol` ; sinon refusée (« lune ») | `no_lune_narrower_than_tol` : 7 constructions (`tol` 10⁻⁷, 10⁻⁸, 3·10⁻⁸ ; coude décalé de 3 `tol` à 0,1), toutes construites sans lune, maillées et relues en STEP (un solide, autant de faces, même volume) |
+| **3** `no_lune_narrower_than_tol` acceptait un refus | — | il exige une construction | lui-même |
+
+**Mesure du seuil.** Le retrait neutralisé (en-tête d'essai, hors dépôt), le mur en L à coude décalé
+de 2 à 10⁶ `tol`, `tol` 10⁻⁷, 10⁻⁸ et 3·10⁻⁸ de la taille : chaque solide construit qui porte une
+lune, de 4,6·10⁻⁸ à 2,07 `tol` de large, échoue à la relecture STEP (et le plus souvent au
+maillage) ; les solides sans lune passent les deux. Aucune largeur mesurée n'est donc sûre à
+garder. Le seuil de `lune_width` (10 `tol`) couvre toutes les lunes mesurées (2,07 `tol` au plus),
+avec une marge.
+
+Point 18 (à valider), mis à jour : **les lunes de `blend.h` (palier 5)**. La PR 7 retire toute lune de
+moins de 10 `tol` de large dont les voisines se joignent en G1 et dont le retrait tient l'écart
+admis ; les autres sont refusées, avec le conseil du congé des arêtes (sans conseil qui construise
+à l'échelle 10⁻³, `limits.md`). Aucun solide rendu ne porte de lune mesurée. *Recommandé :*
+corriger dans `blend.h` le choix de poser une lune entre deux sections aussi proches (les joindre
+directement), dans une PR à part. *Accepter ces retraits et ces refus dans la PR 7 ?*

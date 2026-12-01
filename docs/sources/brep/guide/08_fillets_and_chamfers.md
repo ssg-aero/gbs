@@ -1482,7 +1482,7 @@ each give, within 1e-12 in volume:
   to lower `tol` (and `approx_tol` where the fillets are skins) to the figure given, or, when a face
   of a set is narrower than the breaks round it, to merge it with its neighbours (`unify_faces`), or,
   when no lower `tol` can tell them apart (pieces shorter than `tol`), to move them 200 `tol`
-  apart. A lune of the ball the blends put between two pieces, narrower than `tol`, is dropped
+  apart. A lune of the ball the blends put between two pieces, under 10 `tol` wide, is dropped
   where the faces either side join tangentially; otherwise (turned back, a kink) the full round is
   refused: fillet the edges of the middle instead. Breaks within `tol` of each
   other are one place. On sets of faces, what the full round made is checked: its faces tangent

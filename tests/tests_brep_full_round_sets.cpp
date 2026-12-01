@@ -2,6 +2,9 @@
 // § 3; PR 7, docs/sources/design/brep8_pr07_full_round_face_sets.md): sides and middle each made
 // of faces joined tangentially, the guide a chain of edges, the contacts passing from face to face
 // where the faces of the three sets do not break at the same places.
+#include <gbs-brep/mesh.h>
+#include <gbs-io/step/reader.h>
+#include <gbs-io/step/writer.h>
 #include <doctest_gtest.hpp>
 #include <gbs-brep/full_round.h>
 #include <gbs-brep/sew.h>
@@ -1887,34 +1890,74 @@ TEST(tests_brep_full_round_sets, advice_lowering_tol_builds)
     fixture_tol = 1e-6;
 }
 
+namespace
+{
+    /// The solid r of m meshed, and written to STEP and read back as a solid of as many faces,
+    /// valid, of the same volume (sixth review 2: a solid holding a lune a little wider than tol
+    /// passed `check` but neither).
+    void meshed_and_read_back(const Model<T> &m, SolidId r)
+    {
+        const auto ms = mesh(m, ShapeId{r});
+        if (!ms)
+            MESSAGE(ms.error().message);
+        CHECK(ms.has_value());
+        const std::array<ShapeId, 1> sh{ShapeId{r}};
+        const auto st = step::write_step(m, sh);
+        REQUIRE(st.has_value());
+        Model<T> m2;
+        const auto rd = step::read_step(m2, st->first);
+        REQUIRE(rd.has_value());
+        std::size_t solids = 0, faces = 0;
+        T vol = 0.;
+        for (auto so : explore<SolidId>(m2, rd->root))
+        {
+            ++solids, faces += n_faces(m2, so), vol += volume(m2, so);
+            CHECK(check(m2, ShapeId{so}).ok());
+        }
+        CHECK_EQ(solids, 1u);
+        CHECK_EQ(faces, n_faces(m, r));
+        CHECK(std::abs(vol - volume(m, r)) <= 1e-6 * std::abs(volume(m, r)));
+    }
+}
+
 TEST(tests_brep_full_round_sets, no_lune_narrower_than_tol)
 {
-    // (fifth review 2) the L wall whose outer bend is 0.01 and 0.1 off concentric, at tol 1e-7:
-    // a lune of the blends narrower than tol, in the same way as its neighbours (3581403 returned
-    // it); no solid returned holds a face made narrower than tol: built without one, or refused
-    // ("lune"), the model unchanged
-    fixture_tol = 1e-9;
-    for (T delta : {0.01, 0.1})
+    // (fifth and sixth reviews) the L wall whose outer bend is off concentric, at tol 1e-7, 1e-8
+    // and 3e-8: the blends put lunes of their ball between pieces, up to a few tol wide (a solid
+    // holding one passed `check` but was neither meshed nor read back from STEP; 1108561 refused
+    // those at tol 3e-8, its polyline too coarse). Built, the lunes dropped: no face made narrower
+    // than lune_width tol, G1, meshed and read back from STEP
+    struct Case
     {
-        INFO("delta " << delta);
+        T tol, delta;
+    };
+    for (const auto c : {Case{1e-7, 0.01}, Case{1e-7, 0.1}, Case{1e-7, 7e-7}, Case{1e-7, 1e-6}, Case{1e-8, 3e-8}, Case{3e-8, 9e-8}, Case{3e-8, 3e-6}})
+    {
+        INFO("tol " << c.tol << ", delta " << c.delta);
+        fixture_tol = c.tol / 100.;
         Model<T> m;
-        const auto w = l_wall_scaled(m, delta, 1.);
+        const auto w = l_wall_scaled(m, c.delta, 1.);
         FilletOptions<T> o;
-        o.tol = 1e-7;
-        const auto before = census(m);
-        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        o.tol = c.tol;
+        auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
         if (!r)
         {
             MESSAGE(r.error().message);
-            CHECK_NE(r.error().message.find("lune"), std::string::npos);
-            CHECK_EQ(census(m), before);
-            continue;
+            o = lowered(r.error().message, o);
+            r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+            if (!r)
+                MESSAGE(r.error().message);
         }
+        REQUIRE(r.has_value());
         expect_valid(m, *r);
-        std::size_t narrow = 0;
+        std::size_t lunes = 0;
         for (auto f : explore<FaceId>(m, ShapeId{*r}))
-            narrow += full_round_detail::narrow_of(m, f, o.tol).has_value();
-        CHECK_EQ(narrow, 0u);
+            lunes += full_round_detail::lune_of(m, f, o.tol).has_value();
+        CHECK_EQ(lunes, 0u);
+        const auto kp = kept(m, *r);
+        CHECK(kp.turn <= o.angular_tol);
+        CHECK(kp.gap <= 3. * o.tol + o.approx_tol);
+        meshed_and_read_back(m, *r);
     }
     fixture_tol = 1e-6;
 }

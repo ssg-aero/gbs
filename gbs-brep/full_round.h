@@ -4012,22 +4012,42 @@ namespace gbs::brep
             return es;
         }
 
+        /// A lune too narrow to be kept (code reviews of PR 7): a face made of two edges between
+        /// the same vertices, within `lune_width` tol of each other; a solid holding one 1.3 to 1.8
+        /// tol wide passes `check` but is neither meshed nor read back from STEP.
+        template <std::floating_point T>
+        inline constexpr T lune_width = T(10);
+
+        template <std::floating_point T>
+        auto lune_of(const Model<T> &m, FaceId f, T tol) -> std::optional<std::array<EdgeId, 2>>
+        {
+            const auto es = narrow_of(m, f, lune_width<T> * tol);
+            if (!es || es->size() != 2)
+                return std::nullopt;
+            const auto &a = m.edge((*es)[0]), &b = m.edge((*es)[1]);
+            if (std::set{a.v1, a.v2} != std::set{b.v1, b.v2})
+                return std::nullopt;
+            return std::array{(*es)[0], (*es)[1]};
+        }
+
         /**
-         * The lunes of r narrower than tol dropped (code reviews of PR 7): a lune of stage 5 of two
-         * arcs within tol of each other (`narrow_of`), whose neighbours across it are tangent
-         * within angular_tol, the normals the same way (the points of the first arc projected on
-         * both). The face is removed, the face on the other side of its second edge given the
-         * first instead, its pcurve a polyline through 1025 projections, checked between them;
-         * `fresh` updated. Any other narrow face is left, and `kept_within` refuses it.
+         * The lunes of r dropped (code reviews of PR 7): a lune of stage 5 of two arcs within
+         * `lune_width` tol of each other (`lune_of`), whose neighbours across it are tangent within
+         * angular_tol, the normals the same way. The face is removed, the face on the other side of
+         * its second edge given the first instead, its pcurve a polyline through projections of the
+         * edge, adaptive (`allowed`: what the check of the result admits between the edge and that
+         * face, at the points and at the middle and quarters of each segment; the tolerance of the
+         * edge raised to it); `fresh` updated. A lune that cannot be dropped is left, and
+         * `kept_within` refuses it.
          */
         template <std::floating_point T>
-        void drop_lunes(Model<T> &m, SolidId r, std::set<FaceId> &fresh, T tol, T angular_tol)
+        void drop_lunes(Model<T> &m, SolidId r, std::set<FaceId> &fresh, T tol, T allowed, T angular_tol, const StopRequested &stop, const std::string &op)
         {
             const auto sh = m.solid(r).outer;
             for (auto f : std::vector<FaceId>(fresh.begin(), fresh.end()))
             {
-                const auto es = narrow_of(m, f, tol);
-                if (!es || es->size() != 2)
+                const auto es = lune_of(m, f, tol);
+                if (!es)
                     continue;
                 const EdgeId ea = (*es)[0], eb = (*es)[1];
                 const Edge<T> a = m.edge(ea), b = m.edge(eb);
@@ -4056,45 +4076,65 @@ namespace gbs::brep
                     }
                     return best;
                 };
-                constexpr int n = 1024;
-                points_vector<T, 2> uvs;
-                std::vector<T> uas;
-                T gap{}, turn{};
-                for (int i = 0; i <= n; ++i)
-                {
-                    const T u = a.u1 + (a.u2 - a.u1) * T(i) / T(n);
+                // (a polyline in the parameters of fb, through the projections of points of ea: the
+                // parameter of the edge along a skin kinks where its rational segments meet, and a
+                // cubic would not follow it; a segment halved while its middle is off the projection
+                // of the middle of the edge by more than tol / 4, up to 2^15 segments)
+                auto project = [&](T u) {
                     const auto p = a.curve->value(u);
                     const auto g = guess(p);
                     const auto y = extrema_surf_pnt(sb, p, g[0], g[1], tol / T(100));
-                    const point<T, 2> uv{y[0], y[1]};
-                    gap = std::max(gap, norm(sb.value(uv[0], uv[1]) - p));
-                    if (i > 0 && i < n)
+                    return point<T, 2>{y[0], y[1]};
+                };
+                std::vector<T> uas;
+                points_vector<T, 2> uvs;
+                for (int i = 0; i <= 32; ++i)
+                {
+                    uas.push_back(a.u1 + (a.u2 - a.u1) * T(i) / T(32));
+                    uvs.push_back(project(uas.back()));
+                }
+                for (bool split = true; split && uas.size() < (std::size_t{1} << 15);)
+                {
+                    detail::stop_point(stop, op);
+                    split = false;
+                    std::vector<T> nu{uas.front()};
+                    points_vector<T, 2> nv{uvs.front()};
+                    for (std::size_t i = 0; i + 1 < uas.size(); ++i)
                     {
-                        const auto na = sv.outward(fa, sa, pa->value(u)), nb = sv.outward(fb, sb, uv);
+                        const T um = (uas[i] + uas[i + 1]) / T(2);
+                        const auto mid = (uvs[i] + uvs[i + 1]) / T(2);
+                        const auto on = project(um);
+                        if (norm(sb.value(mid[0], mid[1]) - sb.value(on[0], on[1])) > tol / T(4))
+                            nu.push_back(um), nv.push_back(on), split = true;
+                        nu.push_back(uas[i + 1]), nv.push_back(uvs[i + 1]);
+                    }
+                    uas = std::move(nu), uvs = std::move(nv);
+                }
+                // (the edge against fb at the points and at the middle and quarters of each
+                // segment: the tolerance of the edge kept; the faces either side tangent)
+                T gap{}, turn{};
+                for (std::size_t i = 0; i < uas.size(); ++i)
+                {
+                    gap = std::max(gap, norm(sb.value(uvs[i][0], uvs[i][1]) - a.curve->value(uas[i])));
+                    if (i > 0 && i + 1 < uas.size())
+                    {
+                        const auto na = sv.outward(fa, sa, pa->value(uas[i])), nb = sv.outward(fb, sb, uvs[i]);
                         const T s = norm(cross(na, nb));
                         turn = std::max(turn, na * nb > T(0) && std::isfinite(s) ? s : T(1));
                     }
-                    uas.push_back(u), uvs.push_back(uv);
+                    if (i + 1 < uas.size())
+                        for (const T w : {T(0.25), T(0.5), T(0.75)})
+                        {
+                            const auto q = (T(1) - w) * uvs[i] + w * uvs[i + 1];
+                            gap = std::max(gap, norm(sb.value(q[0], q[1]) - a.curve->value(uas[i] + w * (uas[i + 1] - uas[i]))));
+                        }
                 }
-                if (!(gap <= tol) || !(turn <= angular_tol))
+                if (!(gap <= allowed) || !(turn <= angular_tol))
                     continue;
-                // (a polyline in the parameters: the parameter of the edge along a skin kinks where
-                // its rational segments meet, and a cubic through the points would not follow it)
                 std::vector<T> knots{uas.front()};
                 knots.insert(knots.end(), uas.begin(), uas.end());
                 knots.push_back(uas.back());
                 auto pc = std::make_shared<BSCurve<T, 2>>(uvs, knots, std::size_t{1});
-                // (between the points: within tol of the edge)
-                T between{};
-                for (int i = 0; i < 4 * n; ++i)
-                {
-                    const T u = a.u1 + (a.u2 - a.u1) * (T(i) + T(0.5)) / T(4 * n);
-                    const auto q = pc->value(u);
-                    between = std::max(between, norm(sb.value(q[0], q[1]) - a.curve->value(u)));
-                }
-                // (the edge is off fb by the width of the lune already: twice tol at most)
-                if (!(between <= T(2) * tol))
-                    continue;
                 std::optional<std::pair<WireId, std::size_t>> at;
                 for (auto w : m.face(fb).wires)
                     for (std::size_t i = 0; i < m.wire(w).coedges.size(); ++i)
@@ -4107,7 +4147,7 @@ namespace gbs::brep
                 // (eb run from its v1 forward: ea the same way when it starts there)
                 ce.orient = (ce.orient == Orientation::Forward) == (a.v1 == b.v1) ? Orientation::Forward : Orientation::Reversed;
                 ce.edge = ea;
-                m.edge(ea).tol = std::max(m.edge(ea).tol, std::max(gap, between));
+                m.edge(ea).tol = std::max(m.edge(ea).tol, gap);
                 for (auto v : {a.v1, a.v2})
                     m.vertex(v).tol = std::max(m.vertex(v).tol, m.edge(ea).tol);
                 auto &faces = m.shell(sh).faces;
@@ -4178,7 +4218,7 @@ namespace gbs::brep
                             k.turn = std::max(k.turn, sine(ed.u1 + (ed.u2 - ed.u1) * (T(i) + T(0.5)) / T(65)));
                     }
             for (auto f : fresh)
-                k.lenses += narrow_of(m, f, tol).has_value();
+                k.lenses += narrow_of(m, f, tol).has_value() || lune_of(m, f, tol).has_value();
             for (auto e : explore<EdgeId>(m, ShapeId{r}))
             {
                 const auto &ed = m.edge(e);
@@ -4409,7 +4449,8 @@ namespace gbs::brep
                             (!copied.contains(fu.face) && dynamic_cast<const SphericalSurface<T> *>(m.face(fu.face).surface.get())))
                             fresh.insert(fu.face);
                 }
-                drop_lunes(m, r, fresh, o.tol, o.angular_tol);
+                drop_lunes(m, r, fresh, o.tol, T(3) * o.tol + (std::ranges::any_of(used, [](const EdgeBlend<T> &g) { return !g.exact; }) ? o.approx_tol : T(0)),
+                           o.angular_tol, o.stop, op);
                 merge_primitives(m, r, used, o.tol, fresh);
                 // the tolerances promised, checked on what the full round made (code reviews of PR
                 // 7): `kept_within`; the ends of edges within 3 tol of their vertices (breaks of two
