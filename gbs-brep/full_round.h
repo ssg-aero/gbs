@@ -483,44 +483,15 @@ namespace gbs::brep
                         refuse<T>(BuildErrc::InvalidId, op, "a face given that is not a face of the solid", {g});
         }
 
-        /// Whether the edges of the middle f[1] with the side f[0] go round a loop (one of them closed, or a chain without ends).
-        template <std::floating_point T>
-        bool round_a_loop(const Model<T> &m, const blend_detail::SolidView<T> &sv, const std::array<std::set<FaceId>, 3> &f)
-        {
-            for (std::size_t k : {std::size_t{0}, std::size_t{2}})
-            {
-                const auto es = blend_detail::common_edges(m, sv, std::array<std::set<FaceId>, 2>{f[1], f[k]});
-                if (es.empty())
-                    continue;
-                std::map<VertexId, int> n;
-                for (auto e : es)
-                {
-                    if (m.edge(e).v1 == m.edge(e).v2)
-                        return true;
-                    ++n[m.edge(e).v1], ++n[m.edge(e).v2];
-                }
-                if (std::ranges::none_of(n, [](const auto &x) { return x.second == 1; }))
-                    return true;
-            }
-            return false;
-        }
-
-        /// The refusal of sets of faces round a loop (PR 7b), with what to do instead.
-        template <std::floating_point T>
-        [[noreturn]] void refuse_loop(const std::string &op, std::vector<ShapeId> shapes)
-        {
-            blend_detail::refuse<T>(op, std::string("a middle or sides of several faces round a loop (not handled yet): ") + fillet_edges_instead, std::move(shapes));
-        }
-
         /**
          * The sets f (F1, M, F2) checked as sets (PR 7; one face each too): not the same faces as
          * both sides; no face of a side tangent to both sides (a rounded end: left out); each set
          * holding its whole tangent chain along the middle (`missing_faces`). Where faces are
          * missing, the refusal names them set by set, in a stable form ("add to faces1
          * FaceId(i), FaceId(j); and to middle …; and to faces2 …", the faces in `shapes` in that
-         * order), its reason that of a chain blended in part; unless the sets completed would go
-         * round a loop (not handled yet: said at once), or the operation takes one face each
-         * (`full_round_geometry`: give the sets to `fillet_full_round`).
+         * order), its reason that of a chain blended in part (round a loop too, PR 7b); unless the
+         * operation takes one face each (`full_round_geometry` of one face each: give the sets to
+         * `fillet_full_round`, or as lists to `full_round_geometry`).
          */
         template <std::floating_point T>
         void check_sets(const Model<T> &m, const blend_detail::SolidView<T> &sv, const std::array<std::set<FaceId>, 3> &f, const FilletOptions<T> &o,
@@ -575,12 +546,6 @@ namespace gbs::brep
             std::vector<ShapeId> shapes;
             for (std::size_t k = 0; k < 3; ++k)
                 shapes.insert(shapes.end(), add[k].begin(), add[k].end());
-            // (completed: round a loop)
-            auto all = f;
-            for (std::size_t k = 0; k < 3; ++k)
-                all[k].insert(add[k].begin(), add[k].end());
-            if (round_a_loop(m, sv, all))
-                refuse_loop<T>(op + ": the sides or the middle go on tangentially past the faces given, round a loop", std::move(shapes));
             std::string list;
             bool first = true;
             for (std::size_t k = 0; k < 3; ++k)
@@ -596,8 +561,9 @@ namespace gbs::brep
                                      "faces joined tangentially): ";
             if (one_each)
                 blend_detail::refuse<T>(op,
-                                        what + "this operation takes one face each; give the sets of faces to fillet_full_round, the faces added (" + list +
-                                            ")",
+                                        what + "this operation takes one face each; give the sets of faces to fillet_full_round (or as lists to "
+                                                   "full_round_geometry), the faces added (" +
+                                            list + ")",
                                         std::move(shapes));
             fillet_detail::refuse<T>(BuildErrc::NonGeneric, RefusalReason::PartialChain, op, what + "add " + list, std::move(shapes));
         }
@@ -2921,6 +2887,7 @@ namespace gbs::brep
             /// its run of edges of M (`ends[end_k[j]]`), end face, rounded end
             std::array<Setup<T>, 2> end;
             std::array<std::size_t, 2> end_k{};
+            bool loop{};                           ///< the guide a chain without ends round a loop (PR 7b): no end, the last piece joined to the first
         };
 
         /// The faces of the set s that use the edge e.
@@ -3003,12 +2970,35 @@ namespace gbs::brep
             const auto os = blend_detail::common_edges(m, sv, std::array<std::set<FaceId>, 2>{c.set[1], c.set[2]});
             if (gs.empty() || os.empty())
                 refuse<T>(BuildErrc::InvalidId, op, "the middle has no edge with a side (the middle: the faces between the two sides, next to both)");
-            // (round a loop: an edge closed, or the guide a chain without ends; PR 7b)
-            if (round_a_loop(m, sv, c.set))
-                refuse_loop<T>(op, {c.f[1].front()});
-            for (auto g : c.f[1])
-                if (m.face(g).wires.size() != 1)
-                    blend_detail::refuse<T>(op, "a middle face with holes (not handled: split it)", {g});
+            // round a loop (PR 7b): the guide a chain without ends, as the edges of M with F2; an
+            // edge closed on its own (a side closed by its seam along M, a guide of one closed
+            // edge) not handled with sets of faces
+            {
+                auto closed = [&](const std::set<EdgeId> &es) { return std::ranges::any_of(es, [&](EdgeId e) { return m.edge(e).v1 == m.edge(e).v2; }); };
+                auto cycle = [&](const std::set<EdgeId> &es) {
+                    std::map<VertexId, int> n;
+                    for (auto e : es)
+                        ++n[m.edge(e).v1], ++n[m.edge(e).v2];
+                    return std::ranges::none_of(n, [](const auto &x) { return x.second == 1; });
+                };
+                const std::array<bool, 2> round{cycle(gs), cycle(os)};
+                if (round[0] != round[1])
+                    blend_detail::refuse<T>(op,
+                                            "a middle whose edges with one side go round a loop, with the other side not (not handled); " +
+                                                std::string(fillet_edges_instead),
+                                            {c.f[1].front()});
+                if (closed(gs) || closed(os))
+                    blend_detail::refuse<T>(op,
+                                            "a middle round a loop along a closed edge, with sets of faces (a side closed by its seam along the middle: "
+                                            "not handled); " +
+                                                std::string(fillet_edges_instead),
+                                            {c.f[1].front()});
+                c.loop = round[0];
+            }
+            if (!c.loop)
+                for (auto g : c.f[1])
+                    if (m.face(g).wires.size() != 1)
+                        blend_detail::refuse<T>(op, "a middle face with holes (not handled: split it)", {g});
             // the guide in order: an open chain
             std::map<VertexId, std::vector<EdgeId>> at;
             for (auto e : gs)
@@ -3021,15 +3011,19 @@ namespace gbs::brep
                 if (es.size() == 1)
                     tips.push_back(v);
             }
-            if (tips.size() != 2)
+            if (tips.size() != (c.loop ? 0u : 2u))
                 blend_detail::refuse<T>(op, "the edges of the middle with the first side are not one chain (not handled); " + std::string(fillet_edges_instead), {c.f[1].front()});
             {
-                VertexId v = tips[0];
+                // (round a loop: from the first vertex of the first edge of the guide, along it;
+                // every vertex of the guide a joint, the start a convention, PR 7b)
+                VertexId v = c.loop ? m.edge(*gs.begin()).v1 : tips[0];
                 std::set<EdgeId> left{gs.begin(), gs.end()};
                 while (!left.empty())
                 {
                     const auto &es = at.at(v);
-                    const auto it = std::ranges::find_if(es, [&](EdgeId e) { return left.contains(e); });
+                    auto it = std::ranges::find_if(es, [&](EdgeId e) { return left.contains(e); });
+                    if (c.loop && c.guide.empty())
+                        it = std::ranges::find(es, *gs.begin());
                     if (it == es.end())
                         blend_detail::refuse<T>(op, "the edges of the middle with the first side are not one chain (not handled); " + std::string(fillet_edges_instead), {c.f[1].front()});
                     const auto &ed = m.edge(*it);
@@ -3038,7 +3032,10 @@ namespace gbs::brep
                     left.erase(*it);
                     v = ed.v1 == v ? ed.v2 : ed.v1;
                 }
-                c.vertex = {tips[0], v};
+                if (c.loop && v != m.edge(*gs.begin()).v1)
+                    blend_detail::refuse<T>(op, "the edges of the middle with the first side are not one chain (not handled); " + std::string(fillet_edges_instead), {c.f[1].front()});
+                if (!c.loop)
+                    c.vertex = {tips[0], v};
             }
             c.other.assign(os.begin(), os.end());
             // an edge of the guide 100 tol long or shorter: breaks of the middle and of the first side
@@ -3065,16 +3062,18 @@ namespace gbs::brep
                                             std::move(faces));
                 }
             // the guide tangent at its vertices (a kink: no ball rolls round it)
-            for (std::size_t i = 0; i + 1 < c.guide.size(); ++i)
+            // (round a loop: the last edge with the first too)
+            for (std::size_t i = 0; i + 1 < c.guide.size() + (c.loop ? 1u : 0u); ++i)
             {
-                const auto &e1 = m.edge(c.guide[i]), &e2 = m.edge(c.guide[i + 1]);
+                const std::size_t i2 = (i + 1) % c.guide.size();
+                const auto &e1 = m.edge(c.guide[i]), &e2 = m.edge(c.guide[i2]);
                 const auto d1 = fillet_detail::unit<T>(c.along[i] ? e1.curve->value(e1.u2, 1) : T(-1) * e1.curve->value(e1.u1, 1));
-                const auto d2 = fillet_detail::unit<T>(c.along[i + 1] ? e2.curve->value(e2.u1, 1) : T(-1) * e2.curve->value(e2.u2, 1));
+                const auto d2 = fillet_detail::unit<T>(c.along[i2] ? e2.curve->value(e2.u1, 1) : T(-1) * e2.curve->value(e2.u2, 1));
                 if (!(norm(cross(d1, d2)) <= o.angular_tol && d1 * d2 > T(0)))
                     blend_detail::refuse<T>(op,
                                             "no ball touches the three faces where the guide kinks (the edges of the middle with the first side meet at an "
                                             "angle): round its kink first (fillet the edges of the sides there), or split the middle there",
-                                            {c.guide[i], c.guide[i + 1]});
+                                            {c.guide[i], c.guide[i2]});
             }
             // the same side of the material along every edge of the middle with the sides
             {
@@ -3109,7 +3108,8 @@ namespace gbs::brep
                         rim.insert(ce.edge);
                     }
             std::set<EdgeId> used;
-            for (std::size_t j = 0; j < 2; ++j)
+            // (round a loop: no end, M meeting the sides only)
+            for (std::size_t j = 0; j < (c.loop ? 0u : 2u); ++j)
             {
                 VertexId v = c.vertex[j];
                 std::vector<EdgeId> run;
@@ -3296,7 +3296,7 @@ namespace gbs::brep
             {
                 const bool at_end = k == 0 ? p.ta <= ed.u1 + eps : p.tb >= ed.u2 - eps;
                 const VertexId v = k == 0 ? ed.v1 : ed.v2;
-                for (std::size_t j = 0; j < 2; ++j)
+                for (std::size_t j = 0; j < (c.loop ? 0u : 2u); ++j)
                     if (at_end && v == c.vertex[j] && q.guide[0] == c.end[j].guide[0])
                     {
                         // (a guide of one edge: its two ends, each its own)
@@ -3690,9 +3690,10 @@ namespace gbs::brep
                         if (!on)
                             continue;
                         std::optional<VertexId> w;
-                        for (std::size_t j = 0; j + 1 < ps.size(); ++j)
+                        // (round a loop: the last piece with the first too)
+                        for (std::size_t j = 0; j + 1 < ps.size() + (c.loop ? 1u : 0u); ++j)
                         {
-                            const FaceId a = copier.copy(ps[j].f[k]), b = copier.copy(ps[j + 1].f[k]);
+                            const FaceId a = copier.copy(ps[j].f[k]), b = copier.copy(ps[(j + 1) % ps.size()].f[k]);
                             if (a != b && ((a == us[0] && b == us[1]) || (a == us[1] && b == us[0])))
                                 w = end_vertex(j);
                         }
@@ -3726,7 +3727,11 @@ namespace gbs::brep
                         std::size_t r0 = 0;
                         while (r0 < n && !(in[r0] && !in[(r0 + n - 1) % n]))
                             ++r0;
-                        if (r0 == n)
+                        // (round a loop, a wire all along the middle: the top of a plate whose rim is
+                        // the middle; all its edges replaced, PR 7b)
+                        if (r0 == n && c.loop && std::ranges::all_of(in, std::identity{}))
+                            r0 = 0;
+                        else if (r0 == n)
                             blend_detail::refuse<T>(op, "a face of a side all along the middle (not handled); " + std::string(fillet_edges_instead), {c.f[1].front()});
                         std::rotate(cs.begin(), cs.begin() + std::ptrdiff_t(r0), cs.end());
                         std::rotate(in.begin(), in.begin() + std::ptrdiff_t(r0), in.end());
@@ -3758,6 +3763,15 @@ namespace gbs::brep
                         }
                         std::vector<std::size_t> order = mine;
                         std::ranges::sort(order);
+                        // (round a loop: the pieces of a face across the start of the chain, from the
+                        // first after the gap in their order)
+                        if (c.loop && !order.empty())
+                            for (std::size_t i = 0; i + 1 < order.size(); ++i)
+                                if (order[i + 1] != order[i] + 1)
+                                {
+                                    std::rotate(order.begin(), order.begin() + std::ptrdiff_t(i + 1), order.end());
+                                    break;
+                                }
                         if (!forward)
                             std::ranges::reverse(order);
                         std::vector<CoEdge<T>> run;
@@ -3804,7 +3818,7 @@ namespace gbs::brep
                     }
                 }
             // the faces of the middle out; its edges at the ends reduced to the vertices of the guide
-            for (std::size_t j = 0; j < 2; ++j)
+            for (std::size_t j = 0; j < (c.loop ? 0u : 2u); ++j)
             {
                 const VertexId v = copier.copy(c.vertex[j]);
                 for (auto e : c.end[j].ends[c.end_k[j]])
@@ -3813,7 +3827,7 @@ namespace gbs::brep
                             to[x] = v;
             }
             std::set<EdgeId> gone = others;
-            for (std::size_t j = 0; j < 2; ++j)
+            for (std::size_t j = 0; j < (c.loop ? 0u : 2u); ++j)
                 for (auto e : c.end[j].ends[c.end_k[j]])
                     gone.insert(copier.copy(e));
             for (auto g : cset[1])
@@ -4266,7 +4280,7 @@ namespace gbs::brep
          * middle cut obliquely is one cylinder, as on the middle in one face.
          */
         template <std::floating_point T>
-        void merge_primitives(Model<T> &m, SolidId r, const std::vector<EdgeBlend<T>> &used, T tol, std::set<FaceId> &fresh)
+        void merge_primitives(Model<T> &m, SolidId r, const std::vector<EdgeBlend<T>> &used, T tol, std::set<FaceId> &fresh, bool loop = false)
         {
             const auto sh = m.solid(r).outer;
             auto face_on = [&](const Surface<T, 3> *s) -> std::optional<FaceUse> {
@@ -4308,6 +4322,31 @@ namespace gbs::brep
                     }
                 }
                 run = here;
+            }
+            // (round a loop: the last run with the first fillet, when they are two faces of one
+            // primitive; one face all round is kept as it is, PR 7b)
+            if (loop && run && used.size() > 1)
+            {
+                const auto &g = used.front();
+                const bool primitive = g.exact && g.surface && dynamic_cast<const ElementarySurface<T> *>(g.surface.get());
+                if (const auto first = primitive ? face_on(g.surface.get()) : std::nullopt;
+                    first && first->face != run->face && typeid(*m.face(run->face).surface) == typeid(*g.surface))
+                {
+                    std::vector<EdgeId> mine;
+                    for (auto w : m.face(run->face).wires)
+                        for (const auto &ce : m.wire(w).coedges)
+                            mine.push_back(ce.edge);
+                    std::vector<VertexId> ends;
+                    for (auto w : m.face(first->face).wires)
+                        for (const auto &ce : m.wire(w).coedges)
+                            if (std::ranges::contains(mine, ce.edge))
+                                ends.push_back(m.edge(ce.edge).v1), ends.push_back(m.edge(ce.edge).v2);
+                    if (const auto merged = merge_faces(m, *run, *first, tol))
+                    {
+                        fresh.erase(run->face), fresh.erase(first->face), fresh.insert(merged->face);
+                        at.insert(at.end(), ends.begin(), ends.end());
+                    }
+                }
             }
             if (!at.empty())
             {
@@ -4476,7 +4515,7 @@ namespace gbs::brep
                 }
                 drop_lunes(m, r, fresh, o.tol, T(3) * o.tol + (std::ranges::any_of(used, [](const EdgeBlend<T> &g) { return !g.exact; }) ? o.approx_tol : T(0)),
                            o.angular_tol, o.stop, op);
-                merge_primitives(m, r, used, o.tol, fresh);
+                merge_primitives(m, r, used, o.tol, fresh, c.loop);
                 // the tolerances promised, checked on what the full round made (code reviews of PR
                 // 7): `kept_within`; the ends of edges within 3 tol of their vertices (breaks of two
                 // sets within tol of each other taken as one place, each found within tol: the

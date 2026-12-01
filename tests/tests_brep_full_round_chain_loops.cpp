@@ -1,0 +1,510 @@
+// Full round fillets on sets of faces round a loop (stage 8,
+// docs/sources/design/brep_palier8_face_blends.md, § 3; PR 7b,
+// docs/sources/design/brep8_pr07b_full_round_chain_loops.md): the guide a chain of edges without
+// ends, every vertex of it a joint, the last piece joined to the first.
+#include <doctest_gtest.hpp>
+#include <gbs-brep/blend.h>
+#include <gbs-brep/full_round.h>
+#include <gbs-brep/mesh.h>
+#include <gbs-brep/split.h>
+#include <gbs-brep/sweep.h>
+#include <gbs-brep/unify.h>
+
+#include <array>
+#include <cmath>
+#include <format>
+#include <iomanip>
+#include <set>
+#include <numbers>
+#include <regex>
+#include <string>
+#include <vector>
+
+using namespace gbs;
+using namespace gbs::brep;
+
+namespace
+{
+    using T = double;
+    constexpr T pi = std::numbers::pi_v<T>;
+    const point<T, 3> X{1., 0., 0.}, Z{0., 0., 1.};
+
+    /// The section a full round of radius r takes off, over r^2 (two corners of a square less a half disc).
+    constexpr T taken_over_r2 = 2. - pi / 2.;
+
+    T fixture_tol = 1e-7;
+
+    T volume(const Model<T> &m, SolidId s)
+    {
+        return signed_volume(m, m.solid(s).outer, 512);
+    }
+
+    std::size_t n_faces(const Model<T> &m, SolidId s)
+    {
+        return explore<FaceId>(m, ShapeId{s}).size();
+    }
+
+    void expect_valid(const Model<T> &m, SolidId s)
+    {
+        const auto report = check(m, ShapeId{s});
+        for (const auto &e : report.entries)
+            MESSAGE(to_string(e.issue) << " " << e.detail);
+        ASSERT_TRUE(report.ok());
+    }
+
+    std::array<std::size_t, 3> census(const Model<T> &m)
+    {
+        return {m.template ids<VertexId>().size(), m.template ids<EdgeId>().size(), m.template ids<FaceId>().size()};
+    }
+
+    template <typename S>
+    std::vector<FaceId> faces_on(const Model<T> &m, SolidId s)
+    {
+        std::vector<FaceId> r;
+        for (auto f : explore<FaceId>(m, ShapeId{s}))
+            if (dynamic_cast<const S *>(m.face(f).surface.get()))
+                r.push_back(f);
+        return r;
+    }
+
+    /// The faces of s whose vertices all pass `keep`.
+    template <typename F>
+    std::vector<FaceId> faces_where(const Model<T> &m, SolidId s, F &&keep)
+    {
+        std::vector<FaceId> r;
+        for (auto f : explore<FaceId>(m, ShapeId{s}))
+        {
+            bool all = true;
+            for (auto v : explore<VertexId>(m, ShapeId{f}))
+                all = all && keep(m.vertex(v).pnt);
+            if (all)
+                r.push_back(f);
+        }
+        return r;
+    }
+
+    /// The heights of the vertices of f.
+    std::size_t n_heights(const Model<T> &m, FaceId f)
+    {
+        std::vector<T> z;
+        for (auto v : explore<VertexId>(m, ShapeId{f}))
+            if (std::ranges::none_of(z, [&](T x) { return std::abs(x - m.vertex(v).pnt[2]) < 1e-9 * (1. + std::abs(x)); }))
+                z.push_back(m.vertex(v).pnt[2]);
+        return z.size();
+    }
+
+    /// The edges between two of the faces `fillets` of r: tangent within angular_tol at 9 points; their number.
+    std::size_t expect_tangent(const Model<T> &m, SolidId r, const std::vector<FaceId> &fillets, T angular_tol)
+    {
+        const blend_detail::SolidView<T> sv{m, r};
+        std::size_t n = 0;
+        for (auto e : explore<EdgeId>(m, ShapeId{r}))
+        {
+            const auto us = sv.users(e);
+            if (us.size() != 2 || us[0] == us[1] || m.edge(e).degenerate || !std::ranges::contains(fillets, us[0]) || !std::ranges::contains(fillets, us[1]))
+                continue;
+            ++n;
+            EXPECT_TRUE(face_blend_detail::smooth(m, sv, e, us[0], us[1], angular_tol));
+        }
+        return n;
+    }
+
+    /// The faces of r above the height z (the fillets of a full round of the top of a wall h high, z = h - r).
+    std::vector<FaceId> above(const Model<T> &m, SolidId r, T z)
+    {
+        return faces_where(m, r, [&](const point<T, 3> &p) { return p[2] > z - 1e-9 * (1. + std::abs(z)); });
+    }
+
+    /// A closed mesh of r (every edge of its triangles used twice).
+    void expect_closed_mesh(const Model<T> &m, SolidId r)
+    {
+        const auto msh = mesh(m, ShapeId{r});
+        INFO((msh ? std::string("meshed") : msh.error().message));
+        REQUIRE(msh.has_value());
+        CHECK_EQ(open_sides(*msh), 0u);
+    }
+
+    EdgeId line(Model<T> &m, const point<T, 3> &a, const point<T, 3> &b)
+    {
+        return unwrap(make_edge(m, a, b, fixture_tol));
+    }
+
+    EdgeId arc(Model<T> &m, const point<T, 3> &c, T r, T a1, T a2)
+    {
+        return unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{c, Z, X}}, a1, a2)}, fixture_tol));
+    }
+
+    /// The prism of height h on the outer chain of edges `outer` (and holes `inner`) of the plane z = 0.
+    SolidId prism(Model<T> &m, const std::vector<EdgeId> &outer, const std::vector<std::vector<EdgeId>> &inner, T h)
+    {
+        MakeFaceOptions<T> mo;
+        mo.tol = fixture_tol;
+        SweepOptions<T> so;
+        so.tol = fixture_tol;
+        std::vector<WireId> holes;
+        for (const auto &w : inner)
+            holes.push_back(unwrap(make_wire(m, w, fixture_tol)));
+        const T b = 100. * (1. + h);
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-b, b, -b, b}),
+                                        unwrap(make_wire(m, outer, fixture_tol)), holes, mo));
+        return explore<SolidId>(m, unwrap(make_prism(m, f, point<T, 3>{0., 0., h}, so)).shape).front();
+    }
+
+    struct Sets
+    {
+        SolidId solid;
+        std::vector<FaceId> f1, mid, f2;
+    };
+
+    FilletOptions<T> with_tol(T tol)
+    {
+        FilletOptions<T> o;
+        o.tol = tol;
+        return o;
+    }
+
+    /// The faces a refusal says to add to the set `name` ("faces1", "middle", "faces2").
+    std::vector<FaceId> to_add(const std::string &message, const std::string &name)
+    {
+        std::vector<FaceId> r;
+        const auto at = message.find("to " + name + " ");
+        if (at == std::string::npos)
+            return r;
+        const auto end = message.find(';', at);
+        const std::string part = message.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        const std::regex id{"FaceId\\((\\d+)\\)"};
+        for (auto it = std::sregex_iterator(part.begin(), part.end(), id); it != std::sregex_iterator(); ++it)
+            r.push_back(FaceId{std::uint32_t(std::stoul((*it)[1].str()))});
+        return r;
+    }
+
+    /// The refusal of the full round of the sets w: NonGeneric, a part of its message; the model unchanged.
+    BuildResult<SolidId> refused(Model<T> &m, const Sets &w, const std::string &why, const FilletOptions<T> &o = {})
+    {
+        const auto before = census(m);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        CHECK_FALSE(r.has_value());
+        if (r)
+            return r;
+        MESSAGE(r.error().message);
+        CHECK_EQ(r.error().code, BuildErrc::NonGeneric);
+        CHECK_NE(r.error().message.find(why), std::string::npos);
+        CHECK_EQ(census(m), before);
+        return r;
+    }
+
+    /// The edges of the faces `mid` with the faces `sides`, filleted at radius rad (the advice of a refusal followed).
+    BuildResult<SolidId> fillet_edges(Model<T> &m, const Sets &w, T rad, const FilletOptions<T> &o = {})
+    {
+        std::set<EdgeId> sides;
+        for (const auto *set : {&w.f1, &w.f2})
+            for (auto f : *set)
+                for (auto e : explore<EdgeId>(m, ShapeId{f}))
+                    sides.insert(e);
+        std::vector<EdgeId> es;
+        for (auto f : w.mid)
+            for (auto e : explore<EdgeId>(m, ShapeId{f}))
+                if (sides.contains(e) && !std::ranges::contains(es, e))
+                    es.push_back(e);
+        return fillet(m, w.solid, es, rad, o);
+    }
+
+    // ---- the stadium wall: the ring between two stadiums about the segment x in [0, L], y = 0,
+    // of half widths rho and rho + w, h high (its top the middle, its flanks the sides)
+    constexpr T Ls = 2., rho_s = 0.6, Ws = 0.3, Hs = 1.;
+
+    /// The stadium of half width `half` about [x0, x0 + l] (its arcs in quarters: `quarters`).
+    std::vector<EdgeId> stadium(Model<T> &m, T k, T x0, T l, T half, bool quarters = false)
+    {
+        std::vector<EdgeId> r{line(m, {k * x0, -k * half, 0.}, {k * (x0 + l), -k * half, 0.})};
+        if (quarters)
+            r.push_back(arc(m, {k * (x0 + l), 0., 0.}, k * half, -pi / 2., 0.)), r.push_back(arc(m, {k * (x0 + l), 0., 0.}, k * half, 0., pi / 2.));
+        else
+            r.push_back(arc(m, {k * (x0 + l), 0., 0.}, k * half, -pi / 2., pi / 2.));
+        r.push_back(line(m, {k * (x0 + l), k * half, 0.}, {k * x0, k * half, 0.}));
+        if (quarters)
+            r.push_back(arc(m, {k * x0, 0., 0.}, k * half, pi / 2., pi)), r.push_back(arc(m, {k * x0, 0., 0.}, k * half, pi, 3. * pi / 2.));
+        else
+            r.push_back(arc(m, {k * x0, 0., 0.}, k * half, pi / 2., 3. * pi / 2.));
+        return r;
+    }
+
+    /// The stadium wall at the scale k, its outer arcs moved out along x by delta (`delta`: breaks of F2 delta away from those of F1).
+    Sets stadium_wall(Model<T> &m, T k = 1., T delta = 0., bool quarters = false)
+    {
+        Sets r{prism(m, stadium(m, k, -delta, Ls + 2. * delta, rho_s + Ws, quarters), {stadium(m, k, 0., Ls, rho_s, quarters)}, k * Hs), {}, {}, {}};
+        auto dist = [&](const point<T, 3> &p) { return std::hypot(p[0] / k - std::clamp(p[0] / k, 0., Ls), p[1] / k); };
+        for (auto f : explore<FaceId>(m, ShapeId{r.solid}))
+        {
+            if (n_heights(m, f) != 2)
+                continue;
+            bool inner = true;
+            for (auto v : explore<VertexId>(m, ShapeId{f}))
+                inner = inner && std::abs(dist(m.vertex(v).pnt) - rho_s) < 1e-9;
+            (inner ? r.f1 : r.f2).push_back(f);
+        }
+        r.mid = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - k * Hs) < 1e-12 * k; });
+        return r;
+    }
+
+    /// The volume a full round of the concentric stadium wall takes off (Pappus: the centroid of the section in the middle of the wall).
+    /// The stadium wall given at the scale k, concentric (closed form: two stadiums).
+    T stadium_given(T k = 1.)
+    {
+        auto area = [](T a) { return 2. * a * Ls + pi * a * a; };
+        return k * k * k * Hs * (area(rho_s + Ws) - area(rho_s));
+    }
+
+    T stadium_taken(T k = 1.)
+    {
+        const T r = Ws / 2.;
+        return k * k * k * r * r * taken_over_r2 * (2. * Ls + 2. * pi * (rho_s + Ws / 2.));
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, stadium_wall)
+{
+    // the scenario of PR 7b: the stadium wall, its inner flank (4 faces), its top (a ring), its
+    // outer flank (4 faces); a full round all round: 13 faces, two cylinders and two halves of
+    // tori, the joints G1; the volume taken off in closed form
+    for (const bool swapped : {false, true})
+    {
+        INFO((swapped ? "sides swapped" : "inner flank first"));
+        Model<T> m;
+        auto w = stadium_wall(m);
+        ASSERT_EQ(w.f1.size(), 4u);
+        ASSERT_EQ(w.mid.size(), 1u);
+        ASSERT_EQ(w.f2.size(), 4u);
+        if (swapped)
+            std::swap(w.f1, w.f2);
+        const auto o = with_tol(1e-7);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        CHECK_EQ(n_faces(m, *r), 13u);
+        CHECK_EQ(faces_on<CylindricalSurface<T>>(m, *r).size(), 6u); // (the half cylinders of the flanks, the two fillets along the straight parts)
+        CHECK_EQ(faces_on<ToroidalSurface<T>>(m, *r).size(), 2u);
+        const auto fillets = above(m, *r, Hs - Ws / 2.);
+        CHECK_EQ(fillets.size(), 4u);
+        CHECK_EQ(expect_tangent(m, *r, fillets, o.angular_tol), 4u);
+        const T taken = stadium_given() - volume(m, *r);
+        MESSAGE("stadium wall: taken " << std::setprecision(12) << taken << ", closed form " << stadium_taken() << ", gap " << taken - stadium_taken());
+        CHECK_LT(std::abs(taken - stadium_taken()), 1e-9);
+        expect_closed_mesh(m, *r);
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, stadium_variants)
+{
+    // the arcs in quarters (6 / 1 / 6): the same solid as 4 / 1 / 4 (the quarters of one torus
+    // merged); the top cut across both straight parts (4 / 2 / 4): the same solid (the fillets
+    // on one cylinder merged across the cut)
+    for (int kind : {0, 1})
+    {
+        INFO((kind == 0 ? "arcs in quarters" : "top cut in two"));
+        Model<T> m;
+        auto w = stadium_wall(m, 1., 0., kind == 0);
+        if (kind == 1)
+        {
+            // (the top cut along x = Ls / 2, across both straight parts)
+            const auto top = w.mid.front();
+            const auto &srf = *m.face(top).surface;
+            std::vector<FaceCut<T>> cuts;
+            for (const T sgn : {-1., 1.})
+            {
+                const point<T, 3> a{Ls / 2., sgn * rho_s, Hs}, b{Ls / 2., sgn * (rho_s + Ws), Hs};
+                const auto e = line(m, a, b);
+                const auto &ed = m.edge(e);
+                const auto ua = extrema_surf_pnt(srf, a, 1e-12, std::array<std::size_t, 2>{20, 20});
+                const auto ub = extrema_surf_pnt(srf, b, 1e-12, std::array<std::size_t, 2>{20, 20});
+                cuts.push_back({e, std::make_shared<BSCurve<T, 2>>(points_vector<T, 2>{{ua[0], ua[1]}, {ub[0], ub[1]}}, std::vector<T>{ed.u1, ed.u1, ed.u2, ed.u2}, 1)});
+            }
+            (void)unwrap(split_face(m, top, cuts, fixture_tol));
+            w.mid = faces_where(m, w.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - Hs) < 1e-12; });
+            REQUIRE_EQ(w.mid.size(), 2u);
+        }
+        else
+            REQUIRE_EQ(w.f1.size(), 6u);
+        const auto o = with_tol(1e-7);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        const auto fillets = above(m, *r, Hs - Ws / 2.);
+        MESSAGE("fillets " << fillets.size() << ", faces " << n_faces(m, *r));
+        CHECK_GE(expect_tangent(m, *r, fillets, o.angular_tol), 4u);
+        const T taken = stadium_given() - volume(m, *r);
+        MESSAGE("taken " << std::setprecision(12) << taken << ", gap " << taken - stadium_taken());
+        CHECK_LT(std::abs(taken - stadium_taken()), 1e-9);
+        expect_closed_mesh(m, *r);
+    }
+}
+
+namespace
+{
+    // ---- the plate with rounded corners: a x b, its corners rounded at rc, t thick; its rim the
+    // middle (4 planes and 4 quarters of cylinders), its top and bottom the sides
+    constexpr T Ap = 4., Bp = 2., Rc = 0.5, Tp = 0.2;
+
+    Sets plate(Model<T> &m)
+    {
+        const T xa = Ap / 2. - Rc, yb = Bp / 2. - Rc;
+        const std::vector<EdgeId> es{line(m, {-xa, -Bp / 2., 0.}, {xa, -Bp / 2., 0.}), arc(m, {xa, -yb, 0.}, Rc, -pi / 2., 0.),
+                                     line(m, {Ap / 2., -yb, 0.}, {Ap / 2., yb, 0.}),   arc(m, {xa, yb, 0.}, Rc, 0., pi / 2.),
+                                     line(m, {xa, Bp / 2., 0.}, {-xa, Bp / 2., 0.}),   arc(m, {-xa, yb, 0.}, Rc, pi / 2., pi),
+                                     line(m, {-Ap / 2., yb, 0.}, {-Ap / 2., -yb, 0.}), arc(m, {-xa, -yb, 0.}, Rc, pi, 3. * pi / 2.)};
+        Sets r{prism(m, es, {}, Tp), {}, {}, {}};
+        r.f1 = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[2] - Tp) < 1e-12; });
+        r.f2 = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[2]) < 1e-12; });
+        for (auto f : explore<FaceId>(m, ShapeId{r.solid}))
+            if (n_heights(m, f) == 2)
+                r.mid.push_back(f);
+        return r;
+    }
+
+    /// The distance from the middle face of the centroid of the section a full round of radius r takes off.
+    T centroid_in(T r)
+    {
+        return r * (5. / 3. - pi / 2.) / taken_over_r2;
+    }
+
+    /// A disc of radius R, t thick, its rim in two halves of a cylinder (`halves`) or one.
+    Sets disc(Model<T> &m, T R, T t, bool halves)
+    {
+        std::vector<EdgeId> es;
+        if (halves)
+            es = {arc(m, {0., 0., 0.}, R, 0., pi), arc(m, {0., 0., 0.}, R, pi, 2. * pi)};
+        else
+            es = {unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(R, R, ax2<T, 3>{{{0., 0., 0.}, Z, X}})}, fixture_tol))};
+        Sets r{prism(m, es, {}, t), {}, {}, {}};
+        r.f1 = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - t) < 1e-12; });
+        r.f2 = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[2]) < 1e-12; });
+        r.mid = faces_on<CylindricalSurface<T>>(m, r.solid);
+        return r;
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, plate_rim)
+{
+    // the rim of a plate with rounded corners (1 / 8 / 1): four cylinders and four quarters of
+    // tori, the top and the bottom each cut along the whole of their wire; Pappus
+    Model<T> m;
+    const auto w = plate(m);
+    REQUIRE_EQ(w.mid.size(), 8u);
+    const auto o = with_tol(1e-7);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+    INFO((r ? std::string("built") : r.error().message));
+    REQUIRE(r.has_value());
+    expect_valid(m, *r);
+    CHECK_EQ(n_faces(m, *r), 10u);
+    CHECK_EQ(faces_on<CylindricalSurface<T>>(m, *r).size(), 4u);
+    CHECK_EQ(faces_on<ToroidalSurface<T>>(m, *r).size(), 4u);
+    std::vector<FaceId> fillets = faces_on<CylindricalSurface<T>>(m, *r);
+    for (auto f : faces_on<ToroidalSurface<T>>(m, *r))
+        fillets.push_back(f);
+    CHECK_EQ(expect_tangent(m, *r, fillets, o.angular_tol), 8u);
+    const T rr = Tp / 2.;
+    const T taken = rr * rr * taken_over_r2 * (2. * (Ap - 2. * Rc) + 2. * (Bp - 2. * Rc) + 2. * pi * (Rc - centroid_in(rr)));
+    const T given = Tp * (Ap * Bp - (4. - pi) * Rc * Rc);
+    MESSAGE("plate rim: taken " << std::setprecision(12) << given - volume(m, *r) << ", closed form " << taken << ", gap " << given - volume(m, *r) - taken);
+    CHECK_LT(std::abs(given - volume(m, *r) - taken), 1e-9);
+    expect_closed_mesh(m, *r);
+}
+
+TEST(tests_brep_full_round_chain_loops, disc_rim_in_two_halves)
+{
+    // the rim of a disc in two halves of a cylinder (1 / 2 / 1): the same solid as the rim in one
+    // face (PR 4), its torus in one face or two halves of it (decision 4 of PR 7b)
+    const T R = 1., t = 0.3;
+    Model<T> m;
+    const auto w = disc(m, R, t, true);
+    REQUIRE_EQ(w.mid.size(), 2u);
+    const auto o = with_tol(1e-7);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+    INFO((r ? std::string("built") : r.error().message));
+    REQUIRE(r.has_value());
+    expect_valid(m, *r);
+    const auto tori = faces_on<ToroidalSurface<T>>(m, *r);
+    MESSAGE("disc in two halves: " << n_faces(m, *r) << " faces, " << tori.size() << " tori");
+    CHECK_GE(tori.size(), 1u);
+    CHECK_LE(tori.size(), 2u);
+    CHECK_EQ(n_faces(m, *r), 2u + tori.size());
+    Model<T> m1;
+    const auto w1 = disc(m1, R, t, false);
+    const auto r1 = unwrap(fillet_full_round(m1, w1.solid, w1.f1, w1.mid, w1.f2, o));
+    MESSAGE("volume against the rim in one face: " << volume(m, *r) - volume(m1, r1));
+    CHECK_LT(std::abs(volume(m, *r) - volume(m1, r1)), 1e-9);
+    const T rr = t / 2.;
+    CHECK_LT(std::abs(pi * R * R * t - volume(m, *r) - rr * rr * taken_over_r2 * 2. * pi * (R - centroid_in(rr))), 1e-8);
+    expect_closed_mesh(m, *r);
+}
+
+TEST(tests_brep_full_round_chain_loops, given_in_part)
+{
+    // the stadium wall, a plane on each side: refused as a set given in part, the six faces to
+    // add named (it was "round a loop" twice, with no reason); added as it says, built
+    Model<T> m;
+    const auto w = stadium_wall(m);
+    auto plane = [&](const std::vector<FaceId> &fs) {
+        for (auto f : fs)
+            if (dynamic_cast<const Plane<T> *>(m.face(f).surface.get()))
+                return std::vector<FaceId>{f};
+        return std::vector<FaceId>{};
+    };
+    for (const bool lists : {true, false})
+    {
+        Sets part{w.solid, plane(w.f1), w.mid, plane(w.f2)};
+        // (one face each: the path of one face; sets: the chain)
+        if (lists)
+            part.f1.push_back(part.f1.front());
+        const auto res = refused(m, part, "go on tangentially past the faces given");
+        CHECK_EQ(res.error().reason, RefusalReason::PartialChain);
+        CHECK_EQ(res.error().message.find("round a loop"), std::string::npos);
+        CHECK_EQ(res.error().shapes.size(), 6u);
+        auto x = part;
+        for (auto f : to_add(res.error().message, "faces1"))
+            x.f1.push_back(f);
+        for (auto f : to_add(res.error().message, "faces2"))
+            x.f2.push_back(f);
+        const auto r = fillet_full_round(m, x.solid, x.f1, x.mid, x.f2);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        CHECK_EQ(n_faces(m, *r), 13u);
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, refusals_round_a_loop)
+{
+    // the refusals of PR 7b, each saying to fillet the edges of the middle with the sides; done
+    // as they say, built
+    {
+        // the end of a tube whose inner flank is closed by its seam, its outer flank in two halves
+        // (a closed guide edge with sets of faces: not handled)
+        Model<T> m;
+        const T ri = 0.6, ro = 0.9, h = 1.;
+        const auto inner = unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(ri, ri, ax2<T, 3>{{{0., 0., 0.}, Z, X}})}, fixture_tol));
+        Sets w{prism(m, {arc(m, {0., 0., 0.}, ro, pi / 2., 3. * pi / 2.), arc(m, {0., 0., 0.}, ro, 3. * pi / 2., 5. * pi / 2.)}, {{inner}}, h), {}, {}, {}};
+        w.mid = faces_where(m, w.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - h) < 1e-12; });
+        for (auto f : faces_on<CylindricalSurface<T>>(m, w.solid))
+        {
+            const auto &cs = static_cast<const CylindricalSurface<T> &>(*m.face(f).surface);
+            (std::abs(cs.radius() - ri) < 1e-9 ? w.f1 : w.f2).push_back(f);
+        }
+        REQUIRE_EQ(w.f1.size(), 1u);
+        REQUIRE_EQ(w.f2.size(), 2u);
+        for (const bool swapped : {false, true})
+        {
+            auto x = w;
+            if (swapped)
+                std::swap(x.f1, x.f2);
+            const auto res = refused(m, x, "fillet the edges of the middle with the sides instead, at a radius under half its width");
+            CHECK_NE(res.error().message.find("closed edge"), std::string::npos);
+        }
+        const auto r = fillet_edges(m, w, 0.49 * (ro - ri));
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+    }
+}

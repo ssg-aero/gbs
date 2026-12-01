@@ -672,8 +672,9 @@ TEST(tests_brep_full_round_sets, refusals)
 {
     {
         // the stadium wall, a plane on each side: its flanks go on round the loop (it was "a middle
-        // face with holes: split it"), not handled yet; given whole, the same: the edges of the
-        // top filleted at a radius under half its width instead
+        // face with holes: split it", then "round a loop, not handled yet"): the faces to add
+        // named, as for an open chain (PR 7b); given whole, built (tests_brep_full_round_chain_loops);
+        // the edges of the top filleted at a radius under half its width, as before
         Model<T> m;
         const auto w = stadium_wall(m);
         ASSERT_EQ(w.f1.size(), 4u);
@@ -684,10 +685,10 @@ TEST(tests_brep_full_round_sets, refusals)
                     return std::vector<FaceId>{f};
             return std::vector<FaceId>{};
         };
-        // (a plane each side: the sets completed go round the loop, said at once, usage report of PR 7)
         const Sets part{w.solid, plane(w.f1), w.mid, plane(w.f2)};
-        (void)refused(m, part, "round a loop (not handled yet): fillet the edges of the middle with the sides instead, at a radius under half its width");
-        const auto loop = refused(m, w, "fillet the edges of the middle with the sides instead, at a radius under half its width");
+        const auto res = refused(m, part, "go on tangentially past the faces given");
+        CHECK_EQ(res.error().reason, RefusalReason::PartialChain);
+        CHECK_EQ(res.error().message.find("round a loop"), std::string::npos);
         std::vector<EdgeId> edges;
         for (auto e : explore<EdgeId>(m, ShapeId{w.mid.front()}))
             edges.push_back(e);
@@ -1104,10 +1105,11 @@ TEST(tests_brep_full_round_sets, same_set_on_both_sides)
     (void)refused(m, Sets{w.solid, w.f1, w.mid, w.f1}, "the same faces given as both sides");
 }
 
-TEST(tests_brep_full_round_sets, loop_said_at_once)
+TEST(tests_brep_full_round_sets, loop_given_in_part)
 {
-    // (usage 5) the stadium wall, a plane on each side: the sets, completed, would go round a
-    // loop, not handled yet: said at the first refusal, with what to do instead
+    // (usage 5) the stadium wall, a plane on each side: the sets, completed, go round a loop;
+    // said at once before PR 7b (not handled then), now the refusal of a set given in part, the
+    // faces to add named (PR 7b)
     Model<T> m;
     const auto w = stadium_wall(m);
     auto plane = [&](const std::vector<FaceId> &fs) {
@@ -1116,7 +1118,10 @@ TEST(tests_brep_full_round_sets, loop_said_at_once)
                 return std::vector<FaceId>{f};
         return std::vector<FaceId>{};
     };
-    (void)refused(m, Sets{w.solid, plane(w.f1), w.mid, plane(w.f2)}, "round a loop (not handled yet)");
+    const auto res = refused(m, Sets{w.solid, plane(w.f1), w.mid, plane(w.f2)}, "go on tangentially past the faces given");
+    CHECK_EQ(res.error().reason, RefusalReason::PartialChain);
+    CHECK_EQ(to_add(res.error().message, "faces1").size(), 3u);
+    CHECK_EQ(to_add(res.error().message, "faces2").size(), 3u);
 }
 
 TEST(tests_brep_full_round_sets, reasons)
