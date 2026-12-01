@@ -606,13 +606,33 @@ def verify():
     beside = [g for g in inner[1:] if set(brep.explore_edges(m, g)) & set(brep.explore_edges(m, inner[0]))]
     code, message, _ = refusal(brep.full_round_sets, m, s, inner[:1], top, beside[:1])
     assert code == brep.BuildErrc.invalid_id and "they are on one side" in message, message
-    # at a rounded end the sides are not completed; fillet_full_round says to give every face of each side
+    # at a rounded end the sides are completed up to it, the rounded end left out; given in part,
+    # fillet_full_round names the faces to add
     mr = brep.Model()
     rs2, ri, rt, ro = l_wall(mr, rounded_end=True)
-    assert [len(x) for x in brep.full_round_sets(mr, rs2, ri[:1], rt, ro[:1])] == [1, 1, 1]
-    code, message, _ = refusal(brep.fillet_full_round, mr, rs2, ri[:1], rt, ro[:1])
-    assert "give every face of each side up to the end" in message and "unify_faces" not in message, message
-    assert brep.check(mr, brep.fillet_full_round(mr, rs2, ri, rt, ro)).ok()
+    try:
+        brep.fillet_full_round(mr, rs2, ri[:1], rt, ro[:1])
+        assert False
+    except brep.BRepError as e:
+        assert e.reason == brep.RefusalReason.partial_chain and "unify_faces" not in str(e), str(e)
+    completed_r = brep.full_round_sets(mr, rs2, ri[:1], rt, ro[:1])
+    assert [set(x) for x in completed_r] == [set(ri), set(rt), set(ro)]
+    assert brep.check(mr, brep.fillet_full_round(mr, rs2, *completed_r)).ok()
+    # a rounded end in two faces is not recognised: the sides come back as given, the refusal says
+    # to merge the faces of the end first, then to complete the sets; followed, built
+    ms = brep.Model()
+    ss, si, st, so = l_wall(ms, split_end=True)
+    leg = lambda fs: [f for f in fs if all(ms.vertex(v).pnt[0] <= 1e-9 and ms.vertex(v).pnt[1] <= 1e-9 for v in brep.explore_vertices(ms, f))]
+    assert [len(x) for x in brep.full_round_sets(ms, ss, leg(si), st, leg(so))] == [1, 1, 1]
+    code, message, _ = refusal(brep.fillet_full_round, ms, ss, leg(si), st, leg(so))
+    assert "merge the faces of the end first" in message and "full_round_sets" in message, message
+    brep.unify_faces(ms, ms.shell(ms.solid(ss).outer).faces)
+    so = faces_where(ms, ss, lambda p: on_flank(p, RHO + W))
+    si = [x for x in faces_where(ms, ss, lambda p: on_flank(p, RHO)) if x not in so]
+    st = faces_where(ms, ss, lambda p: abs(p[2] - H) < 1e-9)
+    completed_s = brep.full_round_sets(ms, ss, leg(si), st, leg(so))
+    assert [len(x) for x in completed_s] == [3, 1, 3]
+    assert brep.check(ms, brep.fillet_full_round(ms, ss, *completed_s)).ok()
     # full_round_geometry with one face each: the same reason as with lists
     try:
         brep.full_round_geometry(m, s, inner[0], top[0], outer[0])
