@@ -317,11 +317,30 @@ namespace gbs::brep
                                 for (const FaceId side : {q.f[0], q.f[2]})
                                     rounded = rounded || tangent_at(m, sv, f, side, m.vertex(v).pnt, o.tol, o.angular_tol);
                         }
+                    // (unify_faces tried on a copy: the faces of the end all merged, a rounded
+                    // end in pieces; some left, not one end: faces of the sides not given, the sets
+                    // stopping before a rounded end, which `full_round_sets` does not complete; code
+                    // review of PR 7b)
                     if (rounded)
+                    {
+                        detail::stop_point(o.stop, op);
+                        Model<T> trial = m;
+                        auto uses = trial.shell(sv.shells.front()).faces;
+                        (void)unify_faces(trial, uses, o.tol);
+                        const bool all = std::ranges::none_of(faces, [&](ShapeId x) { return std::get<FaceId>(x) != q.f[1] && trial.alive(std::get<FaceId>(x)); });
+                        if (all)
+                            blend_detail::refuse<T>(op,
+                                                    "a rounded end of several faces (not handled): unify them first (unify_faces); the faces that lie on "
+                                                    "one surface then make one face, a rounded end if it is tangent to both sides (new faces: find them on "
+                                                    "the solid)",
+                                                    std::move(faces));
                         blend_detail::refuse<T>(op,
-                                                "a rounded end of several faces (not handled): unify them first (unify_faces); the faces that lie on "
-                                                "one surface then make one face, a rounded end if it is tangent to both sides",
+                                                std::format("several faces at an end of the middle face, tangent to a side, that are not one rounded end "
+                                                            "({} faces): the sides go on past the faces given, up to a rounded end (full_round_sets does "
+                                                            "not complete the sets there): give every face of each side up to the end; otherwise {}",
+                                                            faces.size() - 1, fillet_edges_instead),
                                                 std::move(faces));
+                    }
                     // (not a rounded end: a flat end cut in faces, an end of two surfaces joined
                     // smoothly, a prow; the faces named, unify_faces advised where it merges them,
                     // tried on a copy, the fillet of the edges otherwise, PR 7b)
@@ -335,7 +354,8 @@ namespace gbs::brep
                     }
                     blend_detail::refuse<T>(op,
                                             std::format("several faces at an end of the middle face ({} faces, not a rounded end: not handled): {}", faces.size() - 1,
-                                                        merges ? "merge them first (unify_faces on the faces of the solid), then give the faces merged"
+                                                        merges ? "merge them first (unify_faces on the faces of the solid), then give the faces merged (new faces: find them "
+                                                                 "on the solid)"
                                                                : fillet_edges_instead),
                                             std::move(faces));
                 }
@@ -471,6 +491,42 @@ namespace gbs::brep
             return add;
         }
 
+        /// A face of the first side and one of the second joined tangentially along an edge that
+        /// ends on the middle: both on one flank (`full_round_sets` and `chain_setup`: refused as
+        /// such, code review of PR 7b; the sides of a blade meeting tangentially at its leading
+        /// edge, away from the middle, are not).
+        template <std::floating_point T>
+        auto one_flank(const Model<T> &m, const blend_detail::SolidView<T> &sv, const std::set<FaceId> &f1, const std::set<FaceId> &mid, const std::set<FaceId> &f2,
+                       T angular_tol, bool ends_skipped = false) -> std::optional<std::array<FaceId, 2>>
+        {
+            std::set<VertexId> on_mid;
+            for (auto g : mid)
+                for (auto v : explore<VertexId>(m, ShapeId{g}))
+                    on_mid.insert(v);
+            // (the faces of a set joined tangentially to the other set along such an edge)
+            auto across = [&](FaceId g, const std::set<FaceId> &to) {
+                std::vector<FaceId> r;
+                for (auto w : m.face(g).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        if (const auto &ed = m.edge(ce.edge); !ed.degenerate && (on_mid.contains(ed.v1) || on_mid.contains(ed.v2)))
+                            for (auto h : sv.users(ce.edge))
+                                if (h != g && to.contains(h) && face_blend_detail::smooth(m, sv, ce.edge, g, h, angular_tol))
+                                    r.push_back(h);
+                return r;
+            };
+            for (auto g : f1)
+                for (auto h : across(g, f2))
+                    // (`ends_skipped`: a face also joined so to its own set, a rounded end given in a
+                    // set, left to the refusal of `fillet_full_round` that names it)
+                    if (!ends_skipped || (across(g, f1).empty() && across(h, f2).empty()))
+                        return std::array<FaceId, 2>{g, h};
+            return std::nullopt;
+        }
+
+        inline constexpr const char *one_flank_refusal =
+            "a face of faces1 and a face of faces2 joined tangentially along an edge that ends on the middle: they are on one side (faces1 and faces2 are the faces on "
+            "either side of the middle, faces2 across the middle from faces1)";
+
         /// The faces given as F1, M and F2 checked as given: the solid, the faces, the options (`setup` and `chain_setup`).
         template <std::floating_point T>
         void check_given(const Model<T> &m, SolidId s, const std::array<std::span<const FaceId>, 3> &given, const FilletOptions<T> &o, const std::string &op)
@@ -554,6 +610,11 @@ namespace gbs::brep
                                                                 named(g), k == 0 ? "faces1" : "faces2", k == 0 ? "faces1" : "faces2"),
                                                     {g});
                     }
+            // (a face of each side on one flank, after a rounded end given in a set: code review of
+            // PR 7b; it was refused as a middle face with holes)
+            if (f[0] != f[2])
+                if (const auto x = one_flank(m, sv, f[0], f[1], f[2], o.angular_tol))
+                    fillet_detail::refuse<T>(BuildErrc::InvalidId, op, one_flank_refusal, {(*x)[0], (*x)[1]});
             const auto add = missing_faces(m, sv, f, o.angular_tol);
             if (add[0].empty() && add[1].empty() && add[2].empty())
                 return;
@@ -574,8 +635,9 @@ namespace gbs::brep
             }
             const std::string what = "the sides or the middle go on tangentially past the faces given (a side or the middle stops inside a chain of "
                                      "faces joined tangentially): ";
+            // (one face each: the same reason as a set given in part, code review of PR 7b)
             if (one_each)
-                blend_detail::refuse<T>(op,
+                fillet_detail::refuse<T>(BuildErrc::NonGeneric, RefusalReason::PartialChain, op,
                                         what + "this operation takes one face each; give the sets of faces to fillet_full_round (or as lists to "
                                                    "full_round_geometry), the faces added (" +
                                             list + ")",
@@ -4477,6 +4539,12 @@ namespace gbs::brep
             Setup<T> ends;
             ends.f[1] = c.f[1].front();
             std::pair<T, std::array<FaceId, 3>> shortest{std::numeric_limits<T>::infinity(), {}};
+            // (the breaks of the sets nearest one another along the guide, for the messages: the
+            // shortest piece, or a break of the other side off a joint of the pieces by more than
+            // tol and up to 200 tol (where the blends of the pieces stop joining), which makes no
+            // piece of its own; round a loop the message gave the shortest
+            // piece, 1.04 for breaks 6e-6 apart, code review of PR 7b)
+            T nearest_breaks = std::numeric_limits<T>::infinity();
             bool blending = false;
             FaceId narrow;
             T radius = std::numeric_limits<T>::infinity();
@@ -4527,6 +4595,29 @@ namespace gbs::brep
                     const auto &e = m.edge(c.guide[p.i]);
                     if (const T d = norm(e.curve->value(p.tb) - e.curve->value(p.ta)); d < shortest.first)
                         shortest = {d, p.f};
+                }
+                nearest_breaks = shortest.first;
+                {
+                    std::set<VertexId> breaks;
+                    for (auto e : c.other)
+                        breaks.insert(m.edge(e).v1), breaks.insert(m.edge(e).v2);
+                    for (const auto &p : ps)
+                    {
+                        const auto &e = m.edge(c.guide[p.i]);
+                        for (const T t : {p.ta, p.tb})
+                        {
+                            const auto at = e.curve->value(t);
+                            const auto tg = fillet_detail::unit<T>(e.curve->value(t, 1));
+                            // (the break of the other side nearest the joint, its offset along the guide)
+                            std::optional<point<T, 3>> near;
+                            for (auto v : breaks)
+                                if (const auto &q = m.vertex(v).pnt; !near || norm(q - at) < norm(*near - at))
+                                    near = q;
+                            if (near)
+                                if (const T d = std::abs((*near - at) * tg); d > o.tol && d <= T(200) * o.tol)
+                                    nearest_breaks = std::min(nearest_breaks, d);
+                        }
+                    }
                 }
                 // (a face of a set held by the shortest piece only: a face narrower than the
                 // breaks, to merge with its neighbours rather than lower tol)
@@ -4656,7 +4747,7 @@ namespace gbs::brep
                             std::format("{}: the fillets of the pieces meet off the tolerances (a turn of {:.3g} where angular_tol = {:.3g}, an edge "
                                         "ending {:.3g} off its vertex where {:.3g} is allowed; the breaks of the sets nearest {:.3g} apart along the "
                                         "guide, the ball {:.3g} in radius): {}",
-                                        op, k.turn, o.angular_tol, k.off, allowed, shortest.first, radius, what),
+                                        op, k.turn, o.angular_tol, k.off, allowed, nearest_breaks, radius, what),
                             std::move(faces)});
                     }
                 }
@@ -4678,7 +4769,7 @@ namespace gbs::brep
                 {
                     err.message = std::format("{}: the blends of the pieces do not join at these tolerances (the breaks of the sets nearest {:.3g} apart "
                                               "along the guide, the ball {:.3g} in radius): {} ({})",
-                                              op, shortest.first, radius, advice(lower(), skin()), err.message);
+                                              op, nearest_breaks, radius, advice(lower(), skin()), err.message);
                     for (auto f : shortest.second)
                         if (!std::ranges::contains(err.shapes, ShapeId{f}))
                             err.shapes.push_back(f);
@@ -4686,7 +4777,7 @@ namespace gbs::brep
                 // (no ball near a break of sets in patches of one surface: the patches merged, built
                 // as the faces whole, code review of PR 7)
                 if (err.message.find("no ball touches the three faces") != std::string::npos && (detail::stop_point(o.stop, op), unify_merges(m, s, c.set, {0, 1, 2}, o.tol)))
-                    err.message += "; or merge the faces of the sets where they lie on one surface or join smoothly (unify_faces), then give the faces merged";
+                    err.message += "; or merge the faces of the sets where they lie on one surface or join smoothly (unify_faces), then give the faces merged (new faces: find them on the solid)";
                 // (the sets as given, faces1 first)
                 auto given = c.set;
                 if (c.swapped)
@@ -4709,7 +4800,7 @@ namespace gbs::brep
         -> BuildResult<EdgeBlend<T>>
     {
         const std::string op = "full_round_geometry";
-        return blend_detail::without_reason(fillet_detail::guarded(op, [&] {
+        return full_round_detail::full_round_reason(fillet_detail::guarded(op, [&] {
             const std::array<FaceId, 1> f1{face1}, fm{middle}, f2{face2};
             const auto q = full_round_detail::setup(m, s, std::span<const FaceId>{f1}, std::span<const FaceId>{fm}, std::span<const FaceId>{f2}, o, op);
             return full_round_detail::geometry(m, q, o, op);
@@ -4780,7 +4871,9 @@ namespace gbs::brep
      * middle (a rounded end, an end tangent to one side) are not added. For an interface, a
      * "complete" action from one face of each set.
      *
-     * Refused (`InvalidId`): a set empty, a face dead or not of the solid; `InvalidBounds`: the
+     * Refused (`InvalidId`): a set empty, a face dead or not of the solid, a face in two sets, a
+     * side with no edge with the middle, a face of faces1 joined tangentially to one of faces2
+     * along an edge (one flank); `InvalidBounds`: the
      * options (`fillet_full_round`). The model is not modified.
      */
     template <std::floating_point T>
@@ -4798,6 +4891,32 @@ namespace gbs::brep
                 for (auto g : given[k])
                     if (f[k].insert(g).second)
                         r[k].push_back(g);
+            // the sets checked before they are completed (an action of an interface answered at
+            // once, code review of PR 7b): a face in two sets; a side with no edge with the middle;
+            // both sides on one flank
+            using fillet_detail::refuse;
+            constexpr std::array<const char *, 3> name{"faces1", "middle", "faces2"};
+            for (std::size_t k = 0; k < 3; ++k)
+                for (std::size_t l = k + 1; l < 3; ++l)
+                    for (auto g : f[k])
+                        if (f[l].contains(g))
+                            refuse<T>(BuildErrc::InvalidId, op, std::format("a face given in {} and in {} (a face is in one set)", name[k], name[l]), {g});
+            for (std::size_t k : {std::size_t{0}, std::size_t{2}})
+            {
+                const bool meets = std::ranges::any_of(f[k], [&](FaceId g) {
+                    return std::ranges::any_of(m.face(g).wires, [&](WireId w) {
+                        return std::ranges::any_of(m.wire(w).coedges, [&](const CoEdge<T> &ce) {
+                            return std::ranges::any_of(sv.users(ce.edge), [&](FaceId h) { return f[1].contains(h); });
+                        });
+                    });
+                });
+                if (!meets)
+                    refuse<T>(BuildErrc::InvalidId, op,
+                              std::format("no face of {} has an edge with the middle given (the sides: the faces on either side of the middle, next to it)", name[k]),
+                              std::vector<ShapeId>(r[k].begin(), r[k].end()));
+            }
+            if (const auto x = full_round_detail::one_flank(m, sv, f[0], f[1], f[2], o.angular_tol, true))
+                refuse<T>(BuildErrc::InvalidId, op, full_round_detail::one_flank_refusal, {(*x)[0], (*x)[1]});
             // (until nothing is added: a face added may hold the next)
             for (bool grew = true; grew;)
             {

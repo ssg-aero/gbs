@@ -109,7 +109,10 @@ refused the same way. With one
 face each, the same face on both sides (a blade of one patch) is split between its two edges with the middle face and
 merged again. Refused (BRepError): a middle face that has no edge with a side; the faces of a side, or of the middle, not
 joined tangentially (a ridge: fillet the edges of the middle faces instead); sets of faces round a loop along closed
-edges with both sides, or the same face on both sides with sets of faces (not handled yet); no
+edges with both sides (a flank of revolution in two bands: give one face on each side), or the same face on both sides
+with sets of faces (not handled yet); a side closed by its seam on a closed B-spline (the prism of an ellipse) with the
+other side in several faces (fillet the edges instead; one face on each side is handled); a face of faces1 and one of
+faces2 on one side (invalid_id); no
 ball touching the three faces, a contact out of its face (a rib lower than the radius: fillet its two edges instead);
 an end face that does not cut the fillet; a face more curved toward the ball than the ball at its contact, across or
 along (the fillet would fold: a fin thicker than the nose of its edge is round); a middle face with holes, narrowing to
@@ -668,8 +671,11 @@ void gbs_bind_brep_ops(py::module &parent)
         py::arg("model"), py::arg("solid"), py::arg("faces1"), py::arg("middle"), py::arg("faces2"), py::arg("options") = FilletOptions<T>{},
         "The sets of faces of a full round completed from those given: (faces1, middle, faces2), the faces given first, then those joined "
         "tangentially along the middle that the chain needs, as the refusal partial_chain of fillet_full_round names them. Not a propagation of "
-        "tangency: the end faces of the middle (a rounded end) are not added. For an interface, a \"complete\" action from one face of each set. "
-        "The model is not modified");
+        "tangency: the end faces of the middle (a rounded end) are not added, and the sides are not completed up to a rounded end "
+        "(fillet_full_round then names the faces at that end, saying to give every face of each side). For an interface, a \"complete\" "
+        "action from one face of each set. Refused at once (BRepError, invalid_id): a face in two sets, a side with no edge with the middle "
+        "given, a face of faces1 joined tangentially to a face of faces2 along an edge that ends on the middle (both on one side). The model "
+        "is not modified");
     m.def(
         "fillet",
         [](M &mdl, SolidId s, const std::vector<EdgeId> &edges, const RadiusLaw<T> &law, const FilletOptions<T> &o) {

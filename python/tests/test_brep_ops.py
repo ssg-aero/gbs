@@ -469,6 +469,22 @@ def test_fillet_full_round_chain_loops():
     assert len(err.value.shapes) == 6
     assert "round a loop" in brep.fillet_full_round.__doc__
     assert "full_round_sets" in brep.full_round_geometry.__doc__
+    # one face each to full_round_geometry: the same reason as with lists (it was unspecified)
+    with pytest.raises(brep.BRepError, match="go on tangentially past the faces given") as err:
+        brep.full_round_geometry(m, s, inner[0], top[0], outer[0])
+    assert err.value.reason == brep.RefusalReason.partial_chain
+    # full_round_sets checks the sets at once: a side with no edge with the middle, a face in two
+    # sets, two faces of one flank; the model unchanged
+    bottom = [f for f in brep.explore_faces(m, s) if all(abs(m.vertex(v).pnt[2]) < 1e-12 for v in brep.explore_vertices(m, f))]
+    next_inner = [g for g in inner[1:] if set(brep.explore_edges(m, g)) & set(brep.explore_edges(m, inner[0]))]
+    counts = [m.count(t) for t in (brep.ShapeType.Vertex, brep.ShapeType.Edge, brep.ShapeType.Face)]
+    for sets, why in (((bottom, top, [outer[0]]), "no face of faces1 has an edge with the middle"),
+                      ((top, top, [outer[0]]), "a face given in faces1 and in middle"),
+                      (([inner[0]], top, next_inner[:1]), "they are on one side")):
+        with pytest.raises(brep.BRepError, match=why) as err:
+            brep.full_round_sets(m, s, *sets)
+        assert err.value.code == brep.BuildErrc.invalid_id
+    assert [m.count(t) for t in (brep.ShapeType.Vertex, brep.ShapeType.Edge, brep.ShapeType.Face)] == counts
 
 
 def test_fillet_full_round_loop():

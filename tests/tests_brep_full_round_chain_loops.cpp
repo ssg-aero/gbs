@@ -1095,3 +1095,70 @@ TEST(tests_brep_full_round_chain_loops, tube_end_on_a_closed_bspline)
         expect_valid(m, *r);
     }
 }
+
+TEST(tests_brep_full_round_chain_loops, both_sides_closed_with_sets)
+{
+    // the end of a tube of revolution whose inner flank is in two bands (cut across its height),
+    // each closed by its seam, the outer flank one face: the guide closed along both sides with
+    // a set of faces; refused saying so, the model unchanged (the refusal the Python docstring
+    // names, reached, code review of PR 7b); the advice followed: one face on each side (the
+    // upper band), built
+    Model<T> m;
+    const std::vector<std::array<T, 2>> rz{{0.6, 0.}, {0.9, 0.}, {0.9, 1.}, {0.6, 1.}, {0.6, 0.5}};
+    std::vector<EdgeId> e;
+    for (std::size_t i = 0; i < rz.size(); ++i)
+    {
+        const auto &a = rz[i], &b = rz[(i + 1) % rz.size()];
+        e.push_back(line(m, {a[0], 0., a[1]}, {b[0], 0., b[1]}));
+    }
+    const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, {0., -1., 0.}, X}}, std::array<T, 4>{-20., 20., -20., 20.}),
+                                    unwrap(make_wire(m, e, fixture_tol))));
+    const auto s = explore<SolidId>(m, unwrap(make_revolution(m, ShapeId{f}, ax1<T, 3>{point<T, 3>{0., 0., 0.}, Z}, 2. * pi)).shape).front();
+    const auto top = faces_where(m, s, [](const point<T, 3> &p) { return std::abs(p[2] - 1.) < 1e-12; });
+    const auto inner = faces_where(m, s, [](const point<T, 3> &p) { return std::abs(std::hypot(p[0], p[1]) - 0.6) < 1e-9; });
+    const auto outer = faces_where(m, s, [](const point<T, 3> &p) { return std::abs(std::hypot(p[0], p[1]) - 0.9) < 1e-9; });
+    REQUIRE_EQ(top.size(), 1u);
+    REQUIRE_EQ(inner.size(), 2u);
+    REQUIRE_EQ(outer.size(), 1u);
+    const Sets w{s, inner, top, outer};
+    (void)refused(m, w, "a middle round a loop along closed edges with both sides, with sets of faces");
+    const auto upper = faces_where(m, s, [](const point<T, 3> &p) { return std::abs(std::hypot(p[0], p[1]) - 0.6) < 1e-9 && p[2] > 0.25; });
+    REQUIRE_EQ(upper.size(), 1u);
+    const auto r = fillet_full_round(m, s, upper, top, outer);
+    INFO((r ? std::string("built") : r.error().message));
+    REQUIRE(r.has_value());
+    expect_valid(m, *r);
+}
+
+TEST(tests_brep_full_round_chain_loops, breaks_apart_in_the_message)
+{
+    // the ring whose outer breaks are 1e-5 rad off the inner ones (9e-6 along the guide), at tol
+    // 1e-6, in both orders: refused, the message giving the breaks about 9e-6 apart (it gave the
+    // shortest piece, 1.04, code review of PR 7b); its advice followed, built
+    const std::vector<T> breaks{0., 2.0944, 4.18879};
+    std::vector<T> moved = breaks;
+    for (auto &x : moved)
+        x += 1e-5;
+    for (const bool swapped : {false, true})
+    {
+        INFO((swapped ? "outer first" : "inner first"));
+        Model<T> m;
+        auto w = arc_wall(m, 0.6, 0.6 + 0.3, breaks, moved, 0., 2. * pi);
+        if (swapped)
+            std::swap(w.f1, w.f2);
+        FilletOptions<T> o;
+        o.tol = 1e-6;
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        REQUIRE_FALSE(r.has_value());
+        MESSAGE(r.error().message);
+        const auto at = r.error().message.find("nearest ");
+        REQUIRE(at != std::string::npos);
+        const T d = std::stod(r.error().message.substr(at + 8));
+        CHECK_GT(d, 5e-6);
+        CHECK_LT(d, 1e-5);
+        const auto x = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, lowered(r.error().message, o));
+        INFO((x ? std::string("built") : x.error().message));
+        REQUIRE(x.has_value());
+        expect_valid(m, *x);
+    }
+}
