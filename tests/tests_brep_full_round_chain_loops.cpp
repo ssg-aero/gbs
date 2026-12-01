@@ -475,37 +475,88 @@ TEST(tests_brep_full_round_chain_loops, given_in_part)
     }
 }
 
-TEST(tests_brep_full_round_chain_loops, refusals_round_a_loop)
+namespace
 {
-    // the refusals of PR 7b, each saying to fillet the edges of the middle with the sides; done
-    // as they say, built
+    constexpr T Ri = 0.6, Ro = 0.9, Ht = 1.;
+
+    /// The end of a tube (Ri, Ro, Ht high): each flank closed by its seam at `seam` (radians),
+    /// or in faces broken at the angles `breaks`; its top the middle; the inner flank faces1.
+    Sets tube(Model<T> &m, const std::vector<T> &inner_breaks, T inner_seam, const std::vector<T> &outer_breaks, T outer_seam)
     {
-        // the end of a tube whose inner flank is closed by its seam, its outer flank in two halves
-        // (a closed guide edge with sets of faces: not handled)
-        Model<T> m;
-        const T ri = 0.6, ro = 0.9, h = 1.;
-        const auto inner = unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(ri, ri, ax2<T, 3>{{{0., 0., 0.}, Z, X}})}, fixture_tol));
-        Sets w{prism(m, {arc(m, {0., 0., 0.}, ro, pi / 2., 3. * pi / 2.), arc(m, {0., 0., 0.}, ro, 3. * pi / 2., 5. * pi / 2.)}, {{inner}}, h), {}, {}, {}};
-        w.mid = faces_where(m, w.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - h) < 1e-12; });
+        auto circle = [&](T r, const std::vector<T> &breaks, T seam) {
+            std::vector<EdgeId> es;
+            if (breaks.empty())
+                es.push_back(unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{{0., 0., 0.}, Z, {std::cos(seam), std::sin(seam), 0.}}})}, fixture_tol)));
+            else
+                for (std::size_t i = 0; i < breaks.size(); ++i)
+                    es.push_back(arc(m, {0., 0., 0.}, r, breaks[i], i + 1 < breaks.size() ? breaks[i + 1] : breaks.front() + 2. * pi));
+            return es;
+        };
+        Sets w{prism(m, circle(Ro, outer_breaks, outer_seam), {circle(Ri, inner_breaks, inner_seam)}, Ht), {}, {}, {}};
+        w.mid = faces_where(m, w.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - Ht) < 1e-12; });
         for (auto f : faces_on<CylindricalSurface<T>>(m, w.solid))
-        {
-            const auto &cs = static_cast<const CylindricalSurface<T> &>(*m.face(f).surface);
-            (std::abs(cs.radius() - ri) < 1e-9 ? w.f1 : w.f2).push_back(f);
-        }
-        REQUIRE_EQ(w.f1.size(), 1u);
-        REQUIRE_EQ(w.f2.size(), 2u);
-        for (const bool swapped : {false, true})
-        {
-            auto x = w;
-            if (swapped)
-                std::swap(x.f1, x.f2);
-            const auto res = refused(m, x, "fillet the edges of the middle with the sides instead, at a radius under half its width");
-            CHECK_NE(res.error().message.find("closed edge"), std::string::npos);
-        }
-        const auto r = fillet_edges(m, w, 0.49 * (ro - ri));
+            (std::abs(static_cast<const CylindricalSurface<T> &>(*m.face(f).surface).radius() - Ri) < 1e-9 ? w.f1 : w.f2).push_back(f);
+        return w;
+    }
+
+    /// The volume a full round takes off the end of the tube (Pappus: the centroid in the middle of the wall).
+    T tube_taken()
+    {
+        const T r = (Ro - Ri) / 2.;
+        return r * r * taken_over_r2 * 2. * pi * (Ri + r);
+    }
+
+    T tube_given()
+    {
+        return pi * (Ro * Ro - Ri * Ri) * Ht;
+    }
+
+    /// The end of the tube w built (its flank given first `closed_first`): one torus, the volume taken off in closed form.
+    void expect_tube_end(Model<T> &m, const Sets &w, const std::string &what)
+    {
+        INFO(what);
+        const auto o = with_tol(1e-7);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
         INFO((r ? std::string("built") : r.error().message));
         REQUIRE(r.has_value());
         expect_valid(m, *r);
+        const auto tori = faces_on<ToroidalSurface<T>>(m, *r);
+        MESSAGE(what << ": " << n_faces(m, *r) << " faces, " << tori.size() << " tori, taken " << std::setprecision(12) << tube_given() - volume(m, *r) << " (closed form "
+                     << tube_taken() << ")");
+        CHECK_EQ(n_faces(m, *r), 1u + w.f1.size() + w.f2.size() + tori.size());
+        CHECK_GE(tori.size(), 1u);
+        CHECK_LT(std::abs(tube_given() - volume(m, *r) - tube_taken()), 1e-8);
+        const auto kp_tori = expect_tangent(m, *r, tori, o.angular_tol);
+        (void)kp_tori;
+        expect_closed_mesh(m, *r);
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, tube_end)
+{
+    // the end of a tube whose flanks are in faces or closed by their seams elsewhere: a flank
+    // closed, the other in two faces, in both orders (the closed one taken first: the loop starts
+    // on its seam); both in faces, their breaks apart; one torus, the volume of the closed form
+    {
+        Model<T> m;
+        expect_tube_end(m, tube(m, {}, 0., {pi / 2., 3. * pi / 2.}, 0.), "inner closed (seam at 0), outer in two (90, 270)");
+    }
+    {
+        Model<T> m;
+        auto w = tube(m, {0., pi}, 0., {}, pi / 4.);
+        expect_tube_end(m, w, "inner in two (0, 180), outer closed (seam at 45)");
+        std::swap(w.f1, w.f2);
+        expect_tube_end(m, w, "outer closed (seam at 45) given first, inner in two (0, 180)");
+    }
+    {
+        Model<T> m;
+        auto w = tube(m, {}, 0., {pi / 2., 3. * pi / 2.}, 0.);
+        std::swap(w.f1, w.f2);
+        expect_tube_end(m, w, "outer in two (90, 270) given first, inner closed (seam at 0)");
+    }
+    {
+        Model<T> m;
+        expect_tube_end(m, tube(m, {0., pi}, 0., {pi / 6., 5. * pi / 6., 3. * pi / 2.}, 0.), "inner in two (0, 180), outer in three (30, 150, 270)");
     }
 }
 

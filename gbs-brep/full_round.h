@@ -2903,6 +2903,7 @@ namespace gbs::brep
             std::array<Setup<T>, 2> end;
             std::array<std::size_t, 2> end_k{};
             bool loop{};                           ///< the guide a chain without ends round a loop (PR 7b): no end, the last piece joined to the first
+            bool swapped{};                        ///< the sides given swapped (the second closed along M, the first not: PR 7b)
         };
 
         /// The faces of the set s that use the edge e.
@@ -2981,15 +2982,24 @@ namespace gbs::brep
             }
             check_sets(m, sv, c.set, o, op, false);
             // the guide and the other edges
-            const auto gs = blend_detail::common_edges(m, sv, std::array<std::set<FaceId>, 2>{c.set[1], c.set[0]});
-            const auto os = blend_detail::common_edges(m, sv, std::array<std::set<FaceId>, 2>{c.set[1], c.set[2]});
+            auto gs = blend_detail::common_edges(m, sv, std::array<std::set<FaceId>, 2>{c.set[1], c.set[0]});
+            auto os = blend_detail::common_edges(m, sv, std::array<std::set<FaceId>, 2>{c.set[1], c.set[2]});
             if (gs.empty() || os.empty())
                 refuse<T>(BuildErrc::InvalidId, op, "the middle has no edge with a side (the middle: the faces between the two sides, next to both)");
-            // round a loop (PR 7b): the guide a chain without ends, as the edges of M with F2; an
-            // edge closed on its own (a side closed by its seam along M, a guide of one closed
-            // edge) not handled with sets of faces
+            // round a loop (PR 7b): the guide a chain without ends, as the edges of M with F2. A
+            // guide of one closed edge (the first side closed by its seam along M, the end of a
+            // tube): the loop starts at its vertex, on that seam, the seam a break of the pieces
+            // there. The second side closed so, the first in faces: the sides swapped, the closed
+            // one first (its seam then the start; elsewhere, not a break of the pieces)
             {
                 auto closed = [&](const std::set<EdgeId> &es) { return std::ranges::any_of(es, [&](EdgeId e) { return m.edge(e).v1 == m.edge(e).v2; }); };
+                if (closed(os) && !closed(gs))
+                {
+                    std::swap(c.f[0], c.f[2]);
+                    std::swap(c.set[0], c.set[2]);
+                    std::swap(gs, os);
+                    c.swapped = true;
+                }
                 auto cycle = [&](const std::set<EdgeId> &es) {
                     std::map<VertexId, int> n;
                     for (auto e : es)
@@ -3002,10 +3012,10 @@ namespace gbs::brep
                                             "a middle whose edges with one side go round a loop, with the other side not (not handled); " +
                                                 std::string(fillet_edges_instead),
                                             {c.f[1].front()});
-                if (closed(gs) || closed(os))
+                if (closed(os) && closed(gs))
                     blend_detail::refuse<T>(op,
-                                            "a middle round a loop along a closed edge, with sets of faces (a side closed by its seam along the middle: "
-                                            "not handled); " +
+                                            "a middle round a loop along closed edges with both sides, with sets of faces (not handled): give one face on "
+                                            "each side and one in the middle; otherwise " +
                                                 std::string(fillet_edges_instead),
                                             {c.f[1].front()});
                 c.loop = round[0];
@@ -4598,7 +4608,11 @@ namespace gbs::brep
                 // as the faces whole, code review of PR 7)
                 if (err.message.find("no ball touches the three faces") != std::string::npos && (detail::stop_point(o.stop, op), unify_merges(m, s, c.set, {0, 1, 2}, o.tol)))
                     err.message += "; or merge the faces of the sets where they lie on one surface or join smoothly (unify_faces), then give the faces merged";
-                runs_off(m, s, err, c.set, o);
+                // (the sets as given, faces1 first)
+                auto given = c.set;
+                if (c.swapped)
+                    std::swap(given[0], given[2]);
+                runs_off(m, s, err, given, o);
                 throw BuildFailure(err);
             }
         }
@@ -4628,7 +4642,8 @@ namespace gbs::brep
      * `faces2` of the solid `s` (`fillet_full_round` on sets, PR 7 and 7b of stage 8): one
      * `EdgeBlend` per piece, in the order of the chain (round a loop from the first vertex of the
      * first edge of the guide), before the pieces on one primitive are merged. For each, `edge` is
-     * the edge of the guide (the edges of the middle with `faces1`) of the solid given, `t1` and
+     * the edge of the guide (the edges of the middle with `faces1`; with `faces2` where only that
+     * side is closed along the middle, the closed side taken first) of the solid given, `t1` and
      * `t2` its range on that edge. One face in each set: the one `EdgeBlend` of the overload of
      * one face each. The model is not modified.
      *
@@ -4743,7 +4758,12 @@ namespace gbs::brep
      * primitive). With one face each, the same face on both sides (a blade of one patch) is split
      * between its two edges with the middle face and merged again. A middle
      * face round a loop (the rim of a disc, the bottom of a groove round a shaft) has no end face.
-     * Round a loop whose two sides close across seams that the contacts cross at different stations
+     * Sets of faces round a loop (PR 7b: `brep8_pr07b_full_round_chain_loops.md`; the top of a wall
+     * whose edge is a stadium, the rim of a plate with rounded corners, the rim of a disc in two
+     * halves) make a guide without ends, from the first vertex of its first edge: every vertex a
+     * joint, the last piece joined to the first, the fillets on one primitive merged across the
+     * start too; a side closed by its seam along the middle (the end of a tube whose other flank is
+     * in faces) is taken first, the loop starting on its seam. Round a loop whose two sides close across seams that the contacts cross at different stations
      * (the end of a tube whose walls have their seams turned; PR 5: `brep8_pr05_full_round_seam.md`),
      * the loop starts where the contact of the first side (`faces1`) crosses its seam and the seam of
      * the second side is moved there on the copy, that side built again on it (`full_round_geometry`,
@@ -4757,7 +4777,10 @@ namespace gbs::brep
      * joined tangentially. `InvalidBounds`: a conic or G2 section, setbacks, tolerances not
      * positive. `NonGeneric`: a set stopping inside a tangent chain (the message names the faces to
      * add to each set), a middle whose faces meet at a ridge (fillet its edges instead), sets of
-     * faces round a loop, the same face on both sides with sets of faces (not handled yet), no ball touching the
+     * faces round a loop along closed edges with both sides, a middle whose edges with one side go
+     * round a loop and with the other not, the same face on both sides with sets of faces (not
+     * handled yet), an end of the middle in several faces that is not a rounded end (the faces
+     * named, unify_faces advised where it merges them, the fillet of the edges otherwise), no ball touching the
      * three faces (fillet the two edges of the middle face instead), a contact out of its face,
      * balls that nest, an end face that does not cut the fillet, a face more curved toward the
      * ball than the ball at its contact (across or along: folding), an end face tangent to one side
