@@ -372,16 +372,16 @@ namespace
     // middle (4 planes and 4 quarters of cylinders), its top and bottom the sides
     constexpr T Ap = 4., Bp = 2., Rc = 0.5, Tp = 0.2;
 
-    Sets plate(Model<T> &m)
+    Sets plate(Model<T> &m, T k = 1.)
     {
-        const T xa = Ap / 2. - Rc, yb = Bp / 2. - Rc;
-        const std::vector<EdgeId> es{line(m, {-xa, -Bp / 2., 0.}, {xa, -Bp / 2., 0.}), arc(m, {xa, -yb, 0.}, Rc, -pi / 2., 0.),
-                                     line(m, {Ap / 2., -yb, 0.}, {Ap / 2., yb, 0.}),   arc(m, {xa, yb, 0.}, Rc, 0., pi / 2.),
-                                     line(m, {xa, Bp / 2., 0.}, {-xa, Bp / 2., 0.}),   arc(m, {-xa, yb, 0.}, Rc, pi / 2., pi),
-                                     line(m, {-Ap / 2., yb, 0.}, {-Ap / 2., -yb, 0.}), arc(m, {-xa, -yb, 0.}, Rc, pi, 3. * pi / 2.)};
-        Sets r{prism(m, es, {}, Tp), {}, {}, {}};
-        r.f1 = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[2] - Tp) < 1e-12; });
-        r.f2 = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[2]) < 1e-12; });
+        const T xa = (Ap / 2. - Rc) * k, yb = (Bp / 2. - Rc) * k, a = Ap / 2. * k, b = Bp / 2. * k, rc = Rc * k;
+        const std::vector<EdgeId> es{line(m, {-xa, -b, 0.}, {xa, -b, 0.}), arc(m, {xa, -yb, 0.}, rc, -pi / 2., 0.),
+                                     line(m, {a, -yb, 0.}, {a, yb, 0.}),   arc(m, {xa, yb, 0.}, rc, 0., pi / 2.),
+                                     line(m, {xa, b, 0.}, {-xa, b, 0.}),   arc(m, {-xa, yb, 0.}, rc, pi / 2., pi),
+                                     line(m, {-a, yb, 0.}, {-a, -yb, 0.}), arc(m, {-xa, -yb, 0.}, rc, pi, 3. * pi / 2.)};
+        Sets r{prism(m, es, {}, Tp * k), {}, {}, {}};
+        r.f1 = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - Tp * k) < 1e-12 * k; });
+        r.f2 = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[2]) < 1e-12 * k; });
         for (auto f : explore<FaceId>(m, ShapeId{r.solid}))
             if (n_heights(m, f) == 2)
                 r.mid.push_back(f);
@@ -1189,4 +1189,53 @@ TEST(tests_brep_full_round_chain_loops, crease_curve_catches_reads_past_bounds_o
     const std::shared_ptr<Surface<T, 3>> past = std::make_shared<Unreadable>(true), other = std::make_shared<Unreadable>(false);
     CHECK_FALSE(fillet_detail::crease_curve<T>(past, 0., past, 0., false, 1e-7).has_value());
     CHECK_THROWS_AS((void)fillet_detail::crease_curve<T>(other, 0., other, 0., false, 1e-7), std::domain_error);
+}
+
+TEST(tests_brep_full_round_chain_loops, plate_rim_at_three_scales)
+{
+    // the rim of the plate with rounded corners at the scales 1e-3, 1, 1e3, tol 1e-7 of its size:
+    // 10 faces, valid, the volume taken off that of the closed form within 1e-8 of the volume
+    // given, a closed mesh
+    for (const T k : {1e-3, 1., 1e3})
+    {
+        INFO("scale " << k);
+        fixture_tol = 1e-9 * k;
+        Model<T> m;
+        const auto w = plate(m, k);
+        REQUIRE_EQ(w.mid.size(), 8u);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, with_tol(1e-7 * k));
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        CHECK_EQ(n_faces(m, *r), 10u);
+        const T rr = Tp / 2.;
+        const T taken = rr * rr * taken_over_r2 * (2. * (Ap - 2. * Rc) + 2. * (Bp - 2. * Rc) + 2. * pi * (Rc - centroid_in(rr)));
+        const T given = Tp * (Ap * Bp - (4. - pi) * Rc * Rc);
+        // (measured: 3.8e-9 of the volume given at the scale 1e-3, 8e-12 at 1 and 1e3; the cause
+        // at 1e-3 not looked for)
+        const T gap = std::abs((given * k * k * k - volume(m, *r)) / (k * k * k) - taken);
+        MESSAGE(std::format("scale {:g}: volume taken off {:.3g} from its closed form, {:.2g} of the volume given", k, gap / taken, gap / given));
+        CHECK_LT(gap, 1e-8 * given);
+        expect_closed_mesh(m, *r, k);
+    }
+    fixture_tol = 1e-7;
+}
+
+TEST(tests_brep_full_round_chain_loops, stadium_top_cut_across_an_arc)
+{
+    // the stadium wall whose top is cut across the guide where it turns (along y = 0 at the end
+    // x = Ls): two faces in the middle, the cut on the half torus; the same solid as the top whole
+    Model<T> m;
+    auto w = stadium_wall(m);
+    cut(m, w.solid, {Ls + rho_s, 0., Hs}, {Ls + rho_s + Ws, 0., Hs});
+    cut(m, w.solid, {-rho_s, 0., Hs}, {-rho_s - Ws, 0., Hs});
+    w.mid = faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[2] - Hs) < 1e-12; });
+    REQUIRE_EQ(w.mid.size(), 2u);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, with_tol(1e-7));
+    INFO((r ? std::string("built") : r.error().message));
+    REQUIRE(r.has_value());
+    expect_valid(m, *r);
+    MESSAGE("top cut across both arcs: " << n_faces(m, *r) << " faces, " << faces_on<ToroidalSurface<T>>(m, *r).size() << " tori");
+    CHECK_LT(std::abs(stadium_given() - volume(m, *r) - stadium_taken()), 1e-9);
+    expect_closed_mesh(m, *r);
 }
