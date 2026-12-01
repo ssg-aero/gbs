@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE))
 
 # the example scripts, in the order of the chapters of the guide
 CHAPTERS = ["getting_started", "concepts", "building", "exploring", "editing", "sweeps", "booleans", "offsets", "fillets", "pockets", "conics", "g2",
-            "face_blends", "partial_strips", "full_round", "nsided", "meshing", "exchange"]
+            "face_blends", "partial_strips", "full_round", "full_round_sets", "nsided", "meshing", "exchange"]
 
 
 def main():

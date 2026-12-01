@@ -1294,11 +1294,12 @@ namespace gbs::brep
      *   pcurve on the surface of the first face (`CurveOnSurface`, exact there), within its
      *   tolerance of the others.
      * The pieces of the sides of faces put on one surface (`to_joined`) are such edges. `faces` must
-     * hold every face using these edges. Returns the number of joins. The pieces and the vertex
-     * between them stay in the model, unused (`unify_faces` erases them).
+     * hold every face using these edges. `only`: when not empty, the joins at these vertices only.
+     * Returns the number of joins. The pieces and the vertex between them stay in the model, unused
+     * (`unify_faces` erases them).
      */
     template <std::floating_point T>
-    std::size_t join_smooth_edges(Model<T> &m, std::span<const FaceUse> faces, T tol)
+    std::size_t join_smooth_edges(Model<T> &m, std::span<const FaceUse> faces, T tol, std::span<const VertexId> only = {})
     {
         using namespace unify_detail;
         // the edges at each vertex, the wires using each edge, the face of each wire: built once,
@@ -1321,8 +1322,9 @@ namespace gbs::brep
                 }
         // the vertices to try, in order; the far ends of a join are tried again
         std::set<std::uint32_t> todo;
+        auto wanted = [&](std::uint32_t v) { return only.empty() || std::ranges::any_of(only, [&](VertexId x) { return x.index == v; }); };
         for (const auto &[v, es] : edges_at)
-            if (es.size() == 2)
+            if (es.size() == 2 && wanted(v))
                 todo.insert(v);
         std::size_t joined{};
         while (!todo.empty())
@@ -1444,7 +1446,8 @@ namespace gbs::brep
                 auto &at = edges_at[end.index];
                 at.erase(old.index);
                 at.insert(id.index);
-                todo.insert(end.index);
+                if (wanted(end.index))
+                    todo.insert(end.index);
             }
             wires_of.erase(e1.index);
             wires_of.erase(e2.index);

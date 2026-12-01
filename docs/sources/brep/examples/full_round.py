@@ -750,7 +750,7 @@ def verify():
             (([a1], [t], [bottom]), brep.BuildErrc.invalid_id, "no edge with a side"),
             (([], [t], [a2]), brep.BuildErrc.invalid_id, "no face on a side or in the middle"),
             (([a1], [t], [t]), brep.BuildErrc.invalid_id, "both as a side and as the middle"),
-            (([a1, bottom], [t], [a2]), brep.BuildErrc.non_generic_configuration, "several faces"),
+            (([a1, bottom], [t], [a2]), brep.BuildErrc.invalid_id, "not joined tangentially"),
             (([a1], [t], [a2], conic), brep.BuildErrc.invalid_bounds, "a conic or G2 section"),
             (([a1], [t], [a2], g2), brep.BuildErrc.invalid_bounds, "a conic or G2 section")):
         got, message = refusal(brep.fillet_full_round, m, s, *args)

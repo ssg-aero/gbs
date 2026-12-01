@@ -91,8 +91,21 @@ the face of the sphere of that ball closes it (a quarter of a sphere on a straig
 circle where the ball touches it (full_round_geometry: `caps`). Any surface of revolution about that centre does, a
 B-spline one too.
 
-One face on each side and one in the middle; the same face on both sides (a blade of one patch) is split between its
-two edges with the middle face and merged again. Refused (BRepError): a middle face that has no edge with a side; no
+Each side and the middle may be a set of faces joined tangentially (a flank of planes and cylinders, a top in patches, a
+blade in patches): the guide is a chain of edges, and the breaks of the three sets need not fall at the same places
+along it; the fillet is one face per piece where the faces holding the contacts are the same, merged where they lie on
+one primitive (a half cylinder, a part of a torus and a half cylinder round the bend of a wall). Each set must hold its
+whole tangent chain along the middle: otherwise refused (reason partial_chain), the message naming the faces to add to
+each set ("add to faces1 FaceId(i), ...; and to middle ...; and to faces2 ..."), BRepError.shapes holding them in that
+order. Breaks of two sets between tol and 200 tol apart along the guide may be refused, saying to lower tol (or to
+merge a face narrower than them, or to move them 200 tol apart); on sets of faces, what the full round made is checked:
+its faces tangent within angular_tol where they meet nearly tangentially (fillets, sides, spheres), the ends of the
+edges at their vertices within 3 tol (plus approx_tol where a fillet is a skin), no lune of the blends under 10 tol wide, otherwise
+refused the same way. With one
+face each, the same face on both sides (a blade of one patch) is split between its two edges with the middle face and
+merged again. Refused (BRepError): a middle face that has no edge with a side; the faces of a side, or of the middle, not
+joined tangentially (a ridge: fillet the edges of the middle faces instead); sets of faces round a loop, or the same
+face on both sides with sets of faces (not handled yet); no
 ball touching the three faces, a contact out of its face (a rib lower than the radius: fillet its two edges instead);
 an end face that does not cut the fillet; a face more curved toward the ball than the ball at its contact, across or
 along (the fillet would fold: a fin thicker than the nose of its edge is round); a middle face with holes, narrowing to

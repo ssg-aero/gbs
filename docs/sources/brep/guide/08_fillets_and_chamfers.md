@@ -941,7 +941,9 @@ the fillet tangent to it and to the faces on both sides of it, as the tritangent
 and the full round fillet of SolidWorks. **No radius is given**: it is that of the ball that
 touches the three faces, and it follows them along the middle face. The middle face disappears,
 the sides are cut along the contacts of the ball, and the faces at the ends of the middle face
-are cut by the fillet. The solid given is left as it is.
+are cut by the fillet. The solid given is left as it is. `faces1`, `middle` and `faces2` are lists:
+one face each in the examples below, several faces joined tangentially in
+[Sets of faces](#sets-of-faces).
 
 The top of a rib 0.4 wide, between its flanks: a cylinder of radius 0.2, half the width, on an
 arc of 180°. `full_round_geometry(model, solid, face1, middle, face2, options)` returns the
@@ -1174,10 +1176,13 @@ Refused, the model left as it was:
   - an end face tangent to one side only, nearly tangent to both, of several faces, or not
     touched by the last ball along a circle: see [Rounded ends](#rounded-ends);
   - a middle face too narrow at an end for the fillet to meet the end face;
-  - shapes of the middle face not handled, in three ranks (see [Limits](#limits)): several
-    faces on a side or in the middle, to come; a middle face narrowing to a point (`fillet_faces` takes such a
-    face) or ending on several faces (a prow), refused by nature; a middle face with a hole or
-    meeting a side along several edges, refused for now, to be split first;
+  - a set of faces that stops inside a tangent chain, the faces of the middle meeting at a ridge,
+    sets of faces round a loop, the same face on both sides with sets of faces: see
+    [Sets of faces](#sets-of-faces);
+  - shapes of the middle face not handled, in two ranks (see [Limits](#limits)): a middle face
+    narrowing to a point (`fillet_faces` takes such a face) or ending on several faces (a prow),
+    refused by nature; a middle face with a hole or meeting a side along several edges, refused
+    for now, to be split first;
   - the same face on both sides whose edges with the middle face are not isoparametric in one
     direction (within `tol` in space), whose cut would not cross its contour exactly twice, or
     that closes across a seam: the message says to split it (`split_face`) and to give each
@@ -1185,7 +1190,7 @@ Refused, the model left as it was:
 - `invalid_bounds`: a conic or G2 section (the section is the arc of circle through the three
   contacts), setbacks.
 - `invalid_id`: a side or the middle without a face, a face given both as a side and as the
-  middle, a middle face without an edge with a side.
+  middle, a middle face without an edge with a side, the faces of a side not joined tangentially.
 
 The volumes follow `FilletOptions.tol`: for the straight rib, 7e-10 from the closed form at the
 default 1e-6, 5e-11 at 1e-7. The station of three faces, the section and the topology are in
@@ -1321,6 +1326,182 @@ again before the fillet.
 In C++, `fillet_full_round` asks `FilletOptions::stop` at the stop points of the fillet it builds
 on its guide, not during the march of the balls ([the C++ chapter](12_cpp.md#a-full-round-with-rounded-ends)).
 
+### Sets of faces
+
+The script
+[`full_round_sets.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/full_round_sets.py)
+checks the results of this section.
+
+A side or the middle is often more than one face: the flank of a wall bent in L is a plane, a
+cylinder and a plane; the top of a rib can be cut in patches; a blade read from a file comes in
+patches. **Each of `faces1`, `middle` and `faces2` may be a set of faces joined tangentially**, as
+the face sets of the full round fillet of SolidWorks. The fillet follows the chain of edges between
+the middle and the first side, the faces holding the contacts of the ball changing along it.
+
+A wall 0.5 thick and 1 high, its two legs 2 long joined by a quarter of a ring between the radii
+1 and 1.5; its flanks are given whole, its top is one face (in colour on the left, the inner flank
+in blue, the top in orange, the outer flank in green):
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [l_wall]"
+:end-before: "# [/l_wall]"
+:dedent: 4
+```
+
+```{image} ../images/fr_l_wall.png
+:alt: Left, a wall bent in L with a flat top, its inner flank in blue, its top in orange and its outer flank in green, each flank a plane, a quarter cylinder and a plane; right, the same wall with its top replaced by a half cylinder along each leg and half a torus round the bend
+```
+
+**The fillet is one face per piece of the chain** where the same faces hold the contacts: a half
+cylinder of radius 0.25 along each leg and a quarter of a torus round the bend, of radii 1.25 and
+0.25, all exact and joined tangentially. The volume taken off is the section 2 r² (1 − π/4) swept
+along the middle line of the wall, 0.159972133404, within 5e-9 at the default `tol` and 2e-10 at
+1e-7. Pieces whose fillets lie on one primitive are merged into one face (below, a top cut
+obliquely); B-spline fillets are not.
+
+The order of the faces within a set does not matter, nor which side comes first:
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [order]"
+:end-before: "# [/order]"
+:dedent: 4
+```
+
+**Each set must hold the whole tangent chain along the middle.** There is no option that adds
+the faces joined tangentially to those given: a set that stops inside the chain is refused, and
+the message names the faces to add, set by set. Here one plane of each flank is given:
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [incomplete]"
+:end-before: "# [/incomplete]"
+:dedent: 4
+```
+
+Added to their sets, they give the solid above. This is also the way to find a set from one of
+its faces: give that face, read the faces to add. `BRepError.shapes` holds all the faces to add in
+one tuple, those of `faces1` first, then those of the middle, then those of `faces2`, in the
+order of the message, whose form is stable: `add to faces1 FaceId(i), FaceId(j); and to middle
+…; and to faces2 …`. Its `reason` is `partial_chain`. When the sets, completed, would go round a
+loop (not handled yet, below), the refusal says so at once. A contact running off a side given
+in part away from the middle (a band of the flank along the top given alone) is refused as for one
+face, the message naming the faces joined tangentially to that side to add. A face
+of a set that is not joined tangentially to the others (the bottom of the wall given with a flank)
+is refused as `invalid_id`, the face named in `shapes`.
+
+**The ends of the chain** are those of a single middle face: an end face cuts the fillet, and an
+end face tangent to both sides is a [rounded end](#rounded-ends). The same wall ending on a half
+cylinder at y = 2: a quarter of a sphere closes the fillet, 13 faces, the volume taken off π r³ / 6
+more, 0.168153364273, within the same tolerances (the end seen from beyond, below). The end face,
+tangent to both flanks, is not part of a set: given with a side, it is refused, named, the message
+saying to leave it out.
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [rounded_end]"
+:end-before: "# [/rounded_end]"
+:dedent: 4
+```
+
+```{image} ../images/fr_l_wall_rounded.png
+:alt: Left, the wall bent in L ending on a half cylinder, its flanks and top in colour and the half cylinder in grey; right, the same wall with its top replaced by the full round, closed at the rounded end by a quarter of a sphere
+```
+
+**The breaks of the sets need not meet.** The blade of [Full round fillets](#full-round-fillets),
+its suction side, its pressure side and the face of its trailing edge each cut at the middle of
+their span, as read from a file in patches: the three cuts are at the same parameter, but the
+contacts of the ball cross them at different stations along the trailing edge, 2.5e-3 and 1.3e-2
+apart. The chain is cut wherever a contact passes to the next face of its set (found to the
+precision of the stations, on which side of the edge crossed the contact is), and each piece is
+the full round of three faces: five pieces here, five B-spline faces, not merged. The solid is the
+blade uncut, filleted, within 2e-8 in volume (the approximation of the skins, `approx_tol`):
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [blade]"
+:end-before: "# [/blade]"
+:dedent: 4
+```
+
+```{image} ../images/fr_blade_patches.png
+:alt: Left, the blade seen from behind its trailing edge, its pressure side in two green faces and its trailing edge in two orange faces cut at mid span; right, the same blade with its trailing edge rounded, the fillet in several faces whose breaks do not line up with the cut of the sides
+```
+
+**A middle of several faces.** The top of a rib 0.5 wide, flat, then going down over a hump, an arc
+of radius 1 over 30°, then a ramp: three faces joined tangentially. The fillet is a half cylinder,
+a part of a torus and a half cylinder, exact, the volume taken off 0.087414065828 (the section
+swept along the line of its centroid) within 5e-9:
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [hump]"
+:end-before: "# [/hump]"
+:dedent: 4
+```
+
+```{image} ../images/fr_hump.png
+:alt: Left, a rib seen from the side, its top in three orange faces, flat, curving down over a hump and sloping down to the far end; right, the same rib with its top replaced by a half cylinder, a part of a torus over the hump and a half cylinder along the slope
+```
+
+A top cut in two faces of one plane by an oblique line gives one cylinder: the fillets of both
+pieces lie on it and are merged. The solid is the one `unify_faces` then a full round of one face
+each give, within 1e-12 in volume:
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [oblique_top]"
+:end-before: "# [/oblique_top]"
+:dedent: 4
+```
+
+```{image} ../images/fr_oblique_top.png
+:alt: Left, a straight rib whose top is two orange faces split by an oblique line; right, the same rib with its top replaced by a single half cylinder
+```
+
+**Refused**, the model left as it was, each message saying what to do:
+
+- a set that stops inside a tangent chain, as above: add the faces named (`non_generic_configuration`);
+- the faces of a side not joined tangentially: `invalid_id`, the face named;
+- the faces of the middle meeting at a ridge, where no ball is tangent: fillet the edges of the
+  middle with the sides instead, at a radius under half the width (`non_generic_configuration`);
+- a chain round a loop, whose middle or sides are sets (the edge of a thin wall drawn as a
+  stadium, its flanks two planes and two half cylinders each), not handled yet: fillet the edges
+  of the middle with the sides, at a radius under half its width. With one face on each side,
+  that wall is refused for the loop at once, its sets complete or not;
+- the same faces given as both sides: a message of its own, saying that `faces1` and `faces2` are
+  the faces on either side of the middle, and that a face on both sides (a blade of one patch) in
+  several faces is not handled yet: one face on each side and one in the middle (`unify_faces`
+  merges faces that lie on one surface);
+- an end of the chain in several faces, as for one face: `unify_faces` first;
+- a face of a side along the middle that holds no contact (a band narrower than the ball), or a
+  face of a side holding a contact without reaching the middle (the contact passing onto it and
+  back): the faces named, merge them with the faces of the side next to them (`unify_faces`, faces
+  on one surface);
+- breaks of the middle and of the first side within 100 `tol` of each other along their edge: the
+  faces named, merge the faces on either side of one break (`unify_faces`), or move it further;
+- breaks of two sets between `tol` and 200 `tol` apart along the guide, where the blends of the
+  pieces cannot be joined within the tolerances (measured with `tol` from 1e-7 to 1e-5 of the size:
+  from 1.5 to about 100 `tol` on flanks cut upright, up to 101 `tol` on a flank cut obliquely, from
+  2 or 2.5 to about 100 `tol` on the bend of the L wall; built from 120 `tol`; see `limits.md` for
+  the small scales at the default options): refused, the faces named, saying
+  to lower `tol` (and `approx_tol` where the fillets are skins) to the figure given, or, when a face
+  of a set is narrower than the breaks round it, to merge it with its neighbours (`unify_faces`), or,
+  when no lower `tol` can tell them apart (pieces shorter than `tol`), to move them 200 `tol`
+  apart. A lune of the ball the blends put between two pieces, under 10 `tol` wide, is dropped
+  where the faces either side join tangentially; otherwise (turned back, a kink) the full round is
+  refused: fillet the edges of the middle instead. Breaks within `tol` of each
+  other are one place. On sets of faces, what the full round made is checked: its faces tangent
+  within `angular_tol` where they meet nearly tangentially (the fillets of the pieces, the fillets
+  and the sides, the spheres of rounded ends), the ends of the edges at their vertices within
+  3 `tol`, plus `approx_tol` where a fillet is a skin; a result that would not is refused the same
+  way. The entities given far from the fillets are not checked: an imported vertex a little off
+  its edges does not stop the full round.
+
+```{literalinclude} ../examples/full_round_sets.py
+:start-after: "# [ridge]"
+:end-before: "# [/ridge]"
+:dedent: 4
+```
+
+`full_round_geometry` takes one face on each side and one in the middle: on a chain, build the
+fillet with `fillet_full_round`. Given one face of each set of the L wall, it refuses, its message
+saying to give the sets to `fillet_full_round` and naming the faces they would need.
+
 ## Variable chamfers, distance and angle
 
 The distances of a chamfer can follow a law, and a chamfer can be given by a distance and an
@@ -1455,7 +1636,7 @@ fold is on the other face; with a law, it is on its largest value. 0.49 is built
 | `too_large` | the radius or the distance: a contact runs off its face, the blend is wider than a face next to the edge |
 | `curvature` | the radius: it exceeds a radius of curvature of a face on the side of the ball; `limit` gives the bound |
 | `tangent_faces` | the edge: its faces are tangent along it, or nearly |
-| `partial_chain` | the edges: blend the whole chain of tangent edges |
+| `partial_chain` | the edges: blend the whole chain of tangent edges; a full round on sets of faces: add the faces named to their sets |
 | `mixed_convexity` | the edges: one is convex in places and concave in others, or a mitre or a corner mixes convex and concave edges |
 | `overflow` | the radius: the blend rolls over a sharp edge next to it, or cuts through a pocket it cannot fill |
 | `vertex` | the blends at a vertex or at an end of their edges do not meet or end as handled (setbacks, corners) |
@@ -1472,7 +1653,7 @@ The reasons come with `fillet`, `chamfer` and the operations built on them (`cha
 `fillet_chordal`, the `*_geometry` functions). Every other failure has the reason `unspecified`:
 `empty_input`, `invalid_bounds`, a stop. `fillet_faces` keeps the reasons of the fillets of edges
 it is built on, but its own refusals stay `unspecified`, as every refusal of `fillet_full_round`,
-which has no radius to change. `BRepError.reason` is `None` and `limit` NaN for an error without
+which has no radius to change, but a set given in part (`partial_chain`). `BRepError.reason` is `None` and `limit` NaN for an error without
 a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
 
 ## Limits
@@ -1486,8 +1667,9 @@ a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
   refused.
 - Full round fillets leave three ranks of shapes refused, each with a message that names the
   case:
-  - to come: several faces on a side or in the middle, joined tangentially; an end face
-    tangent to one side only, or a rounded end in several faces (unify them first);
+  - to come: sets of faces round a loop, the same face on both sides with sets of faces,
+    `full_round_geometry` on sets; an end face tangent to one side only, or a rounded end in
+    several faces (unify them first);
   - refused by nature: a middle face ending in a point or in a prow, where the radius tends
     to zero;
   - refused for now, worked round by splitting the face first: a middle face with a hole, or
@@ -1498,6 +1680,8 @@ a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
   must be a band, and `full_round_geometry` refuses them.
   A rounded end, its end face tangent to both sides within `angular_tol`, is closed by a quarter
   of a sphere.
+  Each side and the middle may be a set of faces joined tangentially, along an open chain; a set
+  given in part is refused, naming the faces to add, not completed.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.

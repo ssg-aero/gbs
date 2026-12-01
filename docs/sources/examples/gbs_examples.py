@@ -967,6 +967,40 @@ def _full_round_disc(m):
     return brep.fillet_full_round(m, s, [bottom], [rim], [top]), s, volume
 
 
+def _full_round_l_wall(m):
+    # a wall bent in L (0.5 thick, 1 high, legs of 2, the bend of axis radius 1), its far end a half
+    # cylinder: each flank a plane, a cylinder and a plane, given as a set of faces; a half
+    # cylinder, a part of a torus and a half cylinder, a quarter of a sphere at the rounded end
+    L, rho, W, H = 2.0, 1.0, 0.5, 1.0
+    r = W / 2.0
+    z, x = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+
+    def arc(c, rad, a1, a2, normal=z):
+        return brep.make_edge(m, gbs.EllipseCurve(rad, rad, [list(c), list(normal), x], a1, a2))
+
+    inner = [(-L, 0.0, 0.0), (0.0, 0.0, 0.0), (rho, rho, 0.0), (rho, rho + L, 0.0)]
+    outer = [(-L, -W, 0.0), (0.0, -W, 0.0), (rho + W, rho, 0.0), (rho + W, rho + L, 0.0)]
+    edges = [brep.make_edge(m, inner[0], inner[1]), arc((0.0, rho, 0.0), rho, -math.pi / 2, 0.0), brep.make_edge(m, inner[2], inner[3]),
+             arc((rho + r, rho + L, 0.0), r, 0.0, math.pi), brep.make_edge(m, outer[3], outer[2]),
+             arc((0.0, rho, 0.0), rho + W, 0.0, math.pi / 2, [0.0, 0.0, -1.0]), brep.make_edge(m, outer[1], outer[0]),
+             brep.make_edge(m, outer[0], inner[0])]
+    plane = gbs.Plane([[0.0, 0.0, 0.0], z, x], [-20.0, 20.0, -20.0, 20.0])
+    s = solid_of(m, brep.make_prism(m, brep.make_face(m, plane, brep.make_wire(m, edges)), [0.0, 0.0, H]))
+
+    def pts(f):
+        return [m.vertex(v).pnt for v in brep.explore_vertices(m, f)]
+
+    def flank(cloud):
+        return [f for f in brep.explore_faces(m, s)
+                if all(any(math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-9 for q in cloud) for p in pts(f))
+                and len({round(p[2], 9) for p in pts(f)}) == 2]
+
+    top = [f for f in brep.explore_faces(m, s) if all(abs(p[2] - H) < 1e-12 for p in pts(f))]
+    area = 2.0 * L * W + math.pi / 4.0 * ((rho + W) ** 2 - rho ** 2) + math.pi * W * W / 8.0
+    taken = r * r * (2.0 - math.pi / 2.0) * (2.0 * L + (rho + W / 2.0) * math.pi / 2.0) + math.pi * r ** 3 / 6.0
+    return brep.fillet_full_round(m, s, flank(inner), top, flank(outer)), s, area * H - taken
+
+
 def _chordal_prism(m):
     # a prism on a pentagon of angles 90, 135, 135, 90, 90 degrees: the same chord at each vertical edge, the radius following the angle
     pts = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.6, 0.6, 0.0], [2.6, 1.6, 0.0], [0.0, 1.6, 0.0]]
@@ -1044,6 +1078,9 @@ FILLETS = [
                camera=[(2.6, -1.5, 1.9), (0.9, 0.05, 0.75), (0.0, 0.0, 1.0)]),
     FilletCase("full_round_disc", "Disc: its rim replaced by a full round fillet round a loop", _full_round_disc,
                "the middle face goes round: no end face; the half of a torus, exact"),
+    FilletCase("full_round_l_wall", "Wall bent in L: a full round fillet along flanks of three faces each", _full_round_l_wall,
+               "each flank a plane, a cylinder and a plane, given as a set of faces: a half cylinder, a part of a torus and a half "
+               "cylinder, exact; the rounded end closed by a quarter of a sphere"),
     FilletCase("vertex_blend_box", "Corner of a box: three radii, 0.15, 0.25 and 0.35", _vertex_blend_box,
                "no sphere: a vertex blend, one B-spline face tangent to the fillets and the faces round it"),
     FilletCase("vertex_blend_suitcase", "Corner of a box: setbacks of 0.4 along its three edges", _vertex_blend_suitcase,
