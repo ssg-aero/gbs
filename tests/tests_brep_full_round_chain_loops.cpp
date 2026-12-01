@@ -1018,6 +1018,67 @@ TEST(tests_brep_full_round_chain_loops, fillets_merged_within_their_window)
         REQUIRE(e.has_value());
         expect_valid(m, *e);
     }
+    // (the open arc at tol 1e-6, 1e-7: refused, never advising the fillet of the edges, which is
+    // refused there (a contact runs off a face 6e-6 wide); its advice followed, built; second code
+    // review of PR 7b)
+    for (const T tol : {1e-6, 1e-7})
+    {
+        INFO("open arc, tol " << tol);
+        Model<T> m;
+        const auto w = arc_wall(m, 0.6, 0.6 + 0.3, breaks, moved(1e-5), -1., 5.5);
+        FilletOptions<T> o;
+        o.tol = tol;
+        o.approx_tol = 1e-5;
+        auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        for (int k = 0; k < 3 && !r; ++k)
+        {
+            MESSAGE(r.error().message);
+            CHECK_EQ(r.error().message.find("fillet the edges"), std::string::npos);
+            o = lowered(r.error().message, o);
+            r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        }
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, torus_windows_kept_to_their_faces)
+{
+    // the stadium wall whose outer arcs are moved out by 0.1 to 1000 tol, built (at the tol advised
+    // where refused): the fillets
+    // of the pieces merged on each torus keep a window about their faces, half a turn each way
+    // (the merges took a rounding of the pcurves, 4e-16 to 1e-14 past the window, for an
+    // overshoot and widened it to a whole period, second code review of PR 7b)
+    std::size_t seen = 0;
+    for (T k : {1e-3, 1., 1e3})
+        for (T f : {0.1, 1., 10., 100., 1000.})
+        {
+            INFO("scale " << k << ", delta " << f << " tol");
+            Model<T> m;
+            const T t = 1e-6 * k;
+            fixture_tol = t / 100.;
+            const auto w = stadium_wall(m, k, f * t / k);
+            FilletOptions<T> o;
+            o.tol = t;
+            o.approx_tol = 1e-5 * k;
+            auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+            if (!r)
+                r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, lowered(r.error().message, o));
+            if (!r)
+                continue;
+            expect_valid(m, *r);
+            for (auto g : faces_on<ToroidalSurface<T>>(m, *r))
+            {
+                const auto b = m.face(g).surface->bounds();
+                INFO("torus window " << b[0] << " " << b[1] << " " << b[2] << " " << b[3]);
+                CHECK_LT(b[1] - b[0], 2. * pi - 0.5);
+                CHECK_LT(b[3] - b[2], 2. * pi - 0.5);
+                ++seen;
+            }
+        }
+    fixture_tol = 1e-6;
+    CHECK_GT(seen, 0u);
 }
 
 TEST(tests_brep_full_round_chain_loops, made_faults_seen)
@@ -1037,6 +1098,41 @@ TEST(tests_brep_full_round_chain_loops, made_faults_seen)
     const auto faults = full_round_detail::made_faults(m, w.solid, w.solid, *r);
     CHECK_FALSE(faults.empty());
     CHECK_FALSE(check(m, ShapeId{*r}).ok());
+}
+
+TEST(tests_brep_full_round_chain_loops, side_given_with_a_fault)
+{
+    // the stadium wall whose first flank plane has the pcurve of its bottom edge moved off it (a
+    // face given with a fault, away from the fillets): refused at once, saying the fault is in
+    // the face given and naming it (it said "the blends of the pieces do not join at these
+    // tolerances: lower tol", second code review of PR 7b), the model unchanged
+    Model<T> m;
+    const auto w = stadium_wall(m);
+    FaceId side;
+    for (auto f : w.f1)
+        if (dynamic_cast<const Plane<T> *>(m.face(f).surface.get()))
+            side = f;
+    REQUIRE(side.valid());
+    const auto mid_edges = explore<EdgeId>(m, ShapeId{w.mid.front()});
+    bool moved = false;
+    for (auto &ce : m.wire(m.face(side).wires.front()).coedges)
+        if (!moved && !std::ranges::contains(mid_edges, ce.edge) &&
+            std::ranges::all_of(std::array{m.edge(ce.edge).v1, m.edge(ce.edge).v2}, [&](VertexId v) { return m.vertex(v).pnt[2] < 1e-9; }))
+        {
+            const auto &e = m.edge(ce.edge);
+            ce.pcurve = std::make_shared<BSCurve<T, 2>>(BSCurve<T, 2>{{{0., 0.}, {1e-3, 1e-3}}, {e.u1, e.u1, e.u2, e.u2}, 1});
+            moved = true;
+        }
+    REQUIRE(moved);
+    REQUIRE_FALSE(check(m, ShapeId{side}).ok());
+    const auto before = census(m);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2);
+    REQUIRE_FALSE(r.has_value());
+    MESSAGE(r.error().message);
+    CHECK_NE(r.error().message.find("a face given fails check"), std::string::npos);
+    CHECK_NE(r.error().message.find("repair it first"), std::string::npos);
+    CHECK(std::ranges::contains(r.error().shapes, ShapeId{side}));
+    CHECK_EQ(census(m), before);
 }
 
 TEST(tests_brep_full_round_chain_loops, tube_end_on_a_closed_bspline)
@@ -1066,6 +1162,10 @@ TEST(tests_brep_full_round_chain_loops, tube_end_on_a_closed_bspline)
         if (!inner_first)
             std::swap(w.f1, w.f2);
         const auto res = refused(m, w, "a side closed by its seam on a surface that is not a primitive");
+        // (only the advice that builds: one face on each side is handled, but unify_faces does not
+        // join the edges of the pieces, refused then for several edges, second code review of PR 7b)
+        CHECK_EQ(res.error().message.find("one closed edge"), std::string::npos);
+        CHECK_EQ(res.error().message.find("unify_faces"), std::string::npos);
         CHECK_EQ(res.error().message.find("unify_faces"), std::string::npos);
         CHECK_NE(res.error().message.find("fillet the edges of the middle with the sides instead"), std::string::npos);
         // (the advice followed: the edges filleted)
@@ -1134,9 +1234,11 @@ TEST(tests_brep_full_round_chain_loops, both_sides_closed_with_sets)
 
 TEST(tests_brep_full_round_chain_loops, breaks_apart_in_the_message)
 {
-    // the ring whose outer breaks are 1e-5 rad off the inner ones (9e-6 along the guide), at tol
-    // 1e-6, in both orders: refused, the message giving the breaks about 9e-6 apart (it gave the
-    // shortest piece, 1.04, code review of PR 7b); its advice followed, built
+    // the ring whose outer breaks are 1e-5 rad off the inner ones, at tol 1e-6, in both orders:
+    // refused, the message giving the breaks apart along the guide (the edges of the middle with
+    // faces1): 6e-6 on the inner circle (radius 0.6), 9e-6 on the outer one (0.9). It gave the
+    // shortest piece, 1.04 (code review of PR 7b), then the offset on the other side, 9e-6 and
+    // 6e-6 (second code review); its advice followed, built
     const std::vector<T> breaks{0., 2.0944, 4.18879};
     std::vector<T> moved = breaks;
     for (auto &x : moved)
@@ -1156,8 +1258,8 @@ TEST(tests_brep_full_round_chain_loops, breaks_apart_in_the_message)
         const auto at = r.error().message.find("nearest ");
         REQUIRE(at != std::string::npos);
         const T d = std::stod(r.error().message.substr(at + 8));
-        CHECK_GT(d, 5e-6);
-        CHECK_LT(d, 1e-5);
+        const T along = (swapped ? 0.9 : 0.6) * 1e-5;
+        CHECK_LT(std::abs(d - along), 0.02 * along);
         const auto x = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, lowered(r.error().message, o));
         INFO((x ? std::string("built") : x.error().message));
         REQUIRE(x.has_value());
@@ -1211,8 +1313,10 @@ TEST(tests_brep_full_round_chain_loops, plate_rim_at_three_scales)
         const T rr = Tp / 2.;
         const T taken = rr * rr * taken_over_r2 * (2. * (Ap - 2. * Rc) + 2. * (Bp - 2. * Rc) + 2. * pi * (Rc - centroid_in(rr)));
         const T given = Tp * (Ap * Bp - (4. - pi) * Rc * Rc);
-        // (measured: 3.8e-9 of the volume given at the scale 1e-3, 8e-12 at 1 and 1e3; the cause
-        // at 1e-3 not looked for)
+        // (measured: 3.8e-9 of the volume given at the scale 1e-3, 8e-12 at 1 and 1e3. At 1e-3 the
+        // volume of the solid given, before any fillet, is already 2.3e-7 off its closed form (3e-9
+        // at 1, 2e-11 at 1e3), whatever the box of its planes, the points of the quadrature (512
+        // or 1024) or approx_tol: not the full round, second code review of PR 7b)
         const T gap = std::abs((given * k * k * k - volume(m, *r)) / (k * k * k) - taken);
         MESSAGE(std::format("scale {:g}: volume taken off {:.3g} from its closed form, {:.2g} of the volume given", k, gap / taken, gap / given));
         CHECK_LT(gap, 1e-8 * given);

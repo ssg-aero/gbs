@@ -3300,8 +3300,10 @@ TEST(tests_brep_full_round, rounded_end_refusals)
         ASSERT_NEAR(volume(m, rs), (2. * L * r + pi * r * r) * h - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.), 1e-9);
     }
     // an end of two faces, one coplanar with the second flank (the D end, the flank drawn in two
-    // edges): the refusal promises a rounded end only if the face unified is tangent to both
-    // sides; unified, it is tangent to one only, refused as such (usage report of the guide)
+    // edges): not a rounded end in pieces (unify_faces merges that face with the flank, not with
+    // the arc: second code review of PR 7b, it said "a rounded end of several faces"), refused as
+    // faces at an end that are not one rounded end, advising to merge first; unified, the end is
+    // tangent to one side only, refused as such (usage report of the guide)
     {
         Model<T> m;
         const T rho = 0.4, yc = -r + rho, a2 = std::asin((r - yc) / rho), x2 = L + rho * std::cos(a2);
@@ -3316,8 +3318,9 @@ TEST(tests_brep_full_round, rounded_end_refusals)
             return std::array<FaceId, 3>{f[0], f[1], f2};
         };
         const auto res = full_round_of(m, s, sides());
-        expect_refused(res, BuildErrc::NonGeneric, "a rounded end of several faces (not handled): unify them first (unify_faces)");
-        ASSERT_NE(res.error().message.find("a rounded end if it is tangent to both sides"), std::string::npos);
+        expect_refused(res, BuildErrc::NonGeneric, "that are not one rounded end");
+        ASSERT_NE(res.error().message.find("merge the faces of the end first"), std::string::npos);
+        ASSERT_EQ(res.error().message.find("a rounded end of several faces"), std::string::npos);
         auto uses = m.shell(m.solid(s).outer).faces;
         unify_faces(m, uses, 1e-6);
         expect_refused(full_round_of(m, s, sides()), BuildErrc::NonGeneric, "an end face tangent to one side only");
