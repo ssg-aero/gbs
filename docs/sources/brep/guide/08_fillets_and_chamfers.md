@@ -1481,9 +1481,9 @@ each give, within 1e-12 in volume:
   the small scales at the default options): refused, the faces named, saying
   to lower `tol` (and `approx_tol` where the fillets are skins) to the figure given, or, when a face
   of a set is narrower than the breaks round it, to merge it with its neighbours (`unify_faces`), or,
-  when no lower `tol` can tell them apart (under 1e-9 of the size), to move them 200 `tol` apart.
-  Where the blends of two pieces would meet across a lune of their ball turned back (a face of no
-  area), the full round is refused: fillet the edges of the middle instead. Breaks within `tol` of each
+  when no lower `tol` can tell them apart (pieces shorter than `tol`), to move them 200 `tol`
+  apart. Where the blends of two pieces would meet across a lune of their ball narrower than `tol`
+  (a face of no area), the full round is refused: fillet the edges of the middle instead. Breaks within `tol` of each
   other are one place. On sets of faces, what the full round made is checked: its faces tangent
   within `angular_tol` where they meet nearly tangentially (the fillets of the pieces, the fillets
   and the sides, the spheres of rounded ends), the ends of the edges at their vertices within

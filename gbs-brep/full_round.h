@@ -3970,30 +3970,46 @@ namespace gbs::brep
             return r;
         }
 
-        /// The two edges of the face f when it is bounded by them only, ending at the same vertices
-        /// and within tol of each other (9 points of the second on the first): a face of no area.
+        /// The edges of the face f when it is narrower than tol: one wire of two edges or more,
+        /// every point of each (9 inside it) within tol of another edge of the wire (a lune of two
+        /// arcs, or of an arc and a split one, of no width).
         template <std::floating_point T>
-        auto lens_of(const Model<T> &m, FaceId f, T tol) -> std::optional<std::array<EdgeId, 2>>
+        auto narrow_of(const Model<T> &m, FaceId f, T tol) -> std::optional<std::vector<EdgeId>>
         {
             const auto &fc = m.face(f);
-            if (fc.wires.size() != 1 || m.wire(fc.wires.front()).coedges.size() != 2)
+            if (fc.wires.size() != 1 || m.wire(fc.wires.front()).coedges.size() < 2)
                 return std::nullopt;
             const auto &ces = m.wire(fc.wires.front()).coedges;
-            const auto &a = m.edge(ces[0].edge), &b = m.edge(ces[1].edge);
-            if (ces[0].edge == ces[1].edge || !a.curve || !b.curve || a.degenerate || b.degenerate ||
-                std::set{a.v1, a.v2} != std::set{b.v1, b.v2})
-                return std::nullopt;
-            for (int i = 1; i < 10; ++i)
+            std::vector<EdgeId> es;
+            for (const auto &ce : ces)
             {
-                const T u = b.u1 + (b.u2 - b.u1) * T(i) / T(10);
-                const auto p = b.curve->value(u);
-                const T s = (a.u1 + a.u2) / T(2);
-                const auto [ua, d] = extrema_curve_point(*a.curve, p, s, T(1e-12));
-                (void)ua;
-                if (!(d <= tol))
+                const auto &ed = m.edge(ce.edge);
+                if (!ed.curve || ed.degenerate || std::ranges::contains(es, ce.edge))
                     return std::nullopt;
+                es.push_back(ce.edge);
             }
-            return std::array{ces[0].edge, ces[1].edge};
+            for (auto e : es)
+            {
+                const auto &a = m.edge(e);
+                for (int i = 1; i < 10; ++i)
+                {
+                    const auto p = a.curve->value(a.u1 + (a.u2 - a.u1) * T(i) / T(10));
+                    bool near = false;
+                    for (auto x : es)
+                        if (x != e)
+                        {
+                            const auto &b = m.edge(x);
+                            for (int j = 0; j <= 4 && !near; ++j)
+                            {
+                                const T s = b.u1 + (b.u2 - b.u1) * T(j) / T(4);
+                                near = extrema_curve_point(*b.curve, p, s, T(1e-12))[1] <= tol;
+                            }
+                        }
+                    if (!near)
+                        return std::nullopt;
+                }
+            }
+            return es;
         }
 
         /// What a result keeps of the tolerances (`kept_within`).
@@ -4002,7 +4018,7 @@ namespace gbs::brep
         {
             T turn{}; ///< the largest sine between the faces along an edge of a face made, where they are nearly tangent (a fold, a NaN: 1)
             T off{};  ///< the largest gap between an end of an edge at a vertex of a face made and that vertex
-            std::size_t lenses{}; ///< faces made bounded by two edges within tol of each other, turned back against a neighbour (`lens_of`)
+            std::size_t lenses{}; ///< faces made narrower than tol (`narrow_of`): lunes turned back, or whose neighbours do not join
         };
 
         /**
@@ -4054,23 +4070,7 @@ namespace gbs::brep
                             k.turn = std::max(k.turn, sine(ed.u1 + (ed.u2 - ed.u1) * (T(i) + T(0.5)) / T(65)));
                     }
             for (auto f : fresh)
-                if (const auto lens = lens_of(m, f, tol))
-                {
-                    // (turned back against a neighbour at the middle of an edge: a fold of no area;
-                    // a lune the same way as its neighbours is the blend of stage 5, kept)
-                    for (auto e : *lens)
-                    {
-                        const auto us = sr.users(e);
-                        const auto &ed = m.edge(e);
-                        const auto pa = us.size() == 2 ? sr.pcurve(us[0], e) : nullptr, pb = us.size() == 2 ? sr.pcurve(us[1], e) : nullptr;
-                        const T u = (ed.u1 + ed.u2) / T(2);
-                        if (!pa || !pb || !(sr.outward(us[0], *m.face(us[0]).surface, pa->value(u)) * sr.outward(us[1], *m.face(us[1]).surface, pb->value(u)) > T(0)))
-                        {
-                            ++k.lenses;
-                            break;
-                        }
-                    }
-                }
+                k.lenses += narrow_of(m, f, tol).has_value();
             for (auto e : explore<EdgeId>(m, ShapeId{r}))
             {
                 const auto &ed = m.edge(e);
@@ -4171,30 +4171,11 @@ namespace gbs::brep
             // (which bring a joint within 100 tol of an edge onto it), and tol under the radius of
             // the ball times angular_tol (the arcs of the joints within angular_tol of tangent)
             // (the advice: a narrow face merged with its neighbours, tol lowered otherwise)
-            // (the size of the sets: a tol under 1e-9 of it is not reached by the geometry of the
-            // faces given, code review of PR 7)
-            T extent{};
-            {
-                std::optional<point<T, 3>> lo, hi;
-                for (std::size_t k = 0; k < 3; ++k)
-                    for (auto f : c.set[k])
-                        for (auto w : m.face(f).wires)
-                            for (const auto &ce : m.wire(w).coedges)
-                                for (auto v : {m.edge(ce.edge).v1, m.edge(ce.edge).v2})
-                                {
-                                    const auto &p = m.vertex(v).pnt;
-                                    if (!lo)
-                                        lo = p, hi = p;
-                                    for (std::size_t i = 0; i < 3; ++i)
-                                        (*lo)[i] = std::min((*lo)[i], p[i]), (*hi)[i] = std::max((*hi)[i], p[i]);
-                                }
-                if (lo)
-                    extent = norm(*hi - *lo);
-            }
             auto advice = [&](T x, const std::string &more) {
-                // (pieces shorter than tol: breaks found apart where they are one place; tol to
-                // lower under 1e-9 of the size: no figure to lower tol to, the breaks to move)
-                if ((shortest.first < o.tol || x < T(1e-9) * extent) && !narrow.valid())
+                // (pieces shorter than tol: breaks found apart where they are one place, tol
+                // lowered already past what the faces given hold; no figure to lower tol to, the
+                // breaks to move)
+                if (shortest.first < o.tol && !narrow.valid())
                     return std::format("breaks of the sets this near one another are not handled at this tol: move the breaks of the faces named "
                                        "{:.3g} apart at least, or merge them",
                                        T(200) * o.tol);
@@ -4340,15 +4321,15 @@ namespace gbs::brep
                         // the pieces then joining them, code review of PR 7)
                         const T x = k.off > o.tol / T(2) && std::isfinite(k.off) ? std::min(lower(), k.off / T(300)) : lower();
                         // (a lune of the ball the blends put between two pieces whose sections differ
-                        // by more than 10 tol + approx_tol, turned back: a face of no area, folded
-                        // against its neighbours, code review of PR 7)
-                        if (k.lenses > 0 || k.turn >= T(0.5))
+                        // by more than 10 tol + approx_tol, narrower than tol, turned back or its
+                        // neighbours not tangent: a face of no area, code reviews of PR 7)
+                        if (k.lenses > 0)
                         {
                             std::vector<ShapeId> faces(shortest.second.begin(), shortest.second.end());
                             throw BuildFailure(BuildError{
                                 BuildErrc::NonGeneric,
-                                std::format("{}: the blends of two pieces meet across a lune of their ball turned back, a face of no area (their sections "
-                                            "{:.3g} apart or more, over 10 tol + approx_tol; not handled): {}",
+                                std::format("{}: the blends of two pieces meet across a lune of their ball narrower than tol, a face of no area (their "
+                                            "sections {:.3g} apart or more, over 10 tol + approx_tol; not handled): {}",
                                             op, T(10) * o.tol + o.approx_tol, fillet_edges_instead),
                                 std::move(faces)});
                         }

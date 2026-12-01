@@ -1749,7 +1749,7 @@ namespace
         for (auto f : explore<FaceId>(m, ShapeId{r}))
         {
             spheres += dynamic_cast<const SphericalSurface<T> *>(m.face(f).surface.get()) != nullptr;
-            lenses += full_round_detail::lens_of(m, f, within).has_value();
+            lenses += full_round_detail::narrow_of(m, f, within).has_value();
         }
         return {lenses, spheres};
     }
@@ -1843,27 +1843,21 @@ TEST(tests_brep_full_round_sets, fold_refused)
     CHECK(k.turn >= 1.);
 }
 
-TEST(tests_brep_full_round_sets, advice_that_cannot_loop)
+TEST(tests_brep_full_round_sets, advice_lowering_tol_builds)
 {
-    // (fourth review 2) the rib, its flanks cut 2 tol apart at tol 1e-7: lowering tol to the
-    // distance over 200 would go under 1e-9 of the size, which the geometry of the faces given
-    // does not reach; the refusal says to move the breaks 200 tol apart, not to lower tol. Done
-    // (the second flank cut 200 tol further): built
+    // (fifth review 1) the rib, its flanks cut 2 tol apart at tol 1e-7: refused, saying to lower
+    // tol (not to move the breaks: lowering tol builds); done once: built within the tolerances
     const T tol = 1e-7;
     fixture_tol = tol / 100.;
     FilletOptions<T> o;
     o.tol = tol;
-    {
-        Model<T> m;
-        const auto w = cut_rib(m, 0, 2. * tol, 1.);
-        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
-        REQUIRE_FALSE(r.has_value());
-        MESSAGE(r.error().message);
-        CHECK_EQ(r.error().message.find("lower tol under"), std::string::npos);
-        CHECK_NE(r.error().message.find("apart at least"), std::string::npos);
-    }
     Model<T> m;
-    const auto w = cut_rib(m, 0, 2. * tol + 200. * tol, 1.);
+    const auto w = cut_rib(m, 0, 2. * tol, 1.);
+    const auto first = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+    REQUIRE_FALSE(first.has_value());
+    MESSAGE(first.error().message);
+    CHECK_EQ(first.error().message.find("apart at least"), std::string::npos);
+    o = lowered(first.error().message, o);
     const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
     if (!r)
         MESSAGE(r.error().message);
@@ -1872,5 +1866,38 @@ TEST(tests_brep_full_round_sets, advice_that_cannot_loop)
     const auto kp = kept(m, *r);
     CHECK(kp.turn <= o.angular_tol);
     CHECK(kp.gap <= 3. * o.tol);
+    CHECK(std::abs(rib_taken(m, *r) - rib_closed_form) < 1e-8);
+    fixture_tol = 1e-6;
+}
+
+TEST(tests_brep_full_round_sets, no_lune_narrower_than_tol)
+{
+    // (fifth review 2) the L wall whose outer bend is 0.01 and 0.1 off concentric, at tol 1e-7:
+    // a lune of the blends narrower than tol, in the same way as its neighbours (3581403 returned
+    // it); no solid returned holds a face made narrower than tol: built without one, or refused
+    // ("lune"), the model unchanged
+    fixture_tol = 1e-9;
+    for (T delta : {0.01, 0.1})
+    {
+        INFO("delta " << delta);
+        Model<T> m;
+        const auto w = l_wall_scaled(m, delta, 1.);
+        FilletOptions<T> o;
+        o.tol = 1e-7;
+        const auto before = census(m);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        if (!r)
+        {
+            MESSAGE(r.error().message);
+            CHECK_NE(r.error().message.find("lune"), std::string::npos);
+            CHECK_EQ(census(m), before);
+            continue;
+        }
+        expect_valid(m, *r);
+        std::size_t narrow = 0;
+        for (auto f : explore<FaceId>(m, ShapeId{*r}))
+            narrow += full_round_detail::narrow_of(m, f, o.tol).has_value();
+        CHECK_EQ(narrow, 0u);
+    }
     fixture_tol = 1e-6;
 }

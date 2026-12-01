@@ -520,9 +520,36 @@ chemin d'un refus seulement, après un point d'arrêt coopératif.
 | **4** bande écrite | — | `limits.md` et guide : bornes prudentes, cas mesurés | relu |
 | **5** copie du modèle | — | point d'arrêt ; choix dit ici | arrêt coopératif inchangé |
 
-Rejoué : les 216 constructions du mur en L de la relecture (`-pr07d-lwall2.cpp`). Aucune lentille ; les 33 constructions qui en portaient sont refusées (« lune »), toutes les autres ont la même issue qu'avant ; 159 construites contre 192 ; G1 au plus 10⁻⁵.
+Rejoué : les 216 constructions du mur en L de la relecture (`-pr07d-lwall2.cpp`). Aucune lentille ; les constructions qui en portaient sont refusées (« lune » ; 32 d'après la vérification de 3581403, et non 33). Le § 10 quinquies remplace ces comptes.
 
 Point 18 (à valider) : **corriger la lune retournée dans `blend.h`** (palier 5), dans une PR à
 part. *Recommandé : oui.* En attendant, le mur en L à coude décalé à `tol` = 10⁻⁷, et le mur à bout
 arrondi à l'échelle 10³ aux options par défaut, sont refusés avec le conseil du congé des arêtes.
 Ils étaient rendus avec une face d'aire nulle. *Accepter ce refus dans la PR 7 ?*
+
+### 10 quinquies. Vérification de 3581403
+
+| Constat | Cause | Correctif | Test (échec avant) |
+|---|---|---|---|
+| **1** régression du conseil : « lower tol under … », qui construisait, remplacé par « move the breaks » (66 constructions perdues) | seuil absolu `x < 1e-9 × taille` | seuil retiré ; seul reste le cas d'un morceau plus court que `tol` (cassures trouvées séparées là où elles sont un seul endroit), comme sur dce1e51 | `advice_lowering_tol_builds` (échoue sur 3581403) |
+| **2** lunes d'aire nulle dans le bon sens laissées dans des solides rendus | `kept_within` ne comptait que les lunes retournées | `narrow_of` : toute face faite d'une boucle d'au moins deux arêtes dont chaque point est à `tol` d'une autre arête (lune à deux ou trois arêtes) ; une telle face est refusée (« lune ») | `no_lune_narrower_than_tol` (échoue sur 3581403) |
+| **3** conseil de la lune à l'échelle 10⁻³ | le congé des arêtes y est refusé par `fillet` | dit dans `limits.md` : pas de conseil qui construit à cette échelle avec ces tolérances ; donner la pièce à une échelle voisine de 1, ou `tol` 10⁻⁶ de la taille | non vérifié par un test |
+| **4** message « lune » pour un pli ou un NaN sans lentille | condition `turn ≥ 0,5` | le message « lune » ne part que si une face étroite est comptée | relu, sans test dédié |
+
+**Retrait des lunes étroites : essayé, non tenu dans le temps.** Une lune de deux arcs à moins de
+`tol` l'un de l'autre, dont les voisines sont tangentes de part et d'autre (sinus mesuré 3·10⁻⁶ en
+projetant les points de l'arête sur les deux surfaces), a été retirée, sa seconde arête remplacée
+par la première dans la face voisine (pcourbe interpolée sur 33 projections). Le contrôle mesure
+ensuite, le long de l'arête fondue, 1,5·10⁻⁴ à 1,9·10⁻⁴ au milieu, et un écart de 3,7·10⁻⁵ entre la
+pcourbe d'une face et l'arête. La cause n'est pas trouvée (vraisemblablement une pcourbe de la face
+voisine qui n'a pas le paramètre de l'arête). À la place, ces lunes sont refusées. Chiffrage du
+retrait : 3 à 5 h (trouver le paramétrage des pcourbes de `blend`, reprojeter les deux pcourbes,
+test sur les 71 constructions du balayage).
+
+Coût du refus : les constructions du mur en L qui portaient une lune étroite sont refusées (comptes
+au rapport de cette passe). Point 18 mis à jour.
+
+Point 18 (à valider), mis à jour : **les lunes de `blend.h` (palier 5)**. Une lune plus étroite
+que `tol`, retournée ou non, est refusée par la PR 7 avec le conseil du congé des arêtes. Aucune
+n'est retirée. *Recommandé :* corriger dans `blend.h` le choix de poser une lune entre deux sections
+à moins de `tol` (les joindre directement), dans une PR à part. *Accepter ces refus dans la PR 7 ?*
