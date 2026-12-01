@@ -1011,6 +1011,8 @@ TEST(tests_brep_full_round_chain_loops, fillets_merged_within_their_window)
         // the open arc the fillet of the edges runs off a face 6e-6 wide, `limits.md`)
         if (c.a0 != 0.)
             continue;
+        // (what is promised whatever the number of tori: the volume of the closed form, decision 4)
+        CHECK_LT(std::abs(tube_given() - volume(m, *r) - tube_taken()), 1e-8);
         const auto e = fillet_edges(m, w, 0.149);
         INFO((e ? std::string("built") : e.error().message));
         REQUIRE(e.has_value());

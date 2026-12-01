@@ -3872,13 +3872,21 @@ namespace gbs::brep
                         std::ranges::sort(order);
                         // (round a loop: the pieces of a face across the start of the chain, from the
                         // first after the gap in their order)
+                        // (one run of pieces per face, as its edges with the middle are one run,
+                        // refused otherwise above: one gap at most; two would be a face meeting the
+                        // middle along edges apart, refused the same way, code review of PR 7b)
                         if (c.loop && !order.empty())
+                        {
+                            std::size_t gaps = 0, at = 0;
                             for (std::size_t i = 0; i + 1 < order.size(); ++i)
                                 if (order[i + 1] != order[i] + 1)
-                                {
-                                    std::rotate(order.begin(), order.begin() + std::ptrdiff_t(i + 1), order.end());
-                                    break;
-                                }
+                                    ++gaps, at = i + 1;
+                            if (gaps > 1)
+                                blend_detail::refuse<T>(op, "a face of a side meeting the middle along edges apart (not handled); " + std::string(fillet_edges_instead),
+                                                        {c.f[1].front()});
+                            if (gaps == 1)
+                                std::rotate(order.begin(), order.begin() + std::ptrdiff_t(at), order.end());
+                        }
                         if (!forward)
                             std::ranges::reverse(order);
                         std::vector<CoEdge<T>> run;
@@ -4455,64 +4463,56 @@ namespace gbs::brep
                 return std::nullopt;
             };
             std::vector<VertexId> at;
-            std::optional<FaceUse> run;
-            for (std::size_t j = 0; j < used.size(); ++j)
-            {
-                const auto &g = used[j];
+            // (the fillet g on a primitive: its face; nothing otherwise)
+            auto primitive_face = [&](const EdgeBlend<T> &g) -> std::optional<FaceUse> {
                 const bool primitive = g.exact && g.surface && dynamic_cast<const ElementarySurface<T> *>(g.surface.get());
-                const auto here = primitive ? face_on(g.surface.get()) : std::nullopt;
+                return primitive ? face_on(g.surface.get()) : std::nullopt;
+            };
+            // (the faces a and b of one primitive merged, the ends of the edge they share kept
+            // for the joins of the edges; the merged face, or nothing)
+            auto merge = [&](const FaceUse &a, const FaceUse &b) -> std::optional<FaceUse> {
+                if (a.face == b.face || typeid(*m.face(a.face).surface) != typeid(*m.face(b.face).surface))
+                    return std::nullopt;
+                // (the edge they share: the arc of the section between them)
+                std::vector<EdgeId> mine;
+                for (auto w : m.face(a.face).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        mine.push_back(ce.edge);
+                std::vector<VertexId> ends;
+                for (auto w : m.face(b.face).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        if (std::ranges::contains(mine, ce.edge))
+                            ends.push_back(m.edge(ce.edge).v1), ends.push_back(m.edge(ce.edge).v2);
+                const auto merged = merge_faces(m, a, b, tol);
+                if (merged)
+                {
+                    fresh.erase(a.face), fresh.erase(b.face), fresh.insert(merged->face);
+                    at.insert(at.end(), ends.begin(), ends.end());
+                }
+                return merged;
+            };
+            std::optional<FaceUse> run;
+            for (const auto &g : used)
+            {
+                const auto here = primitive_face(g);
                 if (!here)
                 {
                     run.reset();
                     continue;
                 }
-                if (run && typeid(*m.face(run->face).surface) == typeid(*g.surface))
-                {
-                    // (the edge they share: the arc of the section between them)
-                    std::vector<EdgeId> mine;
-                    for (auto w : m.face(run->face).wires)
-                        for (const auto &ce : m.wire(w).coedges)
-                            mine.push_back(ce.edge);
-                    std::vector<VertexId> ends;
-                    for (auto w : m.face(here->face).wires)
-                        for (const auto &ce : m.wire(w).coedges)
-                            if (std::ranges::contains(mine, ce.edge))
-                                ends.push_back(m.edge(ce.edge).v1), ends.push_back(m.edge(ce.edge).v2);
-                    if (const auto merged = merge_faces(m, *run, *here, tol))
+                if (run)
+                    if (const auto merged = merge(*run, *here))
                     {
-                        fresh.erase(run->face), fresh.erase(here->face), fresh.insert(merged->face);
                         run = merged;
-                        at.insert(at.end(), ends.begin(), ends.end());
                         continue;
                     }
-                }
                 run = here;
             }
             // (round a loop: the last run with the first fillet, when they are two faces of one
             // primitive; one face all round is kept as it is, PR 7b)
             if (loop && run && used.size() > 1)
-            {
-                const auto &g = used.front();
-                const bool primitive = g.exact && g.surface && dynamic_cast<const ElementarySurface<T> *>(g.surface.get());
-                if (const auto first = primitive ? face_on(g.surface.get()) : std::nullopt;
-                    first && first->face != run->face && typeid(*m.face(run->face).surface) == typeid(*g.surface))
-                {
-                    std::vector<EdgeId> mine;
-                    for (auto w : m.face(run->face).wires)
-                        for (const auto &ce : m.wire(w).coedges)
-                            mine.push_back(ce.edge);
-                    std::vector<VertexId> ends;
-                    for (auto w : m.face(first->face).wires)
-                        for (const auto &ce : m.wire(w).coedges)
-                            if (std::ranges::contains(mine, ce.edge))
-                                ends.push_back(m.edge(ce.edge).v1), ends.push_back(m.edge(ce.edge).v2);
-                    if (const auto merged = merge_faces(m, *run, *first, tol))
-                    {
-                        fresh.erase(run->face), fresh.erase(first->face), fresh.insert(merged->face);
-                        at.insert(at.end(), ends.begin(), ends.end());
-                    }
-                }
-            }
+                if (const auto first = primitive_face(used.front()))
+                    (void)merge(*run, *first);
             if (!at.empty())
             {
                 // (the edges of a contact on one curve, then on curves that meet smoothly: the
