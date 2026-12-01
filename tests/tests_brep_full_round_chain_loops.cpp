@@ -249,10 +249,10 @@ namespace
 
     /// The volume a full round of the concentric stadium wall takes off (Pappus: the centroid of the section in the middle of the wall).
     /// The stadium wall given at the scale k, concentric (closed form: two stadiums).
-    T stadium_given(T k = 1.)
+    T stadium_given(T k = 1., T delta = 0.)
     {
-        auto area = [](T a) { return 2. * a * Ls + pi * a * a; };
-        return k * k * k * Hs * (area(rho_s + Ws) - area(rho_s));
+        auto area = [](T a, T l) { return 2. * a * l + pi * a * a; };
+        return k * k * k * Hs * (area(rho_s + Ws, Ls + 2. * delta) - area(rho_s, Ls));
     }
 
     T stadium_taken(T k = 1.)
@@ -507,4 +507,145 @@ TEST(tests_brep_full_round_chain_loops, refusals_round_a_loop)
         REQUIRE(r.has_value());
         expect_valid(m, *r);
     }
+}
+
+namespace
+{
+    /// What a solid keeps of the tolerances: the largest sine between two faces nearly tangent
+    /// along an edge (under 1e-2 at its middle), over 65 points; the largest gap between an end
+    /// of an edge and its vertex.
+    struct Kept
+    {
+        T turn{}, gap{};
+    };
+
+    Kept kept(const Model<T> &m, SolidId r)
+    {
+        const blend_detail::SolidView<T> sv{m, r};
+        Kept k;
+        for (auto e : explore<EdgeId>(m, ShapeId{r}))
+        {
+            const auto &ed = m.edge(e);
+            if (ed.degenerate || !ed.curve)
+                continue;
+            k.gap = std::max({k.gap, norm(ed.curve->value(ed.u1) - m.vertex(ed.v1).pnt), norm(ed.curve->value(ed.u2) - m.vertex(ed.v2).pnt)});
+            const auto us = sv.users(e);
+            if (us.size() != 2 || us[0] == us[1])
+                continue;
+            const auto pa = sv.pcurve(us[0], e), pb = sv.pcurve(us[1], e);
+            if (!pa || !pb)
+                continue;
+            auto sine = [&](T u) {
+                const auto na = sv.outward(us[0], *m.face(us[0]).surface, pa->value(u)), nb = sv.outward(us[1], *m.face(us[1]).surface, pb->value(u));
+                return na * nb > 0. ? norm(cross(na, nb)) : 1.;
+            };
+            if (!(sine((ed.u1 + ed.u2) / 2.) < 1e-2))
+                continue;
+            for (int i = 0; i < 65; ++i)
+                k.turn = std::max(k.turn, sine(ed.u1 + (ed.u2 - ed.u1) * (T(i) + 0.5) / 65.));
+        }
+        return k;
+    }
+
+    /// The advice of a refusal followed: tol (and approx_tol) lowered as it says.
+    FilletOptions<T> lowered(const std::string &msg, FilletOptions<T> o)
+    {
+        const auto at = msg.find("lower tol under ");
+        REQUIRE(at != std::string::npos);
+        o.tol = std::stod(msg.substr(at + 16)) * 0.95;
+        if (const auto ap = msg.find("approx_tol under "); ap != std::string::npos)
+            o.approx_tol = std::stod(msg.substr(ap + 17)) * 0.95;
+        return o;
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, stadium_off_centre)
+{
+    // the stadium wall whose outer arcs are moved out along x by delta = 0.05 and 0.1 (its
+    // outer flank not concentric: the breaks of F2 delta away from those of F1): the fillets in a
+    // chain, G1; the volume between that of the concentric wall and that of a wall wider by delta
+    for (const T delta : {0.05, 0.1})
+    {
+        INFO("delta " << delta);
+        Model<T> m;
+        const auto w = stadium_wall(m, 1., delta);
+        auto o = with_tol(1e-7);
+        auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        if (!r)
+        {
+            MESSAGE("refused: " << r.error().message);
+            o = lowered(r.error().message, o);
+            r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        }
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        const auto kp = kept(m, *r);
+        CHECK_LE(kp.turn, o.angular_tol);
+        CHECK_LE(kp.gap, 3. * o.tol + o.approx_tol);
+        const T taken = stadium_given(1., delta) - volume(m, *r), wider = stadium_taken() * std::pow(1. + delta / Ws, 2.) * (1. + delta / Ls);
+        MESSAGE(std::format("delta {:g}: {} faces, taken {:.10f} (concentric {:.10f}, wider {:.10f}), turn {:.2g}, vertex gap {:.2g}", delta, n_faces(m, *r), taken,
+                            stadium_taken(), wider, kp.turn, kp.gap));
+        CHECK_GT(taken, stadium_taken());
+        CHECK_LT(taken, wider);
+        expect_closed_mesh(m, *r);
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, stadium_breaks_near_one_another)
+{
+    // the stadium wall whose outer arcs are moved out by delta from 0.1 to 1000 tol (the breaks
+    // of F2 delta away from those of F1 along the guide), at tol 1e-6 and 1e-5 and the scales
+    // 1e-3, 1, 1e3 (tol with it): built within the tolerances, or refused saying what to do,
+    // done once, built within them; or refused after the advice with a lune (`limits.md`). The
+    // volume between that of the concentric wall and that of a wall wider by delta
+    std::map<std::string, int> outcome;
+    for (T k : {1e-3, 1., 1e3})
+        for (T tol : {1e-6, 1e-5})
+            for (T f : {0.1, 1., 10., 100., 1000.})
+            {
+                INFO("scale " << k << ", tol " << tol << ", delta " << f << " tol");
+                Model<T> m;
+                const T t = tol * k;
+                fixture_tol = t / 100.;
+                const auto w = stadium_wall(m, k, f * t / k);
+                FilletOptions<T> o;
+                o.tol = t;
+                o.approx_tol = 1e-5 * k;
+                auto res = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+                std::string how = "built";
+                if (!res)
+                {
+                    const auto first = res.error().message;
+                    INFO(first);
+                    o = lowered(first, o);
+                    how = "lowered";
+                    res = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+                    if (!res)
+                        MESSAGE(first << " | then: " << res.error().message);
+                    if (!res && res.error().message.find("lune") != std::string::npos)
+                    {
+                        ++outcome["lune"];
+                        MESSAGE(std::format("k {:g} tol {:g} delta {:g} tol: lune", k, t, f));
+                        continue;
+                    }
+                }
+                REQUIRE(res.has_value());
+                expect_valid(m, *res);
+                const auto kp = kept(m, *res);
+                CHECK_LE(kp.turn, o.angular_tol);
+                CHECK_LE(kp.gap, 3. * o.tol + o.approx_tol);
+                for (auto g : explore<FaceId>(m, ShapeId{*res}))
+                    CHECK_FALSE(full_round_detail::narrow_of(m, g, o.tol).has_value());
+                const T taken = (stadium_given(k, f * t / k) - volume(m, *res)) / (k * k * k);
+                const T d = f * t / k, wider = stadium_taken() * std::pow(1. + d / Ws, 2.) * (1. + d / Ls);
+                CHECK_GE(taken, stadium_taken() - 10. * t / k);
+                CHECK_LE(taken, wider + 10. * t / k);
+                ++outcome[how];
+                MESSAGE(std::format("k {:g} tol {:g} delta {:g} tol: {}, turn {:.2g}, vertex gap {:.2g} tol, taken over the concentric wall by {:.2g}", k, t, f, how,
+                                    kp.turn, kp.gap / o.tol, taken - stadium_taken()));
+            }
+    for (const auto &[how, n] : outcome)
+        MESSAGE(how << ": " << n);
+    fixture_tol = 1e-7;
 }
