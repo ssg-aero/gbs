@@ -4079,7 +4079,7 @@ namespace gbs::brep
                 // (a polyline in the parameters of fb, through the projections of points of ea: the
                 // parameter of the edge along a skin kinks where its rational segments meet, and a
                 // cubic would not follow it; a segment halved while its middle is off the projection
-                // of the middle of the edge by more than tol / 4, up to 2^15 segments)
+                // of the middle of the edge by more than tol / 4, fewer than 2^16 segments)
                 auto project = [&](T u) {
                     const auto p = a.curve->value(u);
                     const auto g = guess(p);
@@ -4093,22 +4093,29 @@ namespace gbs::brep
                     uas.push_back(a.u1 + (a.u2 - a.u1) * T(i) / T(32));
                     uvs.push_back(project(uas.back()));
                 }
+                // (a segment found within tol / 4 is not looked at again: only the new ones are)
+                std::vector<bool> settled(uas.size() - 1, false);
                 for (bool split = true; split && uas.size() < (std::size_t{1} << 15);)
                 {
                     detail::stop_point(stop, op);
                     split = false;
                     std::vector<T> nu{uas.front()};
                     points_vector<T, 2> nv{uvs.front()};
+                    std::vector<bool> ns;
                     for (std::size_t i = 0; i + 1 < uas.size(); ++i)
                     {
-                        const T um = (uas[i] + uas[i + 1]) / T(2);
-                        const auto mid = (uvs[i] + uvs[i + 1]) / T(2);
-                        const auto on = project(um);
-                        if (norm(sb.value(mid[0], mid[1]) - sb.value(on[0], on[1])) > tol / T(4))
-                            nu.push_back(um), nv.push_back(on), split = true;
-                        nu.push_back(uas[i + 1]), nv.push_back(uvs[i + 1]);
+                        bool halved = false;
+                        if (!settled[i])
+                        {
+                            const T um = (uas[i] + uas[i + 1]) / T(2);
+                            const auto mid = (uvs[i] + uvs[i + 1]) / T(2);
+                            const auto on = project(um);
+                            if (norm(sb.value(mid[0], mid[1]) - sb.value(on[0], on[1])) > tol / T(4))
+                                nu.push_back(um), nv.push_back(on), ns.push_back(false), split = halved = true;
+                        }
+                        nu.push_back(uas[i + 1]), nv.push_back(uvs[i + 1]), ns.push_back(!halved);
                     }
-                    uas = std::move(nu), uvs = std::move(nv);
+                    uas = std::move(nu), uvs = std::move(nv), settled = std::move(ns);
                 }
                 // (the edge against fb at the points and at the middle and quarters of each
                 // segment: the tolerance of the edge kept; the faces either side tangent)
@@ -4471,14 +4478,14 @@ namespace gbs::brep
                         // the pieces then joining them, code review of PR 7)
                         const T x = k.off > o.tol / T(2) && std::isfinite(k.off) ? std::min(lower(), k.off / T(300)) : lower();
                         // (a lune of the ball the blends put between two pieces whose sections differ
-                        // by more than 10 tol + approx_tol, narrower than tol, turned back or its
+                        // by more than 10 tol + approx_tol, under lune_width tol wide, turned back or its
                         // neighbours not tangent: a face of no area, code reviews of PR 7)
                         if (k.lenses > 0)
                         {
                             std::vector<ShapeId> faces(shortest.second.begin(), shortest.second.end());
                             throw BuildFailure(BuildError{
                                 BuildErrc::NonGeneric,
-                                std::format("{}: the blends of two pieces meet across a lune of their ball narrower than tol, a face of no area (their "
+                                std::format("{}: the blends of two pieces meet across a lune of their ball under 10 tol wide that cannot be dropped (their "
                                             "sections {:.3g} apart or more, over 10 tol + approx_tol; not handled): {}",
                                             op, T(10) * o.tol + o.approx_tol, fillet_edges_instead),
                                 std::move(faces)});
