@@ -4012,6 +4012,114 @@ namespace gbs::brep
             return es;
         }
 
+        /**
+         * The lunes of r narrower than tol dropped (code reviews of PR 7): a lune of stage 5 of two
+         * arcs within tol of each other (`narrow_of`), whose neighbours across it are tangent
+         * within angular_tol, the normals the same way (the points of the first arc projected on
+         * both). The face is removed, the face on the other side of its second edge given the
+         * first instead, its pcurve a polyline through 1025 projections, checked between them;
+         * `fresh` updated. Any other narrow face is left, and `kept_within` refuses it.
+         */
+        template <std::floating_point T>
+        void drop_lunes(Model<T> &m, SolidId r, std::set<FaceId> &fresh, T tol, T angular_tol)
+        {
+            const auto sh = m.solid(r).outer;
+            for (auto f : std::vector<FaceId>(fresh.begin(), fresh.end()))
+            {
+                const auto es = narrow_of(m, f, tol);
+                if (!es || es->size() != 2)
+                    continue;
+                const EdgeId ea = (*es)[0], eb = (*es)[1];
+                const Edge<T> a = m.edge(ea), b = m.edge(eb);
+                if (std::set{a.v1, a.v2} != std::set{b.v1, b.v2})
+                    continue;
+                const blend_detail::SolidView<T> sv{m, r};
+                const auto ua = sv.users(ea), ub = sv.users(eb);
+                if (ua.size() != 2 || ub.size() != 2)
+                    continue;
+                const FaceId fa = ua[0] == f ? ua[1] : ua[0], fb = ub[0] == f ? ub[1] : ub[0];
+                const auto pa = sv.pcurve(fa, ea), pb = sv.pcurve(fb, eb);
+                if (!pa || !pb || fa == f || fb == f || fa == fb)
+                    continue;
+                const auto &sa = *m.face(fa).surface, &sb = *m.face(fb).surface;
+                // (the pcurve of eb on fb: its parameter is not that of eb where the blends made it
+                // so; the nearest of 65 points on it as the guess of each projection)
+                const auto [pb1, pb2] = pb->bounds();
+                auto guess = [&](const point<T, 3> &p) {
+                    point<T, 2> best = pb->value(pb1);
+                    T d = std::numeric_limits<T>::infinity();
+                    for (int j = 0; j <= 64; ++j)
+                    {
+                        const auto g = pb->value(pb1 + (pb2 - pb1) * T(j) / T(64));
+                        if (const T dj = norm(sb.value(g[0], g[1]) - p); dj < d)
+                            d = dj, best = g;
+                    }
+                    return best;
+                };
+                constexpr int n = 1024;
+                points_vector<T, 2> uvs;
+                std::vector<T> uas;
+                T gap{}, turn{};
+                for (int i = 0; i <= n; ++i)
+                {
+                    const T u = a.u1 + (a.u2 - a.u1) * T(i) / T(n);
+                    const auto p = a.curve->value(u);
+                    const auto g = guess(p);
+                    const auto y = extrema_surf_pnt(sb, p, g[0], g[1], tol / T(100));
+                    const point<T, 2> uv{y[0], y[1]};
+                    gap = std::max(gap, norm(sb.value(uv[0], uv[1]) - p));
+                    if (i > 0 && i < n)
+                    {
+                        const auto na = sv.outward(fa, sa, pa->value(u)), nb = sv.outward(fb, sb, uv);
+                        const T s = norm(cross(na, nb));
+                        turn = std::max(turn, na * nb > T(0) && std::isfinite(s) ? s : T(1));
+                    }
+                    uas.push_back(u), uvs.push_back(uv);
+                }
+                if (!(gap <= tol) || !(turn <= angular_tol))
+                    continue;
+                // (a polyline in the parameters: the parameter of the edge along a skin kinks where
+                // its rational segments meet, and a cubic through the points would not follow it)
+                std::vector<T> knots{uas.front()};
+                knots.insert(knots.end(), uas.begin(), uas.end());
+                knots.push_back(uas.back());
+                auto pc = std::make_shared<BSCurve<T, 2>>(uvs, knots, std::size_t{1});
+                // (between the points: within tol of the edge)
+                T between{};
+                for (int i = 0; i < 4 * n; ++i)
+                {
+                    const T u = a.u1 + (a.u2 - a.u1) * (T(i) + T(0.5)) / T(4 * n);
+                    const auto q = pc->value(u);
+                    between = std::max(between, norm(sb.value(q[0], q[1]) - a.curve->value(u)));
+                }
+                // (the edge is off fb by the width of the lune already: twice tol at most)
+                if (!(between <= T(2) * tol))
+                    continue;
+                std::optional<std::pair<WireId, std::size_t>> at;
+                for (auto w : m.face(fb).wires)
+                    for (std::size_t i = 0; i < m.wire(w).coedges.size(); ++i)
+                        if (m.wire(w).coedges[i].edge == eb)
+                            at = {w, i};
+                if (!at)
+                    continue;
+                auto &ce = m.wire(at->first).coedges[at->second];
+                ce.pcurve = pc;
+                // (eb run from its v1 forward: ea the same way when it starts there)
+                ce.orient = (ce.orient == Orientation::Forward) == (a.v1 == b.v1) ? Orientation::Forward : Orientation::Reversed;
+                ce.edge = ea;
+                m.edge(ea).tol = std::max(m.edge(ea).tol, std::max(gap, between));
+                for (auto v : {a.v1, a.v2})
+                    m.vertex(v).tol = std::max(m.vertex(v).tol, m.edge(ea).tol);
+                auto &faces = m.shell(sh).faces;
+                std::erase_if(faces, [&](const FaceUse &fu) { return fu.face == f; });
+                const auto w = m.face(f).wires.front();
+                m.erase(f);
+                m.erase(w);
+                m.erase(eb);
+                fresh.erase(f);
+            }
+        }
+
         /// What a result keeps of the tolerances (`kept_within`).
         template <std::floating_point T>
         struct Kept
@@ -4301,6 +4409,7 @@ namespace gbs::brep
                             (!copied.contains(fu.face) && dynamic_cast<const SphericalSurface<T> *>(m.face(fu.face).surface.get())))
                             fresh.insert(fu.face);
                 }
+                drop_lunes(m, r, fresh, o.tol, o.angular_tol);
                 merge_primitives(m, r, used, o.tol, fresh);
                 // the tolerances promised, checked on what the full round made (code reviews of PR
                 // 7): `kept_within`; the ends of edges within 3 tol of their vertices (breaks of two

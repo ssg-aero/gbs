@@ -1344,6 +1344,9 @@ TEST(tests_brep_full_round_sets, curved_breaks_near_one_another)
                     const auto kp = kept(m, *res);
                     CHECK(kp.turn <= o.angular_tol);
                     CHECK(kp.gap <= 3. * o.tol + o.approx_tol);
+                    // (no face narrower than tol, fifth review 2)
+                    for (auto f : explore<FaceId>(m, ShapeId{*res}))
+                        CHECK_FALSE(full_round_detail::narrow_of(m, f, o.tol).has_value());
                     return std::tuple{volume(m, w.solid) - volume(m, *res), kp, o.tol};
                 };
                 Model<T> m;
@@ -1775,7 +1778,21 @@ namespace
     {
         const auto before = census(m);
         const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
-        REQUIRE_FALSE(r.has_value());
+        // (fifth review 2: a lune narrower than tol whose neighbours join is dropped; built then,
+        // with no face narrower than tol, G1)
+        if (r)
+        {
+            expect_valid(m, *r);
+            std::size_t narrow = 0;
+            for (auto f : explore<FaceId>(m, ShapeId{*r}))
+                narrow += full_round_detail::narrow_of(m, f, o.tol).has_value();
+            CHECK_EQ(narrow, 0u);
+            const auto kp = kept(m, *r);
+            CHECK(kp.turn <= o.angular_tol);
+            CHECK(kp.gap <= 3. * o.tol + o.approx_tol);
+            MESSAGE("built, the lune dropped: " << n_faces(m, *r) << " faces, turn " << kp.turn);
+            return;
+        }
         MESSAGE(r.error().message);
         CHECK_NE(r.error().message.find("lune"), std::string::npos);
         CHECK_NE(r.error().message.find("fillet the edges of the middle"), std::string::npos);
