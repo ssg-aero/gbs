@@ -6,7 +6,8 @@
 
 A wall bent in L, its flanks each a plane, a cylinder and a plane; the same wall with a rounded
 end; a blade cut at mid span on its three faces; a rib whose top is three faces (flat, a hump, a
-ramp), or two faces cut obliquely. Each side and the middle are given as sets of faces joined
+ramp), or two faces cut obliquely; a wall whose edge is a stadium, its flanks each two planes and two
+half cylinders, and a disc whose rim is two half cylinders, round a loop. Each side and the middle are given as sets of faces joined
 tangentially, the results compared with closed forms, and each refusal followed to a built solid.
 """
 from __future__ import annotations
@@ -190,6 +191,120 @@ def roof_rib(m):
     return s, flank(-1.0), faces_where(m, s, lambda p: p[2] > 1.0 - 1e-12), flank(1.0)
 
 
+# the stadium wall: its edge a stadium, two straight runs of SL between half circles round the
+# centres (-+SL/2, 0); the inner flank at the distance SRHO from the runs and centres, the outer at
+# SRHO + SW; SH high
+SL, SRHO, SW, SH = 2.0, 0.6, 0.3, 1.0
+
+
+def stadium(m, r):
+    """The wire of the stadium at the distance r from its runs: a line, a half circle, a line, a
+    half circle."""
+    a = SL / 2
+
+    def half(cx, a1):
+        return brep.make_edge(m, gbs.EllipseCurve(r, r, [[cx, 0.0, 0.0], Z_AXIS, X_AXIS], a1, a1 + math.pi))
+
+    return brep.make_wire(m, [brep.make_edge(m, [-a, -r, 0.0], [a, -r, 0.0]), half(a, -math.pi / 2),
+                              brep.make_edge(m, [a, r, 0.0], [-a, r, 0.0]), half(-a, math.pi / 2)])
+
+
+def on_stadium(p, r):
+    """True if p is on the flank of the stadium wall at the distance r from its runs."""
+    a = SL / 2
+    if abs(p[0]) <= a + 1e-9:
+        return abs(abs(p[1]) - r) < 1e-9
+    return abs(math.hypot(abs(p[0]) - a, p[1]) - r) < 1e-9
+
+
+def stadium_wall(m):
+    """The wall whose edge is a stadium: the ring between two stadiums extruded along z. Returns
+    the solid, the inner flank (4 faces), the top (1 face, a ring) and the outer flank (4 faces)."""
+    plane = gbs.Plane([[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], [-10.0, 10.0, -10.0, 10.0])
+    plan = brep.make_face(m, plane, stadium(m, SRHO + SW), [stadium(m, SRHO)])
+    s = brep.explore_solids(m, brep.make_prism(m, plan, [0.0, 0.0, SH]).shape)[0]
+    return (s, faces_where(m, s, lambda p: on_stadium(p, SRHO)), faces_where(m, s, lambda p: abs(p[2] - SH) < 1e-9),
+            faces_where(m, s, lambda p: on_stadium(p, SRHO + SW)))
+
+
+def stadium_volumes():
+    """The volume of the stadium wall, and the volume a full round takes off its top: the section
+    2 r^2 (1 - pi/4), r = SW/2, along the middle line of the wall (its centroid on that line, by
+    symmetry)."""
+    r = SW / 2
+    given = (2.0 * SL * SW + math.pi * ((SRHO + SW) ** 2 - SRHO ** 2)) * SH
+    return given, corner_area(r) * (2.0 * SL + 2.0 * math.pi * (SRHO + r))
+
+
+def disc_in_halves(m, radius=1.0, thick=0.3):
+    """A disc whose rim is two half cylinders. Returns the solid, the top, the rim (2 faces) and the
+    bottom."""
+    def half(a1):
+        return brep.make_edge(m, gbs.EllipseCurve(radius, radius, [[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], a1, a1 + math.pi))
+
+    plane = gbs.Plane([[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], [-10.0, 10.0, -10.0, 10.0])
+    plan = brep.make_face(m, plane, brep.make_wire(m, [half(0.0), half(math.pi)]))
+    s = brep.explore_solids(m, brep.make_prism(m, plan, [0.0, 0.0, thick]).shape)[0]
+    top, bottom = (faces_where(m, s, lambda p, z=z: abs(p[2] - z) < 1e-9) for z in (thick, 0.0))
+    return s, top, [f for f in brep.explore_faces(m, s) if f not in top + bottom], bottom
+
+
+def tube_split_top(m, ri=0.6, ro=0.9):
+    """The end of a tube 1 high between the radii ri and ro, each flank one closed cylinder, its top
+    cut in two faces by two radial lines. Returns the solid, the inner flank, the top (2 faces) and
+    the outer flank."""
+    def circle(r):
+        return brep.make_wire(m, [brep.make_edge(m, gbs.EllipseCurve(r, r, [[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], 0.0, 2 * math.pi))])
+
+    plane = gbs.Plane([[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], [-10.0, 10.0, -10.0, 10.0])
+    s = brep.explore_solids(m, brep.make_prism(m, brep.make_face(m, plane, circle(ro), [circle(ri)]), [0.0, 0.0, 1.0]).shape)[0]
+    top = faces_where(m, s, lambda p: abs(p[2] - 1.0) < 1e-9)[0]
+    srf = m.face(top).surface
+    o, du, dv = (srf.value(*uv) for uv in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)))
+    uv = lambda p: [sum((p[i] - o[i]) * (d[i] - o[i]) for i in range(3)) for d in (du, dv)]
+    cuts = []
+    for a in (0.5, 0.5 + math.pi):
+        p, q = ([r * math.cos(a), r * math.sin(a), 1.0] for r in (ri, ro))
+        cut = brep.make_edge(m, p, q)
+        e = m.edge(cut)
+        cuts.append((cut, gbs.BSCurve2d([uv(p), uv(q)], [e.u1, e.u1, e.u2, e.u2], 1)))
+    brep.split_face(m, top, cuts)
+    flank = lambda r: [f for f in brep.explore_faces(m, s) if type(m.face(f).surface).__name__ == "CylindricalSurface"
+                       and abs(math.hypot(*m.vertex(brep.explore_vertices(m, f)[0]).pnt[:2]) - r) < 1e-9]
+    return s, flank(ri), faces_where(m, s, lambda p: abs(p[2] - 1.0) < 1e-9), flank(ro)
+
+
+def rounded_plate(m, a=4.0, b=2.0, rc=0.5, thick=0.2):
+    """A plate a by b with corners of radius rc, `thick` thick. Returns the solid, the top, the rim
+    (four planes and four quarter cylinders) and the bottom."""
+    xa, yb = a / 2 - rc, b / 2 - rc
+
+    def quarter(cx, cy, a1):
+        return brep.make_edge(m, gbs.EllipseCurve(rc, rc, [[cx, cy, 0.0], Z_AXIS, X_AXIS], a1, a1 + math.pi / 2))
+
+    line = lambda p, q: brep.make_edge(m, [*p, 0.0], [*q, 0.0])
+    edges = [line((-xa, -b / 2), (xa, -b / 2)), quarter(xa, -yb, -math.pi / 2), line((a / 2, -yb), (a / 2, yb)),
+             quarter(xa, yb, 0.0), line((xa, b / 2), (-xa, b / 2)), quarter(-xa, yb, math.pi / 2),
+             line((-a / 2, yb), (-a / 2, -yb)), quarter(-xa, -yb, math.pi)]
+    plane = gbs.Plane([[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], [-10.0, 10.0, -10.0, 10.0])
+    s = brep.explore_solids(m, brep.make_prism(m, brep.make_face(m, plane, brep.make_wire(m, edges)), [0.0, 0.0, thick]).shape)[0]
+    top, bottom = (faces_where(m, s, lambda p, z=z: abs(p[2] - z) < 1e-9) for z in (thick, 0.0))
+    return s, top, [f for f in brep.explore_faces(m, s) if f not in top + bottom], bottom
+
+
+def tube_half_outer(m, ri=0.6, ro=0.9):
+    """The end of a tube 1 high, its inner flank a closed cylinder, its outer flank two half
+    cylinders. Returns the solid, the inner flank, the top and the outer flank (2 faces)."""
+    arc = lambda r, a1, a2: brep.make_edge(m, gbs.EllipseCurve(r, r, [[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], a1, a2))
+    plane = gbs.Plane([[0.0, 0.0, 0.0], Z_AXIS, X_AXIS], [-10.0, 10.0, -10.0, 10.0])
+    plan = brep.make_face(m, plane, brep.make_wire(m, [arc(ro, 0.0, math.pi), arc(ro, math.pi, 2 * math.pi)]),
+                          [brep.make_wire(m, [arc(ri, 0.0, 2 * math.pi)])])
+    s = brep.explore_solids(m, brep.make_prism(m, plan, [0.0, 0.0, 1.0]).shape)[0]
+    flank = lambda r: [f for f in brep.explore_faces(m, s) if type(m.face(f).surface).__name__ == "CylindricalSurface"
+                       and abs(math.hypot(*m.vertex(brep.explore_vertices(m, f)[0]).pnt[:2]) - r) < 1e-9]
+    return s, flank(ri), faces_where(m, s, lambda p: abs(p[2] - 1.0) < 1e-9), flank(ro)
+
+
 def refusal(call, *args):
     """The code and the message of the BRepError raised by `call(*args)`."""
     try:
@@ -278,7 +393,38 @@ def chapter():
     # True
     # [/ridge]
 
-    return dict(m=m, s=s, sets=(inner, top, outer), f=f, swapped=swapped, reordered=reordered, rs=rs,
+    # [stadium]
+    ws, w_inner, w_top, w_outer = stadium_wall(m)     # 0.3 thick, 1 high, its edge a stadium
+    print(len(w_inner), len(w_top), len(w_outer))
+    # 4 1 4: each flank two planes and two half cylinders, the top a ring
+    looped = brep.fillet_full_round(m, ws, w_inner, w_top, w_outer)
+    print(len(brep.explore_faces(m, looped)), sorted(set(surfaces(m, looped)) - {"Plane"}))
+    # 13 ['CylindricalSurface', 'ToroidalSurface']: a half cylinder on each run, half a torus round each end
+    # [/stadium]
+
+    # [complete]
+    # one face of each set picked, the sets completed, then the fillet
+    sets = brep.full_round_sets(m, ws, [w_inner[0]], w_top, [w_outer[0]])
+    print([len(x) for x in sets])
+    # [4, 1, 4]: the faces given first, then those the chain needs
+    completed = brep.fillet_full_round(m, ws, *sets)
+    # [/complete]
+
+    # [loop_geometry]
+    pieces = brep.full_round_geometry(m, ws, w_inner, w_top, w_outer)    # the model left as it is
+    print([type(g.surface).__name__ for g in pieces])
+    # ['ToroidalSurface', 'CylindricalSurface', 'ToroidalSurface', 'CylindricalSurface']: one per piece
+    # [/loop_geometry]
+
+    # [disc]
+    ds, d_top, d_rim, d_bottom = disc_in_halves(m)     # radius 1, 0.3 thick, its rim two half cylinders
+    torus = brep.fillet_full_round(m, ds, d_top, d_rim, d_bottom)
+    print(len(brep.explore_faces(m, torus)), surfaces(m, torus).count("ToroidalSurface"))
+    # 3 1: the fillets of both halves on one torus, merged across the start of the loop
+    # [/disc]
+
+    return dict(m=m, s=s, sets=(inner, top, outer), f=f, ws=ws, w_sets=(w_inner, w_top, w_outer), looped=looped,
+                completed_sets=sets, completed=completed, pieces=pieces, ds=ds, d_sets=(d_top, d_rim, d_bottom), torus=torus, swapped=swapped, reordered=reordered, rs=rs,
                 r_sets=(r_inner, r_top, r_outer), rounded=rounded, blade=blade, blade_sets=(suction, trailing, pressure),
                 patched=patched, whole=whole, uncut=uncut, hs=hs, h_sets=(h1, h_top, h2), humped=humped, os=os_,
                 o_sets=(o1, o_top, o2), one_cylinder=one_cylinder, roof=roof, roof_sets=(ro1, ro_top, ro2), edges=edges,
@@ -417,6 +563,103 @@ def verify():
     assert count() == before
 
 
+    # the stadium wall, round a loop: 13 faces, a half cylinder on each run and half a torus round
+    # each end, exact; the volume of the closed form, the same with the sides swapped
+    ws, (w_inner, w_top, w_outer), looped = r["ws"], r["w_sets"], r["looped"]
+    assert [len(x) for x in r["w_sets"]] == [4, 1, 4] and faces(ws) == 10 and brep.check(m, ws).ok()
+    assert faces(looped) == 13 and brep.check(m, looped).ok()
+    kinds = surfaces(m, looped)
+    assert kinds.count("CylindricalSurface") == 6 and kinds.count("ToroidalSurface") == 2   # 4 of the flanks
+    for torus in (m.face(x).surface for x in brep.explore_faces(m, looped)
+                  if type(m.face(x).surface).__name__ == "ToroidalSurface"):
+        assert abs(torus.minor_radius() - SW / 2) < 1e-12 and abs(torus.major_radius() - (SRHO + SW / 2)) < 1e-12
+    w_given, w_taken = stadium_volumes()
+    assert abs(w_taken - 0.084136260437) < 1e-12
+    assert abs(w_given - exact_volume(m, looped) - w_taken) < 1e-9          # 6.6e-11 measured
+    w_swapped = brep.fillet_full_round(m, ws, w_outer, w_top, w_inner)
+    assert faces(w_swapped) == 13 and abs(exact_volume(m, w_swapped) - exact_volume(m, looped)) < 1e-9
+    # a set given in part round the loop: partial_chain, the faces to add named; added, built
+    before = count()
+    code, message, shapes = refusal(brep.fillet_full_round, m, ws, w_inner[:1], w_top, w_outer[:1])
+    assert code == brep.BuildErrc.non_generic_configuration and "round a loop" not in message, message
+    to1, to2 = message.split("add to faces1 ")[1].split("; and to faces2 ")
+    named = lambda text: [x for x in shapes if repr(x) in text]
+    assert set(named(to1)) == set(w_inner[1:]) and set(named(to2)) == set(w_outer[1:]), message
+    assert count() == before
+    try:
+        brep.fillet_full_round(m, ws, w_inner[:1], w_top, w_outer[:1])
+    except brep.BRepError as error:
+        assert error.reason == brep.RefusalReason.partial_chain
+    added = brep.fillet_full_round(m, ws, w_inner[:1] + named(to1), w_top, w_outer[:1] + named(to2))
+    assert abs(volume(m, added) - volume(m, looped)) < 1e-12
+    # full_round_sets: the faces given first, the sets those of the stadium wall; the same solid
+    sets, completed = r["completed_sets"], r["completed"]
+    assert [x[0] for x in sets] == [w_inner[0], w_top[0], w_outer[0]]
+    assert [set(x) for x in sets] == [set(w_inner), set(w_top), set(w_outer)]
+    assert abs(volume(m, completed) - volume(m, looped)) < 1e-12
+    # the sets of the L wall completed from a plane of each flank
+    assert [set(x) for x in brep.full_round_sets(m, s, inner[:1], top, outer[-1:])] == [set(inner), set(top), set(outer)]
+    # full_round_geometry on sets: one EdgeBlend per piece, on the edges of the solid given, the model left as it is
+    before = count()
+    pieces = brep.full_round_geometry(m, ws, w_inner, w_top, w_outer)
+    assert count() == before and len(pieces) == 4 and len(r["pieces"]) == 4
+    guide = set(brep.explore_edges(m, ws))
+    assert all(g.edge in guide and g.t1 < g.t2 and g.exact for g in pieces)
+    assert sorted(type(g.surface).__name__ for g in pieces) == ["CylindricalSurface"] * 2 + ["ToroidalSurface"] * 2
+    code, message, shapes = refusal(brep.full_round_geometry, m, ws, w_inner[:1], w_top, w_outer[:1])
+    assert "add to faces1" in message and set(shapes) == set(w_inner[1:] + w_outer[1:]), message
+
+    # the disc whose rim is two half cylinders: one torus, the solid of the disc of one rim face
+    ds, torus = r["ds"], r["torus"]
+    assert [len(x) for x in r["d_sets"]] == [1, 2, 1] and faces(torus) == 3 and brep.check(m, torus).ok()
+    rr = 0.15
+    d = rr * (5.0 / 3.0 - math.pi / 2) / (2.0 - math.pi / 2)      # the depth of the centroid of the section
+    d_taken = corner_area(rr) * 2.0 * math.pi * (1.0 - d)
+    assert abs(d_taken - 0.058644237299) < 1e-12
+    assert abs(math.pi * 0.3 - exact_volume(m, torus) - d_taken) < 1e-10   # 3e-12 measured
+
+    # the end of a tube, its flanks closed cylinders, its top two faces: one torus, in both orders
+    m5 = brep.Model()
+    ts, t_inner, t_top, t_outer = tube_split_top(m5)
+    assert [len(x) for x in (t_inner, t_top, t_outer)] == [1, 2, 1] and brep.check(m5, ts).ok()
+    t_taken = corner_area(0.15) * 2.0 * math.pi * 0.75        # the centroid of the section at the middle radius
+    for a, b in ((t_inner, t_outer), (t_outer, t_inner)):
+        tf = brep.fillet_full_round(m5, ts, a, t_top, b)
+        assert len(brep.explore_faces(m5, tf)) == 4 and surfaces(m5, tf).count("ToroidalSurface") == 1
+        assert abs(math.pi * (0.9 ** 2 - 0.6 ** 2) - exact_volume(m5, tf) - t_taken) < 1e-10   # 4.5e-11 measured
+
+    # the plate with rounded corners: a half cylinder on each side, a quarter of a torus at each corner
+    m6 = brep.Model()
+    ps, p_top, p_rim, p_bottom = rounded_plate(m6)
+    assert len(p_rim) == 8
+    pf = brep.fillet_full_round(m6, ps, p_top, p_rim, p_bottom)
+    kinds = surfaces(m6, pf)
+    assert len(kinds) == 10 and kinds.count("CylindricalSurface") == 4 and kinds.count("ToroidalSurface") == 4
+    pr, rc = 0.1, 0.5
+    pd = pr * (5.0 / 3.0 - math.pi / 2) / (2.0 - math.pi / 2)
+    p_taken = corner_area(pr) * (2 * (4.0 - 2 * rc) + 2 * (2.0 - 2 * rc) + 2 * math.pi * (rc - pd))
+    assert abs(p_taken - 0.047217753815) < 1e-11
+    p_given = (4.0 * 2.0 - (4 - math.pi) * rc * rc) * 0.2
+    assert brep.check(m6, pf).ok() and abs(p_given - exact_volume(m6, pf) - p_taken) < 1e-10
+    # the end of a tube, its inner flank closed, its outer two halves: one torus, in both orders
+    m7 = brep.Model()
+    hs7, h_inner, h_top7, h_outer = tube_half_outer(m7)
+    assert [len(x) for x in (h_inner, h_top7, h_outer)] == [1, 1, 2]
+    for a, b in ((h_inner, h_outer), (h_outer, h_inner)):
+        hf = brep.fillet_full_round(m7, hs7, a, h_top7, b)
+        assert brep.check(m7, hf).ok() and surfaces(m7, hf).count("ToroidalSurface") == 1
+        assert abs(math.pi * (0.9 ** 2 - 0.6 ** 2) - exact_volume(m7, hf) - t_taken) < 1e-10
+
+    # an end of the middle in two faces, flat: refused, naming them, saying to merge them; merged, built
+    m4 = brep.Model()
+    flat = prism(m4, [(0.0, -0.25), (3.0, -0.25), (3.0, 0.0), (3.0, 0.25), (0.0, 0.25)], 1.0)
+    code, message, shapes = refusal(brep.fillet_full_round, m4, flat, *rib_faces(m4, flat, 1.0))
+    assert "unify_faces" in message and "prow" not in message and len(shapes) >= 2, message
+    brep.unify_faces(m4, m4.shell(m4.solid(flat).outer).faces)
+    merged = brep.fillet_full_round(m4, flat, *rib_faces(m4, flat, 1.0))
+    assert brep.check(m4, merged).ok() and abs(exact_volume(m4, merged) - (1.5 - corner_area(0.25) * 3.0)) < 5e-9
+
+
 def render(out=None):
     """Renders the figures of the section into `out` (the images folder of the guide by default)."""
     import _render as rd
@@ -454,6 +697,9 @@ def render(out=None):
     # from the side, where the profile of the top shows
     pair("fr_hump.png", r["hs"], r["humped"], (3.8, 0.0, 0.0), [(2.0, -9.0, 4.0), (3.4, 0.0, 0.8), (0.0, 0.0, 1.0)], 1.3,
          r["h_sets"])
+    # the stadium wall, its flanks and top in colour, filleted round the loop
+    pair("fr_stadium_wall.png", r["ws"], r["looped"], (0.0, -2.4, 0.0), [(-5.0, -9.0, 7.0), (0.0, -1.2, 0.3), (0.0, 0.0, 1.0)],
+         1.4, r["w_sets"])
     pair("fr_oblique_top.png", r["os"], r["one_cylinder"], (0.0, -1.6, 0.0), [(-6.0, -6.5, 5.0), (1.5, -0.8, 0.5), (0.0, 0.0, 1.0)],
          1.2, r["o_sets"])
 
