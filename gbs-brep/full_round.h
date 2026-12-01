@@ -3350,7 +3350,9 @@ namespace gbs::brep
         }
 
         /// Whether `unify_faces` merges faces of the sets `which` of the solid s (tried on a copy of m):
-        /// the advice to merge them given only then (code review of PR 7).
+        /// the advice to merge them given only then (code review of PR 7). The whole model is
+        /// copied (a copy of the solid alone would be made in m, then erased): on a refusal only,
+        /// after a stop point.
         template <std::floating_point T>
         bool unify_merges(const Model<T> &m, SolidId s, const std::array<std::set<FaceId>, 3> &set, std::initializer_list<std::size_t> which, T tol)
         {
@@ -3564,6 +3566,7 @@ namespace gbs::brep
             }
             // (unify_faces advised only where it merges faces of a side: tried on a copy, code
             // review of PR 7)
+            detail::stop_point(o.stop, op);
             const bool merges = unify_merges(m, s, c.set, {0, 2}, o.tol);
             blend_detail::refuse<T>(op,
                                     "the contacts of the full round pass from face to face in a way not settled (a face of a side the contact "
@@ -3967,25 +3970,52 @@ namespace gbs::brep
             return r;
         }
 
+        /// The two edges of the face f when it is bounded by them only, ending at the same vertices
+        /// and within tol of each other (9 points of the second on the first): a face of no area.
+        template <std::floating_point T>
+        auto lens_of(const Model<T> &m, FaceId f, T tol) -> std::optional<std::array<EdgeId, 2>>
+        {
+            const auto &fc = m.face(f);
+            if (fc.wires.size() != 1 || m.wire(fc.wires.front()).coedges.size() != 2)
+                return std::nullopt;
+            const auto &ces = m.wire(fc.wires.front()).coedges;
+            const auto &a = m.edge(ces[0].edge), &b = m.edge(ces[1].edge);
+            if (ces[0].edge == ces[1].edge || !a.curve || !b.curve || a.degenerate || b.degenerate ||
+                std::set{a.v1, a.v2} != std::set{b.v1, b.v2})
+                return std::nullopt;
+            for (int i = 1; i < 10; ++i)
+            {
+                const T u = b.u1 + (b.u2 - b.u1) * T(i) / T(10);
+                const auto p = b.curve->value(u);
+                const T s = (a.u1 + a.u2) / T(2);
+                const auto [ua, d] = extrema_curve_point(*a.curve, p, s, T(1e-12));
+                (void)ua;
+                if (!(d <= tol))
+                    return std::nullopt;
+            }
+            return std::array{ces[0].edge, ces[1].edge};
+        }
+
         /// What a result keeps of the tolerances (`kept_within`).
         template <std::floating_point T>
         struct Kept
         {
             T turn{}; ///< the largest sine between the faces along an edge of a face made, where they are nearly tangent (a fold, a NaN: 1)
             T off{};  ///< the largest gap between an end of an edge at a vertex of a face made and that vertex
+            std::size_t lenses{}; ///< faces made bounded by two edges within tol of each other, turned back against a neighbour (`lens_of`)
         };
 
         /**
          * What the result r keeps of the tolerances, on what the full round made (the faces
          * `fresh`): along each edge of such a face whose two faces are nearly tangent at its middle
          * (a sine under 1e-2, the normals the same way: the joints of the fillets, a fillet with a
-         * side or a sphere), the largest sine between their normals at 9 points, a normal turned
+         * side or a sphere), the largest sine between their normals at 65 points, a normal turned
          * back or not a number counted as 1; at each vertex of such a face, the largest gap
          * between it and an end of an edge there. Not the tolerances stored, and not the entities
          * given far from the fillets (code reviews of PR 7).
          */
         template <std::floating_point T>
-        auto kept_within(const Model<T> &m, SolidId r, const std::set<FaceId> &fresh) -> Kept<T>
+        auto kept_within(const Model<T> &m, SolidId r, const std::set<FaceId> &fresh, T tol) -> Kept<T>
         {
             const blend_detail::SolidView<T> sr{m, r};
             Kept<T> k;
@@ -4004,18 +4034,43 @@ namespace gbs::brep
                         const auto pa = sr.pcurve(us[0], ce.edge), pb = sr.pcurve(us[1], ce.edge);
                         if (!pa || !pb)
                             continue;
+                        auto normals = [&](T u) {
+                            return std::pair{sr.outward(us[0], *m.face(us[0]).surface, pa->value(u)), sr.outward(us[1], *m.face(us[1]).surface, pb->value(u))};
+                        };
                         auto sine = [&](T u) -> T {
-                            const auto na = sr.outward(us[0], *m.face(us[0]).surface, pa->value(u));
-                            const auto nb = sr.outward(us[1], *m.face(us[1]).surface, pb->value(u));
+                            const auto [na, nb] = normals(u);
                             const T s = norm(cross(na, nb));
                             return na * nb > T(0) && std::isfinite(s) ? s : T(1);
                         };
-                        // (nearly tangent at its middle: a joint meant G1; a sharp edge otherwise)
-                        if (!(sine((ed.u1 + ed.u2) / T(2)) < T(1e-2)))
-                            continue;
-                        for (int i = 0; i < 9; ++i)
-                            k.turn = std::max(k.turn, sine(ed.u1 + (ed.u2 - ed.u1) * (T(i) + T(0.5)) / T(9)));
+                        // (nearly tangent or folded at its middle, the normals either way: a joint
+                        // meant G1, a fold counted 1; a sharp edge otherwise)
+                        {
+                            const auto [na, nb] = normals((ed.u1 + ed.u2) / T(2));
+                            if (const T s = norm(cross(na, nb)); std::isfinite(s) && !(s < T(1e-2)))
+                                continue;
+                        }
+                        // (65 points along it)
+                        for (int i = 0; i < 65; ++i)
+                            k.turn = std::max(k.turn, sine(ed.u1 + (ed.u2 - ed.u1) * (T(i) + T(0.5)) / T(65)));
                     }
+            for (auto f : fresh)
+                if (const auto lens = lens_of(m, f, tol))
+                {
+                    // (turned back against a neighbour at the middle of an edge: a fold of no area;
+                    // a lune the same way as its neighbours is the blend of stage 5, kept)
+                    for (auto e : *lens)
+                    {
+                        const auto us = sr.users(e);
+                        const auto &ed = m.edge(e);
+                        const auto pa = us.size() == 2 ? sr.pcurve(us[0], e) : nullptr, pb = us.size() == 2 ? sr.pcurve(us[1], e) : nullptr;
+                        const T u = (ed.u1 + ed.u2) / T(2);
+                        if (!pa || !pb || !(sr.outward(us[0], *m.face(us[0]).surface, pa->value(u)) * sr.outward(us[1], *m.face(us[1]).surface, pb->value(u)) > T(0)))
+                        {
+                            ++k.lenses;
+                            break;
+                        }
+                    }
+                }
             for (auto e : explore<EdgeId>(m, ShapeId{r}))
             {
                 const auto &ed = m.edge(e);
@@ -4116,10 +4171,30 @@ namespace gbs::brep
             // (which bring a joint within 100 tol of an edge onto it), and tol under the radius of
             // the ball times angular_tol (the arcs of the joints within angular_tol of tangent)
             // (the advice: a narrow face merged with its neighbours, tol lowered otherwise)
+            // (the size of the sets: a tol under 1e-9 of it is not reached by the geometry of the
+            // faces given, code review of PR 7)
+            T extent{};
+            {
+                std::optional<point<T, 3>> lo, hi;
+                for (std::size_t k = 0; k < 3; ++k)
+                    for (auto f : c.set[k])
+                        for (auto w : m.face(f).wires)
+                            for (const auto &ce : m.wire(w).coedges)
+                                for (auto v : {m.edge(ce.edge).v1, m.edge(ce.edge).v2})
+                                {
+                                    const auto &p = m.vertex(v).pnt;
+                                    if (!lo)
+                                        lo = p, hi = p;
+                                    for (std::size_t i = 0; i < 3; ++i)
+                                        (*lo)[i] = std::min((*lo)[i], p[i]), (*hi)[i] = std::max((*hi)[i], p[i]);
+                                }
+                if (lo)
+                    extent = norm(*hi - *lo);
+            }
             auto advice = [&](T x, const std::string &more) {
-                // (pieces shorter than tol: breaks found apart where they are one place; no figure
-                // to lower tol to, the breaks to move)
-                if (shortest.first < o.tol && !narrow.valid())
+                // (pieces shorter than tol: breaks found apart where they are one place; tol to
+                // lower under 1e-9 of the size: no figure to lower tol to, the breaks to move)
+                if ((shortest.first < o.tol || x < T(1e-9) * extent) && !narrow.valid())
                     return std::format("breaks of the sets this near one another are not handled at this tol: move the breaks of the faces named "
                                        "{:.3g} apart at least, or merge them",
                                        T(200) * o.tol);
@@ -4194,6 +4269,9 @@ namespace gbs::brep
                         }
                 const auto ns = std::get<SolidId>(copier.copy(ShapeId{s}));
                 const auto sub = reduce(m, ns, copier, c, ps, o.tol, op);
+                std::set<FaceId> copied;
+                for (const auto &fu : m.shell(m.solid(ns).outer).faces)
+                    copied.insert(fu.face);
                 blending = true;
                 std::vector<EdgeBlend<T>> used = gs;
                 auto r = blend_detail::blend(
@@ -4235,8 +4313,11 @@ namespace gbs::brep
                         for (const auto &cap : g.caps)
                             made.insert(cap.sphere.get());
                     }
+                    // (the spheres the blends put between two pieces whose sections differ, the
+                    // lunes of stage 5: new faces too)
                     for (const auto &fu : m.shell(m.solid(r).outer).faces)
-                        if (made.contains(m.face(fu.face).surface.get()))
+                        if (made.contains(m.face(fu.face).surface.get()) ||
+                            (!copied.contains(fu.face) && dynamic_cast<const SphericalSurface<T> *>(m.face(fu.face).surface.get())))
                             fresh.insert(fu.face);
                 }
                 merge_primitives(m, r, used, o.tol, fresh);
@@ -4247,9 +4328,9 @@ namespace gbs::brep
                 // skin (its contacts within it of the exact ones)
                 {
                     const bool skins = std::ranges::any_of(used, [](const EdgeBlend<T> &g) { return !g.exact; });
-                    const auto k = kept_within(m, r, fresh);
+                    const auto k = kept_within(m, r, fresh, o.tol);
                     const T allowed = T(3) * o.tol + (skins ? o.approx_tol : T(0));
-                    const bool turned = !(k.turn <= o.angular_tol), apart = !(k.off <= allowed);
+                    const bool turned = !(k.turn <= o.angular_tol) || k.lenses > 0, apart = !(k.off <= allowed);
                     if (turned || apart)
                     {
                         // (tol lowered: breaks of two sets near one another told apart; approx_tol
@@ -4258,6 +4339,19 @@ namespace gbs::brep
                         // one place: tol lowered so that they are 200 tol apart at least, the blends of
                         // the pieces then joining them, code review of PR 7)
                         const T x = k.off > o.tol / T(2) && std::isfinite(k.off) ? std::min(lower(), k.off / T(300)) : lower();
+                        // (a lune of the ball the blends put between two pieces whose sections differ
+                        // by more than 10 tol + approx_tol, turned back: a face of no area, folded
+                        // against its neighbours, code review of PR 7)
+                        if (k.lenses > 0 || k.turn >= T(0.5))
+                        {
+                            std::vector<ShapeId> faces(shortest.second.begin(), shortest.second.end());
+                            throw BuildFailure(BuildError{
+                                BuildErrc::NonGeneric,
+                                std::format("{}: the blends of two pieces meet across a lune of their ball turned back, a face of no area (their sections "
+                                            "{:.3g} apart or more, over 10 tol + approx_tol; not handled): {}",
+                                            op, T(10) * o.tol + o.approx_tol, fillet_edges_instead),
+                                std::move(faces)});
+                        }
                         const auto what = advice(x, skins ? skin() : std::string{});
                         std::vector<ShapeId> faces(shortest.second.begin(), shortest.second.end());
                         throw BuildFailure(BuildError{
@@ -4280,7 +4374,7 @@ namespace gbs::brep
                 // stage 4 put no two vertices of contacts within 100 tol of an edge; refused by
                 // them with an internal message: what to do instead, code review of PR 7)
                 nearly_tangent_end(err, ends, nears, o, op);
-                if (err.code == BuildErrc::NonGeneric && blending && err.message.find("of the pieces") == std::string::npos &&
+                if (err.code == BuildErrc::NonGeneric && blending && err.message.find("of the pieces") == std::string::npos && err.message.find("lune") == std::string::npos &&
                     err.message.find("nearly tangent") == std::string::npos)
                 {
                     err.message = std::format("{}: the blends of the pieces do not join at these tolerances (the breaks of the sets nearest {:.3g} apart "
@@ -4292,7 +4386,7 @@ namespace gbs::brep
                 }
                 // (no ball near a break of sets in patches of one surface: the patches merged, built
                 // as the faces whole, code review of PR 7)
-                if (err.message.find("no ball touches the three faces") != std::string::npos && unify_merges(m, s, c.set, {0, 1, 2}, o.tol))
+                if (err.message.find("no ball touches the three faces") != std::string::npos && (detail::stop_point(o.stop, op), unify_merges(m, s, c.set, {0, 1, 2}, o.tol)))
                     err.message += "; or merge the faces of the sets where they lie on one surface or join smoothly (unify_faces), then give the faces merged";
                 runs_off(m, s, err, c.set, o);
                 throw BuildFailure(err);

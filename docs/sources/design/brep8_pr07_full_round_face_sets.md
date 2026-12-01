@@ -264,17 +264,20 @@ Le modèle est inchangé après chaque refus. Chaque conseil est suivi à la let
 | premier flanc seul coupé à ε, 0,1 à 300 `tol` (`narrow_face_of_the_first_side`) | construit, ou refus sans parler du milieu dont le conseil construit | construits d'emblée |
 | `kept_within` sur un solide fabriqué (`kept_within_on_a_solid_made`) | congé fusionné du dessus oblique : 0 tel quel ; incliné de 10⁻⁴, vu ; sommet déplacé de 10⁻⁴, vu ; sommet NaN, vu ; coin lointain déplacé, non compté | vérifiés |
 | aube G1 coupée à v = 0,7 (`tangent_blade_cut_at_0_7`) | refus « no ball », conseil `unify_faces` suivi, construit | vérifié |
+| lentille sphérique retournée (`no_face_without_area`, `no_face_without_area_rounded_scaled`) : mur en L à coude décalé de 0,1, `tol` 10⁻⁷ ; à bout arrondi, échelle 10³, options par défaut | refus « lune », modèle inchangé ; congé des arêtes du milieu à 0,45 de la demi-largeur, comme conseillé : valide, sans lentille ; à `tol` 10⁻⁶ : 14 faces, aucune sphère, G1 | vérifiés ; échouent sur dce1e51 |
+| pli sur toute une arête (`fold_refused`) : le congé fusionné du dessus oblique retourné | vu (sinus 1) | vérifié ; échoue sans le tri sur le sinus brut |
+| conseil qui ne peut pas boucler (`advice_that_cannot_loop`) : flancs coupés à 2 `tol`, `tol` 10⁻⁷ | refus « move the breaks … apart », sans `tol` à abaisser ; cassures écartées de 200 `tol` : construit | vérifié ; échoue sur dce1e51 |
 | une face par ensemble (`tests_brep_full_round`, 69 cas) | inchangé, une attente de refus mise à jour | 69/69 |
 | arrêt (`tests_brep_stop.blends`) | le mur en L : arrêt avant, à chaque point, rappel qui lève, puis succès ; modèle intact | 8 points d'arrêt |
 | OCCT (`tests_brep2_occt.full_round_face_sets`) | le mur abaissé aux centres fusionné avec le tube (deux cylindres et un quart de tore) ; volume relu par OCCT à 10⁻⁸ en relatif, validité | vérifié |
 | Python (`test_fillet_full_round_face_sets`) | le scénario : 12 faces, un tore, le volume ; le refus d'un côté partiel, ses faces, sa raison `partial_chain` ; `full_round_geometry` qui renvoie à `fillet_full_round` | vérifié |
 | galerie (`full_round_l_wall`, via `test_examples.test_fillets`) | le mur en L à bout arrondi : valide, maillage fermé, volume à 10⁻⁶ en relatif | vérifié |
 
-**Comptes** (build Release, env `dev-3.13`, OCCT activé, après les correctifs des § 10, 10 bis et 10 ter) :
-- ctest `-j8` : **1147/1147**, dont les 4 tests « fast math », les 23 tests `doc_` et
+**Comptes** (build Release, env `dev-3.13`, OCCT activé, après les correctifs des § 10 à 10 quater) :
+- ctest `-j8` : **1151/1151**, dont les 4 tests « fast math », les 23 tests `doc_` et
   `gbs-occt_tests`. La première version de cette note disait « 8 fast math, 44 doc_ » : elle
   comptait deux lignes par test dans le journal de ctest ;
-- `tests_brep_full_round_sets` : 34 cas ; `tests_brep_full_round` : 69 cas ;
+- `tests_brep_full_round_sets` : 38 cas ; `tests_brep_full_round` : 69 cas ;
 - pytest (`python -s -m pytest` sur `python/tests`, le module copié hors du dépôt) : **241 passés**.
 
 Aucun avertissement de compilation nouveau ; seul reste celui de `strip` sur le module Python,
@@ -450,7 +453,7 @@ révision avec un correctif neutralisé à la fois. Chacun échoue sans son corr
 | tout (380df84) | `input_entities_off_far_from_the_fillets`, `scale_1e3_at_the_default_options`, `breaks_within_tol_one_place`, `check_refuses_what_it_should`, `narrow_face_of_the_first_side`, `tangent_blade_cut_at_0_7` (6 sur 33) |
 | le contrôle | `check_refuses_what_it_should`, `curved_breaks_near_one_another` |
 | `holds` à `tol`/10 | `breaks_within_tol_one_place`, `check_refuses_what_it_should` |
-| critère d'angle et d'écart sans garde (NaN, pli) | `kept_within_on_a_solid_made` |
+| garde du NaN | `kept_within_on_a_solid_made` |
 
 | Constat | Cause | Correctif | Test (échec avant) |
 |---|---|---|---|
@@ -459,10 +462,67 @@ révision avec un correctif neutralisé à la fois. Chacun échoue sans son corr
 | **3** cassures à 1 `tol` refusées (régression) | `holds` passé à `tol`/10 | `holds` revenu à 10 `tol` / `tol` ; le contrôle garde la sûreté | `breaks_within_tol_one_place` ; bande remesurée (point 16), guide et `limits.md` corrigés |
 | **4** contrôle G1 incomplet | les faces contrôlées étaient prises sur les surfaces des congés, avant la fusion ; ni sphères ni arêtes congé-côté | `fresh` : congés et sphères des bouts arrondis, mis à jour par `merge_primitives` ; toute arête d'une telle face dont les deux faces sont presque tangentes en son milieu (sinus < 10⁻²) est contrôlée sur 9 points, congé-côté compris | `kept_within_on_a_solid_made` (congé fusionné du dessus oblique incliné de 10⁻⁴ : vu) |
 | **5** aucun test ne prouvait le contrôle ni `holds` | — | tests ci-dessus ; le contrôle refuse le mur en L à `tol` 10⁻⁵, coude décalé de 10 `tol` (G1 à 7·10⁻⁵ sinon) | `check_refuses_what_it_should` (échoue sans le contrôle et avec `holds` à `tol`/10) |
-| **6** pli et NaN acceptés | `std::max` avale un NaN ; le sinus d'un pli est nul | sinus compté 1 si les normales s'opposent ou s'il n'est pas un nombre ; écart non numérique compté infini ; refus sur `!(x <= seuil)` | `kept_within_on_a_solid_made` (sommet NaN) |
+| **6** pli et NaN acceptés | `std::max` avale un NaN ; le sinus d'un pli est nul | sinus compté 1 si les normales s'opposent ou s'il n'est pas un nombre ; écart non numérique compté infini ; refus sur `!(x <= seuil)`. Correction (quatrième relecture) : le tri « presque tangent au milieu » employait ce même sinus, de sorte qu'une arête pliée sur toute sa longueur passait pour vive : le pli n'était **pas** vu ; corrigé au § 10 quater | `kept_within_on_a_solid_made` (sommet NaN seulement) |
 | **7** face étroite du premier flanc : message parlant du milieu | le refus des arêtes courtes du guide ne regardait pas si le milieu était coupé | refus seulement si deux faces du milieu touchent l'arête courte ; sinon arrondi comme un autre morceau, contrôlé | `narrow_face_of_the_first_side` (0,1 à 300 `tol` : construits) |
 | **8** aube G1 coupée à v = 0,7 refusée sans conseil vérifié | aucune boule près de la cassure (préexistant) | le refus ajoute `unify_faces` quand il fond des faces des ensembles ; suivi, construit ; ligne dans `limits.md` | `tangent_blade_cut_at_0_7` |
 | **9** documentation | — | News, docstring, guide, architecture : le contrôle porte sur le chemin des ensembles et sur ce que l'opération a fait ; bande réelle ; « une place » à `tol` | relu |
 
 Aucun constat n'est laissé ouvert. Les sept cas où le conseil doit être suivi deux fois, ou les
 cassures déplacées, sont listés au point 16 et dans `limits.md`.
+
+### 10 quater. Quatrième relecture (dce1e51)
+
+**Constat 1 (majeur) : faces sphériques d'aire nulle, retournées, dans des solides rendus.**
+
+- **Pourquoi une sphère apparaît.** Les congés d'une chaîne se joignent par `blend_detail::blend`
+  (palier 4). Quand les sections de deux morceaux voisins diffèrent de plus que `blend` n'admet
+  (10 `tol` + `approx_tol` pour une peau), et que les congés sont à rayon variable (c'est le cas du
+  tritangent), `blend` pose une **lune de la boule** (palier 5, `lune_face`) entre les deux arcs.
+  Sur le mur en L à coude décalé, la section d'une peau (le segment droit dans ses paramètres)
+  diffère de l'arc du cylindre voisin de 1,1·10⁻⁵ à 2·10⁻⁵ : la lune est posée à `tol` = 10⁻⁷,
+  pas à 10⁻⁶. Cette lune sort **retournée** : ses normales s'opposent à celles de ses voisines, ses
+  deux arcs sont confondus, son aire est nulle.
+- **Ce qui a été essayé.** Retirer la lune et fondre ses deux arêtes (pcurve reparamétrée). Le
+  contrôle, mesuré alors sur 65 points, voit un écart de G1 de 1,87·10⁻⁴ entre les deux morceaux,
+  à toutes les échelles. La lune cachait donc une vraie cassure de tangence. Le retrait a été
+  abandonné. Le même retrait, appliqué aux lunes non retournées (celles que `blend` pose dans le
+  bon sens), révèle la même cassure sur 66 constructions de plus : ces lunes-là sont de vrais
+  raccords G1 et sont gardées.
+- **Correctif retenu**, dans `full_round.h` seulement (`blend.h` n'est pas touché) :
+  - le tri de `kept_within` se fait sur le sinus brut, normales opposées comprises : une arête
+    pliée sur toute sa longueur est contrôlée et comptée 1 ;
+  - `lens_of` repère une face faite bordée de deux arêtes seulement, aux mêmes sommets et à `tol`
+    l'une de l'autre ; elle est comptée quand elle est retournée contre une voisine ;
+  - les lunes posées par `blend` sont ajoutées aux faces faites (`fresh`) ;
+  - une lune retournée est refusée par un message propre : « the blends of two pieces meet across
+    a lune of their ball turned back, a face of no area (…; not handled): fillet the edges of the
+    middle with the sides instead, at a radius under half its width ». Le conseil est vérifié (le
+    congé des arêtes construit, valide, sans lentille).
+- **Ce qui reste.** Ne pas créer la lune retournée demande de changer `blend.h` (le sens de la lune,
+  ou le choix entre lune et pli). C'est hors de cette PR : point 18.
+- **`check`** accepte une face bordée de deux arêtes confondues, d'aire nulle et retournée. C'est un
+  défaut de `check`, à traiter à part ; il n'est pas corrigé ici.
+
+**Constat 3 : conseils.** Quand le `tol` que le conseil donnerait est sous 10⁻⁹ de la taille des
+ensembles, le refus ne conseille plus d'abaisser `tol` : il dit de déplacer les cassures à
+200 `tol` l'une de l'autre (vérifié, test `advice_that_cannot_loop`). Les cas mesurés où le conseil,
+suivi une fois, est refusé de nouveau sont dans `limits.md` ; ce sont tous des refus propres, modèle
+inchangé.
+
+**Constat 5 : `unify_merges`** copie tout le modèle. Copier le solide seul le ferait dans le modèle
+de l'appelant (`ShapeCopier`), qu'il faudrait ensuite effacer : la copie entière est gardée, sur le
+chemin d'un refus seulement, après un point d'arrêt coopératif.
+
+| Constat | Cause | Correctif | Test (échec avant) |
+|---|---|---|---|
+| **1** lentilles sphériques retournées | lune de `blend` posée retournée ; tri de `kept_within` sur le sinus « plié = 1 » | tri sur le sinus brut ; lentille retournée comptée ; lunes dans `fresh` ; refus propre, conseil du congé des arêtes vérifié | `no_face_without_area`, `no_face_without_area_rounded_scaled` (échouent sur dce1e51) ; `fold_refused` (échoue sans le tri brut) |
+| **3** conseils qui bouclent | `tol` abaissé sous ce que la géométrie atteint | conseil de déplacer les cassures sous 10⁻⁹ de la taille | `advice_that_cannot_loop` (échoue sur dce1e51) |
+| **4** bande écrite | — | `limits.md` et guide : bornes prudentes, cas mesurés | relu |
+| **5** copie du modèle | — | point d'arrêt ; choix dit ici | arrêt coopératif inchangé |
+
+Rejoué : les 216 constructions du mur en L de la relecture (`-pr07d-lwall2.cpp`). Aucune lentille ; les 33 constructions qui en portaient sont refusées (« lune »), toutes les autres ont la même issue qu'avant ; 159 construites contre 192 ; G1 au plus 10⁻⁵.
+
+Point 18 (à valider) : **corriger la lune retournée dans `blend.h`** (palier 5), dans une PR à
+part. *Recommandé : oui.* En attendant, le mur en L à coude décalé à `tol` = 10⁻⁷, et le mur à bout
+arrondi à l'échelle 10³ aux options par défaut, sont refusés avec le conseil du congé des arêtes.
+Ils étaient rendus avec une face d'aire nulle. *Accepter ce refus dans la PR 7 ?*

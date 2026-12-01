@@ -51,7 +51,7 @@ namespace
     {
         const auto report = check(m, ShapeId{s});
         for (const auto &e : report.entries)
-            INFO(to_string(e.issue) << " " << e.detail);
+            MESSAGE(to_string(e.issue) << " " << e.detail);
         ASSERT_TRUE(report.ok());
     }
 
@@ -1170,8 +1170,8 @@ namespace
             };
             if (!(sine((ed.u1 + ed.u2) / 2.) < 1e-2))
                 continue;
-            for (int i = 0; i < 9; ++i)
-                k.turn = std::max(k.turn, sine(ed.u1 + (ed.u2 - ed.u1) * (T(i) + 0.5) / 9.));
+            for (int i = 0; i < 65; ++i)
+                k.turn = std::max(k.turn, sine(ed.u1 + (ed.u2 - ed.u1) * (T(i) + 0.5) / 65.));
         }
         return k;
     }
@@ -1282,6 +1282,11 @@ TEST(tests_brep_full_round_sets, breaks_near_one_another)
                         }
                         if (!res)
                             MESSAGE(res.error().message);
+                        if (!res && res.error().message.find("lune") != std::string::npos)
+                        {
+                            ++outcome["lune"];
+                            continue;
+                        }
                     }
                     REQUIRE(res.has_value());
                     expect_valid(m, *res);
@@ -1327,6 +1332,12 @@ TEST(tests_brep_full_round_sets, curved_breaks_near_one_another)
                         res = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
                         if (!res)
                             MESSAGE(first << " | then: " << res.error().message);
+                        // (a lune after the advice: refused, documented, `limits.md`)
+                        if (!res && res.error().message.find("lune") != std::string::npos)
+                        {
+                            how = "lune";
+                            return std::tuple{T(0), Kept{}, o.tol};
+                        }
                     }
                     REQUIRE(res.has_value());
                     expect_valid(m, *res);
@@ -1338,6 +1349,12 @@ TEST(tests_brep_full_round_sets, curved_breaks_near_one_another)
                 Model<T> m;
                 std::string how;
                 const auto [dv, kp, used] = build(m, scaled(t, k), how);
+                if (how == "lune")
+                {
+                    ++outcome[how];
+                    MESSAGE(std::format("k {:g} tol {:g} delta {:g} tol: lune", k, t, f));
+                    continue;
+                }
                 // (the volume between that of the concentric wall and less by 0.07 delta: the bend
                 // narrower by up to 0.41 delta; the closed form of the concentric wall otherwise)
                 const T r0 = W / 2. * k, concentric = r0 * r0 * across * (2. * L * k + (rho * k + W * k / 2.) * pi / 2.);
@@ -1477,7 +1494,13 @@ TEST(tests_brep_full_round_sets, check_refuses_what_it_should)
     const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, lo);
     if (!r)
         MESSAGE(r.error().message);
-    REQUIRE(r.has_value());
+    // (the advice followed, a lune between the pieces: refused, an exception of `limits.md`)
+    if (!r)
+    {
+        CHECK_NE(r.error().message.find("lune"), std::string::npos);
+        fixture_tol = 1e-6;
+        return;
+    }
     expect_valid(m, *r);
     const auto kp = kept(m, *r);
     CHECK(kp.turn <= lo.angular_tol);
@@ -1509,6 +1532,11 @@ TEST(tests_brep_full_round_sets, breaks_within_tol_one_place)
     fixture_tol = 1e-6;
 }
 
+namespace
+{
+    SolidId fillet_instead(Model<T> &m, const Sets &w, T r, const FilletOptions<T> &o);
+}
+
 TEST(tests_brep_full_round_sets, scale_1e3_at_the_default_options)
 {
     // (third review 2) the L wall at the scale 1e3, its bend 0.01, 1 and 10 off concentric, at the
@@ -1522,6 +1550,13 @@ TEST(tests_brep_full_round_sets, scale_1e3_at_the_default_options)
         const auto w = l_wall_scaled(m, delta, 1e3);
         FilletOptions<T> o;
         auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        // (a lune turned back: refused, the edges filleted instead, fourth review 1)
+        if (!r && r.error().message.find("lune") != std::string::npos)
+        {
+            MESSAGE(r.error().message);
+            expect_valid(m, fillet_instead(m, w, 0.45 * W * 1e3, o));
+            continue;
+        }
         if (!r)
         {
             MESSAGE(r.error().message);
@@ -1594,7 +1629,7 @@ TEST(tests_brep_full_round_sets, kept_within_on_a_solid_made)
             fresh.insert(f);
     REQUIRE_EQ(fresh.size(), 1u);
     const auto f = *fresh.begin();
-    const auto k0 = full_round_detail::kept_within(m, r, fresh);
+    const auto k0 = full_round_detail::kept_within(m, r, fresh, 1e-7);
     MESSAGE("as made: turn " << k0.turn << ", off " << k0.off);
     CHECK(k0.turn <= 1e-10);
     CHECK(k0.off <= 1e-7);
@@ -1605,7 +1640,7 @@ TEST(tests_brep_full_round_sets, kept_within_on_a_solid_made)
             m.vertex(v).pnt[2] += 1e-3;
             break;
         }
-    CHECK(full_round_detail::kept_within(m, r, fresh).off <= 1e-7);
+    CHECK(full_round_detail::kept_within(m, r, fresh, 1e-7).off <= 1e-7);
     // (the fillet tilted by 1e-4 about the vertical through its middle)
     const auto keep = m.face(f).surface;
     const T a = 1e-4, c = std::cos(a), s = std::sin(a);
@@ -1613,7 +1648,7 @@ TEST(tests_brep_full_round_sets, kept_within_on_a_solid_made)
         const T x = p[0] - 1.5, y = p[1];
         return point<T, 3>{1.5 + c * x - s * y, s * x + c * y, p[2]};
     });
-    const auto k1 = full_round_detail::kept_within(m, r, fresh);
+    const auto k1 = full_round_detail::kept_within(m, r, fresh, 1e-7);
     MESSAGE("tilted: turn " << k1.turn);
     CHECK(k1.turn >= 0.5e-4);
     m.face(f).surface = keep;
@@ -1621,9 +1656,9 @@ TEST(tests_brep_full_round_sets, kept_within_on_a_solid_made)
     VertexId v = m.edge(m.wire(m.face(f).wires.front()).coedges.front().edge).v1;
     const auto p0 = m.vertex(v).pnt;
     m.vertex(v).pnt[2] += 1e-4;
-    CHECK(full_round_detail::kept_within(m, r, fresh).off >= 0.9e-4);
+    CHECK(full_round_detail::kept_within(m, r, fresh, 1e-7).off >= 0.9e-4);
     m.vertex(v).pnt[2] = std::numeric_limits<T>::quiet_NaN();
-    CHECK_FALSE(full_round_detail::kept_within(m, r, fresh).off <= 1.);
+    CHECK_FALSE(full_round_detail::kept_within(m, r, fresh, 1e-7).off <= 1.);
     m.vertex(v).pnt = p0;
 }
 
@@ -1672,4 +1707,170 @@ TEST(tests_brep_full_round_sets, tangent_blade_cut_at_0_7)
         MESSAGE(built.error().message);
     REQUIRE(built.has_value());
     expect_valid(m, *built);
+}
+
+namespace
+{
+    /// The L wall of `l_wall` scaled by k, its outer bend delta (scaled already) off concentric, its
+    /// far end rounded or not.
+    Sets l_wall_rk(Model<T> &m, T delta, T k, bool rounded)
+    {
+        const T Lk = L * k, rk = rho * k, Wk = W * k, Hk = H * k, R = rk + Wk + delta;
+        const std::array<point<T, 3>, 4> in{{{-Lk, 0., 0.}, {0., 0., 0.}, {rk, rk, 0.}, {rk, rk + Lk, 0.}}};
+        const std::array<point<T, 3>, 4> out{{{-Lk, -Wk, 0.}, {-delta, -Wk, 0.}, {rk + Wk, rk + delta, 0.}, {rk + Wk, rk + Lk, 0.}}};
+        std::vector<EdgeId> e{line(m, in[0], in[1]), arc(m, {0., rk, 0.}, rk, -pi / 2., 0.), line(m, in[2], in[3]),
+                              rounded ? arc(m, {rk + Wk / 2., rk + Lk, 0.}, Wk / 2., 0., pi) : line(m, in[3], out[3]), line(m, out[3], out[2]),
+                              arc(m, {-delta, rk + delta, 0.}, R, 0., pi / 2., {0., 0., -1.}), line(m, out[1], out[0]), line(m, out[0], in[0])};
+        Sets r{extrude(m, e, Hk), {}, {}, {}};
+        auto on = [&](const std::array<point<T, 3>, 4> &cloud) {
+            auto fs = faces_where(m, r.solid, [&](const point<T, 3> &p) {
+                return std::ranges::any_of(cloud, [&](const point<T, 3> &q) { return std::hypot(p[0] - q[0], p[1] - q[1]) < 1e-9 * k; });
+            });
+            std::erase_if(fs, [&](FaceId f) { return n_heights(m, f) != 2; });
+            return fs;
+        };
+        r.f1 = on(in);
+        r.f2 = on(out);
+        if (rounded)
+        {
+            const auto end = face_near(m, r.solid, {rk + Wk / 2., rk + Lk + Wk / 2., Hk / 2.});
+            std::erase(r.f1, end);
+            std::erase(r.f2, end);
+        }
+        r.mid = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - Hk) < 1e-12 * k; });
+        return r;
+    }
+
+    /// The faces of r bounded by two edges within `within` of each other (a lens: no area), and
+    /// the spheres.
+    std::pair<std::size_t, std::size_t> lenses_and_spheres(const Model<T> &m, SolidId r, T within)
+    {
+        std::size_t lenses = 0, spheres = 0;
+        for (auto f : explore<FaceId>(m, ShapeId{r}))
+        {
+            spheres += dynamic_cast<const SphericalSurface<T> *>(m.face(f).surface.get()) != nullptr;
+            lenses += full_round_detail::lens_of(m, f, within).has_value();
+        }
+        return {lenses, spheres};
+    }
+}
+
+namespace
+{
+    /// The edges of the middle of w (with the sides and the ends), filleted at r as the refusal of a lune says.
+    SolidId fillet_instead(Model<T> &m, const Sets &w, T r, const FilletOptions<T> &o)
+    {
+        const blend_detail::SolidView<T> sv{m, w.solid};
+        const std::set<FaceId> mid(w.mid.begin(), w.mid.end());
+        std::vector<EdgeId> edges;
+        for (auto e : explore<EdgeId>(m, ShapeId{w.solid}))
+            if (const auto us = sv.users(e); us.size() == 2 && mid.contains(us[0]) != mid.contains(us[1]))
+                edges.push_back(e);
+        return unwrap(fillet(m, w.solid, edges, r, o));
+    }
+
+    /// A full round refused for a lune turned back (fourth review 1): the faces given unchanged,
+    /// the message saying to fillet the edges instead; done, valid, no face of no area.
+    void lune_refused(Model<T> &m, const Sets &w, const FilletOptions<T> &o, T width)
+    {
+        const auto before = census(m);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        REQUIRE_FALSE(r.has_value());
+        MESSAGE(r.error().message);
+        CHECK_NE(r.error().message.find("lune"), std::string::npos);
+        CHECK_NE(r.error().message.find("fillet the edges of the middle"), std::string::npos);
+        CHECK_EQ(census(m), before);
+        const auto f = fillet_instead(m, w, 0.45 * width, o);
+        expect_valid(m, f);
+        CHECK_EQ(lenses_and_spheres(m, f, 1e-3 * width).first, 0u);
+    }
+}
+
+TEST(tests_brep_full_round_sets, no_face_without_area)
+{
+    // (fourth review 1) the L wall whose outer bend is 0.1 off concentric, at tol 1e-7: the blends
+    // of stage 4 put a lune of the ball between a cylinder and a skin whose sections differ by more
+    // than 10 tol + approx_tol, turned back (a face of no area, its normal against its
+    // neighbours'; dce1e51 returned it). Refused, the model unchanged; the edges filleted instead,
+    // as the message says: built. At tol 1e-6 the sections join: 14 faces, no sphere, G1
+    Model<T> m;
+    const auto w = l_wall(m, 0.1);
+    FilletOptions<T> o;
+    o.tol = 1e-7;
+    lune_refused(m, w, o, W);
+    Model<T> m6;
+    const auto w6 = l_wall(m6, 0.1);
+    const auto r6 = unwrap(fillet_full_round(m6, w6.solid, w6.f1, w6.mid, w6.f2));
+    CHECK_EQ(n_faces(m6, r6), 14u);
+    const auto [lenses, spheres] = lenses_and_spheres(m6, r6, 1e-3);
+    CHECK_EQ(lenses, 0u);
+    CHECK_EQ(spheres, 0u);
+    const auto kp = kept(m6, r6);
+    CHECK(kp.turn <= FilletOptions<T>{}.angular_tol);
+}
+
+TEST(tests_brep_full_round_sets, no_face_without_area_rounded_scaled)
+{
+    // (fourth review 1) the L wall with a rounded end at the scale 1e3, its bend 100 off
+    // concentric, at the default options: the same lune; refused, the edges filleted instead: built
+    fixture_tol = 1e-6;
+    Model<T> m;
+    const auto w = l_wall_rk(m, 100., 1e3, true);
+    lune_refused(m, w, FilletOptions<T>{}, W * 1e3);
+}
+
+TEST(tests_brep_full_round_sets, fold_refused)
+{
+    // (fourth review 1) a fold on a solid made: the merged fillet of the oblique top turned by pi
+    // about the vertical through the middle of an edge it shares with a flank (the normals of
+    // the two faces opposed along it): seen by kept_within as a turn of 1, whatever the middle
+    Model<T> m;
+    const auto w = oblique_rib(m);
+    const auto r = unwrap(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, tight()));
+    std::set<FaceId> fresh;
+    for (auto f : explore<FaceId>(m, ShapeId{r}))
+        if (dynamic_cast<const CylindricalSurface<T> *>(m.face(f).surface.get()))
+            fresh.insert(f);
+    REQUIRE_EQ(fresh.size(), 1u);
+    const auto f = *fresh.begin();
+    CHECK(full_round_detail::kept_within(m, r, fresh, 1e-7).turn <= 1e-10);
+    // (the face reversed: its normal opposed everywhere, the edges with the flanks folds)
+    for (auto &fu : m.shell(m.solid(r).outer).faces)
+        if (fu.face == f)
+            fu.orient = fu.orient == Orientation::Forward ? Orientation::Reversed : Orientation::Forward;
+    const auto k = full_round_detail::kept_within(m, r, fresh, 1e-7);
+    MESSAGE("folded: turn " << k.turn);
+    CHECK(k.turn >= 1.);
+}
+
+TEST(tests_brep_full_round_sets, advice_that_cannot_loop)
+{
+    // (fourth review 2) the rib, its flanks cut 2 tol apart at tol 1e-7: lowering tol to the
+    // distance over 200 would go under 1e-9 of the size, which the geometry of the faces given
+    // does not reach; the refusal says to move the breaks 200 tol apart, not to lower tol. Done
+    // (the second flank cut 200 tol further): built
+    const T tol = 1e-7;
+    fixture_tol = tol / 100.;
+    FilletOptions<T> o;
+    o.tol = tol;
+    {
+        Model<T> m;
+        const auto w = cut_rib(m, 0, 2. * tol, 1.);
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        REQUIRE_FALSE(r.has_value());
+        MESSAGE(r.error().message);
+        CHECK_EQ(r.error().message.find("lower tol under"), std::string::npos);
+        CHECK_NE(r.error().message.find("apart at least"), std::string::npos);
+    }
+    Model<T> m;
+    const auto w = cut_rib(m, 0, 2. * tol + 200. * tol, 1.);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+    if (!r)
+        MESSAGE(r.error().message);
+    REQUIRE(r.has_value());
+    expect_valid(m, *r);
+    const auto kp = kept(m, *r);
+    CHECK(kp.turn <= o.angular_tol);
+    CHECK(kp.gap <= 3. * o.tol);
+    fixture_tol = 1e-6;
 }

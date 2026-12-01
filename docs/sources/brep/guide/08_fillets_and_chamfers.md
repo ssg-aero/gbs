@@ -1475,12 +1475,15 @@ each give, within 1e-12 in volume:
 - breaks of the middle and of the first side within 100 `tol` of each other along their edge: the
   faces named, merge the faces on either side of one break (`unify_faces`), or move it further;
 - breaks of two sets between `tol` and 200 `tol` apart along the guide, where the blends of the
-  pieces cannot be joined within the tolerances (measured: from 1.5 to 100 `tol` on flanks cut
-  upright, from 2 to 100 `tol` on the bend of the L wall, from 10 `tol` there when `tol` is 1e-6 of
-  its size; built at 1 `tol` and under, and from 120 `tol`): refused, the faces named, saying
+  pieces cannot be joined within the tolerances (measured with `tol` from 1e-7 to 1e-5 of the size:
+  from 1.5 to about 100 `tol` on flanks cut upright, up to 101 `tol` on a flank cut obliquely, from
+  2 or 2.5 to about 100 `tol` on the bend of the L wall; built from 120 `tol`; see `limits.md` for
+  the small scales at the default options): refused, the faces named, saying
   to lower `tol` (and `approx_tol` where the fillets are skins) to the figure given, or, when a face
   of a set is narrower than the breaks round it, to merge it with its neighbours (`unify_faces`), or,
-  when no lower `tol` can tell them apart, to move them 200 `tol` apart. Breaks within `tol` of each
+  when no lower `tol` can tell them apart (under 1e-9 of the size), to move them 200 `tol` apart.
+  Where the blends of two pieces would meet across a lune of their ball turned back (a face of no
+  area), the full round is refused: fillet the edges of the middle instead. Breaks within `tol` of each
   other are one place. On sets of faces, what the full round made is checked: its faces tangent
   within `angular_tol` where they meet nearly tangentially (the fillets of the pieces, the fillets
   and the sides, the spheres of rounded ends), the ends of the edges at their vertices within
