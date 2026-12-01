@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-face-sets` (sur master 91ae6fb) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3, § 7 (ligne 7), § 8 question 6 ; cadrage validé le 30 nov. 2026 (scénario et onze décisions, § 9) |
 | Fichiers | `gbs-brep/full_round.h` (`missing_faces`, `refuse_missing`, `end_faces`, `Chain`, `chain_setup`, `Piece`, `Range`, `piece_setup`, `side_along`, `pieces_of`, `reduce`, `merge_primitives`, `chain_round`, `check_given`, `check_sets`, `inward`, `nearly_tangent_end`, `runs_off`, `full_round_reason` ; `geometry` sur une plage du guide), `gbs-brep/unify.h` (`join_smooth_edges` : sommets `only`, ajout non cassant), `tests/tests_brep_full_round_sets.cpp` (nouveau), `tests/tests_brep_full_round.cpp` (une attente de refus), `tests/tests_brep_stop.cpp`, `docs/sources/brep/examples/full_round.py` (un message de refus rendu faux), `gbs-occt/tests/tests_brep2_occt.cpp`, `python/gbsBindBrepOps.cpp` (docstring), `python/tests/test_brep_ops.py`, `docs/sources/examples/gbs_examples.py` (galerie), `docs/sources/design/brep_palier8_face_blends.md` (statut, plan, bilan), `docs/sources/brep/limits.md`, `News.md`, cette note |
-| Statut | Implémentée ; relectures de f2eae9a (§ 10) et de a472043 (§ 10 bis), rapport d'usage traités |
+| Statut | Implémentée ; relectures et vérifications traitées (§ 10 à 10 sexies) ; § 9 à valider |
 
 ## 1. Objectif
 
@@ -372,18 +372,20 @@ Non garantis :
     - fondre une face étroite (`unify_faces`) ;
     - déplacer les cassures à 200 `tol` l'une de l'autre, quand aucun `tol` plus bas ne les sépare.
 
-    Bande refusée d'emblée, remesurée sur cette révision (nervure et mur en L, échelles 10⁻³, 1 et
-    10³, deux `tol` par échelle, ε de 0,5 à 150 `tol`) :
-    - flancs coupés droits : de 1,5 à 100 `tol` (construit à 1 `tol` et moins, et dès 120 `tol`) ;
-    - face étroite, arête courte du guide : de 0,5 à 99,5 ou 100 `tol`, conseil `unify_faces` ;
-    - coude courbe du mur en L : de 2 à 100 `tol`, de 10 à 100 `tol` quand `tol` vaut 10⁻⁶ de la
-      taille (construit jusqu'à 7 `tol`).
+    Bande refusée d'emblée (nervure et mur en L, échelles 10⁻³, 1 et 10³, `tol` de 10⁻⁷ à 10⁻⁵ de
+    la taille) :
+    - flancs coupés droits : de 1,5 à 100 `tol` environ (construit à 1 `tol` et moins, et dès
+      120 `tol`) ; flanc coupé en biais à travers le contact : jusqu'à 101 `tol` ;
+    - face étroite, arête courte du guide : jusqu'à 100 `tol`, conseil `unify_faces` ;
+    - coude courbe du mur en L : de 2 ou 2,5 à 100 `tol` environ ;
+    - aux options par défaut, à l'échelle 10⁻³ : refusé dès 0,5 `tol` ; à l'échelle 10³ : le mur en
+      L refusé « not settled » de 1 à 1 000 `tol`, comme avant cette PR.
 
-    Le conseil suivi une fois construit, sauf sept cas mesurés où le second appel est refusé de
-    nouveau (un refus propre, modèle inchangé) : la nervure à l'échelle 10⁻³ et `tol` 10⁻⁹,
-    flancs coupés à 1,5, 2, 2,5 et 3 `tol` ; le mur en L, coude décalé de 2,5 `tol`, à l'échelle
-    10⁻³ (`tol` 10⁻⁹) et à l'échelle 10³ (`tol` 10⁻³). Dans ces cas, déplacer les cassures de
-    200 `tol` construit (150 `tol` est construit partout). Ils sont dans `limits.md`.
+    Le conseil, suivi une fois, construit, sauf dans les cas mesurés que liste `limits.md` (des refus
+    propres, modèle inchangé) : surtout à l'échelle 10⁻³ avec `tol` 10⁻⁹ ou 10⁻¹⁰, et aux options
+    par défaut à cette échelle. Déplacer les cassures de 200 `tol` y construit (150 `tol` est
+    construit partout où cela a été essayé). Aucun garde ne retient ce qui a déjà été tenté : un
+    refus ne connaît pas les appels précédents.
 
     Construire sans refus dans cette bande demanderait de changer `cut_face` et `put_on_boundary`
     de `blend.h`, donc les congés d'arêtes du palier 4, qui refusent la même chaîne. Il faudrait
@@ -398,6 +400,18 @@ Non garantis :
     4721112 et a472043 construisaient. *Recommandé : oui.* L'autre voie, 2 `tol` partout, refuse le
     mur en L à l'échelle 10³ aux options par défaut, qui construisait avant. *Admettre 3 `tol`
     (plus `approx_tol` sur les peaux) ?*
+18. **Lunes de la boule posées par `blend.h` entre deux morceaux** (§ 10 quater à 10 sexies). Quand
+    deux sections voisines diffèrent de plus de 10 `tol` + `approx_tol`, `blend` (palier 5) pose une
+    lune entre elles, parfois retournée, toujours étroite. Un solide qui en porte une, si étroite
+    soit-elle (mesuré de 4,6·10⁻⁸ à 2,07 `tol`), passe `check` mais n'est ni maillé ni relu en STEP.
+    La PR 7 retire toute lune de moins de 10 `tol` de large si le retrait tient l'écart admis du
+    contrôle (point 17) et la G1 à `angular_tol` ; sinon elle refuse, avec le conseil du congé des
+    arêtes (sans conseil qui construise à l'échelle 10⁻³, `limits.md`). Coût du retrait, mesuré sur
+    le balayage du mur en L : ligne brisée de 1 433 à 23 317 pôles (médiane 2 137), fichiers STEP
+    jusqu'à 4,9 Mo, temps médian 135 ms contre 67 ms sans lune ; le raffinement à `tol`/4 est
+    gardé. *Recommandé : oui, et corriger dans une PR à part la pose de la lune dans `blend.h`
+    (joindre directement deux sections aussi proches) et `check` (refuser une face d'aire nulle).*
+    *Accepter ces retraits et ces refus dans la PR 7, et reporter les deux corrections ?*
 
 ## 10. Relecture de f2eae9a et rapport d'usage de la documentation
 
@@ -562,8 +576,8 @@ Point 18 (à valider), mis à jour au § 10 sexies.
 
 | Constat | Cause | Correctif | Test (échec avant) |
 |---|---|---|---|
-| **1** 14 constructions du mur en L perdues par rapport à dce1e51 | la ligne brisée de `drop_lunes` avait 1 025 points fixes : sa flèche (environ 1,2 `tol` à `tol` = 10⁻⁷ de la taille) dépassait le contrôle dès `tol` = 3·10⁻⁸ de la taille. Les voisines se joignaient en G1 (2,7·10⁻⁷ au plus) : la cause écrite au § 10 quinquies était fausse | ligne brisée adaptative : un segment est coupé en deux tant que son milieu est à plus de `tol`/4 de la projection du milieu de l'arête (au plus 2¹⁵ segments, point d'arrêt coopératif à chaque tour) ; l'écart est mesuré aux points, aux milieux et aux quarts des segments, et la tolérance de l'arête le couvre | `no_lune_narrower_than_tol` à `tol` 3·10⁻⁸ (échoue sur 1108561) ; balayage `-pr07d-lwall2.cpp` |
-| **2** lune gardée de 1,3 à 1,8 `tol` : `check` passe, maillage et STEP échouent | `narrow_of` ne voyait que les lunes plus étroites que `tol` | `lune_of` : une face faite de deux arêtes entre les mêmes sommets, à moins de `lune_width` = 10 `tol` l'une de l'autre ; retirée si l'écart reste dans ce que le contrôle admet (3 `tol`, + `approx_tol` sur les peaux) et si les voisines sont tangentes à `angular_tol` ; sinon refusée (« lune ») | `no_lune_narrower_than_tol` : 7 constructions (`tol` 10⁻⁷, 10⁻⁸, 3·10⁻⁸ ; coude décalé de 3 `tol` à 0,1), toutes construites sans lune, maillées et relues en STEP (un solide, autant de faces, même volume) |
+| **1** 14 constructions du mur en L perdues par rapport à dce1e51 | la ligne brisée de `drop_lunes` avait 1 025 points fixes : sa flèche (environ 1,2 `tol` à `tol` = 10⁻⁷ de la taille) dépassait le contrôle dès `tol` = 3·10⁻⁸ de la taille. Les voisines se joignaient en G1 (2,7·10⁻⁷ au plus) : la cause écrite au § 10 quinquies était fausse | ligne brisée adaptative : un segment est coupé en deux tant que son milieu est à plus de `tol`/4 de la projection du milieu de l'arête (moins de 2¹⁶ segments, point d'arrêt coopératif à chaque tour) ; l'écart est mesuré aux points, aux milieux et aux quarts des segments, et la tolérance de l'arête le couvre | `no_lune_narrower_than_tol` à `tol` 3·10⁻⁸ (échoue sur 1108561) ; balayage `-pr07d-lwall2.cpp` |
+| **2** lune gardée de 1,3 à 1,8 `tol` : `check` passe, maillage et STEP échouent | `narrow_of` ne voyait que les lunes plus étroites que `tol` | `lune_of` : une face faite de deux arêtes entre les mêmes sommets, à moins de `lune_width` = 10 `tol` l'une de l'autre ; retirée si l'écart reste dans ce que le contrôle admet (3 `tol`, + `approx_tol` sur les peaux) et si les voisines sont tangentes à `angular_tol` ; sinon refusée (« lune ») | `no_lune_narrower_than_tol` : 7 constructions (`tol` 10⁻⁷, 10⁻⁸, 3·10⁻⁸ ; coude décalé de 3 `tol` à 0,1), toutes construites sans lune, maillées et relues en STEP à l'échelle 1 (un solide, autant de faces, même volume) |
 | **3** `no_lune_narrower_than_tol` acceptait un refus | — | il exige une construction | lui-même |
 
 **Mesure du seuil.** Le retrait neutralisé (en-tête d'essai, hors dépôt), le mur en L à coude décalé
@@ -573,9 +587,15 @@ maillage) ; les solides sans lune passent les deux. Aucune largeur mesurée n'es
 garder. Le seuil de `lune_width` (10 `tol`) couvre toutes les lunes mesurées (2,07 `tol` au plus),
 avec une marge.
 
-Point 18 (à valider), mis à jour : **les lunes de `blend.h` (palier 5)**. La PR 7 retire toute lune de
-moins de 10 `tol` de large dont les voisines se joignent en G1 et dont le retrait tient l'écart
-admis ; les autres sont refusées, avec le conseil du congé des arêtes (sans conseil qui construise
-à l'échelle 10⁻³, `limits.md`). Aucun solide rendu ne porte de lune mesurée. *Recommandé :*
-corriger dans `blend.h` le choix de poser une lune entre deux sections aussi proches (les joindre
-directement), dans une PR à part. *Accepter ces retraits et ces refus dans la PR 7 ?*
+Le point 18 du § 9 décrit l'état retenu.
+
+**Maillage et STEP, mesurés par la vérification de fea886a.** Les 192 solides du balayage du mur en
+L se maillent. L'aller-retour STEP échoue sur 36 d'entre eux, pour deux causes étrangères à cette
+PR et déjà présentes avant elle : à l'échelle 10⁻³, l'écrivain STEP écrit une incertitude d'au moins
+10⁻⁶ ; à l'échelle 10³ avec `tol` ≥ 1, `StepReadOptions::max_tolerance` vaut 10⁻². Le test
+`no_lune_narrower_than_tol` vérifie maillage et STEP à l'échelle 1 seulement. Les deux limites sont
+dans `limits.md`.
+
+**Ligne brisée.** Moins de 2¹⁶ segments (le nombre de points est borné à 2¹⁵ avant un tour, et un
+tour au plus double les segments) ; seuls les segments nouveaux sont reprojetés à chaque tour, les
+résultats identiques (balayage du mur en L rejoué : sorties identiques, hors temps).
