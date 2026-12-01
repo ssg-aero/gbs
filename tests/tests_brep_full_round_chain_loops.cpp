@@ -1036,3 +1036,62 @@ TEST(tests_brep_full_round_chain_loops, made_faults_seen)
     CHECK_FALSE(faults.empty());
     CHECK_FALSE(check(m, ShapeId{*r}).ok());
 }
+
+TEST(tests_brep_full_round_chain_loops, tube_end_on_a_closed_bspline)
+{
+    // the end of a tube whose inner flank is the prism of an ellipse (one face on a closed
+    // B-spline, not periodic) and whose outer flank is a circle in three arcs, given either way:
+    // refused saying so (it was refused as a loop not starting on the seam, code review of PR
+    // 7b), the model unchanged; the advice followed (the edges filleted), built; with the outer
+    // flank one closed face, built (PR 5)
+    for (const bool inner_first : {true, false})
+    {
+        INFO((inner_first ? "inner first" : "outer first"));
+        Model<T> m;
+        const auto ellipse =
+            unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(0.62, 0.58, ax2<T, 3>{{{0., 0., 0.}, Z, X}}, 0., 2. * pi)}, fixture_tol));
+        std::vector<EdgeId> outer;
+        const std::vector<T> breaks{0.3, 2.3, 4.4, 0.3 + 2. * pi};
+        for (std::size_t i = 0; i + 1 < breaks.size(); ++i)
+            outer.push_back(arc(m, {0., 0., 0.}, 0.9, breaks[i], breaks[i + 1]));
+        Sets w{prism(m, outer, {{ellipse}}, 1.), {}, {}, {}};
+        w.mid = faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[2] - 1.) < 1e-12; });
+        w.f1 = faces_where(m, w.solid, [](const point<T, 3> &p) { return std::hypot(p[0], p[1]) < 0.7; });
+        std::erase(w.f1, w.mid.front());
+        w.f2 = faces_on<CylindricalSurface<T>>(m, w.solid);
+        REQUIRE_EQ(w.f1.size(), 1u);
+        REQUIRE_EQ(w.f2.size(), 3u);
+        if (!inner_first)
+            std::swap(w.f1, w.f2);
+        const auto res = refused(m, w, "a side closed by its seam on a surface that is not a primitive");
+        CHECK_EQ(res.error().message.find("unify_faces"), std::string::npos);
+        CHECK_NE(res.error().message.find("fillet the edges of the middle with the sides instead"), std::string::npos);
+        // (the advice followed: the edges filleted)
+        {
+            const auto e = fillet_edges(m, w, 0.13);
+            INFO((e ? std::string("built") : e.error().message));
+            REQUIRE(e.has_value());
+            expect_valid(m, *e);
+        }
+    }
+    // (the outer flank one closed face meeting the top along one circle: built, PR 5)
+    for (const bool inner_first : {true, false})
+    {
+        INFO((inner_first ? "one face each, inner first" : "one face each, outer first"));
+        Model<T> m;
+        const auto ellipse =
+            unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(0.62, 0.58, ax2<T, 3>{{{0., 0., 0.}, Z, X}}, 0., 2. * pi)}, fixture_tol));
+        const auto circle = unwrap(make_edge(m, std::shared_ptr<Curve<T, 3>>{std::make_shared<EllipseCurve<T>>(0.9, 0.9, ax2<T, 3>{{{0., 0., 0.}, Z, X}})}, fixture_tol));
+        const auto s = prism(m, {circle}, {{ellipse}}, 1.);
+        const auto top = faces_where(m, s, [](const point<T, 3> &p) { return std::abs(p[2] - 1.) < 1e-12; });
+        auto inner = faces_where(m, s, [](const point<T, 3> &p) { return std::hypot(p[0], p[1]) < 0.7; });
+        std::erase(inner, top.front());
+        const auto outer = faces_on<CylindricalSurface<T>>(m, s);
+        REQUIRE_EQ(inner.size(), 1u);
+        REQUIRE_EQ(outer.size(), 1u);
+        const auto r = inner_first ? fillet_full_round(m, s, inner, top, outer) : fillet_full_round(m, s, outer, top, inner);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+    }
+}

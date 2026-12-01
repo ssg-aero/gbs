@@ -3019,6 +3019,25 @@ namespace gbs::brep
                                                 std::string(fillet_edges_instead),
                                             {c.f[1].front()});
                 c.loop = round[0];
+                // the first side closed by its seam on a surface that is not a primitive (a closed
+                // B-spline: the prism of an ellipse), the other in faces: the contact of a piece is
+                // read past its ends, here across that seam, where the surface has no parameters
+                // (not handled; one face on each side is, PR 5): refused before the geometry
+                // (it was refused there, saying that the loop did not start on the seam, code
+                // review of PR 7b)
+                if (closed(gs) && c.f[2].size() > 1 && std::ranges::any_of(c.f[0], [&](FaceId f) {
+                        return !dynamic_cast<const ElementarySurface<T> *>(m.face(f).surface.get());
+                    }))
+                {
+                    std::vector<ShapeId> named(c.f[0].begin(), c.f[0].end());
+                    named.insert(named.end(), c.f[2].begin(), c.f[2].end());
+                    blend_detail::refuse<T>(op,
+                                            "a side closed by its seam on a surface that is not a primitive (a closed B-spline), the other side in several faces "
+                                            "(not handled: the contacts are read past the seam where the pieces join; a side of one face meeting the middle "
+                                            "along one closed edge on each side is): " +
+                                                std::string(fillet_edges_instead),
+                                            std::move(named));
+                }
             }
             if (!c.loop)
                 for (auto g : c.f[1])
