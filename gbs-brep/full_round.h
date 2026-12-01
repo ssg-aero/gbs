@@ -4228,6 +4228,64 @@ namespace gbs::brep
          * given far from the fillets (code reviews of PR 7).
          */
         template <std::floating_point T>
+        auto kept_within(const Model<T> &m, SolidId r, const std::set<FaceId> &fresh, T tol) -> Kept<T>;
+
+        /**
+         * The faults `check` finds, with the tolerances it reads, on what a full round of the solid
+         * s (blended on its copy ns) made in its result r: the faces of r on a surface that no face
+         * of s or ns is on (its fillets,
+         * the spheres of its ends, the fillets merged on one primitive) and the faces sharing an
+         * edge with them (the sides cut along the contacts). Not the faces kept from s far from the
+         * fillets: a solid given with faults is not refused for them (code review of PR 7b).
+         */
+        template <std::floating_point T>
+        auto made_faults(const Model<T> &m, SolidId s, SolidId ns, SolidId r) -> std::vector<CheckEntry>
+        {
+            std::set<const Surface<T, 3> *> given;
+            for (auto x : {s, ns})
+                for (auto f : explore<FaceId>(m, ShapeId{x}))
+                    given.insert(m.face(f).surface.get());
+            const auto faces = explore<FaceId>(m, ShapeId{r});
+            std::set<FaceId> made;
+            std::set<EdgeId> edges;
+            for (auto f : faces)
+                if (!given.contains(m.face(f).surface.get()))
+                {
+                    made.insert(f);
+                    for (auto e : explore<EdgeId>(m, ShapeId{f}))
+                        edges.insert(e);
+                }
+            std::set<FaceId> near = made;
+            for (auto f : faces)
+                if (!made.contains(f))
+                    for (auto e : explore<EdgeId>(m, ShapeId{f}))
+                        if (edges.contains(e))
+                        {
+                            near.insert(f);
+                            break;
+                        }
+            std::vector<CheckEntry> r_;
+            for (auto f : near)
+                for (auto &e : check(m, ShapeId{f}).entries)
+                    r_.push_back(std::move(e));
+            return r_;
+        }
+
+        /// The full round r of s refused when `made_faults` finds a fault (code review of PR 7b).
+        template <std::floating_point T>
+        void refuse_made_faults(const Model<T> &m, SolidId s, SolidId ns, SolidId r, const std::string &op)
+        {
+            const auto faults = made_faults(m, s, ns, r);
+            if (faults.empty())
+                return;
+            // (no shapes named: those of the faults are of the result, rolled back)
+            throw BuildFailure(BuildError{BuildErrc::NonGeneric,
+                                          std::format("{}: what the fillets of the pieces made fails check ({} faults, the first: {} {}; not handled): {}", op,
+                                                      faults.size(), to_string(faults.front().issue), faults.front().detail, fillet_edges_instead),
+                                          {}});
+        }
+
+        template <std::floating_point T>
         auto kept_within(const Model<T> &m, SolidId r, const std::set<FaceId> &fresh, T tol) -> Kept<T>
         {
             const blend_detail::SolidView<T> sr{m, r};
@@ -4583,6 +4641,8 @@ namespace gbs::brep
                             std::move(faces)});
                     }
                 }
+                // what `check` sees on the faces made, with its own tolerances (code review of PR 7b)
+                refuse_made_faults(m, s, ns, r, op);
                 boolean_detail::erase_shape(m, ShapeId{ns});
                 boolean_detail::erase_unused(m, size[1], size[0]);
                 return r;
@@ -4866,6 +4926,8 @@ namespace gbs::brep
                     o, op, true);
                 if (q.one)
                     full_round_detail::merge_pieces(m, r, *m.face(q.f[0]).surface, classify_detail::face_uv_box(m, q.f[0]), cut_ends, o.tol, op);
+                // what `check` sees on the faces made, with its own tolerances (code review of PR 7b)
+                full_round_detail::refuse_made_faults(m, s, ns, r, op);
                 boolean_detail::erase_shape(m, ShapeId{ns});
                 boolean_detail::erase_unused(m, size[1], size[0]);
                 return r;

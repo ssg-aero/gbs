@@ -934,3 +934,105 @@ TEST(tests_brep_full_round_chain_loops, stopped)
     }
     (void)before;
 }
+
+namespace
+{
+    /// A wall on the arcs of the circles of radii ri and ro (z = 0 to 1), from a0 to a1 (radians;
+    /// round the whole turn when a1 = a0 + 2 pi, ends on radial planes otherwise), the inner flank
+    /// broken at `inner` and the outer at `outer`; its top the middle, the inner flank faces1.
+    Sets arc_wall(Model<T> &m, T ri, T ro, const std::vector<T> &inner, const std::vector<T> &outer, T a0, T a1)
+    {
+        const bool ring = std::abs(a1 - a0 - 2. * pi) < 1e-12;
+        auto chain = [&](T r, std::vector<T> cuts) {
+            std::vector<EdgeId> es;
+            if (ring)
+                cuts.push_back(cuts.front() + 2. * pi);
+            else
+                cuts.insert(cuts.begin(), a0), cuts.push_back(a1);
+            for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
+                es.push_back(arc(m, {0., 0., 0.}, r, cuts[i], cuts[i + 1]));
+            return es;
+        };
+        const auto at = [](T r, T a) { return point<T, 3>{r * std::cos(a), r * std::sin(a), 0.}; };
+        Sets w;
+        if (ring)
+            w.solid = prism(m, chain(ro, outer), {chain(ri, inner)}, 1.);
+        else
+        {
+            auto es = chain(ro, outer);
+            es.push_back(line(m, at(ro, a1), at(ri, a1)));
+            auto in = chain(ri, inner);
+            std::ranges::reverse(in);
+            es.insert(es.end(), in.begin(), in.end());
+            es.push_back(line(m, at(ri, a0), at(ro, a0)));
+            w.solid = prism(m, es, {}, 1.);
+        }
+        w.mid = faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[2] - 1.) < 1e-12; });
+        for (auto f : faces_on<CylindricalSurface<T>>(m, w.solid))
+            (std::abs(static_cast<const CylindricalSurface<T> &>(*m.face(f).surface).radius() - ri) < 1e-9 ? w.f1 : w.f2).push_back(f);
+        return w;
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, fillets_merged_within_their_window)
+{
+    // the fillets of a ring whose breaks are 1e-5 rad apart (the outer radius 0.6 + 0.3, one ulp
+    // under 0.9), built at the tolerance the refusal advises, and of an open arc of that wall:
+    // the fillets merged on one torus keep their pcurves within the window of the torus (they
+    // were read 4e-6 off their edges, `check` false, code review of PR 7b)
+    const std::vector<T> breaks{0., 2.0944, 4.18879};
+    auto moved = [&](T d) {
+        auto r = breaks;
+        for (auto &x : r)
+            x += d;
+        return r;
+    };
+    struct Case
+    {
+        std::string what;
+        T d, tol, a0, a1;
+    };
+    for (const auto &c : {Case{"ring, breaks 1e-5 rad apart, tol 2.97e-8", 1e-5, 2.97e-8, 0., 2. * pi},
+                          Case{"ring, breaks 1.5e-5 rad apart, tol 2e-8", 1.5e-5, 2e-8, 0., 2. * pi},
+                          Case{"open arc from -1 to 5.5 rad, breaks 1e-5 rad apart, tol 5e-8", 1e-5, 5e-8, -1., 5.5}})
+    {
+        INFO(c.what);
+        Model<T> m;
+        const auto w = arc_wall(m, 0.6, 0.6 + 0.3, breaks, moved(c.d), c.a0, c.a1);
+        FilletOptions<T> o;
+        o.tol = c.tol;
+        o.approx_tol = 1e-5;
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        MESSAGE(c.what << ": " << n_faces(m, *r) << " faces, " << faces_on<ToroidalSurface<T>>(m, *r).size() << " tori");
+        // (the advice of the refusal that guards it, followed on the ring: the edges filleted; on
+        // the open arc the fillet of the edges runs off a face 6e-6 wide, `limits.md`)
+        if (c.a0 != 0.)
+            continue;
+        const auto e = fillet_edges(m, w, 0.149);
+        INFO((e ? std::string("built") : e.error().message));
+        REQUIRE(e.has_value());
+        expect_valid(m, *e);
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, made_faults_seen)
+{
+    // what `check` sees on the faces a full round made, with its tolerances: nothing on a full
+    // round built; a pcurve of a fillet moved off its edge, seen (the net under the refusals,
+    // code review of PR 7b)
+    Model<T> m;
+    const auto w = stadium_wall(m);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2);
+    REQUIRE(r.has_value());
+    CHECK(full_round_detail::made_faults(m, w.solid, w.solid, *r).empty());
+    const auto tori = faces_on<ToroidalSurface<T>>(m, *r);
+    REQUIRE_FALSE(tori.empty());
+    auto &ce = m.wire(m.face(tori.front()).wires.front()).coedges.front();
+    ce.pcurve = std::make_shared<BSCurve<T, 2>>(BSCurve<T, 2>{{{0., 0.}, {1e-3, 1e-3}}, {m.edge(ce.edge).u1, m.edge(ce.edge).u1, m.edge(ce.edge).u2, m.edge(ce.edge).u2}, 1});
+    const auto faults = full_round_detail::made_faults(m, w.solid, w.solid, *r);
+    CHECK_FALSE(faults.empty());
+    CHECK_FALSE(check(m, ShapeId{*r}).ok());
+}

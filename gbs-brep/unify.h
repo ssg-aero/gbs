@@ -904,6 +904,17 @@ namespace gbs::brep
                 const bool outside = lo < box[2 * i] - uvt.eps[i] || hi > box[2 * i + 1] + uvt.eps[i];
                 if (per[i] > T(0))
                 {
+                    // (a periodic parameter: the window moved for any overshoot, however small,
+                    // when the face fits in a period; a pcurve left past the window is read
+                    // clamped to it, off its edge by the overshoot on the surface: 4e-6 for 5e-6
+                    // rad past it on a torus of the full round of a wall, code review of PR 7b)
+                    const bool past = lo < box[2 * i] || hi > box[2 * i + 1];
+                    if (!outside && past && hi - lo < per[i] - T(100) * uvt.eps[i])
+                    {
+                        const T mid = (lo + hi) / T(2);
+                        nb[2 * i] = mid - per[i] / T(2), nb[2 * i + 1] = mid + per[i] / T(2);
+                        continue;
+                    }
                     // a face across the seam gets a window centred on it; one that goes round the
                     // period starts its window on itself: at a vertex where it pinches (the double
                     // point of a curve), or along an edge that becomes its seam
