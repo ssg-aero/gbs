@@ -131,6 +131,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -4127,7 +4129,8 @@ namespace gbs::brep
                     {
                         const auto na = sv.outward(fa, sa, pa->value(uas[i])), nb = sv.outward(fb, sb, uvs[i]);
                         const T s = norm(cross(na, nb));
-                        turn = std::max(turn, na * nb > T(0) && std::isfinite(s) ? s : T(1));
+                        // (not `std::isfinite`: a comparison is false on a NaN on every platform)
+                        turn = std::max(turn, na * nb > T(0) && s <= std::numeric_limits<T>::max() ? s : T(1));
                     }
                     if (i + 1 < uas.size())
                         for (const T w : {T(0.25), T(0.5), T(0.75)})
@@ -4191,6 +4194,19 @@ namespace gbs::brep
             const blend_detail::SolidView<T> sr{m, r};
             Kept<T> k;
             std::set<VertexId> at;
+            // (finite, read on the bits for float and double, by comparisons otherwise: false on a
+            // NaN or an infinity whatever the compiler makes of `std::isfinite` or of a comparison
+            // with a NaN; `std::max` keeps its first argument against a NaN, so a NaN never
+            // reaches it)
+            auto finite = [](T x) {
+                if constexpr (std::numeric_limits<T>::is_iec559 && sizeof(T) == 8)
+                    return (std::bit_cast<std::uint64_t>(x) & 0x7ff0000000000000ull) != 0x7ff0000000000000ull;
+                else if constexpr (std::numeric_limits<T>::is_iec559 && sizeof(T) == 4)
+                    return (std::bit_cast<std::uint32_t>(x) & 0x7f800000u) != 0x7f800000u;
+                else
+                    return x >= -std::numeric_limits<T>::max() && x <= std::numeric_limits<T>::max();
+            };
+            auto finite_point = [&](const point<T, 3> &p) { return std::ranges::all_of(p, finite); };
             for (auto f : fresh)
                 for (auto w : m.face(f).wires)
                     for (const auto &ce : m.wire(w).coedges)
@@ -4211,13 +4227,13 @@ namespace gbs::brep
                         auto sine = [&](T u) -> T {
                             const auto [na, nb] = normals(u);
                             const T s = norm(cross(na, nb));
-                            return na * nb > T(0) && std::isfinite(s) ? s : T(1);
+                            return na * nb > T(0) && finite(s) ? s : T(1);
                         };
                         // (nearly tangent or folded at its middle, the normals either way: a joint
                         // meant G1, a fold counted 1; a sharp edge otherwise)
                         {
                             const auto [na, nb] = normals((ed.u1 + ed.u2) / T(2));
-                            if (const T s = norm(cross(na, nb)); std::isfinite(s) && !(s < T(1e-2)))
+                            if (const T s = norm(cross(na, nb)); finite(s) && !(s < T(1e-2)))
                                 continue;
                         }
                         // (65 points along it)
@@ -4234,8 +4250,10 @@ namespace gbs::brep
                 for (const auto &[v, u] : {std::pair{ed.v1, ed.u1}, std::pair{ed.v2, ed.u2}})
                     if (at.contains(v))
                     {
-                        const T g = norm(ed.curve->value(u) - m.vertex(v).pnt);
-                        k.off = std::max(k.off, std::isfinite(g) ? g : std::numeric_limits<T>::infinity());
+                        const auto q = ed.curve->value(u);
+                        const auto &p = m.vertex(v).pnt;
+                        const T g = norm(q - p);
+                        k.off = finite_point(q) && finite_point(p) && finite(g) ? std::max(k.off, g) : std::numeric_limits<T>::infinity();
                     }
             }
             return k;

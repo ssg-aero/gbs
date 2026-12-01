@@ -1664,8 +1664,30 @@ TEST(tests_brep_full_round_sets, kept_within_on_a_solid_made)
     m.vertex(v).pnt[2] += 1e-4;
     CHECK(full_round_detail::kept_within(m, r, fresh, 1e-7).off >= 0.9e-4);
     m.vertex(v).pnt[2] = std::numeric_limits<T>::quiet_NaN();
-    CHECK_FALSE(full_round_detail::kept_within(m, r, fresh, 1e-7).off <= 1.);
+    const auto k2 = full_round_detail::kept_within(m, r, fresh, 1e-7);
+    MESSAGE("vertex not a number: turn " << k2.turn << ", off " << k2.off);
+    CHECK_FALSE(k2.off <= 1.);
     m.vertex(v).pnt = p0;
+    // (each coordinate not a number in turn, on each vertex of the fillet: whatever edge reaches
+    // it first, seen; then an infinity)
+    std::set<VertexId> ends;
+    for (auto w : m.face(f).wires)
+        for (const auto &ce : m.wire(w).coedges)
+            ends.insert(m.edge(ce.edge).v1), ends.insert(m.edge(ce.edge).v2);
+    REQUIRE_GE(ends.size(), 2u);
+    for (auto u : ends)
+        for (const T bad : {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity()})
+            for (std::size_t i = 0; i < 3; ++i)
+            {
+                const auto q0 = m.vertex(u).pnt;
+                m.vertex(u).pnt[i] = bad;
+                const auto k3 = full_round_detail::kept_within(m, r, fresh, 1e-7);
+                if (k3.off <= 1.)
+                    MESSAGE("vertex " << u.index << " coordinate " << i << " = " << bad << ": turn " << k3.turn << ", off " << k3.off);
+                CHECK_FALSE(k3.off <= 1.);
+                m.vertex(u).pnt = q0;
+            }
+    CHECK(full_round_detail::kept_within(m, r, fresh, 1e-7).off <= 1e-7);
 }
 
 TEST(tests_brep_full_round_sets, tangent_blade_cut_at_0_7)
