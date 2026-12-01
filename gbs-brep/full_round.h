@@ -355,12 +355,42 @@ namespace gbs::brep
                                                     "one surface then make one face, a rounded end if it is tangent to both sides (new faces: find them on "
                                                     "the solid)",
                                                     std::move(faces));
+                        // (what the merges say of the end, each said only where it holds: a face
+                        // at the end merged with a side, a side given in part up to the end or a
+                        // piece of the end on a side; faces of the end merged among themselves, a
+                        // rounded end in several faces; neither, faces on different surfaces that
+                        // merging does not help: a flat end with its edges rounded, third code
+                        // review of PR 7b)
+                        const FaceId s0 = last(q.f[0]), s2 = last(q.f[2]);
+                        std::map<FaceId, int> into_end;
+                        bool onto_side = false;
+                        for (const auto &x : faces)
+                            if (const FaceId y = std::get<FaceId>(x); y != q.f[1])
+                            {
+                                const FaceId l = last(y);
+                                if (l == s0 || l == s2)
+                                    onto_side = true;
+                                else
+                                    ++into_end[l];
+                            }
+                        const bool in_pieces = std::ranges::any_of(into_end, [](const auto &c) { return c.second > 1; });
+                        std::string what;
+                        if (onto_side)
+                            what = "a face at the end lying on the surface of a side: a side given in part up to the end, or a piece of the end on a side";
+                        if (in_pieces)
+                            what += std::string(what.empty() ? "" : "; ") + "a rounded end in several faces";
+                        if (!onto_side && !in_pieces)
+                            blend_detail::refuse<T>(op,
+                                                    std::format("several faces at an end of the middle face, tangent to a side, that are not one rounded end "
+                                                                "({} faces on different surfaces, that unify_faces does not merge: a flat end with its "
+                                                                "edges rounded, say): {}, and under the radii of curvature of the faces of the end",
+                                                                faces.size() - 1, fillet_edges_instead),
+                                                    std::move(faces));
                         blend_detail::refuse<T>(op,
                                                 std::format("several faces at an end of the middle face, tangent to a side, that are not one rounded end "
-                                                            "({} faces: a rounded end in several faces, the sides given in part up to it): merge the "
-                                                            "faces of the end first where they lie on one surface (unify_faces), then complete the sets "
-                                                            "(full_round_sets; new faces: find them on the solid); otherwise {}",
-                                                            faces.size() - 1, fillet_edges_instead),
+                                                            "({} faces: {}): merge the faces of the end first where they lie on one surface (unify_faces), "
+                                                            "then complete the sets (full_round_sets; new faces: find them on the solid); otherwise {}",
+                                                            faces.size() - 1, what, fillet_edges_instead),
                                                 std::move(faces));
                     }
                     // (not a rounded end: a flat end cut in faces, an end of two surfaces joined
@@ -421,11 +451,14 @@ namespace gbs::brep
         /**
          * Whether the face h along the middle (the faces mid) is a rounded end across it: its
          * edges with the middle one run from A to B, h tangent at A and at B to a neighbour there
-         * (`tangent_at`, as `end_faces` reads a rounded end), its outward normals at A and B
-         * opposite (within `nearly_tangent`), and the middle between A and B (the midpoint of AB
-         * brought onto a face of the middle is not out of it): the end of a rib or of a wall, the
-         * leading edge of a blade. Not a half of the side of a ring (the hole between A and B), a
-         * bend of a side (normals not opposite), nor a rounded end in pieces (each turns by less).
+         * (`tangent_at`, as `end_faces` reads a rounded end), the middle between A and B (the
+         * midpoint of AB brought onto a face of the middle is not out of it), and its outward
+         * normals at A and B opposite (within `nearly_tangent`) once their component along the
+         * normal of the middle there is taken off: the end of a rib or of a wall, upright (a half
+         * cylinder) or drafted (a half cone, its normals 180 - 2 a degrees apart), the leading
+         * edge of a blade. Not a half of the side of a ring (the hole between A and B), a bend of
+         * a side (normals not opposite across the middle), nor a rounded end in pieces (each turns
+         * by less).
          * The sides of a full round stop there (`missing_faces`: their tangent chains went round it
          * to the other side, second code review of PR 7b).
          */
@@ -459,7 +492,39 @@ namespace gbs::brep
             };
             const auto a = m.vertex(ends[0]).pnt, b = m.vertex(ends[1]).pnt;
             const auto na = normal(a), nb = normal(b);
-            if (!na || !nb || !(*na * *nb < T(0)) || !(norm(cross(*na, *nb)) <= nearly_tangent<T>))
+            if (!na || !nb)
+                return false;
+            // the face of the middle holding the midpoint of AB, and its outward normal there
+            const point<T, 3> c = (a + b) / T(2);
+            std::optional<point<T, 3>> nm;
+            for (auto g : mid)
+            {
+                try
+                {
+                    const auto &sg = *m.face(g).surface;
+                    const auto y = extrema_surf_pnt(sg, c, tol / T(100), std::array<std::size_t, 2>{10, 10});
+                    const auto per = fillet_detail::periods_of(sg, tol);
+                    if (classify(m, g, fillet_detail::into_face(per, classify_detail::face_uv_box(m, g), point<T, 2>{y[0], y[1]}), tol) != Location::Out)
+                    {
+                        nm = sv.outward(g, sg, point<T, 2>{y[0], y[1]});
+                        break;
+                    }
+                }
+                catch (const std::exception &)
+                {
+                    // (a point that cannot be read or classified: not counted)
+                }
+            }
+            if (!nm)
+                return false;
+            // (the normals across the middle: their component along its normal taken off, a
+            // drafted end read as its upright one; a normal nearly along that of the middle, a
+            // face lying over the middle rather than across it, not an end)
+            const point<T, 3> pa = *na - (*na * *nm) * *nm, pb = *nb - (*nb * *nm) * *nm;
+            const T la = norm(pa), lb = norm(pb);
+            if (!(la > T(0.5)) || !(lb > T(0.5)))
+                return false;
+            if (!(pa * pb < T(0)) || !(norm(cross(pa / la, pb / lb)) <= nearly_tangent<T>))
                 return false;
             for (const VertexId v : ends)
             {
@@ -473,22 +538,7 @@ namespace gbs::brep
                 if (!tangent)
                     return false;
             }
-            const point<T, 3> c = (a + b) / T(2);
-            for (auto g : mid)
-            {
-                try
-                {
-                    const auto y = extrema_surf_pnt(*m.face(g).surface, c, tol / T(100), std::array<std::size_t, 2>{10, 10});
-                    const auto per = fillet_detail::periods_of(*m.face(g).surface, tol);
-                    if (classify(m, g, fillet_detail::into_face(per, classify_detail::face_uv_box(m, g), point<T, 2>{y[0], y[1]}), tol) != Location::Out)
-                        return true;
-                }
-                catch (const std::exception &)
-                {
-                    // (a point that cannot be read or classified: not counted)
-                }
-            }
-            return false;
+            return true;
         }
 
         /**

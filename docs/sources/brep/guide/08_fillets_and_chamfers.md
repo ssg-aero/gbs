@@ -1559,10 +1559,14 @@ the reason `partial_chain` too.
   `unify_faces` first; another end in several faces (an end cut in two faces of one plane), the
   faces named, `merge them first (unify_faces on the faces of the solid), then give the faces
   merged (new faces: find them on the solid)`; followed, built; faces at an end tangent to a side
-  that are not one rounded end (a rounded end in several faces, the sides given in part), the
-  faces named: merge the faces of the end first (`unify_faces`), then complete the sets
-  (`full_round_sets`); followed, built; sides given in part before a rounded end of one face are a
-  set given in part (`partial_chain`, the faces to add named);
+  that are not one rounded end (a rounded end in several faces with the sides given in part, or
+  an end with a piece lying on a side), the faces named: merge the faces of the end first
+  (`unify_faces`), then complete the sets (`full_round_sets`); followed, built (an end with a piece
+  on a side is then an end face tangent to one side only: fillet the edges of the middle); faces
+  at an end on different surfaces that merging does not help (a flat end with its upright edges
+  rounded): fillet the edges of the middle, under the radii of the faces of the end; sides
+  given in part before a rounded end of one face, upright or drafted, are a set given in part
+  (`partial_chain`, the faces to add named);
 - a face of a side along the middle that holds no contact (a band narrower than the ball), or a
   face of a side holding a contact without reaching the middle (the contact passing onto it and
   back): the faces named, merge them with the faces of the side next to them (`unify_faces`, faces

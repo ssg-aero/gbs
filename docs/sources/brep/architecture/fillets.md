@@ -849,9 +849,10 @@ whose faces given fail `check` already says so first (`given_faults`). `merge_fa
 window of a periodic parameter for any overshoot of the merged face beyond 64 ulp of the period (a
 torus merged across pieces 1e-5 rad long was read 4e-6 off its edges; overshoots of 1e-19 to
 1e-14, rounding of the pcurves, no longer widen the window to a whole period). `full_round_sets`
-stops each side at a rounded end of one face (`rounded_end_across`: its normals opposite at the
-ends of its edge with the middle, tangent there to its neighbours, the midpoint of those ends on the
-middle), where the tangent chain of the side went round to the other side. The pieces of
+stops each side at a rounded end of one face (`rounded_end_across`: tangent to its neighbours at
+the ends of its edge with the middle, the midpoint of those ends on the middle, its normals there
+opposite once their component along the normal of the middle is taken off: a half cylinder, or the
+half cone of a drafted rib), where the tangent chain of the side went round to the other side. The pieces of
 `full_round_geometry` start at the first vertex of the first edge of the guide. Measured in the
 guide: the stadium wall within 6.6e-11 of its closed form at the default `tol` (0.1 s), the disc in
 two halves within 3e-12, the end of a tube whose top is in two faces within 4.5e-11.

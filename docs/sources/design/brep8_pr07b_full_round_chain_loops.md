@@ -148,7 +148,8 @@ Le modèle est inchangé après chaque refus. Chaque conseil est suivi dans un t
 | deux côtés fermés le long du milieu avec des ensembles | `NonGeneric` | atteint par un flanc de révolution en deux bandes ; une face de chaque côté : construit |
 | un côté fermé sur une B-spline fermée (prisme d'une ellipse), l'autre en faces | `NonGeneric` | congé des arêtes : construit (seul conseil donné : `unify_faces` ne mène pas à une face de chaque côté, § 13) |
 | ensembles arrêtés avant un bout arrondi d'une face | `NonGeneric`, `PartialChain` (§ 13) | les faces nommées ajoutées, ou `full_round_sets` : construit |
-| bout arrondi en plusieurs faces, côtés donnés en partie | `NonGeneric` | toutes les faces de chaque côté : construit |
+| faces au bout qui ne sont pas un bout arrondi : bout arrondi en plusieurs faces avec les côtés donnés en partie, ou bout dont un morceau est sur un côté (bout en D) | `NonGeneric` | fondre les faces du bout (`unify_faces`), puis compléter les ensembles (`full_round_sets`) : construit (mur en L au bout en deux arcs) ; bout en D : refus « tangent to one side only », congé des arêtes |
+| faces au bout sur des surfaces différentes, que la fusion ne réunit pas (bout plat aux arêtes arrondies) | `NonGeneric` | congé des arêtes du milieu sous la demi-largeur et sous les rayons des faces du bout : construit |
 | une face de `faces1` et une de `faces2` sur un même flanc | `InvalidId` (aussi par `full_round_sets`) | — (erreur de saisie) |
 | ce que le congé a fait ne passe pas `check` (filet de sécurité) | `NonGeneric`, faces du solide donné nommées | congé des arêtes : construit (anneau aux cassures à 10⁻⁵ rad, défaut d'avant le correctif) |
 | une face donnée ne passe déjà pas `check` (dit en tête de tout refus) | `NonGeneric`, la face nommée | — (réparer l'entrée) |
@@ -203,6 +204,13 @@ ces options ; le défaut de l'écrivain n'est pas traité ici.
 
 Aux options par défaut (`tol` 10⁻⁶), le stade au chant décalé de 0,05 et de 0,1 construit d'emblée
 (17 faces, `check` vrai) ; le refus du tableau est celui de `tol` 10⁻⁷.
+
+**Comptes après la vérification finale** (§ 12.1 ; build Release, env `dev-3.13`, OCCT activé) :
+- `tests_brep_full_round_chain_loops` : 22 cas, 1413 assertions ; `tests_brep_full_round_sets` : 42
+  cas, 2960 assertions ; `tests_brep_full_round` : 71 cas, 11 052 assertions (+2 cas :
+  `rounded_end_drafted_sides_in_part`, `flat_end_with_rounded_edges`) ;
+- ctest `-j8` : **1180/1180** ; pytest (même module, vérifié par `cmp`) : **243 passés** ;
+- `docs/sources/brep/examples/full_round_sets.py` (`verify`) : « checked ».
 
 **Comptes après la seconde relecture** (§ 12 ; build Release, env `dev-3.13`, OCCT activé) :
 - `tests_brep_full_round_chain_loops` : 22 cas, 1413 assertions ; `tests_brep_full_round_sets` : 42
@@ -327,7 +335,7 @@ avant ; sorties de la relecture à l'appui).
 | # | Constat | Cause | Correctif | Test | Échoue avant |
 |---|---|---|---|---|---|
 | R1 | Nervure droite à bouts arrondis, flancs en 2 ou 3 faces coplanaires donnés en partie : refus « a rounded end of several faces: unify them first » alors que le bout est d'une face (6/6, échelles 1, 100, 1000) | l'essai d'`unify_faces` sur une copie comptait « au plus une face vivante » parmi les faces du bout ; les morceaux de flanc, fondus avec les faces données, disparaissaient | (a) la branche « bout en plusieurs faces » ne se prend que si les faces du bout finissent, d'après `UnifyReport::history`, en **une même** face où rien d'autre n'est fondu ; (b) et surtout, avec C1 ci-dessous, les flancs donnés en partie devant un bout arrondi d'une face sont refusés comme ensemble incomplet (`PartialChain`, faces à ajouter nommées), avant `end_faces` | `straight_rib_rounded_ends_flanks_in_part` (1, 100, 1000 ; flancs en 2 et 3) : `PartialChain`, n − 1 faces nommées par côté, pas de « rounded end of several faces » ; `full_round_sets` rend n/1/n, construit, volume des flancs donnés entiers à 10⁻¹² | par construction (sortie `out-rib.txt` de la relecture : le message était l'autre) |
-| C1 | `full_round_sets` devant un bout arrondi : 1/1/1 | la propagation tangente d'un flanc traversait le bout arrondi jusqu'à l'autre flanc ; chaque côté « atteignait » alors l'autre, rien n'était ajouté | `rounded_end_across` : une face le long du milieu dont l'arête avec le milieu va de A à B, tangente en A et en B à ses voisines (`tangent_at`, la lecture de `end_faces`), aux normales opposées en A et B (à `nearly_tangent` près), le milieu de AB sur le milieu (`classify`) ; la propagation de chaque côté s'arrête à une telle face, dans `missing_faces` (donc aussi dans le refus `PartialChain` de `fillet_full_round`) | `rounded_end_given_in_part` (mur en L : 3/1/3, les ensembles faits à la main, construit, même nombre de faces et même volume à 10⁻¹² que les ensembles donnés à la main) ; nervure droite (R1) ; bouts plats et boucles inchangés (tous les tests de `sets` et `chain_loops`) | par construction (l'ancien test exigeait l'ancien message ; la relecture et le rapport précédent mesurent 1/1/1) |
+| C1 | `full_round_sets` devant un bout arrondi : 1/1/1 | la propagation tangente d'un flanc traversait le bout arrondi jusqu'à l'autre flanc ; chaque côté « atteignait » alors l'autre, rien n'était ajouté | `rounded_end_across` : une face le long du milieu dont l'arête avec le milieu va de A à B, tangente en A et en B à ses voisines (`tangent_at`, la lecture de `end_faces`), aux normales opposées en A et B (à `nearly_tangent` près, une fois ôtée leur composante selon la normale du milieu au milieu de AB : demi-cône d'une nervure à dépouille compris, § 12.1 V1), le milieu de AB sur le milieu (`classify`) ; la propagation de chaque côté s'arrête à une telle face, dans `missing_faces` (donc aussi dans le refus `PartialChain` de `fillet_full_round`) | `rounded_end_given_in_part` (mur en L : 3/1/3, les ensembles faits à la main, construit, même nombre de faces et même volume à 10⁻¹² que les ensembles donnés à la main) ; nervure droite (R1) ; bouts plats et boucles inchangés (tous les tests de `sets` et `chain_loops`) | par construction (l'ancien test exigeait l'ancien message ; la relecture et le rapport précédent mesurent 1/1/1) |
 | R1' | Conséquence de R1 : le bout en D (un arc et un morceau coplanaire au second flanc, PR 6) était dit « rounded end of several faces: unify them first … a rounded end if it is tangent to both sides » | `unify_faces` fond le morceau avec le flanc, pas avec l'arc : ce n'est pas un bout arrondi en morceaux | refus « several faces at an end … not one rounded end … merge the faces of the end first (unify_faces), then complete the sets » ; le message des deux branches dit maintenant de fondre puis de compléter, conseil vérifié (mur en L au bout en deux arcs, côtés en partie : fondu, `full_round_sets` 3/1/3, construit) | `tests_brep_full_round.rounded_end_refusals` (attente mise à jour ; unifié, le refus « tangent to one side only » est inchangé) ; exemple `full_round_sets.py` (`verify`) | oui (l'attente d'origine échouait sur le nouveau code) |
 | R2 | « nearest 9e-06 apart along the guide » pour 6·10⁻⁶ le long du guide | `near − at` projeté sur la tangente du guide : écart au rayon de l'autre flanc | la cassure ramenée sur le guide (`extrema_curve_point`), distance de son pied à la jonction | `breaks_apart_in_the_message` : 6·10⁻⁶ intérieur en premier, 9·10⁻⁶ extérieur en premier, à 2 % ; commentaire corrigé | oui : l'ancienne mesure donne 9·10⁻⁶ et 6·10⁻⁶, hors des 2 % |
 | R3 | Branche de `merge_faces` prise pour du bruit d'arrondi (10⁻¹⁹ à 10⁻¹⁴), fenêtre élargie à une période | `past` comptait tout dépassement | dépassement compté au-delà de 64 ulp de la période ou des bornes de la fenêtre (8,9·10⁻¹⁴ sur 2π) : borne d'arrondi, pas tolérance ; 5·10⁻⁶ reste déplacé | `torus_windows_kept_to_their_faces` (stade, 15 cas, fenêtres des tores sous 2π − 0,5) ; `fillets_merged_within_their_window` passe | **non** : relevé (trace), le bruit prend la branche dans les tests de `chain_loops` et `sets`, mais aucune fenêtre élargie ne reste dans un résultat ; aucune pièce trouvée où elle reste (§ 14, point 3). Sur l'anneau du test de fenêtre, des dépassements de 1·10⁻¹¹ à 2·10⁻¹¹ (pcourbes calculées, pas arrondi) élargissent toujours v à une période, sans effet mesuré |
@@ -336,6 +344,24 @@ avant ; sorties de la relecture à l'appui).
 | R6 | Garde « gaps > 1 » de `reduce` sans test | une face rencontre le milieu en une seule suite d'arêtes, refusé avant sinon | aucun (garde non atteinte : le refus « several edges » précède) | aucun | — |
 | P8a | Plaque à l'échelle 10⁻³ : volume ôté à 1,3·10⁻⁷ de la forme fermée | voir § 13 | — | `plate_rim_at_three_scales` | — |
 | P8b | Conseil du congé des arêtes sur l'arc ouvert aux cassures à 6 µm (lui-même refusé) | — | aucun refus ne le donne : vérifié à `tol` 10⁻⁶ et 10⁻⁷, refus « lower tol », suivi : construit | `fillets_merged_within_their_window` (bloc de l'arc ouvert) | — |
+
+### 12.1 Vérification finale (d2ef88e)
+
+| # | Constat | Cause | Correctif | Test | Échoue avant |
+|---|---|---|---|---|---|
+| V1 | Nervure à dépouille (bouts en demi-cône, flancs coupés en 2) : `full_round_sets` rend 1/1/1 dès 1,43° de dépouille (mesuré à 2° et 8°), puis le refus dit « a rounded end in several faces » d'un bout d'une face | `rounded_end_across` comparait les normales du bout en A et B ; sur un demi-cône de dépouille a elles font 180° − 2a, hors de `nearly_tangent` (0,05) dès sin 2a > 0,05 | la face du milieu qui contient le milieu de AB est cherchée d'abord (`classify`, comme avant) ; les normales en A et B sont comparées une fois ôtée leur composante selon la normale du milieu en ce point (une composante restante sous 0,5 : pas un bout) | `rounded_end_drafted_sides_in_part` : dépouilles 0,5°, 2°, 8°, 15° à l'échelle 1, 8° aux échelles 10⁻³ et 10³ : 2/1/2, construit, `check` vrai, volume de la forme fermée de `rounded_end_drafted` à 10⁻⁸ (écarts 1,3·10⁻¹⁰ à 6,9·10⁻¹⁰) | oui : rejoué sans le correctif, 2° rend 1/1/1 puis le refus « a rounded end in several faces » |
+| V2 | La parenthèse du second refus (« a rounded end in several faces, the sides given in part up to it ») est affichée aussi pour le bout en D, dont les côtés sont donnés entiers ; et pour un bout plat aux arêtes verticales arrondies (deux quarts de cylindre), où le conseil, suivi, ramenait au même refus | texte fixe, quel que soit ce que l'essai d'`unify_faces` montrait | la parenthèse ne dit que ce que l'essai montre : une face du bout fondue avec un côté (« a face at the end lying on the surface of a side: a side given in part up to the end, or a piece of the end on a side » ; les deux lectures, que l'essai ne distingue pas, sont dites comme telles) ; des faces du bout fondues entre elles (« a rounded end in several faces ») ; aucune des deux : « faces on different surfaces, that unify_faces does not merge » et le seul conseil du congé des arêtes, « under the radii of curvature of the faces of the end » (au-dessus de rc, le congé des arêtes est refusé : « the radius exceeds a radius of curvature ») | `rounded_end_refusals` (bout en D : « a piece of the end on a side », pas « a rounded end in several faces ») ; `flat_end_with_rounded_edges` (rc 0,1 et 0,3 : flancs en morceaux, refus « lying on the surface of a side » ; fondus, refus « on different surfaces », sans « merge … first » ; congé des arêtes à 0,8 min(h, rc) : construit, `check` vrai) | oui : rejoué sans le correctif, 4 vérifications échouent dans les deux tests |
+| V3 | Cellule du § 4 restée sur l'ancien conseil (« toutes les faces de chaque côté ») | oubli à la passe précédente | cellule réécrite : fondre puis compléter ; le bout en D ajouté | — (texte) | — |
+
+Faux positifs du relâchement de V1 : un bout qui passait avant passe encore (deux normales opposées
+le restent une fois projetées) ; ne passent en plus que les faces dont les normales en A et B,
+projetées sur le plan tangent du milieu, sont opposées. Vérifié sans changement : le coude en quart
+de cylindre du mur en L (`rounded_end_given_in_part`, l_wall, exemple `full_round_sets.py` : 3/1/3),
+les demi-cylindres du stade (`sets_completed`, chaînes et boucles), la nervure droite
+(`straight_rib_rounded_ends_flanks_in_part`), et un bout plat aux arêtes verticales arrondies
+(`flat_end_with_rounded_edges` : les quarts de cylindre ne sont pas pris pour un bout, leurs
+normales étant à 90° ; `full_round_sets` rend les ensembles tels quels, la chaîne de chaque flanc
+faisant le tour du bout, comme avant).
 
 ## 13. Plaque à l'échelle 10⁻³ (reste de la passe précédente)
 
@@ -370,6 +396,8 @@ par oui ou non.
 6. **`full_round_sets` refuse ses entrées fausses** (`InvalidId`) plutôt que de les rendre telles
    quelles. *Recommandé : oui.*
 7. **`full_round_sets` arrête chaque côté à un bout arrondi d'une face** (`rounded_end_across` :
-   normales opposées aux bouts de l'arête avec le milieu, tangente à ses voisines, le milieu entre
-   ces bouts) ; un bout arrondi en plusieurs faces n'est pas reconnu (ensembles rendus tels quels,
+   tangente à ses voisines aux bouts A et B de son arête avec le milieu, le milieu entre A et B, ses
+   normales en A et B opposées une fois ôtée leur composante selon la normale du milieu : demi-
+   cylindre droit, demi-cône d'une nervure à dépouille, mesuré de 0,5° à 15° ; pas un coude en quart
+   de cylindre ni un quart de cylindre de congé d'arête, dont les normales sont à 90°) ; un bout arrondi en plusieurs faces n'est pas reconnu (ensembles rendus tels quels,
    puis refus qui dit quoi faire). *Recommandé : oui ; le bout en plusieurs faces avec la PR 7c.*
