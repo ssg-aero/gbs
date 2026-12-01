@@ -327,7 +327,8 @@ namespace gbs::brep
                         Model<T> trial = m;
                         auto uses = trial.shell(sv.shells.front()).faces;
                         (void)unify_faces(trial, uses, o.tol);
-                        const bool all = std::ranges::none_of(faces, [&](ShapeId x) { return std::get<FaceId>(x) != q.f[1] && trial.alive(std::get<FaceId>(x)); });
+                        // (merged into one face: a new one, or one of them kept)
+                        const bool all = std::ranges::count_if(faces, [&](ShapeId x) { return std::get<FaceId>(x) != q.f[1] && trial.alive(std::get<FaceId>(x)); }) <= 1;
                         if (all)
                             blend_detail::refuse<T>(op,
                                                     "a rounded end of several faces (not handled): unify them first (unify_faces); the faces that lie on "
