@@ -239,8 +239,8 @@ Le modèle est inchangé après chaque refus. Chaque conseil est suivi à la let
 | ensembles incomplets (`incomplete_sets`) | le refus nomme les faces ; ajoutées comme il le dit, construit (mur en L : un plan par côté, une face par côté ; bosse : chaque carreau seul ; aube : les carreaux du bas) ; modèle inchangé | vérifiés |
 | refus (`refusals`) : paroi au chant en stade, faîte | la boucle refusée dès le premier refus ; conseils suivis, construits | vérifiés |
 | même face des deux côtés en morceaux (`one_face_on_both_sides_in_pieces`) | refus ; `unify_faces`, construit | vérifié |
-| cassures proches, nervure (`breaks_near_one_another`) : flancs, dessus (arête courte du guide), face étroite ; ε de 0,1 à 1000 `tol` ; `tol` 10⁻⁶ et 10⁻⁵ relatifs ; échelles 10⁻³, 1, 10³ (162 cas) | construit dans les tolérances, ou refus dont le conseil, suivi, construit dans les tolérances ; volume de la forme fermée à 10 `tol` | 66 construits d'emblée, 25 après `tol` abaissé, 71 après `unify_faces` ; angle au plus 5,8·10⁻¹², écart de sommet au plus 1 `tol` |
-| cassures proches, mur en L à coude décalé (`curved_breaks_near_one_another`) : δ de 0,1 à 1000 `tol`, mêmes `tol` et échelles (54 cas) | idem ; volume sous celui du coude concentrique de 0,1 δ au plus | 28 construits d'emblée, 26 après `tol` abaissé ; angle au plus 5,4·10⁻⁶, écart de sommet au plus 1,2 `tol` |
+| cassures proches, nervure (`breaks_near_one_another`) : flancs, dessus (arête courte du guide), face étroite ; ε de 0,1 à 1000 `tol` ; `tol` 10⁻⁶ et 10⁻⁵ relatifs ; échelles 10⁻³, 1, 10³ (162 cas) | construit dans les tolérances, ou refus dont le conseil, suivi une fois, construit dans les tolérances ; volume de la forme fermée à 10 `tol` | 67 construits d'emblée, 24 après `tol` abaissé, 71 après `unify_faces` |
+| cassures proches, mur en L à coude décalé (`curved_breaks_near_one_another`) : δ de 0,1 à 1000 `tol`, mêmes `tol` et échelles (54 cas) | idem ; écart des sommets sous 3 `tol` + `approx_tol` ; volume sous celui du coude concentrique de 0,1 δ au plus | 31 construits d'emblée, 23 après `tol` abaissé ; angle au plus 5,4·10⁻⁶ ; écart au plus 12 `tol` (échelle 10³, peaux, `approx_tol` = 10 `tol`) |
 | aube à bord d'attaque G1 en carreaux (`blade_with_a_tangent_leading_edge`) | 11 faces, valide, volume de l'aube entière | vérifié |
 | bosse courbe tenant un contact (`face_off_the_middle_curved`) | refus nommant les faces, `unify_faces`, construit | vérifié |
 | aube coupée à v = 0,95 (`blade_cut_near_its_tip`) | refus « runs off », conseil `unify_faces` suivi, construit | vérifié |
@@ -257,17 +257,24 @@ Le modèle est inchangé après chaque refus. Chaque conseil est suivi à la let
 | même ensemble des deux côtés (`same_set_on_both_sides`) | message propre | vérifié |
 | paroi en stade, un plan par côté (`loop_said_at_once`) | la boucle dite au premier refus | vérifié |
 | raisons (`reasons`) | ensemble incomplet : `PartialChain` ; contact hors de sa face : `Unspecified` (PR 3) | vérifiés |
+| sommet d'entrée à 3·10⁻⁷ à 3·10⁻⁵ de ses arêtes, loin du congé (`input_entities_off_far_from_the_fillets`) | construit aux options par défaut, volume de la forme fermée | vérifié (refusé sur 380df84) |
+| mur en L, `tol` 10⁻⁵, coude décalé de 10 `tol` (`check_refuses_what_it_should`) | refusé par le contrôle seul (G1 à 7·10⁻⁵ sinon) ; conseil suivi une fois, construit dans les tolérances | vérifié ; échoue sans le contrôle |
+| mur en L, coude décalé de 1 `tol`, `tol` 10⁻⁵ et 10⁻⁷ (`breaks_within_tol_one_place`) | construit d'emblée | vérifié ; échoue avec `holds` à `tol`/10 |
+| mur en L à l'échelle 10³ aux options par défaut, coude décalé de 0,01, 1, 10 (`scale_1e3_at_the_default_options`) | construit, ou conseil suivi une fois qui construit | construits d'emblée |
+| premier flanc seul coupé à ε, 0,1 à 300 `tol` (`narrow_face_of_the_first_side`) | construit, ou refus sans parler du milieu dont le conseil construit | construits d'emblée |
+| `kept_within` sur un solide fabriqué (`kept_within_on_a_solid_made`) | congé fusionné du dessus oblique : 0 tel quel ; incliné de 10⁻⁴, vu ; sommet déplacé de 10⁻⁴, vu ; sommet NaN, vu ; coin lointain déplacé, non compté | vérifiés |
+| aube G1 coupée à v = 0,7 (`tangent_blade_cut_at_0_7`) | refus « no ball », conseil `unify_faces` suivi, construit | vérifié |
 | une face par ensemble (`tests_brep_full_round`, 69 cas) | inchangé, une attente de refus mise à jour | 69/69 |
 | arrêt (`tests_brep_stop.blends`) | le mur en L : arrêt avant, à chaque point, rappel qui lève, puis succès ; modèle intact | 8 points d'arrêt |
 | OCCT (`tests_brep2_occt.full_round_face_sets`) | le mur abaissé aux centres fusionné avec le tube (deux cylindres et un quart de tore) ; volume relu par OCCT à 10⁻⁸ en relatif, validité | vérifié |
 | Python (`test_fillet_full_round_face_sets`) | le scénario : 12 faces, un tore, le volume ; le refus d'un côté partiel, ses faces, sa raison `partial_chain` ; `full_round_geometry` qui renvoie à `fillet_full_round` | vérifié |
 | galerie (`full_round_l_wall`, via `test_examples.test_fillets`) | le mur en L à bout arrondi : valide, maillage fermé, volume à 10⁻⁶ en relatif | vérifié |
 
-**Comptes** (build Release, env `dev-3.13`, OCCT activé, après les correctifs des § 10 et 10 bis) :
-- ctest `-j8` : **1140/1140**, dont les 4 tests « fast math », les 23 tests `doc_` et
+**Comptes** (build Release, env `dev-3.13`, OCCT activé, après les correctifs des § 10, 10 bis et 10 ter) :
+- ctest `-j8` : **1147/1147**, dont les 4 tests « fast math », les 23 tests `doc_` et
   `gbs-occt_tests`. La première version de cette note disait « 8 fast math, 44 doc_ » : elle
   comptait deux lignes par test dans le journal de ctest ;
-- `tests_brep_full_round_sets` : 27 cas ; `tests_brep_full_round` : 69 cas ;
+- `tests_brep_full_round_sets` : 34 cas ; `tests_brep_full_round` : 69 cas ;
 - pytest (`python -s -m pytest` sur `python/tests`, le module copié hors du dépôt) : **241 passés**.
 
 Aucun avertissement de compilation nouveau ; seul reste celui de `strip` sur le module Python,
@@ -285,11 +292,13 @@ Non garantis :
 - la copie réduite n'est pas un solide valide (§ 2.2) : elle n'existe que le temps du congé ;
 - un ensemble dont une face longe M sans jamais porter de contact (une face en biseau plus étroite
   que la boule) est refusé, pas englouti ;
-- (garanti et contrôlé sur chaque résultat) les bouts d'arêtes à 2 `tol` au plus de leurs sommets,
-  les congés des morceaux tangents à `angular_tol` près. Les tolérances stockées des sommets
-  peuvent être plus grandes (celles des entités données, ou portées par les jonctions des congés) :
-  elles ne sont pas l'écart. Le plus grand écart mesuré sur les balayages est de 1,2 `tol`, pour des
-  cassures à `tol` l'une de l'autre.
+- (garanti et contrôlé sur chaque résultat du chemin des ensembles, sur ce que l'opération a fait :
+  `kept_within`) les bouts d'arêtes à 3 `tol` au plus des sommets des faces faites, plus
+  `approx_tol` là où un congé est une peau ; ces faces tangentes à `angular_tol` près là où elles
+  rencontrent une face presque tangente (congés entre eux, congé et côté, sphère). Les entités
+  données loin des congés ne sont pas contrôlées. Le chemin à une face par ensemble n'a pas ce
+  contrôle (inchangé). Le plus grand écart mesuré sur les balayages est de 12 `tol` (échelle 10³,
+  peaux à `approx_tol` = 10 `tol`), 2,4 `tol` sur les surfaces exactes.
 
 ## 8. Estimation
 
@@ -350,23 +359,41 @@ Non garantis :
     raisons des congés d'arêtes parlent d'un rayon qu'il n'a pas). Aucune nouvelle valeur
     d'énumération. *Recommandé : oui.* *Garder `PartialChain` pour ce refus et `Unspecified`
     ailleurs ?*
-16. **Cassures de deux ensembles entre `tol` et 200 `tol` l'une de l'autre** (§ 2.1, relectures,
-    constats 1 et 2). Construites seulement si le résultat tient les tolérances, contrôlées sur
-    chaque solide. Sinon, elles sont refusées en nommant les faces, avec le conseil d'abaisser
-    `tol` sous la distance / 200 (vérifié : construit, dans les tolérances) ou de fondre une face
-    étroite (`unify_faces`, vérifié).
+16. **Cassures de deux ensembles entre `tol` et 200 `tol` l'une de l'autre** (§ 2.1, relectures).
+    Deux cassures à `tol` ou moins l'une de l'autre forment un seul endroit (`holds` : 10 `tol` du
+    support, `tol` hors de la face, le seuil d'avant la seconde relecture). Au-delà, elles sont
+    construites si le résultat tient les tolérances, contrôlées sur ce que l'opération a fait
+    (`kept_within`, § 10 ter). Sinon, refusées en nommant les faces, avec l'un de ces conseils :
+    - abaisser `tol` au chiffre donné, et `approx_tol` là où les congés sont des peaux ;
+    - fondre une face étroite (`unify_faces`) ;
+    - déplacer les cassures à 200 `tol` l'une de l'autre, quand aucun `tol` plus bas ne les sépare.
 
-    Bande refusée d'emblée mesurée (§ 6) :
-    - flancs coupés droits : de 10 à 99,5 `tol` ;
-    - face étroite, et arête courte du guide (le dessus coupé) : jusqu'à 99,5 `tol`, conseil
-      `unify_faces` ;
-    - coude courbe du mur en L : de 10 à 99,5 `tol` (dès 1 `tol` à `tol` = 10⁻⁵).
+    Bande refusée d'emblée, remesurée sur cette révision (nervure et mur en L, échelles 10⁻³, 1 et
+    10³, deux `tol` par échelle, ε de 0,5 à 150 `tol`) :
+    - flancs coupés droits : de 1,5 à 100 `tol` (construit à 1 `tol` et moins, et dès 120 `tol`) ;
+    - face étroite, arête courte du guide : de 0,5 à 99,5 ou 100 `tol`, conseil `unify_faces` ;
+    - coude courbe du mur en L : de 2 à 100 `tol`, de 10 à 100 `tol` quand `tol` vaut 10⁻⁶ de la
+      taille (construit jusqu'à 7 `tol`).
+
+    Le conseil suivi une fois construit, sauf sept cas mesurés où le second appel est refusé de
+    nouveau (un refus propre, modèle inchangé) : la nervure à l'échelle 10⁻³ et `tol` 10⁻⁹,
+    flancs coupés à 1,5, 2, 2,5 et 3 `tol` ; le mur en L, coude décalé de 2,5 `tol`, à l'échelle
+    10⁻³ (`tol` 10⁻⁹) et à l'échelle 10³ (`tol` 10⁻³). Dans ces cas, déplacer les cassures de
+    200 `tol` construit (150 `tol` est construit partout). Ils sont dans `limits.md`.
 
     Construire sans refus dans cette bande demanderait de changer `cut_face` et `put_on_boundary`
     de `blend.h`, donc les congés d'arêtes du palier 4, qui refusent la même chaîne. Il faudrait
     accepter deux joints à moins de 100 `tol` d'une même arête, sans les recoller. Coût estimé :
     6 à 10 h, avec la reprise des tests du palier 4. *Recommandé : garder ces refus dans cette PR.*
     *Accepter ?*
+17. **Écart des bouts d'arêtes admis : 3 `tol`, plus `approx_tol` sur les peaux** (§ 10 ter,
+    constat 2). Deux cassures à `tol` l'une de l'autre, chacune trouvée à `tol` près, laissent des
+    contacts jusqu'à 1,2 fois cet écart : 2,4 `tol` à 2 `tol`. Les sommets sont élargis d'autant, et
+    `check` passe. Sur une peau, ses contacts sont à `approx_tol` des contacts exacts : avec les
+    options par défaut (`approx_tol` = 10 `tol`), l'écart admis est donc 13 `tol`, comme ce que
+    4721112 et a472043 construisaient. *Recommandé : oui.* L'autre voie, 2 `tol` partout, refuse le
+    mur en L à l'échelle 10³ aux options par défaut, qui construisait avant. *Admettre 3 `tol`
+    (plus `approx_tol` sur les peaux) ?*
 
 ## 10. Relecture de f2eae9a et rapport d'usage de la documentation
 
@@ -412,3 +439,30 @@ les mêmes tests.
 | **9** tests manquants | — | cassure courbe, face étroite, écart des sommets, volume de `blade_narrow_band` | ceux ci-dessus ; `blade_narrow_band` vérifie le volume de l'aube entière à 2·10⁻⁸ |
 
 Rien n'est laissé ouvert. Le point 16 dit ce qui reste refusé, et ce que coûterait la construction.
+
+### 10 ter. Troisième relecture (380df84)
+
+Les tests ci-dessous sont recompilés contre l'en-tête de 380df84, et contre l'en-tête de cette
+révision avec un correctif neutralisé à la fois. Chacun échoue sans son correctif :
+
+| Neutralisé | Tests en échec |
+|---|---|
+| tout (380df84) | `input_entities_off_far_from_the_fillets`, `scale_1e3_at_the_default_options`, `breaks_within_tol_one_place`, `check_refuses_what_it_should`, `narrow_face_of_the_first_side`, `tangent_blade_cut_at_0_7` (6 sur 33) |
+| le contrôle | `check_refuses_what_it_should`, `curved_breaks_near_one_another` |
+| `holds` à `tol`/10 | `breaks_within_tol_one_place`, `check_refuses_what_it_should` |
+| critère d'angle et d'écart sans garde (NaN, pli) | `kept_within_on_a_solid_made` |
+
+| Constat | Cause | Correctif | Test (échec avant) |
+|---|---|---|---|
+| **1** solide valide refusé pour un sommet d'entrée loin du congé, conseil qui boucle | l'écart des bouts d'arêtes était mesuré sur tout le solide | `kept_within` : l'écart n'est mesuré qu'aux sommets des faces faites (congés, sphères, congés fusionnés) | `input_entities_off_far_from_the_fillets` (écart 3·10⁻⁷ à 3·10⁻⁵, tolérance 10 fois) |
+| **2** conseils qui ne convergent pas ; échelle 10³ aux options par défaut refusée | seuil de 2 `tol` plus serré que `approx_tol` ; conseil toujours `tol`/10 ; `unify_faces` conseillé où il ne fond rien | écart admis 3 `tol`, plus `approx_tol` sur les peaux (point 17) ; `tol` abaissé jusqu'à l'écart / 300 (les cassures à 200 `tol` au moins) ; `approx_tol` nommé avec `tol` quand il est plus grand que le chiffre ; morceau plus court que `tol` : conseil de déplacer les cassures, sans chiffre ; « not settled » ne conseille `unify_faces` que s'il fond des faces des côtés (essayé sur une copie, `unify_merges`), sinon le congé des arêtes | `scale_1e3_at_the_default_options`, `check_refuses_what_it_should` (conseil suivi une fois, construit), `curved_breaks_near_one_another` et `breaks_near_one_another` (conseil suivi, construit) ; exceptions mesurées au point 16 |
+| **3** cassures à 1 `tol` refusées (régression) | `holds` passé à `tol`/10 | `holds` revenu à 10 `tol` / `tol` ; le contrôle garde la sûreté | `breaks_within_tol_one_place` ; bande remesurée (point 16), guide et `limits.md` corrigés |
+| **4** contrôle G1 incomplet | les faces contrôlées étaient prises sur les surfaces des congés, avant la fusion ; ni sphères ni arêtes congé-côté | `fresh` : congés et sphères des bouts arrondis, mis à jour par `merge_primitives` ; toute arête d'une telle face dont les deux faces sont presque tangentes en son milieu (sinus < 10⁻²) est contrôlée sur 9 points, congé-côté compris | `kept_within_on_a_solid_made` (congé fusionné du dessus oblique incliné de 10⁻⁴ : vu) |
+| **5** aucun test ne prouvait le contrôle ni `holds` | — | tests ci-dessus ; le contrôle refuse le mur en L à `tol` 10⁻⁵, coude décalé de 10 `tol` (G1 à 7·10⁻⁵ sinon) | `check_refuses_what_it_should` (échoue sans le contrôle et avec `holds` à `tol`/10) |
+| **6** pli et NaN acceptés | `std::max` avale un NaN ; le sinus d'un pli est nul | sinus compté 1 si les normales s'opposent ou s'il n'est pas un nombre ; écart non numérique compté infini ; refus sur `!(x <= seuil)` | `kept_within_on_a_solid_made` (sommet NaN) |
+| **7** face étroite du premier flanc : message parlant du milieu | le refus des arêtes courtes du guide ne regardait pas si le milieu était coupé | refus seulement si deux faces du milieu touchent l'arête courte ; sinon arrondi comme un autre morceau, contrôlé | `narrow_face_of_the_first_side` (0,1 à 300 `tol` : construits) |
+| **8** aube G1 coupée à v = 0,7 refusée sans conseil vérifié | aucune boule près de la cassure (préexistant) | le refus ajoute `unify_faces` quand il fond des faces des ensembles ; suivi, construit ; ligne dans `limits.md` | `tangent_blade_cut_at_0_7` |
+| **9** documentation | — | News, docstring, guide, architecture : le contrôle porte sur le chemin des ensembles et sur ce que l'opération a fait ; bande réelle ; « une place » à `tol` | relu |
+
+Aucun constat n'est laissé ouvert. Les sept cas où le conseil doit être suivi deux fois, ou les
+cassures déplacées, sont listés au point 16 et dans `limits.md`.

@@ -98,8 +98,9 @@ one primitive (a half cylinder, a part of a torus and a half cylinder round the 
 whole tangent chain along the middle: otherwise refused (reason partial_chain), the message naming the faces to add to
 each set ("add to faces1 FaceId(i), ...; and to middle ...; and to faces2 ..."), BRepError.shapes holding them in that
 order. Breaks of two sets between tol and 200 tol apart along the guide may be refused, saying to lower tol (or to
-merge a face narrower than them); every solid returned keeps its fillets tangent within angular_tol and the ends of its
-edges within 2 tol of their vertices. With one
+merge a face narrower than them, or to move them 200 tol apart); on sets of faces, what the full round made is checked:
+its faces tangent within angular_tol where they meet nearly tangentially (fillets, sides, spheres), the ends of the
+edges at their vertices within 3 tol (plus approx_tol where a fillet is a skin), otherwise refused the same way. With one
 face each, the same face on both sides (a blade of one patch) is split between its two edges with the middle face and
 merged again. Refused (BRepError): a middle face that has no edge with a side; the faces of a side, or of the middle, not
 joined tangentially (a ridge: fillet the edges of the middle faces instead); sets of faces round a loop, or the same

@@ -1287,7 +1287,7 @@ TEST(tests_brep_full_round_sets, breaks_near_one_another)
                     expect_valid(m, *res);
                     const auto kp = kept(m, *res);
                     CHECK(kp.turn <= o.angular_tol);
-                    CHECK(kp.gap <= 2. * o.tol);
+                    CHECK(kp.gap <= 3. * o.tol);
                     const T dv = 3. * W * H * k * k * k - volume(m, *res) - rib_closed_form * k * k * k;
                     CHECK(std::abs(dv) <= 10. * t * k * k);
                     ++outcome[how];
@@ -1332,7 +1332,7 @@ TEST(tests_brep_full_round_sets, curved_breaks_near_one_another)
                     expect_valid(m, *res);
                     const auto kp = kept(m, *res);
                     CHECK(kp.turn <= o.angular_tol);
-                    CHECK(kp.gap <= 2. * o.tol);
+                    CHECK(kp.gap <= 3. * o.tol + o.approx_tol);
                     return std::tuple{volume(m, w.solid) - volume(m, *res), kp, o.tol};
                 };
                 Model<T> m;
@@ -1392,6 +1392,9 @@ TEST(tests_brep_full_round_sets, blade_cut_near_its_tip)
     if (r)
     {
         expect_valid(m, *r);
+        const auto kp = kept(m, *r);
+        CHECK(kp.turn <= FilletOptions<T>{}.angular_tol);
+        CHECK(kp.gap <= 3. * FilletOptions<T>{}.tol + FilletOptions<T>{}.approx_tol);
         return;
     }
     MESSAGE(r.error().message);
@@ -1417,5 +1420,256 @@ TEST(tests_brep_full_round_sets, blade_cut_near_its_tip)
         else
             pr = f;
     }
-    expect_valid(m, unwrap(fillet_full_round(m, b.solid, std::vector<FaceId>{su}, std::vector<FaceId>{te}, std::vector<FaceId>{pr})));
+    const auto built = unwrap(fillet_full_round(m, b.solid, std::vector<FaceId>{su}, std::vector<FaceId>{te}, std::vector<FaceId>{pr}));
+    expect_valid(m, built);
+    const auto kp = kept(m, built);
+    const FilletOptions<T> o;
+    CHECK(kp.turn <= o.angular_tol);
+    CHECK(kp.gap <= 3. * o.tol + o.approx_tol);
+}
+
+TEST(tests_brep_full_round_sets, input_entities_off_far_from_the_fillets)
+{
+    // (third review 1) the rib cut on both flanks, apart, an imported corner far from the fillets
+    // 3e-6 off the ends of its edges (its tolerance 3e-5: valid): the check of the result is on
+    // what the full round made only; built at the default options
+    const T y = W / 2.;
+    for (T off : {3e-7, 3e-6, 3e-5})
+    {
+        INFO("off " << off);
+        Model<T> m;
+        auto r = rib(m);
+        (void)cut(m, r.solid, {1.5, -y, 0.}, {1.5, -y, H});
+        (void)cut(m, r.solid, {2.0, y, 0.}, {2.0, y, H});
+        collect(m, r);
+        for (auto v : explore<VertexId>(m, ShapeId{r.solid}))
+            if (norm(m.vertex(v).pnt - point<T, 3>{0., -y, 0.}) < 1e-9)
+            {
+                m.vertex(v).pnt = point<T, 3>{0., -y, off};
+                m.vertex(v).tol = std::max(m.vertex(v).tol, 10. * off);
+            }
+        REQUIRE(check(m, ShapeId{r.solid}).ok());
+        const auto res = fillet_full_round(m, r.solid, r.f1, r.mid, r.f2);
+        if (!res)
+            MESSAGE(res.error().message);
+        REQUIRE(res.has_value());
+        expect_valid(m, *res);
+        CHECK(std::abs(rib_taken(m, *res) - rib_closed_form) < 1e-8);
+    }
+}
+
+TEST(tests_brep_full_round_sets, check_refuses_what_it_should)
+{
+    // (third review 5) the L wall at tol 1e-5, its outer bend 10 tol off concentric: the breaks of
+    // the flanks within 10 tol of one another taken as one place, the skins of the bend turn by
+    // 7e-5 against the cylinders; only the check of the result refuses it (without it, built
+    // off angular_tol). The advice followed once: built within the tolerances
+    fixture_tol = 1e-7;
+    Model<T> m;
+    const auto w = l_wall_scaled(m, 10. * 1e-5, 1.);
+    FilletOptions<T> o;
+    o.tol = 1e-5;
+    const auto first = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+    REQUIRE_FALSE(first.has_value());
+    MESSAGE(first.error().message);
+    CHECK_NE(first.error().message.find("meet off the tolerances"), std::string::npos);
+    const auto lo = lowered(first.error().message, o);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, lo);
+    if (!r)
+        MESSAGE(r.error().message);
+    REQUIRE(r.has_value());
+    expect_valid(m, *r);
+    const auto kp = kept(m, *r);
+    CHECK(kp.turn <= lo.angular_tol);
+    CHECK(kp.gap <= 3. * lo.tol + lo.approx_tol);
+    fixture_tol = 1e-6;
+}
+
+TEST(tests_brep_full_round_sets, breaks_within_tol_one_place)
+{
+    // (third review 3) the L wall whose outer bend is 1 tol off concentric, at tol 1e-5 and 1e-7:
+    // breaks within tol of one another one place, built at once as before the second review
+    for (T tol : {1e-5, 1e-7})
+    {
+        INFO("tol " << tol);
+        fixture_tol = tol / 100.;
+        Model<T> m;
+        const auto w = l_wall_scaled(m, tol, 1.);
+        FilletOptions<T> o;
+        o.tol = tol;
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        if (!r)
+            MESSAGE(r.error().message);
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        const auto kp = kept(m, *r);
+        CHECK(kp.turn <= o.angular_tol);
+        CHECK(kp.gap <= 3. * o.tol + o.approx_tol);
+    }
+    fixture_tol = 1e-6;
+}
+
+TEST(tests_brep_full_round_sets, scale_1e3_at_the_default_options)
+{
+    // (third review 2) the L wall at the scale 1e3, its bend 0.01, 1 and 10 off concentric, at the
+    // default options (approx_tol 10 tol): built, as before the second review, the ends of the
+    // edges within 2 tol + approx_tol where the fillets are skins; or refused with an advice that,
+    // followed once, builds
+    for (T delta : {0.01, 1., 10.})
+    {
+        INFO("delta " << delta);
+        Model<T> m;
+        const auto w = l_wall_scaled(m, delta, 1e3);
+        FilletOptions<T> o;
+        auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+        if (!r)
+        {
+            MESSAGE(r.error().message);
+            o = lowered(r.error().message, o);
+            r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o);
+            if (!r)
+                MESSAGE(r.error().message);
+        }
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        const auto kp = kept(m, *r);
+        CHECK(kp.turn <= o.angular_tol);
+        CHECK(kp.gap <= 3. * o.tol + o.approx_tol);
+    }
+}
+
+TEST(tests_brep_full_round_sets, narrow_face_of_the_first_side)
+{
+    // (third review 7) the first flank alone cut at 1.5 and 1.5 + eps, the top whole: no break of
+    // the middle there; built within the tolerances, or refused without speaking of the middle,
+    // the advice followed once building
+    const T y = W / 2.;
+    for (T f : {0.1, 1., 10., 50., 99.5, 300.})
+    {
+        INFO("eps " << f << " tol");
+        Model<T> m;
+        auto r = rib(m);
+        (void)cut(m, r.solid, {1.5, -y, 0.}, {1.5, -y, H});
+        (void)cut(m, r.solid, point<T, 3>{1.6 + f * 1e-6, -y, H / 2.}, std::vector<point<T, 3>>{{1.5 + f * 1e-6, -y, 0.}, {1.5 + f * 1e-6, -y, H}});
+        collect(m, r);
+        FilletOptions<T> o;
+        auto res = fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, o);
+        if (!res)
+        {
+            const auto &msg = res.error().message;
+            MESSAGE(msg);
+            CHECK_EQ(msg.find("of the middle"), std::string::npos);
+            if (msg.find("lower tol under ") != std::string::npos)
+                o = lowered(msg, o);
+            else
+            {
+                REQUIRE_NE(msg.find("unify_faces"), std::string::npos);
+                auto uses = m.shell(m.solid(r.solid).outer).faces;
+                (void)unify_faces(m, uses, 1e-6);
+                collect(m, r);
+            }
+            res = fillet_full_round(m, r.solid, r.f1, r.mid, r.f2, o);
+        }
+        REQUIRE(res.has_value());
+        expect_valid(m, *res);
+        const auto kp = kept(m, *res);
+        CHECK(kp.turn <= o.angular_tol);
+        CHECK(kp.gap <= 3. * o.tol);
+        CHECK(std::abs(rib_taken(m, *res) - rib_closed_form) < 1e-8);
+    }
+}
+
+TEST(tests_brep_full_round_sets, kept_within_on_a_solid_made)
+{
+    // (third review 4 to 6) the check on a solid made: the oblique top, its two fillets merged on
+    // one cylinder; that face tilted by 1e-4 about the vertical: its edges with the flanks turn by
+    // as much, seen; a vertex of it moved by 1e-4: seen; a vertex not a number: seen (a NaN is no
+    // pass); a vertex far from it moved: not counted
+    Model<T> m;
+    const auto w = oblique_rib(m);
+    const auto r = unwrap(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, tight()));
+    std::set<FaceId> fresh;
+    for (auto f : explore<FaceId>(m, ShapeId{r}))
+        if (dynamic_cast<const CylindricalSurface<T> *>(m.face(f).surface.get()))
+            fresh.insert(f);
+    REQUIRE_EQ(fresh.size(), 1u);
+    const auto f = *fresh.begin();
+    const auto k0 = full_round_detail::kept_within(m, r, fresh);
+    MESSAGE("as made: turn " << k0.turn << ", off " << k0.off);
+    CHECK(k0.turn <= 1e-10);
+    CHECK(k0.off <= 1e-7);
+    // (a corner of the base, far from the fillet, moved: not counted)
+    for (auto v : explore<VertexId>(m, ShapeId{r}))
+        if (m.vertex(v).pnt[2] == 0.)
+        {
+            m.vertex(v).pnt[2] += 1e-3;
+            break;
+        }
+    CHECK(full_round_detail::kept_within(m, r, fresh).off <= 1e-7);
+    // (the fillet tilted by 1e-4 about the vertical through its middle)
+    const auto keep = m.face(f).surface;
+    const T a = 1e-4, c = std::cos(a), s = std::sin(a);
+    m.face(f).surface = std::dynamic_pointer_cast<ElementarySurface<T>>(keep)->moved([&](const point<T, 3> &p) {
+        const T x = p[0] - 1.5, y = p[1];
+        return point<T, 3>{1.5 + c * x - s * y, s * x + c * y, p[2]};
+    });
+    const auto k1 = full_round_detail::kept_within(m, r, fresh);
+    MESSAGE("tilted: turn " << k1.turn);
+    CHECK(k1.turn >= 0.5e-4);
+    m.face(f).surface = keep;
+    // (a vertex of the fillet moved by 1e-4, then not a number)
+    VertexId v = m.edge(m.wire(m.face(f).wires.front()).coedges.front().edge).v1;
+    const auto p0 = m.vertex(v).pnt;
+    m.vertex(v).pnt[2] += 1e-4;
+    CHECK(full_round_detail::kept_within(m, r, fresh).off >= 0.9e-4);
+    m.vertex(v).pnt[2] = std::numeric_limits<T>::quiet_NaN();
+    CHECK_FALSE(full_round_detail::kept_within(m, r, fresh).off <= 1.);
+    m.vertex(v).pnt = p0;
+}
+
+TEST(tests_brep_full_round_sets, tangent_blade_cut_at_0_7)
+{
+    // (third review 8) the blade with a tangent leading edge cut at v = 0.7 on its three faces: no
+    // ball found at a station near the cut (as before PR 7's reviews; the blade without a tangent
+    // leading edge cut there is built); refused saying so, the model unchanged. The patches merged
+    // (unify_faces), the blade whole: built
+    Model<T> m;
+    const auto b = blade(m, {0.7}, true);
+    const auto before = census(m);
+    const auto r = fillet_full_round(m, b.solid, b.suction, b.trailing, b.pressure);
+    if (r)
+    {
+        expect_valid(m, *r);
+        return;
+    }
+    MESSAGE(r.error().message);
+    CHECK_NE(r.error().message.find("no ball touches the three faces"), std::string::npos);
+    CHECK_EQ(census(m), before);
+    CHECK_NE(r.error().message.find("unify_faces"), std::string::npos);
+    auto uses = m.shell(m.solid(b.solid).outer).faces;
+    (void)unify_faces(m, uses, 1e-6);
+    std::vector<FaceId> bs;
+    for (auto f : explore<FaceId>(m, ShapeId{b.solid}))
+        if (dynamic_cast<const BSSurface<T, 3> *>(m.face(f).surface.get()))
+            bs.push_back(f);
+    MESSAGE("after unify_faces: " << bs.size() << " B-spline faces");
+    REQUIRE_EQ(bs.size(), 3u);
+    FaceId su, te, pr;
+    for (auto f : bs)
+    {
+        const auto &s = *m.face(f).surface;
+        const auto bd = s.bounds();
+        const auto p = s.value((bd[0] + bd[1]) / 2., (bd[2] + bd[3]) / 2.);
+        if (dynamic_cast<const BSSurface<T, 3> *>(&s)->degreeU() == 1)
+            te = f;
+        else if (p[1] > 0.)
+            su = f;
+        else
+            pr = f;
+    }
+    const auto built = fillet_full_round(m, b.solid, std::vector<FaceId>{su}, std::vector<FaceId>{te}, std::vector<FaceId>{pr});
+    if (!built)
+        MESSAGE(built.error().message);
+    REQUIRE(built.has_value());
+    expect_valid(m, *built);
 }

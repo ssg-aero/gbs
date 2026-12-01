@@ -1474,15 +1474,19 @@ each give, within 1e-12 in volume:
   on one surface);
 - breaks of the middle and of the first side within 100 `tol` of each other along their edge: the
   faces named, merge the faces on either side of one break (`unify_faces`), or move it further;
-- breaks of two sets between `tol` and 200 `tol` apart along the guide (measured: from about 10
-  to 100 `tol` on flanks cut upright, from 1 to 100 `tol` on the bend of the L wall at `tol` =
-  1e-5; built under 10 and over 100 `tol`), where the blends of the pieces cannot be joined within
-  the tolerances: refused, the faces named, saying to lower `tol` under the distance over 200 (and
-  `approx_tol` under the radius of the ball times `angular_tol` when it is not), or, when a face of a
-  set is narrower than the breaks round it, to merge it with its neighbours (`unify_faces`). Breaks
-  within `tol` of each other are one place. Every solid returned keeps its fillets tangent within
-  `angular_tol` at their joints and the ends of its edges within 2 `tol` of their vertices: a result
-  that would not is refused the same way.
+- breaks of two sets between `tol` and 200 `tol` apart along the guide, where the blends of the
+  pieces cannot be joined within the tolerances (measured: from 1.5 to 100 `tol` on flanks cut
+  upright, from 2 to 100 `tol` on the bend of the L wall, from 10 `tol` there when `tol` is 1e-6 of
+  its size; built at 1 `tol` and under, and from 120 `tol`): refused, the faces named, saying
+  to lower `tol` (and `approx_tol` where the fillets are skins) to the figure given, or, when a face
+  of a set is narrower than the breaks round it, to merge it with its neighbours (`unify_faces`), or,
+  when no lower `tol` can tell them apart, to move them 200 `tol` apart. Breaks within `tol` of each
+  other are one place. On sets of faces, what the full round made is checked: its faces tangent
+  within `angular_tol` where they meet nearly tangentially (the fillets of the pieces, the fillets
+  and the sides, the spheres of rounded ends), the ends of the edges at their vertices within
+  3 `tol`, plus `approx_tol` where a fillet is a skin; a result that would not is refused the same
+  way. The entities given far from the fillets are not checked: an imported vertex a little off
+  its edges does not stop the full round.
 
 ```{literalinclude} ../examples/full_round_sets.py
 :start-after: "# [ridge]"

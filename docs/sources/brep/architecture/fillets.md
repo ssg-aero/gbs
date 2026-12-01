@@ -817,10 +817,11 @@ bisected on the side of the contact from the edge it crosses, to the precision o
 not the tolerance of that edge), until nothing changes. Breaks of two sets within `tol` of each
 other are one place. Between `tol` and 200 `tol` apart, the blends of stage 4, which bring a joint
 within 100 `tol` of an edge onto it, cannot join the pieces within the tolerances: such a
-refusal of the blends, and a result whose fillets turn at a joint by more than `angular_tol` or
-whose edges end more than 2 `tol` from their vertices (checked on every result), are refused,
-saying to lower `tol` under the distance over 200, or to merge a face narrower than the breaks
-round it. On a copy, the guide is split where the pieces
+refusal of the blends, and a result that turns by more than `angular_tol` where faces the full
+round made meet nearly tangentially, or whose edges end more than 3 `tol` (plus `approx_tol` where
+a fillet is a skin) from a vertex of such a face (`kept_within`: the faces made, merged fillets and
+spheres included, not the entities given), are refused, saying to lower `tol` (and `approx_tol`),
+to merge a face narrower than the breaks round it, or to move the breaks 200 `tol` apart. On a copy, the guide is split where the pieces
 meet, the edges between the faces of a side are put where the contacts cross them, and the faces
 of the middle are removed (the reduction of the middle of a single face, generalized). The blends
 of the pieces join along the chain as a chain of fillets of edges; at its ends, the free end or the
