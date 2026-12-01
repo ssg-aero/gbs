@@ -154,7 +154,9 @@ Le modèle est inchangé après chaque refus. Chaque conseil est suivi dans un t
 
 ## 6. Tests
 
-`tests/tests_brep_full_round_chain_loops.cpp` (nouveau, 12 cas) :
+`tests/tests_brep_full_round_chain_loops.cpp` (nouveau, 12 cas). Partout où le tableau dit
+« maillage fermé », le solide est aussi écrit en STEP et relu : un solide, autant de faces, `check`
+vrai, volume à 10⁻⁶ en relatif ; le balayage le fait sur ses 30 solides.
 
 | Test | Attendu | Mesuré |
 |---|---|---|
@@ -165,7 +167,7 @@ Le modèle est inchangé après chaque refus. Chaque conseil est suivi dans un t
 | ensemble incomplet (`given_in_part`) : une face par côté, puis en listes | `PartialChain`, six faces nommées, sans « round a loop » ; ajoutées : 13 faces | vérifié |
 | bout de tube (`tube_end`) : intérieur fermé et extérieur en deux, dans les deux ordres ; intérieur en deux et extérieur fermé (couture à 45°), dans les deux ordres ; intérieur en deux, extérieur en trois | un tore, A·2π(Ri + r) = 0,0455079298 à 10⁻⁸, maillage fermé | 5 faces (7 pour 2/1/3), écart sous 10⁻¹² |
 | stade au chant décalé de 0,05 et 0,1 (`stadium_off_centre`) | refus « lower tol », suivi : G1 sous `angular_tol`, sommets à 3 `tol` ; volume entre celui du stade concentrique et celui d'un stade plus large de δ | 17 faces ; angle 3,6·10⁻⁷ ; 0,0954 et 0,1080 (concentrique 0,0841) |
-| balayage du stade au chant décalé (`stadium_breaks_near_one_another`) : δ ∈ {0,1 ; 1 ; 10 ; 100 ; 1000} `tol` × `tol` ∈ {10⁻⁶ ; 10⁻⁵} relatifs × échelles {10⁻³ ; 1 ; 10³} (30 cas) | construit dans les tolérances, ou refus dont le conseil, suivi une fois, construit ; aucune face plus étroite que `tol` ; volume encadré | **15 construits d'emblée, 15 après `tol` abaissé**, aucune lune ; angle au plus 2·10⁻⁶ ; écart des sommets au plus 1,2 `tol` |
+| balayage du stade au chant décalé (`stadium_breaks_near_one_another`) : δ ∈ {0,1 ; 1 ; 10 ; 100 ; 1000} `tol` × `tol` ∈ {10⁻⁶ ; 10⁻⁵} relatifs × échelles {10⁻³ ; 1 ; 10³} (30 cas) | construit dans les tolérances, ou refus dont le conseil, suivi une fois, construit ; aucune face plus étroite que `tol` ; volume encadré | **15 construits d'emblée, 15 après `tol` abaissé**, aucune lune ; angle au plus 2·10⁻⁶ ; écart des sommets au plus 1,2 `tol` ; maillés fermés et relus de STEP (voir la remarque ci-dessous) |
 | `full_round_geometry` à listes (`geometry_of_sets`) | stade : 4 `EdgeBlend` exactes (2 cylindres, 2 tores), chacune sur son arête du guide et sa plage, voisines jointes en boucle, modèle inchangé ; incomplet : `PartialChain` ; une face par liste : la `EdgeBlend` de la surcharge à une face | vérifié |
 | `full_round_sets` (`sets_completed`) | depuis un plan de chaque flanc : 4/1/4, face donnée en tête, construit ; idempotent ; face morte : `InvalidId` ; modèle inchangé | vérifié |
 | bout en plusieurs faces, E1 (`end_in_several_faces`) | bout plat coupé : faces nommées, `unify_faces`, construit ; proue : congé des arêtes, construit | vérifié |
@@ -178,12 +180,19 @@ une face de chaque flanc, le refus `partial_chain` et ses six faces, les docstri
 Galerie : `full_round_stadium_wall` (via `test_examples.test_fillets` : valide, maillage fermé,
 volume à 10⁻⁶ en relatif). Rendu réel : 13 faces, V = 2,526, valide, fermé.
 
+**Remarque STEP (hors de cette PR).** À l'échelle 10⁻³, l'écrivain STEP aux options par défaut
+retire des peaux les intervalles de nœuds plus courts que `knot_tol` = 10⁻⁶ (absolu) : le solide relu
+perd une tranche aussi épaisse que l'écart des cassures (2,8·10⁻¹³ sur 2,5·10⁻⁹ à δ = 10⁻⁶, soit
+10⁻⁴ en relatif), alors que le solide donné se relit exactement. Avec `approx_tol` et `knot_tol`
+à l'échelle de la pièce (10⁻⁵ k et 10⁻⁶ k), les 30 solides se relisent au volume. Le test passe
+ces options ; le défaut de l'écrivain n'est pas traité ici.
+
 Aux options par défaut (`tol` 10⁻⁶), le stade au chant décalé de 0,05 et de 0,1 construit d'emblée
 (17 faces, `check` vrai) ; le refus du tableau est celui de `tol` 10⁻⁷.
 
 **Comptes** (build Release, env `dev-3.13`, OCCT activé, au commit de cette note) :
 - ctest `-j8` : **1164/1164**, dont les 4 tests « fast math », les tests `doc_` et `gbs-occt_tests` ;
-- `tests_brep_full_round_chain_loops` : 12 cas, 907 assertions ; `tests_brep_full_round_sets` : 39
+- `tests_brep_full_round_chain_loops` : 12 cas, 1225 assertions ; `tests_brep_full_round_sets` : 39
   cas ; `tests_brep_full_round` : 69 cas, inchangés ;
 - pytest (`python -s -m pytest` sur `python/tests`, le module copié hors du dépôt) : **243 passés**.
 

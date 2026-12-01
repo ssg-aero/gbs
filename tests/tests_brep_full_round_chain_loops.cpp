@@ -9,6 +9,8 @@
 #include <gbs-brep/split.h>
 #include <gbs-brep/sweep.h>
 #include <gbs-brep/unify.h>
+#include <gbs-io/step/reader.h>
+#include <gbs-io/step/writer.h>
 
 #include <array>
 #include <cmath>
@@ -115,13 +117,36 @@ namespace
         return faces_where(m, r, [&](const point<T, 3> &p) { return p[2] > z - 1e-9 * (1. + std::abs(z)); });
     }
 
-    /// A closed mesh of r (every edge of its triangles used twice).
-    void expect_closed_mesh(const Model<T> &m, SolidId r)
+    /// A closed mesh of r (every edge of its triangles used twice); r written to STEP and read
+    /// back as one solid of as many faces, valid, of the same volume within 1e-6. The writer's
+    /// approx_tol and knot_tol with the size k of the part (absolute, 1e-5 and 1e-6 by default:
+    /// at the size 1e-3 the knot spans of the skins shorter than 1e-6 are removed, which takes
+    /// off a slab as thick as the breaks are apart).
+    void expect_closed_mesh(const Model<T> &m, SolidId r, T k = 1.)
     {
         const auto msh = mesh(m, ShapeId{r});
         INFO((msh ? std::string("meshed") : msh.error().message));
         REQUIRE(msh.has_value());
         CHECK_EQ(open_sides(*msh), 0u);
+        const std::array<ShapeId, 1> sh{ShapeId{r}};
+        step::StepWriteOptions so;
+        so.approx_tol = 1e-5 * k;
+        so.knot_tol = 1e-6 * k;
+        const auto st = step::write_step(m, sh, so);
+        REQUIRE(st.has_value());
+        Model<T> m2;
+        const auto rd = step::read_step(m2, st->first);
+        REQUIRE(rd.has_value());
+        std::size_t solids = 0, faces = 0;
+        T vol = 0.;
+        for (auto so : explore<SolidId>(m2, rd->root))
+        {
+            ++solids, faces += n_faces(m2, so), vol += volume(m2, so);
+            CHECK(check(m2, ShapeId{so}).ok());
+        }
+        CHECK_EQ(solids, 1u);
+        CHECK_EQ(faces, n_faces(m, r));
+        CHECK_LE(std::abs(vol - volume(m, r)), 1e-6 * std::abs(volume(m, r)));
     }
 
     EdgeId line(Model<T> &m, const point<T, 3> &a, const point<T, 3> &b)
@@ -692,6 +717,7 @@ TEST(tests_brep_full_round_chain_loops, stadium_breaks_near_one_another)
                 const T d = f * t / k, wider = stadium_taken() * std::pow(1. + d / Ws, 2.) * (1. + d / Ls);
                 CHECK_GE(taken, stadium_taken() - 10. * t / k);
                 CHECK_LE(taken, wider + 10. * t / k);
+                expect_closed_mesh(m, *res, k);
                 ++outcome[how];
                 MESSAGE(std::format("k {:g} tol {:g} delta {:g} tol: {}, turn {:.2g}, vertex gap {:.2g} tol, taken over the concentric wall by {:.2g}", k, t, f, how,
                                     kp.turn, kp.gap / o.tol, taken - stadium_taken()));
