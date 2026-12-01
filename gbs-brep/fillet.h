@@ -2239,12 +2239,13 @@ namespace gbs::brep
         {
             // (a curve on a skin read past its bounds, the iterates or the curves between them: no
             // crease, as where a point is not found; it used to escape as an internal error, PR 7b
-            // of stage 8)
+            // of stage 8; that error only, `OutOfBoundsEval`: any other, from the interpolation of
+            // the crease, escapes as before, code review of PR 7b)
             try
             {
                 return crease_curve_within(s1, t1, s2, t2, same, tol);
             }
-            catch (const std::domain_error &)
+            catch (const OutOfBoundsEval<T> &)
             {
                 return std::nullopt;
             }
@@ -2276,7 +2277,7 @@ namespace gbs::brep
                         }
                     });
                 }
-                catch (const std::domain_error &)
+                catch (const OutOfBoundsEval<T> &)
                 {
                     return std::nullopt;
                 }

@@ -1162,3 +1162,29 @@ TEST(tests_brep_full_round_chain_loops, breaks_apart_in_the_message)
         expect_valid(m, *x);
     }
 }
+
+namespace
+{
+    /// A plane whose points cannot be read: a read past its bounds (`OutOfBoundsEval`), or another domain error.
+    struct Unreadable : Plane<T>
+    {
+        bool bounds;
+        explicit Unreadable(bool b) : Plane<T>{ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-1., 1., -1., 1.}}, bounds{b} {}
+        auto value(T u, T, size_t = 0, size_t = 0) const -> point<T, 3> override
+        {
+            if (bounds)
+                throw OutOfBoundsEval<T>{u, {-1., 1.}};
+            throw std::domain_error("not a read past the bounds");
+        }
+    };
+}
+
+TEST(tests_brep_full_round_chain_loops, crease_curve_catches_reads_past_bounds_only)
+{
+    // the crease of two skins: a read past the bounds of a surface, no crease (PR 7b); another
+    // domain error (of the interpolation of the crease) escapes as before (it was taken for no
+    // crease, code review of PR 7b)
+    const std::shared_ptr<Surface<T, 3>> past = std::make_shared<Unreadable>(true), other = std::make_shared<Unreadable>(false);
+    CHECK_FALSE(fillet_detail::crease_curve<T>(past, 0., past, 0., false, 1e-7).has_value());
+    CHECK_THROWS_AS((void)fillet_detail::crease_curve<T>(other, 0., other, 0., false, 1e-7), std::domain_error);
+}
