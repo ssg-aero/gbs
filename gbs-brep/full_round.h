@@ -322,7 +322,22 @@ namespace gbs::brep
                                                 "a rounded end of several faces (not handled): unify them first (unify_faces); the faces that lie on "
                                                 "one surface then make one face, a rounded end if it is tangent to both sides",
                                                 std::move(faces));
-                    blend_detail::refuse<T>(op, "several faces at an end of the middle face (a rib ending in a prow: not handled)", {q.f[1]});
+                    // (not a rounded end: a flat end cut in faces, an end of two surfaces joined
+                    // smoothly, a prow; the faces named, unify_faces advised where it merges them,
+                    // tried on a copy, the fillet of the edges otherwise, PR 7b)
+                    detail::stop_point(o.stop, op);
+                    bool merges = false;
+                    {
+                        Model<T> trial = m;
+                        auto uses = trial.shell(sv.shells.front()).faces;
+                        if (unify_faces(trial, uses, o.tol).faces_merged > 0)
+                            merges = std::ranges::any_of(faces, [&](ShapeId x) { return std::get<FaceId>(x) != q.f[1] && !trial.alive(std::get<FaceId>(x)); });
+                    }
+                    blend_detail::refuse<T>(op,
+                                            std::format("several faces at an end of the middle face ({} faces, not a rounded end: not handled): {}", faces.size() - 1,
+                                                        merges ? "merge them first (unify_faces on the faces of the solid), then give the faces merged"
+                                                               : fillet_edges_instead),
+                                            std::move(faces));
                 }
             }
             // an end face tangent to both sides where they meet it at the end of M: a rounded end
@@ -574,7 +589,7 @@ namespace gbs::brep
          */
         template <std::floating_point T>
         auto setup(const Model<T> &m, SolidId s, std::span<const FaceId> faces1, std::span<const FaceId> middle, std::span<const FaceId> faces2,
-                   const FilletOptions<T> &o, const std::string &op) -> Setup<T>
+                   const FilletOptions<T> &o, const std::string &op, std::optional<bool> one_each = std::nullopt) -> Setup<T>
         {
             using fillet_detail::refuse;
             check_given(m, s, std::array<std::span<const FaceId>, 3>{faces1, middle, faces2}, o, op);
@@ -588,7 +603,7 @@ namespace gbs::brep
             if (q.f[0] == q.f[1] || q.f[1] == q.f[2])
                 refuse<T>(BuildErrc::InvalidId, op, "a face given both as a side and as the middle face", {q.f[1]});
             // (a side or the middle that goes on tangentially past its face: the faces to give, PR 7)
-            check_sets(m, sv, std::array<std::set<FaceId>, 3>{{{q.f[0]}, {q.f[1]}, {q.f[2]}}}, o, op, op == "full_round_geometry");
+            check_sets(m, sv, std::array<std::set<FaceId>, 3>{{{q.f[0]}, {q.f[1]}, {q.f[2]}}}, o, op, one_each.value_or(op == "full_round_geometry"));
             // one face on both sides (a blade of one patch, a U swept from one curve): its two
             // edges with the middle face, the guide the first of them
             q.one = q.f[0] == q.f[2];
@@ -4606,6 +4621,108 @@ namespace gbs::brep
             const auto q = full_round_detail::setup(m, s, std::span<const FaceId>{f1}, std::span<const FaceId>{fm}, std::span<const FaceId>{f2}, o, op);
             return full_round_detail::geometry(m, q, o, op);
         }));
+    }
+
+    /**
+     * @brief The geometry of the full round fillet of the sets of faces `faces1`, `middle` and
+     * `faces2` of the solid `s` (`fillet_full_round` on sets, PR 7 and 7b of stage 8): one
+     * `EdgeBlend` per piece, in the order of the chain (round a loop from the first vertex of the
+     * first edge of the guide), before the pieces on one primitive are merged. For each, `edge` is
+     * the edge of the guide (the edges of the middle with `faces1`) of the solid given, `t1` and
+     * `t2` its range on that edge. One face in each set: the one `EdgeBlend` of the overload of
+     * one face each. The model is not modified.
+     *
+     * Refused as `fillet_full_round`, a set given in part with the reason `PartialChain` and the
+     * faces to add named (`full_round_sets` completes the sets).
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto full_round_geometry(const Model<T> &m, SolidId s, std::span<const FaceId> faces1, std::span<const FaceId> middle,
+                                           std::span<const FaceId> faces2, const FilletOptions<T> &o = {}) -> BuildResult<std::vector<EdgeBlend<T>>>
+    {
+        const std::string op = "full_round_geometry";
+        auto distinct = [](std::span<const FaceId> fs) {
+            std::vector<FaceId> r;
+            for (auto f : fs)
+                if (!std::ranges::contains(r, f))
+                    r.push_back(f);
+            return r;
+        };
+        const auto d1 = distinct(faces1), dm = distinct(middle), d2 = distinct(faces2);
+        return full_round_detail::full_round_reason(fillet_detail::guarded(op, [&] {
+            std::vector<EdgeBlend<T>> gs;
+            if (d1.size() == 1 && dm.size() == 1 && d2.size() == 1)
+            {
+                const auto q = full_round_detail::setup(m, s, std::span<const FaceId>{d1}, std::span<const FaceId>{dm}, std::span<const FaceId>{d2}, o, op, false);
+                gs.push_back(full_round_detail::geometry(m, q, o, op));
+                return gs;
+            }
+            const auto c = full_round_detail::chain_setup(m, s, faces1, middle, faces2, o, op);
+            const auto ps = full_round_detail::pieces_of(m, s, c, o, op);
+            const blend_detail::SolidView<T> sv{m, s};
+            for (const auto &p : ps)
+            {
+                detail::stop_point(o.stop, op);
+                auto [q, r] = full_round_detail::piece_setup(m, s, sv, c, p, o, op);
+                auto g = full_round_detail::geometry<T>(m, q, o, op, nullptr, nullptr, &r);
+                g.edge = c.guide[p.i];
+                gs.push_back(std::move(g));
+            }
+            return gs;
+        }));
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto full_round_geometry(const Model<T> &m, SolidId s, const std::vector<FaceId> &faces1, const std::vector<FaceId> &middle,
+                                           const std::vector<FaceId> &faces2, const FilletOptions<T> &o = {}) -> BuildResult<std::vector<EdgeBlend<T>>>
+    {
+        return full_round_geometry(m, s, std::span<const FaceId>{faces1}, std::span<const FaceId>{middle}, std::span<const FaceId>{faces2}, o);
+    }
+
+    /**
+     * @brief The sets of faces of a full round completed from those given (PR 7b of stage 8): the
+     * faces joined tangentially to a set along the middle that its chain needs, added to it until
+     * none is missing, as the refusal `PartialChain` of `fillet_full_round` names them; in the
+     * order given, the faces added after. Not a propagation of tangency: the end faces of the
+     * middle (a rounded end, an end tangent to one side) are not added. For an interface, a
+     * "complete" action from one face of each set.
+     *
+     * Refused (`InvalidId`): a set empty, a face dead or not of the solid; `InvalidBounds`: the
+     * options (`fillet_full_round`). The model is not modified.
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto full_round_sets(const Model<T> &m, SolidId s, std::span<const FaceId> faces1, std::span<const FaceId> middle,
+                                       std::span<const FaceId> faces2, const FilletOptions<T> &o = {}) -> BuildResult<std::array<std::vector<FaceId>, 3>>
+    {
+        const std::string op = "full_round_sets";
+        return blend_detail::without_reason(fillet_detail::guarded(op, [&] {
+            const std::array<std::span<const FaceId>, 3> given{faces1, middle, faces2};
+            full_round_detail::check_given(m, s, given, o, op);
+            const blend_detail::SolidView<T> sv{m, s};
+            std::array<std::vector<FaceId>, 3> r;
+            std::array<std::set<FaceId>, 3> f;
+            for (std::size_t k = 0; k < 3; ++k)
+                for (auto g : given[k])
+                    if (f[k].insert(g).second)
+                        r[k].push_back(g);
+            // (until nothing is added: a face added may hold the next)
+            for (bool grew = true; grew;)
+            {
+                grew = false;
+                const auto add = full_round_detail::missing_faces(m, sv, f, o.angular_tol);
+                for (std::size_t k = 0; k < 3; ++k)
+                    for (auto g : add[k])
+                        if (f[k].insert(g).second)
+                            r[k].push_back(g), grew = true;
+            }
+            return r;
+        }));
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto full_round_sets(const Model<T> &m, SolidId s, const std::vector<FaceId> &faces1, const std::vector<FaceId> &middle,
+                                       const std::vector<FaceId> &faces2, const FilletOptions<T> &o = {}) -> BuildResult<std::array<std::vector<FaceId>, 3>>
+    {
+        return full_round_sets(m, s, std::span<const FaceId>{faces1}, std::span<const FaceId>{middle}, std::span<const FaceId>{faces2}, o);
     }
 
     /**

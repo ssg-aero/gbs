@@ -649,3 +649,178 @@ TEST(tests_brep_full_round_chain_loops, stadium_breaks_near_one_another)
         MESSAGE(how << ": " << n);
     fixture_tol = 1e-7;
 }
+
+TEST(tests_brep_full_round_chain_loops, geometry_of_sets)
+{
+    // full_round_geometry on sets: one EdgeBlend per piece, in the order of the chain, the model
+    // unchanged; the pieces of the stadium wall: two cylinders and two tori, each on its edge of
+    // the guide, its range that edge; one face each: the one of the overload of one face each
+    Model<T> m;
+    const auto w = stadium_wall(m);
+    const auto before = census(m);
+    const auto gs = full_round_geometry(m, w.solid, w.f1, w.mid, w.f2);
+    INFO((gs ? std::string("found") : gs.error().message));
+    REQUIRE(gs.has_value());
+    CHECK_EQ(census(m), before);
+    REQUIRE_EQ(gs->size(), 4u);
+    std::size_t cylinders = 0, tori = 0;
+    for (const auto &g : *gs)
+    {
+        REQUIRE(g.surface);
+        CHECK(g.exact);
+        cylinders += dynamic_cast<const CylindricalSurface<T> *>(g.surface.get()) != nullptr;
+        tori += dynamic_cast<const ToroidalSurface<T> *>(g.surface.get()) != nullptr;
+        const auto &ed = m.edge(g.edge);
+        CHECK(std::ranges::contains(explore<EdgeId>(m, ShapeId{w.mid.front()}), g.edge));
+        CHECK_LE(std::abs(std::min(g.t1, g.t2) - ed.u1), 1e-12);
+        CHECK_LE(std::abs(std::max(g.t1, g.t2) - ed.u2), 1e-12);
+    }
+    CHECK_EQ(cylinders, 2u);
+    CHECK_EQ(tori, 2u);
+    // (consecutive pieces joined: the end of one at the start of the next, round the loop)
+    for (std::size_t i = 0; i < gs->size(); ++i)
+    {
+        const auto &a = (*gs)[i], &b = (*gs)[(i + 1) % gs->size()];
+        const auto &ea = m.edge(a.edge), &eb = m.edge(b.edge);
+        const bool shared = ea.v1 == eb.v1 || ea.v1 == eb.v2 || ea.v2 == eb.v1 || ea.v2 == eb.v2;
+        CHECK(shared);
+    }
+    // (a set given in part: PartialChain, the faces to add named)
+    const auto part = full_round_geometry(m, w.solid, std::vector<FaceId>{w.f1.front()}, w.mid, w.f2);
+    REQUIRE_FALSE(part.has_value());
+    CHECK_EQ(part.error().reason, RefusalReason::PartialChain);
+    CHECK_EQ(to_add(part.error().message, "faces1").size(), 3u);
+    // (one face each: the EdgeBlend of the overload of one face each)
+    Model<T> m1;
+    const auto d = disc(m1, 1., 0.3, false);
+    const auto one = full_round_geometry(m1, d.solid, d.f1, d.mid, d.f2);
+    REQUIRE(one.has_value());
+    REQUIRE_EQ(one->size(), 1u);
+    const auto g1 = unwrap(full_round_geometry(m1, d.solid, d.f1.front(), d.mid.front(), d.f2.front()));
+    CHECK_EQ(one->front().edge, g1.edge);
+    CHECK(dynamic_cast<const ToroidalSurface<T> *>(one->front().surface.get()));
+}
+
+TEST(tests_brep_full_round_chain_loops, sets_completed)
+{
+    // full_round_sets: from a plane of each flank and the top of the stadium wall, the four
+    // faces of each flank, the given first; the full round of the sets completed built; the
+    // model unchanged; an end face not added (the rounded end of a rib)
+    Model<T> m;
+    const auto w = stadium_wall(m);
+    auto plane = [&](const std::vector<FaceId> &fs) {
+        for (auto f : fs)
+            if (dynamic_cast<const Plane<T> *>(m.face(f).surface.get()))
+                return std::vector<FaceId>{f};
+        return std::vector<FaceId>{};
+    };
+    const auto p1 = plane(w.f1), p2 = plane(w.f2);
+    const auto before = census(m);
+    const auto sets = full_round_sets(m, w.solid, p1, w.mid, p2);
+    REQUIRE(sets.has_value());
+    CHECK_EQ(census(m), before);
+    const auto &[f1, mid, f2] = *sets;
+    CHECK_EQ(f1.size(), 4u);
+    CHECK_EQ(mid.size(), 1u);
+    CHECK_EQ(f2.size(), 4u);
+    CHECK_EQ(f1.front(), p1.front());
+    CHECK_EQ(std::set<FaceId>(f1.begin(), f1.end()), std::set<FaceId>(w.f1.begin(), w.f1.end()));
+    CHECK_EQ(std::set<FaceId>(f2.begin(), f2.end()), std::set<FaceId>(w.f2.begin(), w.f2.end()));
+    const auto r = fillet_full_round(m, w.solid, f1, mid, f2);
+    REQUIRE(r.has_value());
+    expect_valid(m, *r);
+    // (complete already: the same)
+    const auto again = unwrap(full_round_sets(m, w.solid, f1, mid, f2));
+    CHECK_EQ(again[0], f1);
+    CHECK_EQ(again[2], f2);
+    // (a dead face: InvalidId)
+    const auto bad = full_round_sets(m, w.solid, std::vector<FaceId>{FaceId{}}, mid, f2);
+    REQUIRE_FALSE(bad.has_value());
+    CHECK_EQ(bad.error().code, BuildErrc::InvalidId);
+}
+
+namespace
+{
+    /// A rib 3 long along x, W wide, H high; its end at x = 3 cut along the vertical through y = 0 (`cut_end`).
+    constexpr T Wr = 0.5, Hr = 1.;
+
+    Sets rib(Model<T> &m, const std::vector<EdgeId> &outline)
+    {
+        Sets r{prism(m, outline, {}, Hr), {}, {}, {}};
+        r.f1 = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[1] + Wr / 2.) < 1e-12; });
+        r.f2 = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[1] - Wr / 2.) < 1e-12; });
+        r.mid = faces_where(m, r.solid, [](const point<T, 3> &p) { return std::abs(p[2] - Hr) < 1e-12; });
+        return r;
+    }
+
+    /// The face of s through p (its surface within 1e-7, p inside it).
+    FaceId face_near(const Model<T> &m, SolidId s, const point<T, 3> &p)
+    {
+        for (auto f : explore<FaceId>(m, ShapeId{s}))
+        {
+            const auto &srf = *m.face(f).surface;
+            const auto y = extrema_surf_pnt(srf, p, 1e-12, std::array<std::size_t, 2>{20, 20});
+            if (y[2] < 1e-7 && classify(m, f, point<T, 2>{y[0], y[1]}, 1e-7) == Location::In)
+                return f;
+        }
+        return FaceId{};
+    }
+
+    /// The face of s holding the middle of the segment pq, cut along it.
+    void cut(Model<T> &m, SolidId s, const point<T, 3> &p, const point<T, 3> &q)
+    {
+        const auto f = face_near(m, s, 0.5 * (p + q));
+        REQUIRE(f.valid());
+        const auto &srf = *m.face(f).surface;
+        const auto e = unwrap(make_edge(m, unwrap(make_vertex(m, p, fixture_tol)), unwrap(make_vertex(m, q, fixture_tol)), fixture_tol));
+        const auto &ed = m.edge(e);
+        const auto a = extrema_surf_pnt(srf, p, 1e-12, std::array<std::size_t, 2>{20, 20});
+        const auto b = extrema_surf_pnt(srf, q, 1e-12, std::array<std::size_t, 2>{20, 20});
+        (void)unwrap(split_face(m, f,
+                                std::vector<FaceCut<T>>{{e, std::make_shared<BSCurve<T, 2>>(points_vector<T, 2>{{a[0], a[1]}, {b[0], b[1]}},
+                                                                                            std::vector<T>{ed.u1, ed.u1, ed.u2, ed.u2}, 1)}},
+                                fixture_tol));
+    }
+}
+
+TEST(tests_brep_full_round_chain_loops, end_in_several_faces)
+{
+    // (E1 of the framing of PR 7b) an end of the middle in several faces that is not a rounded
+    // end: the faces named, with what to do, done, built. A flat end cut in two coplanar faces:
+    // unify_faces, which merges them; a prow (two planes in a V): the fillet of the edges
+    const T y = Wr / 2.;
+    {
+        Model<T> m;
+        auto w = rib(m, {line(m, {0., -y, 0.}, {3., -y, 0.}), line(m, {3., -y, 0.}, {3., y, 0.}), line(m, {3., y, 0.}, {0., y, 0.}), line(m, {0., y, 0.}, {0., -y, 0.})});
+        cut(m, w.solid, {3., 0., 0.}, {3., 0., Hr});
+        const auto ends = faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[0] - 3.) < 1e-12; });
+        REQUIRE_EQ(ends.size(), 2u);
+        const auto res = refused(m, w, "unify_faces");
+        CHECK_NE(res.error().message.find("several faces at an end"), std::string::npos);
+        for (auto f : ends)
+            CHECK(std::ranges::contains(res.error().shapes, ShapeId{f}));
+        auto uses = m.shell(m.solid(w.solid).outer).faces;
+        (void)unify_faces(m, uses, 1e-6);
+        w = Sets{w.solid,
+                 faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[1] + Wr / 2.) < 1e-12; }),
+                 faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[2] - Hr) < 1e-12; }),
+                 faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[1] - Wr / 2.) < 1e-12; })};
+        const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        CHECK_LT(std::abs(3. * Wr * Hr - volume(m, *r) - y * y * taken_over_r2 * 3.), 1e-8);
+    }
+    {
+        Model<T> m;
+        const auto w = rib(m, {line(m, {0., -y, 0.}, {2., -y, 0.}), line(m, {2., -y, 0.}, {2.4, 0., 0.}), line(m, {2.4, 0., 0.}, {2., y, 0.}), line(m, {2., y, 0.}, {0., y, 0.}),
+                               line(m, {0., y, 0.}, {0., -y, 0.})});
+        const auto res = refused(m, w, "several faces at an end");
+        CHECK_NE(res.error().message.find("fillet the edges of the middle with the sides instead"), std::string::npos);
+        CHECK_EQ(res.error().message.find("unify_faces"), std::string::npos);
+        const auto r = fillet_edges(m, w, 0.49 * y);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+    }
+}
