@@ -599,6 +599,26 @@ def verify():
     assert abs(volume(m, completed) - volume(m, looped)) < 1e-12
     # the sets of the L wall completed from a plane of each flank
     assert [set(x) for x in brep.full_round_sets(m, s, inner[:1], top, outer[-1:])] == [set(inner), set(top), set(outer)]
+    # full_round_sets checks the sets at once: a side with no edge with the middle, two faces of one flank
+    bottom = faces_where(m, s, lambda p: abs(p[2]) < 1e-12)
+    code, message, _ = refusal(brep.full_round_sets, m, s, bottom, top, outer[:1])
+    assert code == brep.BuildErrc.invalid_id and "no face of faces1 has an edge with the middle" in message, message
+    beside = [g for g in inner[1:] if set(brep.explore_edges(m, g)) & set(brep.explore_edges(m, inner[0]))]
+    code, message, _ = refusal(brep.full_round_sets, m, s, inner[:1], top, beside[:1])
+    assert code == brep.BuildErrc.invalid_id and "they are on one side" in message, message
+    # at a rounded end the sides are not completed; fillet_full_round says to give every face of each side
+    mr = brep.Model()
+    rs2, ri, rt, ro = l_wall(mr, rounded_end=True)
+    assert [len(x) for x in brep.full_round_sets(mr, rs2, ri[:1], rt, ro[:1])] == [1, 1, 1]
+    code, message, _ = refusal(brep.fillet_full_round, mr, rs2, ri[:1], rt, ro[:1])
+    assert "give every face of each side up to the end" in message and "unify_faces" not in message, message
+    assert brep.check(mr, brep.fillet_full_round(mr, rs2, ri, rt, ro)).ok()
+    # full_round_geometry with one face each: the same reason as with lists
+    try:
+        brep.full_round_geometry(m, s, inner[0], top[0], outer[0])
+        assert False
+    except brep.BRepError as e:
+        assert e.reason == brep.RefusalReason.partial_chain
     # full_round_geometry on sets: one EdgeBlend per piece, on the edges of the solid given, the model left as it is
     before = count()
     pieces = brep.full_round_geometry(m, ws, w_inner, w_top, w_outer)

@@ -1491,7 +1491,9 @@ The rim of a plate 4 by 2 and 0.2 thick with corners of radius 0.5, four planes 
 cylinders, gives a half cylinder on each side and a quarter of a torus at each corner, 10 faces,
 the volume taken off within 1e-10 of its closed form 0.047217753815. The end of a tube between the
 radii 0.6 and 0.9 whose inner flank is a closed cylinder and the outer two half cylinders gives one
-torus. A side closed along the
+torus. A flank closed by its seam on a closed B-spline (the prism of an ellipse) with the other
+flank in several faces is refused, saying so: fillet the edges of the middle, or give one face on
+each side, each meeting the middle along one closed edge (both build). A side closed along the
 middle by its seam, with the other side in faces, is taken first, in whichever order the sides are
 given: the loop starts at its seam. With both flanks closed cylinders and the top of the tube cut
 in two faces by two radial lines, the fillet is one torus too, in both orders of the sides, the
@@ -1515,11 +1517,13 @@ model is not modified; the search took 5e-5 s on the stadium wall.
 ```
 
 It is not a propagation of tangency: the faces at the ends of the middle are not added, a rounded
-end included. It does not check the sets either: a set with no edge with the middle, or a face
-given both as a side and as the middle, is returned as given, and `fillet_full_round` then refuses
-it (`invalid_id`). An empty set is refused (`invalid_id`). On a wall that ends on a rounded end,
-the sets are returned as given, and `fillet_full_round` refuses them as a rounded end of several
-faces: give the sides whole there (see [Limits](#limits)).
+end included. It checks the sets at once, refusing with `invalid_id`: an empty set, a face in two
+sets, a side with no edge with the middle given (the bottom of a wall given as `faces1`), a face of
+`faces1` joined tangentially to a face of `faces2` along an edge that ends on the middle (two faces
+of one flank; `fillet_full_round` refuses them the same way). On a wall that ends on a rounded
+end, the sides are not completed up to it: the sets are returned as given, and `fillet_full_round`
+refuses them, naming the faces at that end and saying to give every face of each side; given so,
+the solid is built (see [Limits](#limits)).
 
 `full_round_geometry` takes the sets as lists too and returns a list of `EdgeBlend`, one per piece
 in the order of the chain, before the pieces on one primitive are merged (round a loop, from the
@@ -1535,7 +1539,7 @@ the middle and `faces1`, `t1` and `t2` its range on it. The model is not modifie
 A set given in part is refused there as by `fillet_full_round` (`partial_chain`). Given one face
 each (`full_round_geometry(model, solid, face1, middle, face2)`), on a chain it is refused, its
 message saying to give the sets as lists and naming the faces they would need; that refusal has
-the reason `unspecified`.
+the reason `partial_chain` too.
 
 **Refused**, the model left as it was, each message saying what to do:
 
@@ -1550,7 +1554,9 @@ the reason `unspecified`.
 - an end of the chain in several faces, as for one face: a rounded end in several faces,
   `unify_faces` first; another end in several faces (an end cut in two faces of one plane), the
   faces named, `merge them first (unify_faces on the faces of the solid), then give the faces
-  merged`; followed, built (`unify_faces` gives new faces: find the sets again on the solid);
+  merged (new faces: find them on the solid)`; followed, built; faces at an end tangent to a side
+  that are not one rounded end (sets that stop before a rounded end), the faces named: give every
+  face of each side up to the end;
 - a face of a side along the middle that holds no contact (a band narrower than the ball), or a
   face of a side holding a contact without reaching the middle (the contact passing onto it and
   back): the faces named, merge them with the faces of the side next to them (`unify_faces`, faces

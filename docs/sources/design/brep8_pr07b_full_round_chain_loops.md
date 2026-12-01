@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-chain-loops` (sur master 3fde350) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3, § 7 (ligne 7b) ; PR 7 : [brep8_pr07_full_round_face_sets.md](brep8_pr07_full_round_face_sets.md) ; cadrage validé le 1ᵉʳ déc. 2026 (scénario et dix décisions, § 9) |
 | Fichiers | `gbs-brep/full_round.h` (`Chain::loop`, `Chain::swapped`, `chain_setup`, `check_sets`, `setup`, `end_faces`, `piece_setup`, `reduce`, `merge_primitives`, `chain_round` ; `full_round_geometry` à listes et `full_round_sets`, publiques ; `round_a_loop` et `refuse_loop` retirées), `gbs-brep/fillet.h` (`crease_curve`), `tests/tests_brep_full_round_chain_loops.cpp` (nouveau), `tests/tests_brep_full_round_sets.cpp` (deux attentes de refus devenues des constructions ou des refus ordinaires), `python/gbsBindBrepOps.cpp`, `python/tests/test_brep_ops.py`, `docs/sources/brep/reference/python_themes.py` et `python.md` (le nom ajouté), `docs/sources/examples/gbs_examples.py` (galerie), `docs/sources/design/brep_palier8_face_blends.md` (statut, plan, bilan), `docs/sources/brep/limits.md`, `News.md`, cette note |
-| Statut | Implémentée ; relecture à faire ; § 10 à valider |
+| Statut | Implémentée ; relecture de 7211d8a et rapport d'usage traités (§ 11) ; § 10 et § 12 à valider |
 
 ## 1. Objectif
 
@@ -62,7 +62,12 @@ reste où elle est : c'est la décision 3, la couture est une cassure du chemin 
 `SeamMove`. Quand le flanc fermé est donné en second, les côtés sont **permutés** (`Chain::swapped`) :
 le flanc fermé devient le premier, et la couture est le départ (§ 3). Deux côtés fermés le long du
 milieu avec des ensembles sont refusés (le conseil : une face chacun, sinon le congé des arêtes) ; ce
-cas n'est pas atteint par les pièces, une telle face du milieu étant d'une seule face.
+refus est atteint par un flanc de révolution en deux bandes (une face fermée par sa couture le long
+du milieu, une autre en dessous), et le conseil suivi construit (§ 11). Le flanc fermé doit être une
+primitive (un cylindre) : sur une B-spline fermée non périodique (le prisme d'une ellipse), le contact
+d'un morceau est lu au-delà de ses bouts, donc à travers la couture, où la surface n'a pas de
+paramètres ; c'est refusé dès la mise en place, avec le conseil du congé des arêtes (une face de
+chaque côté, chacune le long d'une arête fermée, construit par la PR 5).
 
 ### 2.4 Congé, fusion et contrôles
 
@@ -79,7 +84,9 @@ La paroi en stade au chant décalé de 0,05 (arcs extérieurs non concentriques)
 interne : « Surface U eval 1.0124 out of bounds ». `crease_curve` (`fillet.h`, palier 4), qui cherche
 la courbe où deux congés d'une chaîne se rencontrent, lisait une peau B-spline hors de ses bornes
 (un itéré de Gauss-Newton, ou les courbes interpolées entre les points). Une lecture hors bornes
-compte désormais comme un point non trouvé : pas de pli. La jonction est alors refusée par le
+compte désormais comme un point non trouvé : pas de pli ; seule l'erreur de lecture hors bornes
+(`OutOfBoundsEval`) est prise, toute autre erreur de domaine (de l'interpolation du pli) sort comme
+avant (§ 11). La jonction est alors refusée par le
 message existant (« lower tol under 1e-08 … »), et le conseil, suivi, construit (§ 6). Ce n'est pas
 un nouveau traitement des cassures proches : le refus et son conseil sont ceux de la PR 7.
 
@@ -137,7 +144,11 @@ Le modèle est inchangé après chaque refus. Chaque conseil est suivi dans un t
 | jonction de deux congés qui ne se rencontrent pas à `tol` (stade au chant décalé de 0,05 et 0,1, `tol` 10⁻⁷) | `NonGeneric` | `tol` abaissé comme dit (10⁻⁸) : construit, G1, 17 faces |
 | un bout plat coupé en deux faces coplanaires (E1) | `NonGeneric` | `unify_faces` sur les faces du solide : construit, volume de la forme fermée à 10⁻⁸ |
 | une proue (deux plans en V au bout) | `NonGeneric` | congé des arêtes du dessus à 0,49 de la demi-largeur : construit |
-| deux côtés fermés le long du milieu avec des ensembles | `NonGeneric` | non atteint par une pièce |
+| deux côtés fermés le long du milieu avec des ensembles | `NonGeneric` | atteint par un flanc de révolution en deux bandes ; une face de chaque côté : construit |
+| un côté fermé sur une B-spline fermée (prisme d'une ellipse), l'autre en faces | `NonGeneric` | congé des arêtes : construit ; une face de chaque côté : construit |
+| ensembles arrêtés avant un bout arrondi | `NonGeneric` | toutes les faces de chaque côté : construit |
+| une face de `faces1` et une de `faces2` sur un même flanc | `InvalidId` (aussi par `full_round_sets`) | — (erreur de saisie) |
+| ce que le congé a fait ne passe pas `check` (filet de sécurité) | `NonGeneric` | congé des arêtes : construit (anneau aux cassures à 10⁻⁵ rad, défaut d'avant le correctif) |
 | arêtes de M avec un côté en boucle, avec l'autre non | `NonGeneric` | non atteint par une pièce |
 
 ## 5. Ce qui change pour un appelant
@@ -190,7 +201,14 @@ ces options ; le défaut de l'écrivain n'est pas traité ici.
 Aux options par défaut (`tol` 10⁻⁶), le stade au chant décalé de 0,05 et de 0,1 construit d'emblée
 (17 faces, `check` vrai) ; le refus du tableau est celui de `tol` 10⁻⁷.
 
-**Comptes** (build Release, env `dev-3.13`, OCCT activé, au commit de cette note) :
+**Comptes après la relecture** (§ 11 ; build Release, env `dev-3.13`, OCCT activé) :
+- `tests_brep_full_round_chain_loops` : 20 cas, 1349 assertions ; `tests_brep_full_round_sets` : 41
+  cas ; `tests_brep_full_round` : 69 cas ;
+- ctest `-j8` : **1175/1175** ; pytest : **243 passés** ;
+- balayage du stade au chant décalé (30 cas) : inchangé, 15 construits d'emblée, 15 après `tol`
+  abaissé ; aucun refus nouveau.
+
+**Comptes** (build Release, env `dev-3.13`, OCCT activé, au commit 7211d8a) :
 - ctest `-j8` : **1164/1164**, dont les 4 tests « fast math », les tests `doc_` et `gbs-occt_tests` ;
 - `tests_brep_full_round_chain_loops` : 12 cas, 1225 assertions ; `tests_brep_full_round_sets` : 39
   cas ; `tests_brep_full_round` : 69 cas, inchangés ;
@@ -203,7 +221,9 @@ Aucun avertissement de compilation nouveau (seul reste celui de `strip` sur le m
 ## 7. Invariants
 
 Garantis par les tests :
-- résultat `check` sans défaut, maillage fermé sur toutes les pièces en boucle ;
+- résultat `check` sans défaut, maillage fermé sur toutes les pièces en boucle ; et, par
+  construction, aucun résultat de `fillet_full_round` dont les faces faites ou leurs voisines ont un
+  défaut que `check` voit (`made_faults`, § 11) ;
 - congés G1 sous `angular_tol` à leurs jonctions, jonction de fermeture comprise ;
 - modèle inchangé après un refus ou un arrêt ;
 - `full_round_geometry` et `full_round_sets` ne modifient pas le modèle.
@@ -211,7 +231,10 @@ Garantis par les tests :
 Non garantis :
 - la couture d'un côté fermé qui n'est pas le premier est déplacée au départ de la boucle par la
   permutation des côtés ; avec deux côtés fermés et des ensembles, refusé ;
-- le volume des pièces sans forme fermée (stade au chant décalé) n'est qu'encadré.
+- le volume des pièces sans forme fermée (stade au chant décalé) n'est qu'encadré ;
+- le nombre de tores fondus autour d'une boucle quand des cassures des deux ensembles sont proches
+  (quelques `tol` à quelques centaines de `tol`) : il varie avec `tol`, sans monotonie (§ 11, E) ;
+  le solide reste valide et son volume celui de la forme fermée.
 
 ## 8. Estimation
 
@@ -260,3 +283,42 @@ la marche des morceaux et la réduction ; les quatre endroits du cadrage (§ 3.1
 2. **`crease_curve` : une lecture hors des bornes d'une peau compte comme un point non trouvé**
    (palier 4, `fillet.h`). Cela change une exception interne en refus propre sur les chaînes de
    congés d'arêtes aussi. *Recommandé : oui.*
+
+## 11. Relecture de 7211d8a et rapport d'usage
+
+Chaque constat a son test ; « échoue avant » : vérifié en annulant le correctif (A), ou par
+construction (le message, la raison ou le code attendus n'existaient pas avant ; sorties de la
+relecture et du rapport d'usage à l'appui).
+
+| # | Constat | Cause | Correctif | Test |
+|---|---|---|---|---|
+| A | Anneau 3/1/3, cassures décalées de 10⁻⁵ rad, `tol` 2,97·10⁻⁸ (conseil suivi) : construit, `check` faux (`same_parameter_violated`, 4·10⁻⁶ ≈ 130 `tol`, arêtes 85, 93, 94) | `merge_faces` (`unify.h`, master) : en fondant le tore du morceau 3 dans celui des morceaux 0 à 2, la face fondue dépassait de 5·10⁻⁶ rad la fenêtre du paramètre périodique ; sous 1·10⁻⁶ de la période (6,3·10⁻⁶ rad), la fenêtre était gardée, la pcourbe lue tronquée par `value_onto_bounds`. **Défaut de master** : il existe sur une chaîne ouverte de la PR 7 (arc de paroi de −1 à 5,5 rad, 3 cassures décalées de 10⁻⁵ rad, `tol` 5·10⁻⁸ : 14 faces, `check` faux) ; la fusion de fermeture n'y est pour rien | la fenêtre est déplacée pour tout dépassement quand la face tient dans une période ; et `made_faults` : les contrôles de `check` (ses tolérances) sur les faces faites et leurs voisines, refus « fails check … fillet the edges » sinon (coût : `check` du résultat entier = 5,9 % du congé sur le mur en L, 4,6 % sur le stade ; `made_faults` en fait moins) | `fillets_merged_within_their_window` (anneau à 10⁻⁵ et 1,5·10⁻⁵ rad, arc ouvert ; sans le correctif : refus par le filet, le test échoue) ; `made_faults_seen` (pcourbe faussée vue) |
+| B | Bout de tube au flanc fermé B-spline (prisme d'ellipse), autre flanc en 3 faces : 8/8 refusés « the loop not starting there » (faux), sans conseil | le contact d'un morceau est lu au-delà de ses bouts (−0,27 à 0,57 en u pour un morceau de 0 à 0,33) ; sur une B-spline non périodique la couture n'a rien au-delà ; le rogner aux bornes du morceau ne suffit pas (le contact est lu ensuite hors de la courbe rognée) : hors des 45 minutes | refus dès `chain_setup`, message juste, conseil du congé des arêtes ; la note (§ 1, § 2.3) et `limits.md` disent « sur un cylindre » | `tube_end_on_a_closed_bspline` : refusé dans les deux ordres, modèle inchangé, congé des arêtes construit ; une face de chaque côté construit |
+| C1 | `full_round_sets` devant un bout arrondi : 1/1/1, puis refus « rounded end of several faces: unify_faces » (impossible) | `missing_faces` : la propagation tangente d'un flanc traverse le bout arrondi jusqu'à l'autre flanc ; aucune face n'est alors ajoutée. Corriger la complétion demande de reconnaître le bout arrondi avant les flancs : non fait | le refus dit la vraie cause : `unify_faces` essayé sur une copie ; s'il ne fond pas les faces du bout en une, « not one rounded end … give every face of each side up to the end » | `rounded_end_given_in_part` ; exemple de la doc (`verify`) |
+| C2 | `full_round_sets` ne contrôle pas ses entrées (fond donné en flanc, même face dans deux ensembles, deux faces d'un flanc) ; `fillet_full_round` répond ensuite « middle face with holes: split it » | rien n'était contrôlé avant la complétion | **choix : refus dans `full_round_sets`**, `InvalidId`, message propre à chaque cas ; et `fillet_full_round` refuse deux faces d'un flanc de même (`check_sets`, après le refus du bout arrondi donné dans un ensemble) | `sets_checked_before_completed` (4 cas + `fillet_full_round`), Python, exemple |
+| D1 | Distance « breaks … apart » fausse en boucle (1,04 pour 6·10⁻⁶) | la mesure était le plus court morceau ; des cassures à moins de quelques `tol` d'une jonction ne font pas de morceau | la cassure de l'autre côté la plus proche de chaque jonction, son écart le long du guide, compté entre `tol` et 200 `tol` | `breaks_apart_in_the_message` (9·10⁻⁶ et 6·10⁻⁶ selon l'ordre ; conseil suivi : construit) |
+| D2 | `full_round_geometry` à une face : raison `unspecified`, `partial_chain` en listes | le refus à une face passait par `without_reason` | même raison, `PartialChain` (le type ne change pas ; aucun test existant ne vérifiait `unspecified`) | `geometry_of_one_face_each`, Python |
+| D3 | Refus « deux côtés fermés avec des ensembles » annoncé, jamais atteint | — | atteint : flanc de révolution en deux bandes ; docstring précisée | `both_sides_closed_with_sets` |
+| D4 | « then give the faces merged » ne dit pas que les identifiants changent | — | « (new faces: find them on the solid) » | messages vérifiés par les tests de refus existants |
+| E | Nombre de tores fondus variable avec `tol` | les congés diffèrent réellement (les cassures à moins de `tol` sont une seule place, au-delà un morceau à part) et `merge_faces` refuse certaines fusions de morceaux de 10⁻⁵ rad (relevé : la fusion 32 + 28 refusée ; cause exacte non isolée, ses comparaisons de paramètres sont à 100 × 10⁻⁶ de la période) : pas de nouvelle tolérance (décision 10) | dit dans la note (§ 7) et `limits.md` | volume de la forme fermée vérifié quel que soit le nombre de tores (`fillets_merged_within_their_window`) |
+| F | `crease_curve` prend toute `std::domain_error` | — | `OutOfBoundsEval<T>` seulement. Effet sur le palier 4 : instrumenté, aucun test de `tests_brep_fillet`, `blend_sections`, `face_blends`, `full_round`, `full_round_sets` n'atteint la prise (0 fois) ; un seul cas l'atteint, le stade au chant décalé de cette PR | `crease_curve_catches_reads_past_bounds_only` (une autre erreur de domaine sort) |
+| G1 | Bloc de fermeture recopié dans `merge_primitives` | — | une lambda `merge` commune | tests de fusion existants (disque, tube, stade) |
+| G2 | `reduce` suppose une suite de morceaux par face | une face rencontre le milieu en une seule suite d'arêtes (refusé avant sinon) | garde : plus d'un trou dans l'ordre des morceaux, refus « edges apart » ; non atteint (le refus précédent le couvre) | aucun (pas de pièce qui l'atteigne) |
+| G3 | Départ au plus petit `EdgeId` | convention | documenté (§ 2.1, guide) ; non changé | — |
+| H | Non couvert : plaque à coins arrondis en balayage court, milieu coupé en travers du guide dans une boucle | — | tests ajoutés | `plate_rim_at_three_scales` (10 faces, valide, maillage fermé aux échelles 10⁻³, 1, 10³ ; volume ôté à 8·10⁻¹² du volume donné à 1 et 10³, **3,8·10⁻⁹ à 10⁻³**, cause non cherchée, borne du test 10⁻⁸) ; `stadium_top_cut_across_an_arc` (dessus coupé en travers des deux arcs : 13 faces, 2 tores, même volume à 10⁻⁹) |
+
+## 12. Points à valider (regroupés)
+
+1. Côtés permutés quand seul le second est fermé (§ 10.1). *Recommandé : oui.*
+2. `crease_curve` : une lecture hors bornes compte comme un point non trouvé, et elle seule
+   (§ 10.2, § 11 F). *Recommandé : oui.*
+3. **`merge_faces` déplace la fenêtre d'un paramètre périodique pour tout dépassement** (`unify.h`,
+   commun à `unify_faces`) : corrige un défaut de master. *Recommandé : oui.*
+4. **Filet `made_faults` à la fin de `fillet_full_round`** (chaînes et une face de chaque), refus
+   avec le conseil du congé des arêtes, environ 5 % du temps. *Recommandé : oui.*
+5. **Bout de tube sur B-spline fermée avec l'autre flanc en faces : refusé** (plutôt que construit,
+   au-delà des 45 minutes). *Recommandé : oui, à reprendre avec la PR 7c.*
+6. **`full_round_sets` refuse ses entrées fausses** (`InvalidId`) plutôt que de les rendre telles
+   quelles. *Recommandé : oui.*
+7. **La complétion devant un bout arrondi reste à faire** ; le refus qui suit dit quoi faire.
+   *Recommandé : oui, à reprendre avec la PR 7c.*
