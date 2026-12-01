@@ -875,3 +875,36 @@ TEST(tests_brep_full_round_chain_loops, end_in_several_faces)
         expect_valid(m, *r);
     }
 }
+
+TEST(tests_brep_full_round_chain_loops, stopped)
+{
+    // the stop of a full round round a loop: asked before it starts, at its first stop point,
+    // halfway and at its last, Cancelled, the model as it was; not asked, built
+    Model<T> m;
+    const auto w = stadium_wall(m);
+    const auto before = census(m);
+    std::size_t calls = 0;
+    FilletOptions<T> o;
+    o.stop = [&] {
+        ++calls;
+        return false;
+    };
+    REQUIRE(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, o).has_value());
+    REQUIRE_GT(calls, 2u);
+    MESSAGE("stadium wall: " << calls << " stop points");
+    Model<T> m2;
+    const auto w2 = stadium_wall(m2);
+    const auto before2 = census(m2);
+    for (const std::size_t k : {std::size_t{1}, calls / 2, calls})
+    {
+        INFO("stopped from the stop point " << k);
+        std::size_t c = 0;
+        FilletOptions<T> os;
+        os.stop = [&] { return ++c >= k; };
+        const auto r = fillet_full_round(m2, w2.solid, w2.f1, w2.mid, w2.f2, os);
+        REQUIRE_FALSE(r.has_value());
+        CHECK_EQ(r.error().code, BuildErrc::Cancelled);
+        CHECK_EQ(census(m2), before2);
+    }
+    (void)before;
+}
