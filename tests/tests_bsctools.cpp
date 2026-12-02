@@ -45,6 +45,63 @@ TEST(tests_bsctools, trim)
 
 }
 
+// A cut within knot_eps of a knot is made at that knot; on the knot at the other end of the curve, it left
+// p + 1 knots and no pole, without an error (issue #272). Such a trim is refused, and the curve kept.
+TEST(tests_bsctools, trim_empty_interval_refused)
+{
+    const size_t p = 3;
+    const std::vector<double> knots{0., 0., 0., 0., 0.2, 0.4, 0.6, 0.8, 1., 1., 1., 1.};
+    std::vector<std::array<double, 2>> poles;
+    for (int i = 0; i < 8; ++i)
+        poles.push_back({double(i), double(i % 2)});
+    const double tiny = 4 * std::numeric_limits<double>::epsilon(); // well below knot_eps
+    ASSERT_LT(tiny, gbs::knot_eps<double>);
+
+    {
+        auto k = knots;
+        auto q = poles;
+        ASSERT_THROW(gbs::trim_end(p, k, q, tiny), std::invalid_argument);
+        ASSERT_THROW(gbs::trim_end(p, k, q, 0.), std::invalid_argument);
+        ASSERT_THROW(gbs::trim_end(p, k, q, -0.1), std::invalid_argument);
+        ASSERT_THROW(gbs::trim_begin(p, k, q, 1. - tiny), std::invalid_argument);
+        ASSERT_THROW(gbs::trim_begin(p, k, q, 1.), std::invalid_argument);
+        ASSERT_THROW(gbs::trim_begin(p, k, q, 1.1), std::invalid_argument);
+        ASSERT_EQ(k, knots);
+        ASSERT_EQ(q, poles);
+    }
+
+    // the curve: knots, poles and bounds as before a refused trim
+    const gbs::BSCurve<double, 2> ref{poles, knots, p};
+    for (const auto [u1, u2] : {std::pair{0., tiny},       // at the first knot
+                                std::pair{1. - tiny, 1.},  // at the last one
+                                std::pair{0.4, 0.4},       // on an inner knot
+                                std::pair{0.3, 0.3},       // between two knots
+                                std::pair{0.3, 0.3 + tiny},
+                                std::pair{0.4 - tiny, 0.4 + tiny},
+                                std::pair{-1., -0.5},      // off the curve
+                                std::pair{1.5, 2.}})
+    {
+        auto c = ref;
+        ASSERT_THROW(c.trim(u1, u2), std::invalid_argument);
+        ASSERT_EQ(c.knotsFlats(), knots);
+        ASSERT_EQ(c.poles(), poles);
+        ASSERT_EQ(c.bounds(), ref.bounds());
+    }
+
+    // the shortest pieces kept: a little over knot_eps, at an end and inside
+    for (const auto [u1, u2] : {std::pair{0., 4 * gbs::knot_eps<double>},
+                                std::pair{1. - 4 * gbs::knot_eps<double>, 1.},
+                                std::pair{0.3, 0.3 + 4 * gbs::knot_eps<double>}})
+    {
+        auto c = ref;
+        c.trim(u1, u2);
+        ASSERT_EQ(c.poles().size(), p + 1);
+        ASSERT_EQ(c.knotsFlats().size(), 2 * (p + 1));
+        ASSERT_LT(gbs::distance(c.begin(), ref(u1)), 1e-12);
+        ASSERT_LT(gbs::distance(c.end(), ref(u2)), 1e-12);
+    }
+}
+
 TEST(tests_bsctools, unify_curves)
 {
 

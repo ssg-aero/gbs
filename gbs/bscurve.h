@@ -622,16 +622,19 @@ namespace gbs
         /**
          * @brief Permanently trim curve between u1 and u2 by inserting knots and dropping useless ones
          * 
+         * @throw std::invalid_argument (permanently only) when [u1, u2] is shorter than knot_eps once its ends
+         * are snapped onto the knots: the curve is left unchanged
+         * 
          * @param u1 
          * @param u2 
          */
         auto trim(T u1, T u2, bool permanently=true) -> void
         {
-            m_bounds = {u1,u2};
             if (permanently)
             {
-                gbs::trim(m_deg, m_knotsFlats, m_poles, u1, u2);
+                gbs::trim(m_deg, m_knotsFlats, m_poles, u1, u2); // throws on an empty interval: the bounds after it
             }
+            m_bounds = {u1,u2};
         }
         /**
          * @brief Change parametrization to fit between k1 and k2

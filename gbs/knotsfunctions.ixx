@@ -1193,12 +1193,16 @@ GBS_MODULE_EXPORT namespace gbs
      * @param knots_flats 
      * @param poles 
      * @param u 
+     * @throw std::invalid_argument when the cut is within knot_eps of the last knot or past it (nothing left)
      */
     template <typename T, size_t dim>
     auto trim_begin(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u) -> void
     {
         if(u-knots_flats.front()<knot_eps<T>) return;
         u = snap_to_knot(knots_flats, u);
+        // the cut on the last knot (snapped onto it, or past it): no span left, the piece would have no pole (#272)
+        if (knots_flats.back() - u < knot_eps<T>)
+            throw std::invalid_argument("trim_begin: the cut is on the last knot, nothing is left of the curve");
 
         insert_knots(u, p, p, knots_flats, poles);
 
@@ -1221,12 +1225,16 @@ GBS_MODULE_EXPORT namespace gbs
      * @param knots_flats 
      * @param poles 
      * @param u 
+     * @throw std::invalid_argument when the cut is within knot_eps of the first knot or before it (nothing left)
      */
     template <typename T, size_t dim>
     auto trim_end(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u) -> void
     {
         if(knots_flats.back()-u<knot_eps<T>) return;
         u = snap_to_knot(knots_flats, u);
+        // the cut on the first knot (snapped onto it, or before it): no span left, the piece would have no pole (#272)
+        if (u - knots_flats.front() < knot_eps<T>)
+            throw std::invalid_argument("trim_end: the cut is on the first knot, nothing is left of the curve");
 
         insert_knots(u, p, p, knots_flats, poles);
 
@@ -1247,12 +1255,22 @@ GBS_MODULE_EXPORT namespace gbs
      * @param poles 
      * @param u1 
      * @param u2 
+     * @throw std::invalid_argument when the interval, its ends snapped onto the knots within knot_eps and
+     * clamped to the curve, is shorter than knot_eps; knots_flats and poles are then left unchanged
      */
     template <typename T, size_t dim>
     auto trim(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u1, T u2) -> void
     {
-        trim_begin<T,dim>(p,knots_flats,poles,fmin(u1,u2));
-        trim_end<T,dim>(p,knots_flats,poles,fmax(u1,u2));
+        const T lo = fmin(u1, u2), hi = fmax(u1, u2);
+        // Refused before the first cut, so that the curve is left as it was: an interval shorter than
+        // knot_eps once its ends are snapped has no span, and its piece would have no pole (#272).
+        // a, b: where trim_begin and trim_end cut; hi - a: trim_end snaps hi onto a, a knot after trim_begin.
+        const T a = lo - knots_flats.front() < knot_eps<T> ? knots_flats.front() : snap_to_knot(knots_flats, lo);
+        const T b = knots_flats.back() - hi < knot_eps<T> ? knots_flats.back() : snap_to_knot(knots_flats, hi);
+        if (hi - a < knot_eps<T> || b - a < knot_eps<T>)
+            throw std::invalid_argument("trim: the interval is shorter than knot_eps, nothing is left of the curve");
+        trim_begin<T,dim>(p,knots_flats,poles,lo);
+        trim_end<T,dim>(p,knots_flats,poles,hi);
     }
 /**
  * Inserts a value into a sorted vector in an ordered and unique manner, with an optional tolerance for equality checking.
