@@ -5,7 +5,7 @@
 | PR | branche `feat/brep-full-round-chain-loops` (sur master 3fde350) |
 | Document de référence | [brep_palier8_face_blends.md](brep_palier8_face_blends.md), § 3, § 7 (ligne 7b) ; PR 7 : [brep8_pr07_full_round_face_sets.md](brep8_pr07_full_round_face_sets.md) ; cadrage validé le 1ᵉʳ déc. 2026 (scénario et dix décisions, § 9) |
 | Fichiers | `gbs-brep/full_round.h` (`Chain::loop`, `Chain::swapped`, `chain_setup`, `check_sets`, `setup`, `end_faces`, `piece_setup`, `reduce`, `merge_primitives`, `chain_round` ; `full_round_geometry` à listes et `full_round_sets`, publiques ; `round_a_loop` et `refuse_loop` retirées), `gbs-brep/fillet.h` (`crease_curve`), `gbs-brep/unify.h` (`merge_faces`), `tests/tests_brep_full_round_chain_loops.cpp` (nouveau), `tests/tests_brep_full_round_sets.cpp` (deux attentes de refus devenues des constructions ou des refus ordinaires), `tests/tests_brep_full_round.cpp` (une attente du bout en D, § 12), `python/gbsBindBrepOps.cpp`, `python/tests/test_brep_ops.py`, `docs/sources/brep/reference/python_themes.py` et `python.md` (le nom ajouté), `docs/sources/examples/gbs_examples.py` (galerie), `docs/sources/design/brep_palier8_face_blends.md` (statut, plan, bilan), `docs/sources/brep/limits.md`, `News.md`, cette note |
-| Statut | Implémentée ; relecture de 7211d8a et rapport d'usage traités (§ 11) ; seconde relecture (c6a2281) traitée (§ 12) ; points à valider : § 14 |
+| Statut | Implémentée ; relecture de 7211d8a et rapport d'usage traités (§ 11) ; seconde relecture (c6a2281) traitée (§ 12) ; points validés le 2 déc. 2026 (§ 14) |
 
 ## 1. Objectif
 
@@ -299,9 +299,9 @@ la marche des morceaux et la réduction ; les quatre endroits du cadrage (§ 3.1
     **Fait** ; le correctif de `crease_curve` change une exception interne en « pas de pli », ce
     qui ramène au refus existant (§ 2.5).
 
-## 10. Points à valider
+## 10. Points validés
 
-Repris, avec ceux des relectures, au § 14 (points 1 et 2).
+Repris et validés, avec ceux des relectures, au § 14 (points 1 et 2).
 
 ## 11. Relecture de 7211d8a et rapport d'usage
 
@@ -374,30 +374,30 @@ faces planes bordées d'arcs (pcourbes des arcs) ou de `signed_volume` à petite
 plus loin dans les quinze minutes. La borne du test (10⁻⁸ du volume donné) est juste et n'a pas été
 élargie ; seul son commentaire dit maintenant la cause.
 
-## 14. Points à valider (regroupés)
+## 14. Points validés (2 déc. 2026)
 
-Les dix décisions du cadrage (§ 9) sont validées ; ne restent que ces points, chacun répondable
-par oui ou non.
+Les dix décisions du cadrage (§ 9) sont validées ; les sept points ci-dessous le sont aussi,
+chacun par « oui », le 2 déc. 2026.
 
 1. **Côtés permutés quand seul le second est fermé le long du milieu** : le bout de tube
    donné dans l'un ou l'autre ordre construit ; `full_round_geometry` rend alors des `EdgeBlend` sur
-   les arêtes de M avec `faces2`. *Recommandé : oui.*
+   les arêtes de M avec `faces2`. *Validé : oui.*
 2. **`crease_curve` : une lecture hors des bornes d'une peau (`OutOfBoundsEval`), et elle seule,
-   compte comme « pas de pli »** (palier 4, `fillet.h` ; § 11 F). *Recommandé : oui.*
+   compte comme « pas de pli »** (palier 4, `fillet.h` ; § 11 F). *Validé : oui.*
 3. **`merge_faces` déplace la fenêtre d'un paramètre périodique pour tout dépassement au-delà de
    64 ulp de la période** (`unify.h`, commun à `unify_faces` ; § 11 A, § 12 R3) : corrige un défaut
    de master ; le seuil d'arrondi n'a pas de test qui échoue sans lui (aucune pièce où la fenêtre
-   élargie par l'arrondi reste dans le résultat). *Recommandé : oui.*
+   élargie par l'arrondi reste dans le résultat). *Validé : oui.*
 4. **Contrôle final `made_faults` dans `fillet_full_round`** (environ 5 % du temps), refus qui nomme
    les faces du solide donné ; et **`given_faults`** : tout refus dont une face donnée est déjà
-   fautive le dit en tête (sans refuser davantage). *Recommandé : oui.*
+   fautive le dit en tête (sans refuser davantage). *Validé : oui.*
 5. **Bout de tube sur B-spline fermée avec l'autre flanc en faces : refusé**, seul conseil le congé
-   des arêtes. *Recommandé : oui, à reprendre avec la PR 7c.*
+   des arêtes. *Validé : oui, à reprendre avec la PR 7c.*
 6. **`full_round_sets` refuse ses entrées fausses** (`InvalidId`) plutôt que de les rendre telles
-   quelles. *Recommandé : oui.*
+   quelles. *Validé : oui.*
 7. **`full_round_sets` arrête chaque côté à un bout arrondi d'une face** (`rounded_end_across` :
    tangente à ses voisines aux bouts A et B de son arête avec le milieu, le milieu entre A et B, ses
    normales en A et B opposées une fois ôtée leur composante selon la normale du milieu : demi-
    cylindre droit, demi-cône d'une nervure à dépouille, mesuré de 0,5° à 15° ; pas un coude en quart
    de cylindre ni un quart de cylindre de congé d'arête, dont les normales sont à 90°) ; un bout arrondi en plusieurs faces n'est pas reconnu (ensembles rendus tels quels,
-   puis refus qui dit quoi faire). *Recommandé : oui ; le bout en plusieurs faces avec la PR 7c.*
+   puis refus qui dit quoi faire). *Validé : oui ; le bout en plusieurs faces avec la PR 7c.*
