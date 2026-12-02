@@ -971,3 +971,70 @@ TEST(tests_bssurf, reverseU_keeps_exact_ends)
     ASSERT_EQ(near.knotsFlatsU().front(), k1);
     ASSERT_EQ(near.knotsFlatsU().back(), k2);
 }
+
+// A trim that leaves nothing (issue #272: a cut snapped onto the knot at the other end, an interval
+// without a span) is refused in u and in v, and the surface left as it was: its directions too, which
+// trimV exchanges while it works. split_u and split_v refuse a cut on a bound, where a side is empty.
+TEST(tests_bssurf, trim_empty_interval_refused)
+{
+    const std::vector<double> ku = {0., 0., 0., 0., 0.5, 1., 1., 1., 1.}; // degree 3, 5 poles
+    const std::vector<double> kv = {2., 2., 2., 3., 4., 4., 4.};          // degree 2, 4 poles
+    gbs::points_vector<double, 3> poles;
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 5; ++i)
+            poles.push_back({double(i), double(j), 0.1 * i * j});
+    const gbs::BSSurface<double, 3> ref(poles, ku, kv, 3, 2);
+    const double tiny = 4 * std::numeric_limits<double>::epsilon();
+
+    auto same = [&](const auto &s) {
+        return s.degreeU() == ref.degreeU() && s.degreeV() == ref.degreeV() && s.knotsFlatsU() == ref.knotsFlatsU() &&
+               s.knotsFlatsV() == ref.knotsFlatsV() && s.poles() == ref.poles() && s.bounds() == ref.bounds();
+    };
+
+    for (const auto [a, b] : {std::pair{0., tiny}, std::pair{1. - tiny, 1.}, std::pair{0.3, 0.3}, std::pair{0.5, 0.5}, std::pair{1.5, 2.}})
+    {
+        auto s = ref;
+        ASSERT_THROW(s.trimU(a, b), std::invalid_argument);
+        ASSERT_TRUE(same(s));
+    }
+    for (const auto [a, b] : {std::pair{2., 2. + tiny}, std::pair{4. - tiny, 4.}, std::pair{2.6, 2.6}, std::pair{3., 3.}, std::pair{0., 1.}})
+    {
+        auto s = ref;
+        ASSERT_THROW(s.trimV(a, b), std::invalid_argument);
+        ASSERT_TRUE(same(s));
+    }
+
+    // a rational surface as well
+    {
+        gbs::points_vector<double, 4> hp;
+        for (const auto &q : poles)
+            hp.push_back({q[0], q[1], q[2], 1.});
+        const gbs::BSSurfaceRational<double, 3> rref(hp, ku, kv, 3, 2);
+        auto r = rref;
+        ASSERT_THROW(r.trimV(3., 3.), std::invalid_argument);
+        ASSERT_EQ(r.degreeU(), 3u);
+        ASSERT_EQ(r.knotsFlatsU(), ku);
+        ASSERT_EQ(r.knotsFlatsV(), kv);
+        ASSERT_EQ(r.poles(), hp);
+        ASSERT_EQ(r.bounds(), rref.bounds());
+    }
+
+    // a trim that keeps something still works after a refused one
+    {
+        auto s = ref;
+        ASSERT_THROW(s.trimV(3., 3.), std::invalid_argument);
+        s.trimV(2.5, 3.5);
+        ASSERT_EQ(s.degreeU(), 3u);
+        ASSERT_EQ(s.knotsFlatsV().front(), 2.5);
+        ASSERT_EQ(s.knotsFlatsV().back(), 3.5);
+        ASSERT_LT(gbs::norm(s.value(0.3, 3.) - ref.value(0.3, 3.)), 1e-12);
+    }
+
+    ASSERT_THROW(gbs::split_u(ref, 0.), std::invalid_argument);
+    ASSERT_THROW(gbs::split_u(ref, 1.), std::invalid_argument);
+    ASSERT_THROW(gbs::split_v(ref, 2.), std::invalid_argument);
+    ASSERT_THROW(gbs::split_v(ref, 4. - tiny), std::invalid_argument);
+    const auto [low, high] = gbs::split_v(ref, 3.);
+    ASSERT_LT(gbs::norm(low.value(0.3, 2.5) - ref.value(0.3, 2.5)), 1e-12);
+    ASSERT_LT(gbs::norm(high.value(0.3, 3.5) - ref.value(0.3, 3.5)), 1e-12);
+}

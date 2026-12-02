@@ -1009,6 +1009,8 @@ namespace gbs
          * It effectively narrows the surface to the specified U parameter range, updating the control points 
          * and knot vector in the U direction to reflect the new boundaries.
          * 
+         * @throw std::invalid_argument when nothing is left (`trim_leaves_nothing` on the knots in U); the
+         * surface is then left unchanged
          * @param u1 The lower boundary of the new trimmed surface in the U direction.
          * @param u2 The upper boundary of the new trimmed surface in the U direction.
          */
@@ -1044,13 +1046,25 @@ namespace gbs
          * It does this by first swapping the U and V directions, trimming in U (now representing V), 
          * and then swapping back. The control points and knot vector in the V direction are updated accordingly.
          * 
+         * @throw std::invalid_argument as trimU; the surface is then left unchanged
          * @param v1 The lower boundary of the new trimmed surface in the V direction.
          * @param v2 The upper boundary of the new trimmed surface in the V direction.
          */
         auto trimV(T v1, T v2) -> void
         {
+            const auto bounds = m_bounds;
             invertUV();
-            trimU(v1, v2);
+            try
+            {
+                trimU(v1, v2);
+            }
+            catch (...)
+            {
+                // refused: the surface as it was, its directions and its bounds too
+                invertUV();
+                m_bounds = bounds;
+                throw;
+            }
             invertUV();
         }
 
