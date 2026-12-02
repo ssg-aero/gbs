@@ -98,12 +98,16 @@ namespace gbs::brep
             if (const auto *bs = dynamic_cast<const BSCurve<T, 3> *>(e.curve.get()))
             {
                 auto c = *bs;
+                if (trim_leaves_nothing(c.knotsFlats(), e.u1, e.u2))
+                    throw BRepError("sweep: an edge whose range has no span of its curve cannot be swept");
                 c.trim(e.u1, e.u2);
                 return visit(c);
             }
             if (const auto *bsr = dynamic_cast<const BSCurveRational<T, 3> *>(e.curve.get()))
             {
                 auto c = *bsr;
+                if (trim_leaves_nothing(c.knotsFlats(), e.u1, e.u2))
+                    throw BRepError("sweep: an edge whose range has no span of its curve cannot be swept");
                 c.trim(e.u1, e.u2);
                 return visit(c);
             }
@@ -114,10 +118,14 @@ namespace gbs::brep
                 if (const auto *r = dynamic_cast<const BSCurveRational<T, 3> *>(n.get()))
                 {
                     auto c = *r;
+                    if (trim_leaves_nothing(c.knotsFlats(), a, b))
+                        throw BRepError("sweep: an edge whose range has no span of its curve cannot be swept");
                     c.trim(std::min(a, b), std::max(a, b));
                     return visit(c);
                 }
                 auto c = dynamic_cast<const BSCurve<T, 3> &>(*n);
+                if (trim_leaves_nothing(c.knotsFlats(), a, b))
+                    throw BRepError("sweep: an edge whose range has no span of its curve cannot be swept");
                 c.trim(std::min(a, b), std::max(a, b));
                 return visit(c);
             }

@@ -85,6 +85,9 @@ namespace gbs
         template <typename Bs>
         auto bezier_pieces(Bs s, const std::array<T, 4> &box) -> std::vector<SurfacePiece<T>>
         {
+            // (a box without a span in u or v has no Bezier patch: the sampled patch of `pieces`)
+            if (trim_leaves_nothing(s.knotsFlatsU(), box[0], box[1]) || trim_leaves_nothing(s.knotsFlatsV(), box[2], box[3]))
+                return {};
             s.trimU(box[0], box[1]);
             s.trimV(box[2], box[3]);
             const auto p = s.degreeU(), q = s.degreeV();

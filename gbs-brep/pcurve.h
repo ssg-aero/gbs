@@ -354,6 +354,8 @@ namespace gbs::brep
         if (const auto *b0 = dynamic_cast<const BSCurve<T, 3> *>(crv.get()))
         {
             auto bs = *b0;
+            if (trim_leaves_nothing(bs.knotsFlats(), e.u1, e.u2)) // (an edge without a span: no pcurve from its poles)
+                return std::nullopt;
             bs.trim(e.u1, e.u2);
             points_vector<T, 2> poles;
             for (const auto &q : bs.poles())
@@ -369,6 +371,8 @@ namespace gbs::brep
         if (const auto *b0 = dynamic_cast<const BSCurveRational<T, 3> *>(crv.get()))
         {
             auto bs = *b0;
+            if (trim_leaves_nothing(bs.knotsFlats(), e.u1, e.u2)) // (an edge without a span: no pcurve from its poles)
+                return std::nullopt;
             bs.trim(e.u1, e.u2);
             // homogeneous poles (w P, w): (w (P - O) . X, w (P - O) . Y, w)
             std::vector<std::array<T, 3>> poles;

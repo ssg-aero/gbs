@@ -100,6 +100,76 @@ TEST(tests_bsctools, trim_empty_interval_refused)
         ASSERT_LT(gbs::distance(c.begin(), ref(u1)), 1e-12);
         ASSERT_LT(gbs::distance(c.end(), ref(u2)), 1e-12);
     }
+
+    // without dropping the knots: refused as well, the bounds kept; else the bounds in increasing order
+    {
+        auto c = ref;
+        ASSERT_THROW(c.trim(0.3, 0.3, false), std::invalid_argument);
+        ASSERT_THROW(c.trim(1.5, 2., false), std::invalid_argument);
+        ASSERT_EQ(c.bounds(), ref.bounds());
+        c.trim(0.7, 0.2, false);
+        ASSERT_EQ(c.bounds(), (std::array<double, 2>{0.2, 0.7}));
+        ASSERT_EQ(c.poles(), poles);
+        auto d = ref;
+        d.trim(0.7, 0.2);
+        ASSERT_EQ(d.bounds(), (std::array<double, 2>{0.2, 0.7}));
+        ASSERT_EQ(d.knotsFlats().front(), 0.2);
+        ASSERT_EQ(d.knotsFlats().back(), 0.7);
+    }
+
+    // a rational curve, and in single precision
+    {
+        std::vector<std::array<double, 3>> hp;
+        for (int i = 0; i < 8; ++i)
+            hp.push_back({double(i), double(i % 2), 1. + 0.1 * (i % 3)});
+        gbs::BSCurveRational<double, 2> r{hp, knots, p};
+        ASSERT_THROW(r.trim(0., tiny), std::invalid_argument);
+        ASSERT_THROW(r.trim(1. - tiny, 1.), std::invalid_argument);
+        ASSERT_EQ(r.poles(), hp);
+        ASSERT_EQ(r.knotsFlats(), knots);
+
+        const std::vector<float> kf{0.f, 0.f, 0.f, 0.f, 0.5f, 1.f, 1.f, 1.f, 1.f};
+        const std::vector<std::array<float, 2>> pf{{0.f, 0.f}, {1.f, 1.f}, {2.f, 0.f}, {3.f, 1.f}, {4.f, 0.f}};
+        gbs::BSCurve<float, 2> f{pf, kf, p};
+        const float tiny_f = 4 * std::numeric_limits<float>::epsilon();
+        ASSERT_THROW(f.trim(0.f, tiny_f), std::invalid_argument);
+        ASSERT_THROW(f.trim(1.f - tiny_f, 1.f), std::invalid_argument);
+        ASSERT_EQ(f.poles(), pf);
+        ASSERT_EQ(f.knotsFlats(), kf);
+    }
+}
+
+// Beyond 128 an ulp is larger than knot_eps: the cuts are snapped and the empty intervals refused at the
+// scale of the knots (knot_tol), or a cut an ulp off a knot at 1000 would keep a span of an ulp.
+TEST(tests_bsctools, trim_at_the_scale_of_the_knots)
+{
+    const size_t p = 3;
+    const std::vector<double> knots{0., 0., 0., 0., 200., 400., 600., 800., 1000., 1000., 1000., 1000.};
+    std::vector<std::array<double, 2>> poles;
+    for (int i = 0; i < 8; ++i)
+        poles.push_back({double(i), double(i % 2)});
+    ASSERT_DOUBLE_EQ(gbs::knot_tol(knots), 1000. * gbs::knot_eps<double>);
+    const gbs::BSCurve<double, 2> ref{poles, knots, p};
+    const double before_end = std::nextafter(1000., 0.), before_400 = std::nextafter(400., 0.), after_400 = std::nextafter(400., 1000.);
+    ASSERT_GT(1000. - before_end, gbs::knot_eps<double>); // an ulp there, beyond the absolute tolerance
+
+    for (const auto [u1, u2] : {std::pair{before_end, 1000.}, std::pair{before_400, after_400}, std::pair{300., std::nextafter(300., 1000.)}})
+    {
+        ASSERT_TRUE(gbs::trim_leaves_nothing(knots, u1, u2));
+        auto c = ref;
+        ASSERT_THROW(c.trim(u1, u2), std::invalid_argument);
+        ASSERT_EQ(c.knotsFlats(), knots);
+        ASSERT_EQ(c.poles(), poles);
+    }
+
+    // an ulp off a knot, the cut is made at the knot: no span of an ulp
+    auto head = ref, tail = ref;
+    head.trim(0., before_400);
+    tail.trim(after_400, 1000.);
+    ASSERT_EQ(head.knotsFlats(), (std::vector<double>{0., 0., 0., 0., 200., 400., 400., 400., 400.}));
+    ASSERT_EQ(tail.knotsFlats(), (std::vector<double>{400., 400., 400., 400., 600., 800., 1000., 1000., 1000., 1000.}));
+    ASSERT_LT(gbs::distance(head.end(), ref(400.)), 1e-12);
+    ASSERT_LT(gbs::distance(tail.begin(), ref(400.)), 1e-12);
 }
 
 TEST(tests_bsctools, unify_curves)

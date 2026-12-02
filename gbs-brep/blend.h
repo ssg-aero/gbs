@@ -643,7 +643,7 @@ namespace gbs::brep
             // (trimmed to the edge, its parameters kept: the poles of the blend continued are not the edge's)
             auto trimmed = [&](auto c) -> std::optional<decltype(c)> {
                 const auto [a, b2] = c.bounds();
-                if (!(t1 < t2) || t1 < a || t2 > b2)
+                if (!(t1 < t2) || t1 < a || t2 > b2 || trim_leaves_nothing(c.knotsFlats(), t1, t2)) // (an edge without a span)
                     return std::nullopt;
                 if (t1 > a || t2 < b2)
                     c.trim(t1, t2);
