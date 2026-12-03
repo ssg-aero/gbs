@@ -1173,17 +1173,17 @@ Refused, the model left as it was:
     not close over its box; the message says to give that side first when the other is a band, to
     align the seams otherwise; `full_round_geometry` refuses every such loop;
   - a contact off its face: a rib lower than the radius, as above;
-  - an end face tangent to one side only, nearly tangent to both, of several faces, or not
+  - an end face tangent to one side only, nearly tangent to both, or not
     touched by the last ball along a circle: see [Rounded ends](#rounded-ends);
   - a middle face too narrow at an end for the fillet to meet the end face;
   - a set of faces that stops inside a tangent chain, the faces of the middle meeting at a ridge,
     the same face on both sides with sets of faces: see [Sets of faces](#sets-of-faces);
   - shapes of the middle face not handled, in two ranks (see [Limits](#limits)): a middle face
-    narrowing to a point (`fillet_faces` takes such a face) or ending in a prow, refused by
+    narrowing to a point (`fillet_faces` takes such a face), refused by
     nature; a middle face with a hole or meeting a side along several edges, refused for now, to
-    be split first; a middle face ending on several faces that are not a rounded end, refused
-    for now, the faces named: merge them with `unify_faces` where they lie on one surface (an end
-    cut in two faces of one plane), fillet the edges of the middle with the sides otherwise;
+    be split first; a middle face ending on several faces, some tangent to a side, that are not
+    one rounded end (a flat end with its upright edges rounded): see
+    [Ends in several faces](#ends-in-several-faces);
   - the same face on both sides whose edges with the middle face are not isoparametric in one
     direction (within `tol` in space), whose cut would not cross its contour exactly twice, or
     that closes across a seam: the message says to split it (`split_face`) and to give each
@@ -1233,11 +1233,12 @@ other ends):
 | `BlendCap` | |
 |---|---|
 | `t` | the parameter of the last ball on the guide: the fillet ends on its section there |
-| `face` | the end face |
+| `face` | the end face (the first of several) |
 | `sphere` | the sphere of the last ball, whose face closes the fillet |
 | `arc` | the circle where the ball touches the end face, from the contact on the first side to the contact on the second |
 | `on_face` | the pcurve of `arc` on the end face, on the same parameter |
 | `deviation` | the largest distance of `arc` from the end face |
+| `pieces` | the parts of `arc` on each face of the end in turn, each with its `face`, `arc`, `on_face` and `deviation` (one for an end of one face) |
 
 The centre of the ball is `spine.value(t)` and its radius `sphere.radius()`:
 
@@ -1293,10 +1294,6 @@ end does.
 
 - an end face tangent to one side only (rounded on one side, sharp on the other): fillet the
   edges of the middle face instead, at a radius under half its width;
-- a rounded end in several faces (an arc split by a vertex in the sketch): merge them first with
-  `unify_faces`, then fillet; the faces on one surface become one face, a rounded end if it is
-  tangent to both sides (a piece coplanar with a flank merges into the flank instead, and the
-  end may then be tangent to one side only, refused as such);
 - a rounded end the last ball does not touch along a circle: the message gives the largest gap
   (or the largest turn of the end face, as a sine) and the current `tol` (or `angular_tol`). Up to
   5 % of the radius of the ball (a sine of 0.05, about 3°, for the turn), the end is taken for a
@@ -1310,19 +1307,37 @@ end does.
   ball there).
 
 ```{literalinclude} ../examples/full_round.py
+:start-after: "# [one_side]"
+:end-before: "# [/one_side]"
+:dedent: 4
+```
+
+### Ends in several faces
+
+An end of the middle may be in several faces: they are kept as they are.
+
+- **A rounded end in pieces** (an arc split by a vertex in the sketch, a half cylinder imported in
+  quarters, a half cone in strips) is one rounded end: the circle where the last ball touches it is
+  cut where it crosses the edges between its faces (`BlendCap.pieces`), one sphere closes the
+  fillet.
+- **Another end**, none of its faces tangent to a side, cuts the fillet by each face in turn: a
+  flat end in several faces, a chamfered end, a prow, centred or not.
+
+```{literalinclude} ../examples/full_round.py
 :start-after: "# [split_end]"
 :end-before: "# [/split_end]"
 :dedent: 4
 ```
 
-`unify_faces` works on the solid in place: its ids of faces change, the faces are looked for
-again before the fillet.
-
-```{literalinclude} ../examples/full_round.py
-:start-after: "# [one_side]"
-:end-before: "# [/one_side]"
-:dedent: 4
+```{image} ../images/fr_ends_in_faces.png
+:alt: At the back, a rib whose near end is a prow of two green faces and whose far end is a half cylinder in two orange faces; in front, the same rib with its top replaced by a full round fillet in blue, cut by each face of the prow, and closed at the far end by one piece of sphere in red
 ```
+
+A flat end whose upright edges are rounded (faces tangent to the sides that are not one round) is
+refused, the faces named: fillet the edges of the middle with the sides, under the radii of the
+faces of the end. A piece of the end drawn between two points closer than the tolerance of
+`make_prism` allows to tell from a segment becomes a plane, off tangent to the rest of the end: such
+an end is refused too.
 
 In C++, `fillet_full_round` asks `FilletOptions::stop` at the stop points of the fillet it builds
 on its guide, not during the march of the balls ([the C++ chapter](12_cpp.md#a-full-round-with-rounded-ends)).
@@ -1520,11 +1535,8 @@ model is not modified; the search took 5e-5 s on the stadium wall.
 It is not a propagation of tangency: the faces at the ends of the middle are not added. Each side
 stops at a rounded end, a face along the middle whose normals at the two ends of its edge with the
 middle are opposite, tangent there to its neighbours, with the middle between those ends (the end
-of a rib or of a wall): on the L wall with a rounded end, one plane of each flank gives the three
-faces of each flank, the rounded end left out, and these sets build as they are returned. A rounded
-end in several faces is not recognised: the sides go round it, nothing is added, and
-`fillet_full_round` refuses the sets, saying to merge the faces of the end first (`unify_faces`);
-merged, the sets are completed. It checks the sets at once, refusing with `invalid_id`: an empty
+of a rib or of a wall), in one face or in several: on the L wall with a rounded end, one plane of each flank gives the three
+faces of each flank, the rounded end left out, and these sets build as they are returned. It checks the sets at once, refusing with `invalid_id`: an empty
 set, a face in two sets, a side with no edge with the middle given (the bottom of a wall given as
 `faces1`), a face of `faces1` joined tangentially to a face of `faces2` along an edge that ends on
 the middle (two faces of one flank; `fillet_full_round` refuses them the same way).
@@ -1555,17 +1567,13 @@ the reason `partial_chain` too.
   the faces on either side of the middle, and that a face on both sides (a blade of one patch) in
   several faces is not handled yet: one face on each side and one in the middle (`unify_faces`
   merges faces that lie on one surface);
-- an end of the chain in several faces, as for one face: a rounded end in several faces,
-  `unify_faces` first; another end in several faces (an end cut in two faces of one plane), the
-  faces named, `merge them first (unify_faces on the faces of the solid), then give the faces
-  merged (new faces: find them on the solid)`; followed, built; faces at an end tangent to a side
-  that are not one rounded end (a rounded end in several faces with the sides given in part, or
-  an end with a piece lying on a side), the faces named: merge the faces of the end first
+- faces at an end of the chain tangent to a side
+  that are not one rounded end (an end with a piece lying on a side), the faces named: merge the faces of the end first
   (`unify_faces`), then complete the sets (`full_round_sets`); followed, built (an end with a piece
   on a side is then an end face tangent to one side only: fillet the edges of the middle); faces
   at an end on different surfaces that merging does not help (a flat end with its upright edges
   rounded): fillet the edges of the middle, under the radii of the faces of the end; sides
-  given in part before a rounded end of one face, upright or drafted, are a set given in part
+  given in part before a rounded end, upright or drafted, are a set given in part
   (`partial_chain`, the faces to add named);
 - a face of a side along the middle that holds no contact (a band narrower than the ball), or a
   face of a side holding a contact without reaching the middle (the contact passing onto it and
@@ -1767,10 +1775,8 @@ a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
 - Full round fillets leave three ranks of shapes refused, each with a message that names the
   case:
   - to come: the same face on both sides with sets of faces; an end face tangent to one side
-    only, a rounded end in several faces (unify them first), another end in several faces
-    (unify them, or fillet the edges);
-  - refused by nature: a middle face ending in a point or in a prow, where the radius tends
-    to zero;
+    only, an end in several faces, some tangent to a side, that are not one rounded end;
+  - refused by nature: a middle face ending in a point, where the radius tends to zero;
   - refused for now, worked round by splitting the face first: a middle face with a hole, or
     meeting a side along several edges; a guide that kinks.
 

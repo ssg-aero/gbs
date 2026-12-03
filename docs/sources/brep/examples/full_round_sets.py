@@ -500,16 +500,12 @@ def verify():
            and type(m.face(x).surface).__name__ == "CylindricalSurface"]
     code, message, shapes = refusal(brep.fillet_full_round, m, rs, r_inner + end, r_top, r_outer)
     assert len(end) == 1 and "leave it out of faces1" in message and shapes == tuple(end), message
-    # a rounded end in two faces: unify_faces first, as for one face
+    # a rounded end in two faces, built as it is: one face more, the same volume
     m3 = brep.Model()
     sp, *sets = l_wall(m3, split_end=True)
-    code, message, _ = refusal(brep.fillet_full_round, m3, sp, *sets)
-    assert "a rounded end of several faces" in message and "unify_faces" in message, message
-    brep.unify_faces(m3, m3.shell(m3.solid(sp).outer).faces)
-    sets = [faces_where(m3, sp, lambda p: on_flank(p, RHO + W)), faces_where(m3, sp, lambda p: abs(p[2] - H) < 1e-9)]
-    sets.insert(0, [x for x in faces_where(m3, sp, lambda p: on_flank(p, RHO)) if x not in sets[0]])
-    assert [len(x) for x in sets] == [3, 3, 1]
-    assert len(brep.explore_faces(m3, brep.fillet_full_round(m3, sp, sets[0], sets[2], sets[1]))) == 13
+    split = brep.fillet_full_round(m3, sp, *sets)
+    assert brep.check(m3, split).ok() and len(brep.explore_faces(m3, split)) == 14 and surfaces(m3, split).count("SphericalSurface") == 1
+    assert abs(given - exact_volume(m3, split) - taken_end) < 5e-9
 
     # the blade in patches: 11 faces, the volume of the uncut blade filleted within 2e-8 (9.4e-9 measured)
     blade, patched, uncut = r["blade"], r["patched"], r["uncut"]
@@ -618,20 +614,12 @@ def verify():
     completed_r = brep.full_round_sets(mr, rs2, ri[:1], rt, ro[:1])
     assert [set(x) for x in completed_r] == [set(ri), set(rt), set(ro)]
     assert brep.check(mr, brep.fillet_full_round(mr, rs2, *completed_r)).ok()
-    # a rounded end in two faces is not recognised: the sides come back as given, the refusal says
-    # to merge the faces of the end first, then to complete the sets; followed, built
+    # a rounded end in two faces stops the sides too: completed up to it, built
     ms = brep.Model()
     ss, si, st, so = l_wall(ms, split_end=True)
     leg = lambda fs: [f for f in fs if all(ms.vertex(v).pnt[0] <= 1e-9 and ms.vertex(v).pnt[1] <= 1e-9 for v in brep.explore_vertices(ms, f))]
-    assert [len(x) for x in brep.full_round_sets(ms, ss, leg(si), st, leg(so))] == [1, 1, 1]
-    code, message, _ = refusal(brep.fillet_full_round, ms, ss, leg(si), st, leg(so))
-    assert "merge the faces of the end first" in message and "full_round_sets" in message, message
-    brep.unify_faces(ms, ms.shell(ms.solid(ss).outer).faces)
-    so = faces_where(ms, ss, lambda p: on_flank(p, RHO + W))
-    si = [x for x in faces_where(ms, ss, lambda p: on_flank(p, RHO)) if x not in so]
-    st = faces_where(ms, ss, lambda p: abs(p[2] - H) < 1e-9)
     completed_s = brep.full_round_sets(ms, ss, leg(si), st, leg(so))
-    assert [len(x) for x in completed_s] == [3, 1, 3]
+    assert [set(x) for x in completed_s] == [set(si), set(st), set(so)]
     assert brep.check(ms, brep.fillet_full_round(ms, ss, *completed_s)).ok()
     # full_round_geometry with one face each: the same reason as with lists
     try:
@@ -690,14 +678,12 @@ def verify():
         assert brep.check(m7, hf).ok() and surfaces(m7, hf).count("ToroidalSurface") == 1
         assert abs(math.pi * (0.9 ** 2 - 0.6 ** 2) - exact_volume(m7, hf) - t_taken) < 1e-10
 
-    # an end of the middle in two faces, flat: refused, naming them, saying to merge them; merged, built
+    # an end of the middle in two faces, flat, cut in its middle: built as it is, the closed form
     m4 = brep.Model()
     flat = prism(m4, [(0.0, -0.25), (3.0, -0.25), (3.0, 0.0), (3.0, 0.25), (0.0, 0.25)], 1.0)
-    code, message, shapes = refusal(brep.fillet_full_round, m4, flat, *rib_faces(m4, flat, 1.0))
-    assert "unify_faces" in message and "prow" not in message and len(shapes) >= 2, message
-    brep.unify_faces(m4, m4.shell(m4.solid(flat).outer).faces)
-    merged = brep.fillet_full_round(m4, flat, *rib_faces(m4, flat, 1.0))
-    assert brep.check(m4, merged).ok() and abs(exact_volume(m4, merged) - (1.5 - corner_area(0.25) * 3.0)) < 5e-9
+    cut = brep.fillet_full_round(m4, flat, *rib_faces(m4, flat, 1.0))
+    assert brep.check(m4, cut).ok() and len(brep.explore_faces(m4, cut)) == 7
+    assert abs(exact_volume(m4, cut) - (1.5 - corner_area(0.25) * 3.0)) < 5e-9
 
 
 def render(out=None):

@@ -1,0 +1,119 @@
+# Palier 8 — PR 7c : congé tritangent à un bout en plusieurs faces
+
+| | |
+|---|---|
+| Statut | Cadrage validé le 3 déc. 2026 (§ 8) ; implémentée ; points du § 9 à valider |
+| Périmètre | Un bout de la face du milieu en plusieurs faces : bout arrondi (calotte coupée) et fin libre ; `full_round_sets` jusqu'à un bout arrondi en plusieurs faces ; le congé d'arête dont le contact finit sur un sommet. |
+| Dépend de | [brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md) (`cap_of`, `cap_end`), [brep8_pr07b_full_round_chain_loops.md](brep8_pr07b_full_round_chain_loops.md) (§ 2.7, § 14 points 5 et 7), fins libres du palier 4 (`blend.h`). |
+| Hors périmètre | Le bout de tube sur une B-spline fermée, l'autre flanc en faces ; un bout plat aux arêtes arrondies. |
+
+## 1. Objectif
+
+Une nervure importée a souvent un bout en deux quarts de cylindre, un bout plat coupé en deux, un
+bout chanfreiné ou en proue. Chacun était refusé, avec le conseil `unify_faces` ou le congé des
+arêtes. Ils sont construits, et les faces du bout restent celles du solide donné.
+
+```{image} ../brep/images/fr_ends_in_faces.png
+:alt: Une nervure dont un bout est une proue de deux plans et l'autre un demi-cylindre en deux faces, avant et après le congé tritangent
+```
+
+## 2. Démarche
+
+**Les faces du bout en ordre.** `end_faces` les range depuis le guide (`Setup::end_faces`).
+
+**Bout arrondi en plusieurs faces.** `round_run` le reconnaît : faces jointes en tangence
+(`angular_tol`), normales le long du milieu dirigées vers un seul axe, à `nearly_tangent` près
+(constante de la PR 6). Les normales sont lues par les pcurves, pas par projection. `cap_of` garde la
+dernière boule et son cercle, le coupe aux arêtes entre les faces et contrôle chaque morceau sur sa
+face comme avant (écart, tangence, intérieur). `cap_end` coupe ces arêtes et fait une seule face de
+sphère. Un bout d'une face suit le même chemin, avec un morceau.
+
+**Fin libre sur plusieurs faces.** La réduction de M donne au sommet du guide plus de trois arêtes :
+`free_end_ring` y coupe le congé par chaque face. Le congé est prolongé aussi loin que vont les
+sommets du bout, une proue pouvant être longue.
+
+**Le cas centré.** L'arête entre deux faces d'un bout symétrique touche la boule au contact sur M,
+donc là où elle commence. À `tol` près, elle est gardée entière et le sommet est mis à son départ
+(`End::kept`) ; plus loin, elle est coupée comme les autres.
+
+**Le contact sur l'autre sommet** (`land`, décision 5). Un contact qui finit, à `tol` près, sur l'autre
+sommet d'une arête voisine emporte cette arête entière et finit sur ce sommet. Deux gardes : aucun
+autre congé ne finit à ce sommet, et la nouvelle arête ne longe pas une arête de la face
+(`refuse_along_border`), sinon la face resterait sans intérieur.
+
+**`full_round_sets`.** `rounded_ends_in_pieces` cherche les suites de faces le long du milieu qui sont
+un bout arrondi, avec les conditions de `rounded_end_across` ; chaque côté s'y arrête.
+
+## 3. Ce que le point 5 touche
+
+`split_at` sert aux fins libres, aux calottes et aux onglets. Le changement porte sur les fins
+libres (`free_end`, `free_end_ring`) et les calottes ; les onglets, les coins et les booléens ne
+l'utilisent pas. Les congés d'arêtes concernés sont ceux refusés par « a contact meets the face at an
+end of its edge at a vertex of it » (trois arêtes au sommet) et « …meeting an edge next to it at its
+other vertex » (plus de trois).
+
+## 4. Refus
+
+Le modèle est inchangé après chaque refus.
+
+| Refus | Conseil ou raison |
+|---|---|
+| faces du bout, certaines tangentes à un côté, qui ne sont pas un bout arrondi (bout plat aux arêtes arrondies, bout en D) | inchangé : congé des arêtes, ou `unify_faces` |
+| faces d'un bout qui ne coupent pas le congé dans l'ordre | congé des arêtes (ajouté au message) |
+| congé d'arête : face de bout plus basse que le rayon de plus de `tol` | débordement, hors périmètre |
+| congé d'arête : deux congés au même sommet, ou une face prise entière | inchangé |
+
+## 5. Ce qui change pour un appelant
+
+- `BlendCap::pieces` ajouté (`BlendCapPiece` : `face`, `arc`, `on_face`, `deviation`), lié en Python.
+  `arc` reste le cercle entier. `face` et `on_face` sont ceux du premier morceau : un appelant qui
+  ne lit que `face` ne voit qu'une partie d'un bout en plusieurs faces.
+- Des refus deviennent des constructions ; aucun code d'erreur nouveau, aucune signature changée,
+  aucune tolérance nouvelle.
+
+## 6. Tests
+
+`tests/tests_brep_full_round_ends.cpp` (échelles 10⁻³, 1 et 10³ ; `check`, maillage fermé, STEP relu) :
+
+- bout arrondi en 2 à 4 faces, à un bout et aux deux, côtés permutés, flancs en 1 et 2 faces : à
+  10⁻⁸ de la forme fermée, une sphère par bout ; à dépouille de 2 à 15 degrés, idem ;
+- bout plat en 2 (dont au milieu) et en 3, chanfreiné, proue centrée et décentrée (jusqu'à 2 de long
+  pour 0,4 de demi-largeur), bout rentrant : à 10⁻⁸ ;
+- coupe à 0,1 à 10⁵ `tol` du milieu (`tol` 10⁻⁶ et 10⁻⁷, proue et bout plat) : tout construit, volume
+  à `tol` près ;
+- `full_round_sets` depuis une face par flanc, puis construction ;
+- congé et chanfrein d'arête finissant sur un sommet, balayage de 0,1 à 1000 `tol` : construits, sauf
+  la face de bout trop basse de plus de `tol`, refusée ; congé à un sommet de quatre arêtes ; face
+  prise entière et congés qui se rejoignent, toujours refusés.
+
+Quatre tests existants attendaient les refus levés et ont changé : `refusals`, `refusals_of_shape` et
+`rounded_end_refusals` (`tests_brep_full_round`), `end_in_several_faces`
+(`tests_brep_full_round_chain_loops`).
+
+## 7. Mesures à connaître
+
+- **Volume près du milieu.** Quand la boule passe à moins de `tol` sous le départ de l'arête, celle-ci
+  est gardée entière : l'écart de volume mesuré monte à 3·10⁻⁷ pour `tol` = 10⁻⁶ (bout de 0,8 × 1).
+- **Bande étroite à un bout arrondi.** Un morceau de 10 à 1000 `tol` de large devient un plan à la
+  construction du prisme, hors tangence : refus propre, modèle inchangé. Le conseil (« add to faces2 »)
+  n'y est pas utile.
+- **STEP à l'échelle 10⁻³.** La relecture d'une calotte s'écarte de 4 à 6·10⁻⁶ en volume ; le bout d'une
+  face s'écartait déjà de 1,5·10⁻⁵ avant cette PR.
+
+## 8. Décisions du cadrage (validées le 3 déc. 2026)
+
+1. **Calotte, fin libre et `full_round_sets` ici ; le bout de tube sur B-spline fermée à part.** Oui.
+2. **Construire les proues que les faces du bout coupent franchement.** Oui ; la pointe reste refusée.
+3. **Garder les faces du bout, sans `unify_faces` implicite.** Oui.
+4. **Ajouter `pieces` à `BlendCap`.** Oui.
+5. **Traiter le contact sur un sommet dans le code commun des congés**, sans branche propre au
+   tritangent. Oui (le cadrage recommandait non) ; les congés d'arêtes concernés ont leurs tests.
+
+## 9. Points à valider
+
+1. **Prolonger le congé jusqu'au bout de la proue** (au lieu de refuser au-delà d'environ un rayon) : la
+   « proue hors de portée » de la décision 2 est alors construite dans tous les cas essayés.
+   *Recommandé : oui.*
+2. **Une arête touchée à `tol` près de son départ est gardée entière**, au prix de l'écart de volume du
+   § 7, plutôt que coupée en une arête plus courte que `tol`. *Recommandé : oui.*
+3. **Laisser refusée la bande étroite du § 7**, sans changer `make_prism`. *Recommandé : oui.*
