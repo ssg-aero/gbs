@@ -1286,12 +1286,12 @@ namespace gbs::brep
     {
         /// The B-spline c on [u1, u2] as a curve of its own, run backwards with `back` (t -> u1 + u2
         /// - t, the same range, its ends exactly: `BSCurve::reverse`); nothing for a curve that is
-        /// not a non-rational B-spline.
+        /// not a non-rational B-spline, or without a span on [u1, u2].
         template <std::floating_point T, std::size_t dim>
         auto bspline_piece(const std::shared_ptr<Curve<T, dim>> &c, T u1, T u2, bool back) -> std::optional<BSCurve<T, dim>>
         {
             const auto *b = dynamic_cast<const BSCurve<T, dim> *>(c.get());
-            if (!b)
+            if (!b || trim_leaves_nothing(b->knotsFlats(), u1, u2)) // (no span on [u1, u2]: no piece)
                 return std::nullopt;
             BSCurve<T, dim> r{*b};
             r.trim(u1, u2);

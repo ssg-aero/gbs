@@ -258,11 +258,15 @@ namespace gbs
     /// @param srf 
     /// @param u 
     /// @return 
+    /// @throw std::invalid_argument when u is within knot_eps (at the scale of the knots) of a bound: a side would be empty
     template <typename T, size_t dim, bool rational>
     auto split_u(const BSSurfaceGeneral<T,dim,rational> &srf, T u)
     {
         auto [u1, u2, v1, v2] = srf.bounds();
         assert ( u1<=u && u <=u2);
+        // (on a bound, a side would have no pole: said here, rather than by the trim of that side)
+        if (trim_leaves_nothing(srf.knotsFlatsU(), u1, u) || trim_leaves_nothing(srf.knotsFlatsU(), u, u2))
+            throw std::invalid_argument("split_u: u is on a bound of the surface, there is nothing on one side");
 
         using bs_type = typename std::conditional<rational,BSSurfaceRational<T, dim>,BSSurface<T, dim>>::type; 
 
@@ -283,11 +287,14 @@ namespace gbs
     /// @param srf 
     /// @param v 
     /// @return 
+    /// @throw std::invalid_argument when v is within knot_eps (at the scale of the knots) of a bound: a side would be empty
     template <typename T, size_t dim, bool rational>
     auto split_v(const BSSurfaceGeneral<T,dim,rational> &srf, T v)
     {
         auto [u1, u2, v1, v2] = srf.bounds();
         assert ( v1<=v && v <=v2);
+        if (trim_leaves_nothing(srf.knotsFlatsV(), v1, v) || trim_leaves_nothing(srf.knotsFlatsV(), v, v2))
+            throw std::invalid_argument("split_v: v is on a bound of the surface, there is nothing on one side");
 
         using bs_type = typename std::conditional<rational,BSSurfaceRational<T, dim>,BSSurface<T, dim>>::type; 
 
