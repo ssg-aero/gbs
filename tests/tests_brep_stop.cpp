@@ -221,17 +221,25 @@ namespace
     }
 
     /**
-     * The operation `op(stop)` run in a thread, the stop asked from this one once it has reached
-     * its first stop point and `head` has passed: the delay from the request to the end of the
-     * operation (cancelled) in seconds.
+     * The operation `op(stop)` run in a thread, the stop asked from this one at the `at`-th stop point
+     * of the operation: the delay from the request to the end of the operation (cancelled) in seconds.
+     * The operation waits in that stop point until the stop is asked, then goes on as if the request
+     * had come just after it: it sees it at the next one, the whole time between the two in the delay.
+     * The place of the request thus depends neither on the speed of the machine nor on its load (asked
+     * after a fixed time, it could come after the last stop point, the operation then succeeding).
      */
     template <typename Op>
-    double stop_delay(Op op, std::chrono::milliseconds head = std::chrono::milliseconds{20})
+    double stop_delay(Op op, std::size_t at)
     {
-        std::atomic<bool> started{false}, asked{false};
+        std::atomic<bool> reached{false}, asked{false}, ended{false};
+        std::size_t points{};
         StopRequested stop = [&] {
-            started.store(true, std::memory_order_relaxed);
-            return asked.load(std::memory_order_relaxed);
+            if (++points != at)
+                return asked.load();
+            reached.store(true);
+            while (!asked.load())
+                std::this_thread::yield();
+            return false;
         };
         BuildErrc code{};
         bool failed = false;
@@ -242,14 +250,16 @@ namespace
             failed = !r.has_value();
             if (failed)
                 code = r.error().code;
+            ended.store(true);
         }};
-        while (!started.load(std::memory_order_relaxed))
+        while (!reached.load() && !ended.load())
             std::this_thread::yield();
-        std::this_thread::sleep_for(head);
         const auto t0 = Clock::now();
-        asked.store(true, std::memory_order_relaxed);
+        asked.store(true);
         worker.join();
-        REQUIRE(failed); // (else the case is too light to measure a stop)
+        INFO("stop asked at the stop point " << at << ", " << points << " reached");
+        REQUIRE(reached.load()); // (else the operation has fewer stop points)
+        REQUIRE(failed);         // (else none after it)
         REQUIRE(code == BuildErrc::Cancelled);
         return std::chrono::duration<double>(end - t0).count();
     }
@@ -651,7 +661,7 @@ TEST(tests_brep_stop, delays)
     const double db = stop_delay([&](StopRequested stop) {
         bo.stop = std::move(stop);
         return cut(m, p.plate, p.tool, bo);
-    });
+    }, 100); // (of 7034)
     expect_intact(before, m);
     std::optional<BooleanResult<T>> r;
     const auto run_b = longest_gap([&](StopRequested stop) {
@@ -673,13 +683,13 @@ TEST(tests_brep_stop, delays)
     const double dm = stop_delay([&](StopRequested stop) {
         mo.stop = std::move(stop);
         return mesh(m, r->shape, mo);
-    });
+    }, 20); // (of 2187)
     MESSAGE("mesh: " << run_m << "; stopped in " << dm << " s");
     CHECK(dm < delay_limit());
     CHECK(run_m.gap < delay_limit());
 
     std::vector<ShapeId> shapes{ShapeId{p.plate}, p.tool, r->shape};
-    for (int k = 1; k <= 4; ++k) // (copies of the result, for a reading long enough to be stopped)
+    for (int k = 1; k <= 4; ++k) // (copies of the result, for a long reading)
         shapes.push_back(copy_shape(m, r->shape, Placement<T>{.t = {0., 0., 2. * k}}));
     const auto text = step_text(m, shapes);
     Model<T> target;
@@ -689,7 +699,7 @@ TEST(tests_brep_stop, delays)
     const double ds = stop_delay([&](StopRequested stop) {
         so.stop = std::move(stop);
         return step::read_step(target, text, so);
-    });
+    }, 200); // (of 475)
     expect_intact(target_before, target);
     const auto run_s = longest_gap([&](StopRequested stop) {
         so.stop = std::move(stop);
@@ -723,7 +733,7 @@ TEST(tests_brep_stop, delays_bspline)
     const double db = stop_delay([&](StopRequested stop) {
         bo.stop = std::move(stop);
         return cut(m, a, b, bo);
-    });
+    }, first_step / 2);
     expect_intact(before, m);
     const auto run_b = longest_gap([&](StopRequested stop) {
         bo.stop = std::move(stop);
