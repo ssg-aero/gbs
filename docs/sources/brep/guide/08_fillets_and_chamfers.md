@@ -1321,7 +1321,9 @@ An end of the middle may be in several faces: they are kept as they are.
   cut where it crosses the edges between its faces (`BlendCap.pieces`), one sphere closes the
   fillet.
 - **Another end**, none of its faces tangent to a side, cuts the fillet by each face in turn: a
-  flat end in several faces, a chamfered end, a prow, centred or not.
+  flat end in several faces, a chamfered end, a prow, centred or not. Several edges of the end
+  leaving the same vertex of the top (a flat end in a fan, a pyramid, a prow with several edges
+  down from its point) are refused: fillet the edges of the middle.
 
 ```{literalinclude} ../examples/full_round.py
 :start-after: "# [split_end]"

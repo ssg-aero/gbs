@@ -867,8 +867,10 @@ cases where the blend passes through a vertex are handled there, for every blend
 vertex met where it starts, within `tol` (the edge between two end faces, symmetric about the
 middle) is kept whole, the vertex moved onto it (`End::kept`); an edge met at its other vertex,
 within `tol`, goes whole, the blend ending on that vertex (`land`, in `free_end` and `cap_end` too),
-provided no other blend ends there and the new edge does not run along an edge of the face
-(`refuse_along_border`).
+where the edge would otherwise not be split, provided no other blend ends there. Every face whose
+boundary such an end replaced (or a cap or free end in several faces) is checked after the blend
+(`refuse_touching`): no new edge within `tol` of another edge of the face away from their common
+vertices.
 
 ## Known limits
 

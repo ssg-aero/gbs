@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut | Cadrage validé le 3 déc. 2026 (§ 8) ; implémentée ; points du § 9 à valider |
+| Statut | Cadrage validé le 3 déc. 2026 (§ 8) ; implémentée ; revue de 770735f traitée (§ 10) ; points du § 9 à valider |
 | Périmètre | Un bout de la face du milieu en plusieurs faces : bout arrondi (calotte coupée) et fin libre ; `full_round_sets` jusqu'à un bout arrondi en plusieurs faces ; le congé d'arête dont le contact finit sur un sommet. |
 | Dépend de | [brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md) (`cap_of`, `cap_end`), [brep8_pr07b_full_round_chain_loops.md](brep8_pr07b_full_round_chain_loops.md) (§ 2.7, § 14 points 5 et 7), fins libres du palier 4 (`blend.h`). |
 | Hors périmètre | Le bout de tube sur une B-spline fermée, l'autre flanc en faces ; un bout plat aux arêtes arrondies. |
@@ -33,13 +33,20 @@ sphère. Un bout d'une face suit le même chemin, avec un morceau.
 sommets du bout, une proue pouvant être longue.
 
 **Le cas centré.** L'arête entre deux faces d'un bout symétrique touche la boule au contact sur M,
-donc là où elle commence. À `tol` près, elle est gardée entière et le sommet est mis à son départ
-(`End::kept`) ; plus loin, elle est coupée comme les autres.
+donc là où elle commence. Elle est coupée comme avant la PR partout où le congé la rencontre à
+l'intérieur d'elle-même ; là seulement où ce n'est pas le cas, le congé passant à `tol` près de son
+départ, elle est gardée entière et le sommet est mis à son départ (`End::kept`).
 
-**Le contact sur l'autre sommet** (`land`, décision 5). Un contact qui finit, à `tol` près, sur l'autre
-sommet d'une arête voisine emporte cette arête entière et finit sur ce sommet. Deux gardes : aucun
-autre congé ne finit à ce sommet, et la nouvelle arête ne longe pas une arête de la face
-(`refuse_along_border`), sinon la face resterait sans intérieur.
+**Le contact sur l'autre sommet** (`land`, décision 5). Là seulement où la coupe de l'arête voisine
+serait refusée (le contact sur son autre sommet, ou au-delà), un contact qui finit à `tol` près de ce
+sommet emporte l'arête entière et finit sur lui. Aucun autre congé ne doit finir à ce sommet.
+
+**La garde des faces touchées** (`refuse_touching`). Après la construction, dans chaque face dont un
+bout nouveau (atterrissage, arête gardée, calotte ou fin libre en plusieurs faces) a remplacé le
+contour, aucune nouvelle arête ne doit passer à `tol` d'une autre arête du contour. Le voisinage d'un
+sommet commun est exclu, sur max(4 `tol`, 3 `tol` / sin a), a étant l'angle entre les deux arêtes ;
+un angle sous 0,01 est refusé. La comparaison se fait sur des polylignes à `tol` / 4. Sinon la face
+resterait sans intérieur ou serait croisée par son propre bord.
 
 **`full_round_sets`.** `rounded_ends_in_pieces` cherche les suites de faces le long du milieu qui sont
 un bout arrondi, avec les conditions de `rounded_end_across` ; chaque côté s'y arrête.
@@ -61,7 +68,9 @@ Le modèle est inchangé après chaque refus.
 | faces du bout, certaines tangentes à un côté, qui ne sont pas un bout arrondi (bout plat aux arêtes arrondies, bout en D) | inchangé : congé des arêtes, ou `unify_faces` |
 | faces d'un bout qui ne coupent pas le congé dans l'ordre | congé des arêtes (ajouté au message) |
 | congé d'arête : face de bout plus basse que le rayon de plus de `tol` | débordement, hors périmètre |
-| congé d'arête : deux congés au même sommet, ou une face prise entière | inchangé |
+| congé d'arête : deux congés au même sommet | inchangé |
+| congé d'arête ou tritangent dont une nouvelle arête touche le bord d'une face (contact qui longe un bord en une ou plusieurs arêtes, ou en partie ; face prise entière ; calotte au pied d'une marche) | refus, comme avant la PR (§ 10) |
+| bout en éventail : plusieurs arêtes d'un bout partant du même sommet du dessus (face de bout plate en éventail, bout en pyramide, proue à pointe multiple) | refus « out of turn », avec le congé des arêtes |
 
 ## 5. Ce qui change pour un appelant
 
@@ -84,7 +93,8 @@ Le modèle est inchangé après chaque refus.
 - `full_round_sets` depuis une face par flanc, puis construction ;
 - congé et chanfrein d'arête finissant sur un sommet, balayage de 0,1 à 1000 `tol` : construits, sauf
   la face de bout trop basse de plus de `tol`, refusée ; congé à un sommet de quatre arêtes ; face
-  prise entière et congés qui se rejoignent, toujours refusés.
+  prise entière (bord d'une arête et de plusieurs) et congés qui se rejoignent, toujours refusés ;
+- les cas de la revue (§ 10) : construits et maillés fermés, ou refusés proprement.
 
 Quatre tests existants attendaient les refus levés et ont changé : `refusals`, `refusals_of_shape` et
 `rounded_end_refusals` (`tests_brep_full_round`), `end_in_several_faces`
@@ -92,8 +102,9 @@ Quatre tests existants attendaient les refus levés et ont changé : `refusals`,
 
 ## 7. Mesures à connaître
 
-- **Volume près du milieu.** Quand la boule passe à moins de `tol` sous le départ de l'arête, celle-ci
-  est gardée entière : l'écart de volume mesuré monte à 3·10⁻⁷ pour `tol` = 10⁻⁶ (bout de 0,8 × 1).
+- **Volume près du milieu.** L'arête n'est gardée entière que si le congé ne la rencontre pas à
+  l'intérieur d'elle-même. Ailleurs, elle est coupée et le bout de moins de `tol` part avec le coin.
+  Écart de volume sous `tol` sur tout le balayage.
 - **Bande étroite à un bout arrondi.** Un morceau de 10 à 1000 `tol` de large devient un plan à la
   construction du prisme, hors tangence : refus propre, modèle inchangé. Le conseil (« add to faces2 »)
   n'y est pas utile.
@@ -114,6 +125,29 @@ Quatre tests existants attendaient les refus levés et ont changé : `refusals`,
 1. **Prolonger le congé jusqu'au bout de la proue** (au lieu de refuser au-delà d'environ un rayon) : la
    « proue hors de portée » de la décision 2 est alors construite dans tous les cas essayés.
    *Recommandé : oui.*
-2. **Une arête touchée à `tol` près de son départ est gardée entière**, au prix de l'écart de volume du
-   § 7, plutôt que coupée en une arête plus courte que `tol`. *Recommandé : oui.*
+2. **La garde `refuse_touching`** refuse aussi les faces à bande plus étroite que `tol` le long du
+   nouveau bord, quand le congé y atterrit sur un sommet. Dans ces cas la base refusait aussi, ou
+   construisait sans atterrissage, et rien ne change là. *Recommandé : oui.*
 3. **Laisser refusée la bande étroite du § 7**, sans changer `make_prism`. *Recommandé : oui.*
+
+## 10. Relecture de 770735f
+
+Revue du 3 déc. 2026 : 2 bloquants, 2 importants, 4 mineurs. Règle suivie : jamais un solide faux ;
+là où la base refusait proprement et où la PR ne construit pas juste, le refus de la base revient.
+
+| Constat | Cause | Correctif | Test |
+|---|---|---|---|
+| B1. Congé ou chanfrein qui atterrit sur un sommet puis longe un bord en plusieurs arêtes, ou en partie, ou sort de la face : solide sans intérieur (`check` vrai, maillage ouvert) | la garde comparait trois points à une seule arête | `refuse_touching` sur les faces touchées, après la construction (§ 2) | `edge_blend_landing_along_the_border`, `edge_blends_taking_a_face_whole` (bord en trois arêtes) |
+| B2. Bout arrondi posé sur une marche à la hauteur de la boule, une face comprise à 10⁻³ : solide faux | `cap_end` atterrissait sans garde | la même garde, sur les faces du bout | `rounded_end_on_a_step` |
+| I1. 78 congés d'arête construits par la base, refusés « out of turn » (arête peu vive, sommet de quatre arêtes ou plus) | l'arête touchée à son départ était cherchée avant la rencontre ordinaire | la rencontre de la base d'abord ; l'arête gardée entière seulement là où elle échoue ; l'atterrissage seulement là où la base refusait | `edge_fillet_at_a_shallow_ridge` |
+| I2. `full_round_sets` prenait un virage en U en 2 ou 3 faces pour un bout arrondi | rien ne vérifiait que le bout sépare les deux côtés | le long du bord, un sens doit mener à `faces1`, l'autre à `faces2` ; entre les mêmes faces données, le plus étroit | `sets_past_a_u_turn` |
+| M1. Bande plus étroite que `tol` construite ou refusée selon le découpage du bord | idem B1 | la garde ne dépend plus du découpage ; l'atterrissage seulement où la base refusait | `edge_blend_landing_along_the_border` |
+| M2. Conseils qui ne construisent pas (bout plus large que la nervure, bandes étroites) | conseils de la base | inchangés, signalés (§ 7) | — |
+| M3. Refus de `split_at` sans conseil sur un bout en plusieurs faces | — | conseil ajouté | — |
+| M4. Tests trop faibles | — | maillage fermé dans les balayages (`expect_closed`), bord en plusieurs arêtes, l'assertion « several faces at an end » de `refusals` rétablie | — |
+| Soupçon 1 : message « unify them first » encore atteignable | — | non atteint dans les pièces essayées ; réécrit (congé des arêtes) | — |
+| Soupçon 2 : sommet importé lâche (10⁻⁴) | — | même issue que la base, aucun solide faux (sonde) : ne tient pas | — |
+
+Antérieur à la PR, non corrigé ici : un contact qui sort de sa face entre deux stations, ou qui longe un
+bord sans atteindre de sommet, donne un solide faux avec `check` vrai (72 cas de la sonde `dip`,
+identiques sur la base) ; écrit dans `limits.md`.
