@@ -672,8 +672,9 @@ TEST(tests_brep_full_round_sets, refusals)
 {
     {
         // the stadium wall, a plane on each side: its flanks go on round the loop (it was "a middle
-        // face with holes: split it"), not handled yet; given whole, the same: the edges of the
-        // top filleted at a radius under half its width instead
+        // face with holes: split it", then "round a loop, not handled yet"): the faces to add
+        // named, as for an open chain (PR 7b); given whole, built (tests_brep_full_round_chain_loops);
+        // the edges of the top filleted at a radius under half its width, as before
         Model<T> m;
         const auto w = stadium_wall(m);
         ASSERT_EQ(w.f1.size(), 4u);
@@ -684,10 +685,10 @@ TEST(tests_brep_full_round_sets, refusals)
                     return std::vector<FaceId>{f};
             return std::vector<FaceId>{};
         };
-        // (a plane each side: the sets completed go round the loop, said at once, usage report of PR 7)
         const Sets part{w.solid, plane(w.f1), w.mid, plane(w.f2)};
-        (void)refused(m, part, "round a loop (not handled yet): fillet the edges of the middle with the sides instead, at a radius under half its width");
-        const auto loop = refused(m, w, "fillet the edges of the middle with the sides instead, at a radius under half its width");
+        const auto res = refused(m, part, "go on tangentially past the faces given");
+        CHECK_EQ(res.error().reason, RefusalReason::PartialChain);
+        CHECK_EQ(res.error().message.find("round a loop"), std::string::npos);
         std::vector<EdgeId> edges;
         for (auto e : explore<EdgeId>(m, ShapeId{w.mid.front()}))
             edges.push_back(e);
@@ -1078,6 +1079,11 @@ TEST(tests_brep_full_round_sets, geometry_of_one_face_each)
     MESSAGE(g.error().message);
     CHECK_NE(g.error().message.find("fillet_full_round"), std::string::npos);
     CHECK_EQ(g.error().message.find("add to faces1"), std::string::npos);
+    // (the reason that of the overload of lists, PartialChain; it was Unspecified, code review of PR 7b)
+    CHECK_EQ(g.error().reason, RefusalReason::PartialChain);
+    const auto gl = full_round_geometry(m, w.solid, std::vector<FaceId>{a}, w.mid, std::vector<FaceId>{b});
+    REQUIRE_FALSE(gl.has_value());
+    CHECK_EQ(gl.error().reason, RefusalReason::PartialChain);
     expect_valid(m, unwrap(fillet_full_round(m, w.solid, w.f1, w.mid, w.f2)));
 }
 
@@ -1104,10 +1110,11 @@ TEST(tests_brep_full_round_sets, same_set_on_both_sides)
     (void)refused(m, Sets{w.solid, w.f1, w.mid, w.f1}, "the same faces given as both sides");
 }
 
-TEST(tests_brep_full_round_sets, loop_said_at_once)
+TEST(tests_brep_full_round_sets, loop_given_in_part)
 {
-    // (usage 5) the stadium wall, a plane on each side: the sets, completed, would go round a
-    // loop, not handled yet: said at the first refusal, with what to do instead
+    // (usage 5) the stadium wall, a plane on each side: the sets, completed, go round a loop;
+    // said at once before PR 7b (not handled then), now the refusal of a set given in part, the
+    // faces to add named (PR 7b)
     Model<T> m;
     const auto w = stadium_wall(m);
     auto plane = [&](const std::vector<FaceId> &fs) {
@@ -1116,7 +1123,10 @@ TEST(tests_brep_full_round_sets, loop_said_at_once)
                 return std::vector<FaceId>{f};
         return std::vector<FaceId>{};
     };
-    (void)refused(m, Sets{w.solid, plane(w.f1), w.mid, plane(w.f2)}, "round a loop (not handled yet)");
+    const auto res = refused(m, Sets{w.solid, plane(w.f1), w.mid, plane(w.f2)}, "go on tangentially past the faces given");
+    CHECK_EQ(res.error().reason, RefusalReason::PartialChain);
+    CHECK_EQ(to_add(res.error().message, "faces1").size(), 3u);
+    CHECK_EQ(to_add(res.error().message, "faces2").size(), 3u);
 }
 
 TEST(tests_brep_full_round_sets, reasons)
@@ -1982,4 +1992,167 @@ TEST(tests_brep_full_round_sets, no_lune_narrower_than_tol)
         meshed_and_read_back(m, *r);
     }
     fixture_tol = 1e-6;
+}
+
+TEST(tests_brep_full_round_sets, rounded_end_given_in_part)
+{
+    // the L wall at a rounded end, a plane of each flank given (its first leg): the sides go on
+    // up to the rounded end. fillet_full_round refuses them as given in part (PartialChain), the
+    // faces to add named (it said "a rounded end of several faces: unify_faces", then "give every
+    // face of each side up to the end", code reviews of PR 7b); full_round_sets completes them to
+    // the sets given by hand (it gave 1/1/1: the tangent chain of a side went round the rounded
+    // end to the other side, second code review of PR 7b), built as they are, the same solid
+    const auto build = [](bool completed) {
+        Model<T> m;
+        const auto w = l_wall(m, 0., true);
+        const auto leg = faces_where(m, w.solid, [](const point<T, 3> &p) { return p[0] <= 1e-9 && p[1] <= 1e-9; });
+        auto first = [&](const std::vector<FaceId> &fs) {
+            std::vector<FaceId> r;
+            for (auto f : fs)
+                if (std::ranges::contains(leg, f))
+                    r.push_back(f);
+            return r;
+        };
+        const Sets part{w.solid, first(w.f1), w.mid, first(w.f2)};
+        REQUIRE_EQ(part.f1.size(), 1u);
+        REQUIRE_EQ(part.f2.size(), 1u);
+        if (!completed)
+        {
+            const auto before = census(m);
+            const auto res = fillet_full_round(m, part.solid, part.f1, part.mid, part.f2);
+            REQUIRE_FALSE(res.has_value());
+            MESSAGE(res.error().message);
+            CHECK_EQ(res.error().reason, RefusalReason::PartialChain);
+            CHECK_EQ(to_add(res.error().message, "faces1").size(), w.f1.size() - 1);
+            CHECK_EQ(to_add(res.error().message, "faces2").size(), w.f2.size() - 1);
+            CHECK_EQ(res.error().message.find("unify_faces"), std::string::npos);
+            CHECK_EQ(census(m), before);
+            const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2);
+            REQUIRE(r.has_value());
+            expect_valid(m, *r);
+            return std::pair{n_faces(m, *r), volume(m, *r)};
+        }
+        const auto sets = full_round_sets(m, part.solid, part.f1, part.mid, part.f2);
+        REQUIRE(sets.has_value());
+        const auto &[f1, mid, f2] = *sets;
+        CHECK_EQ(std::set<FaceId>(f1.begin(), f1.end()), std::set<FaceId>(w.f1.begin(), w.f1.end()));
+        CHECK_EQ(std::set<FaceId>(mid.begin(), mid.end()), std::set<FaceId>(w.mid.begin(), w.mid.end()));
+        CHECK_EQ(std::set<FaceId>(f2.begin(), f2.end()), std::set<FaceId>(w.f2.begin(), w.f2.end()));
+        const auto r = fillet_full_round(m, w.solid, f1, mid, f2);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        return std::pair{n_faces(m, *r), volume(m, *r)};
+    };
+    const auto by_hand = build(false), completed = build(true);
+    CHECK_EQ(completed.first, by_hand.first);
+    CHECK_LT(std::abs(completed.second - by_hand.second), 1e-12 * by_hand.second);
+}
+
+TEST(tests_brep_full_round_sets, straight_rib_rounded_ends_flanks_in_part)
+{
+    // a straight rib with rounded ends (the prism of a slot, 3 long, 0.8 wide, 1 high, scaled by
+    // k), each flank in 2 or 3 coplanar faces, the first of each given: refused as given in part
+    // (PartialChain), the faces to add named (it said "a rounded end of several faces: unify
+    // them first", the rounded ends being one face each: unify_faces merged the pieces of the
+    // flanks, second code review of PR 7b); full_round_sets completes the flanks up to the
+    // rounded ends (it gave 1/1/1), built as they are, the volume of the flanks given whole
+    for (T k : {1., 100., 1000.})
+        for (int n : {2, 3})
+        {
+            INFO("scale " << k << ", flanks in " << n);
+            fixture_tol = 1e-8 * k;
+            const T Lk = 3. * k, h = 0.4 * k, Hk = 1. * k;
+            auto make = [&](Model<T> &m) {
+                std::vector<EdgeId> e;
+                for (int i = 0; i < n; ++i)
+                    e.push_back(line(m, {Lk * i / n, -h, 0.}, {Lk * (i + 1) / n, -h, 0.}));
+                e.push_back(arc(m, {Lk, 0., 0.}, h, -pi / 2., pi / 2.));
+                for (int i = n; i > 0; --i)
+                    e.push_back(line(m, {Lk * i / n, h, 0.}, {Lk * (i - 1) / n, h, 0.}));
+                e.push_back(arc(m, {0., 0., 0.}, h, pi / 2., 3. * pi / 2.));
+                Sets r{extrude(m, e, Hk), {}, {}, {}};
+                r.f1 = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[1] + h) < 1e-9 * k; });
+                r.f2 = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[1] - h) < 1e-9 * k; });
+                r.mid = faces_where(m, r.solid, [&](const point<T, 3> &p) { return std::abs(p[2] - Hk) < 1e-9 * k; });
+                return r;
+            };
+            FilletOptions<T> o;
+            o.tol = 1e-6 * k;
+            o.approx_tol = 1e-5 * k;
+            Model<T> m0;
+            const auto w0 = make(m0);
+            REQUIRE_EQ(w0.f1.size(), std::size_t(n));
+            REQUIRE_EQ(w0.f2.size(), std::size_t(n));
+            REQUIRE_EQ(w0.mid.size(), 1u);
+            const auto whole = fillet_full_round(m0, w0.solid, w0.f1, w0.mid, w0.f2, o);
+            INFO((whole ? std::string("whole: built") : whole.error().message));
+            REQUIRE(whole.has_value());
+            Model<T> m;
+            const auto w = make(m);
+            const std::vector<FaceId> f1{w.f1.front()}, f2{w.f2.front()};
+            const auto before = census(m);
+            const auto res = fillet_full_round(m, w.solid, f1, w.mid, f2, o);
+            REQUIRE_FALSE(res.has_value());
+            MESSAGE(res.error().message);
+            CHECK_EQ(res.error().reason, RefusalReason::PartialChain);
+            CHECK_EQ(res.error().message.find("rounded end of several faces"), std::string::npos);
+            CHECK_EQ(to_add(res.error().message, "faces1").size(), std::size_t(n - 1));
+            CHECK_EQ(to_add(res.error().message, "faces2").size(), std::size_t(n - 1));
+            CHECK_EQ(census(m), before);
+            const auto sets = full_round_sets(m, w.solid, f1, w.mid, f2, o);
+            REQUIRE(sets.has_value());
+            CHECK_EQ((*sets)[0].size(), std::size_t(n));
+            CHECK_EQ((*sets)[1].size(), 1u);
+            CHECK_EQ((*sets)[2].size(), std::size_t(n));
+            const auto r = fillet_full_round(m, w.solid, (*sets)[0], (*sets)[1], (*sets)[2], o);
+            INFO((r ? std::string("built") : r.error().message));
+            REQUIRE(r.has_value());
+            expect_valid(m, *r);
+            CHECK_LT(std::abs(volume(m, *r) - volume(m0, *whole)), 1e-12 * volume(m0, *whole));
+        }
+    fixture_tol = 1e-6;
+}
+
+TEST(tests_brep_full_round_sets, sets_checked_before_completed)
+{
+    // full_round_sets refuses at once (InvalidId) the sets that fillet_full_round would refuse
+    // for what they are: a face in two sets, a side with no edge with the middle, both sides on
+    // one flank (code review of PR 7b); fillet_full_round refuses the last the same way (it said
+    // "a middle face with holes: split it"); the model unchanged
+    Model<T> m;
+    const auto w = l_wall(m);
+    const auto bottom = faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[2]) < 1e-12; });
+    REQUIRE_EQ(bottom.size(), 1u);
+    // (two faces of the inner flank next to each other: the leg and the bend)
+    std::vector<FaceId> f1{w.f1[0]}, f2;
+    for (auto g : w.f1)
+        if (g != w.f1[0] && std::ranges::any_of(explore<EdgeId>(m, ShapeId{g}), [&](EdgeId e) { return std::ranges::contains(explore<EdgeId>(m, ShapeId{w.f1[0]}), e); }))
+            f2 = {g};
+    REQUIRE_EQ(f2.size(), 1u);
+    const auto before = census(m);
+    struct Case
+    {
+        std::string what, why;
+        std::vector<FaceId> f1, mid, f2;
+    };
+    for (const auto &c : {Case{"the bottom as faces1", "no face of faces1 has an edge with the middle", bottom, w.mid, {w.f2[0]}},
+                          Case{"the top as faces1 and the middle", "a face given in faces1 and in middle", w.mid, w.mid, {w.f2[0]}},
+                          Case{"the outer flank in faces1 and faces2", "a face given in faces1 and in faces2", {w.f2[0]}, w.mid, {w.f2[0]}},
+                          Case{"two faces of the inner flank", "they are on one side", f1, w.mid, f2}})
+    {
+        INFO(c.what);
+        const auto sets = full_round_sets(m, w.solid, c.f1, c.mid, c.f2);
+        REQUIRE_FALSE(sets.has_value());
+        MESSAGE(sets.error().message);
+        CHECK_EQ(sets.error().code, BuildErrc::InvalidId);
+        CHECK_NE(sets.error().message.find(c.why), std::string::npos);
+        CHECK_EQ(census(m), before);
+    }
+    const auto r = fillet_full_round(m, w.solid, f1, w.mid, f2);
+    REQUIRE_FALSE(r.has_value());
+    MESSAGE(r.error().message);
+    CHECK_EQ(r.error().code, BuildErrc::InvalidId);
+    CHECK_NE(r.error().message.find("they are on one side"), std::string::npos);
+    CHECK_EQ(census(m), before);
 }

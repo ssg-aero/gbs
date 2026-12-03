@@ -408,6 +408,85 @@ def test_fillet_full_round_face_sets():
     assert "set of faces joined tangentially" in brep.fillet_full_round.__doc__
 
 
+def test_fillet_full_round_chain_loops():
+    # stage 8, PR 7b: the top of a wall whose edge is a stadium (segment L = 2, inner half width
+    # rho = 0.6, w = 0.3 thick, 1 high): its inner flank and its outer flank 4 faces each (two
+    # planes and two half cylinders), its top a ring; the full round all round: two cylinders and
+    # two halves of tori, the volume taken off r^2 (2 - pi/2) along the middle line of the wall
+    L, rho, w, H = 2.0, 0.6, 0.3, 1.0
+    Z, X = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+
+    def stadium(m, half):
+        def arc(c, a1, a2):
+            return brep.make_edge(m, gbs.EllipseCurve(half, half, [list(c), Z, X], a1, a2))
+        return [brep.make_edge(m, (0.0, -half, 0.0), (L, -half, 0.0)), arc((L, 0.0, 0.0), -math.pi / 2, math.pi / 2),
+                brep.make_edge(m, (L, half, 0.0), (0.0, half, 0.0)), arc((0.0, 0.0, 0.0), math.pi / 2, 3 * math.pi / 2)]
+
+    def stadium_wall(m):
+        plane = gbs.Plane([[0.0, 0.0, 0.0], Z, X], [-20.0, 20.0, -20.0, 20.0])
+        face = brep.make_face(m, plane, brep.make_wire(m, stadium(m, rho + w)), [brep.make_wire(m, stadium(m, rho))])
+        return brep.explore_solids(m, brep.make_prism(m, face, [0.0, 0.0, H]).shape)[0]
+
+    def flanks_and_top(m, s):
+        def pts(f):
+            return [m.vertex(v).pnt for v in brep.explore_vertices(m, f)]
+
+        def off_axis(p):
+            return math.hypot(p[0] - min(max(p[0], 0.0), L), p[1])
+
+        sides = [f for f in brep.explore_faces(m, s) if len({round(p[2], 9) for p in pts(f)}) == 2]
+        inner = [f for f in sides if all(abs(off_axis(p) - rho) < 1e-9 for p in pts(f))]
+        outer = [f for f in sides if f not in inner]
+        top = [f for f in brep.explore_faces(m, s) if all(abs(p[2] - H) < 1e-12 for p in pts(f))]
+        return inner, top, outer
+
+    m = brep.Model()
+    s = stadium_wall(m)
+    inner, top, outer = flanks_and_top(m, s)
+    assert (len(inner), len(top), len(outer)) == (4, 1, 4)
+    r = brep.fillet_full_round(m, s, inner, top, outer)
+    assert brep.check(m, r).ok()
+    assert len(brep.explore_faces(m, r)) == 13
+    kinds = [type(m.face(f).surface).__name__ for f in brep.explore_faces(m, r)]
+    assert kinds.count("ToroidalSurface") == 2
+    rr = w / 2
+    removed = rr ** 2 * (2 - math.pi / 2) * (2 * L + 2 * math.pi * (rho + w / 2))
+    given = H * ((2 * (rho + w) * L + math.pi * (rho + w) ** 2) - (2 * rho * L + math.pi * rho ** 2))
+    assert given - brep.signed_volume(m, m.solid(r).outer, 512) == pytest.approx(removed, abs=1e-8)
+    # the geometry of each piece, the model unchanged: four, in the order of the chain
+    gs = brep.full_round_geometry(m, s, inner, top, outer)
+    assert len(gs) == 4
+    assert sorted(type(g.surface).__name__ for g in gs) == ["CylindricalSurface", "CylindricalSurface", "ToroidalSurface", "ToroidalSurface"]
+    # the sets completed from a face of each flank: four faces each, the face given first
+    f1, mid, f2 = brep.full_round_sets(m, s, [inner[0]], top, [outer[0]])
+    assert (len(f1), len(mid), len(f2)) == (4, 1, 4)
+    assert f1[0] == inner[0] and set(f1) == set(inner) and set(f2) == set(outer)
+    assert brep.check(m, brep.fillet_full_round(m, s, f1, mid, f2)).ok()
+    # a face of each flank only: refused as a set given in part, the faces to add named
+    with pytest.raises(brep.BRepError, match="go on tangentially past the faces given") as err:
+        brep.fillet_full_round(m, s, [inner[0]], top, [outer[0]])
+    assert err.value.reason == brep.RefusalReason.partial_chain
+    assert len(err.value.shapes) == 6
+    assert "round a loop" in brep.fillet_full_round.__doc__
+    assert "full_round_sets" in brep.full_round_geometry.__doc__
+    # one face each to full_round_geometry: the same reason as with lists (it was unspecified)
+    with pytest.raises(brep.BRepError, match="go on tangentially past the faces given") as err:
+        brep.full_round_geometry(m, s, inner[0], top[0], outer[0])
+    assert err.value.reason == brep.RefusalReason.partial_chain
+    # full_round_sets checks the sets at once: a side with no edge with the middle, a face in two
+    # sets, two faces of one flank; the model unchanged
+    bottom = [f for f in brep.explore_faces(m, s) if all(abs(m.vertex(v).pnt[2]) < 1e-12 for v in brep.explore_vertices(m, f))]
+    next_inner = [g for g in inner[1:] if set(brep.explore_edges(m, g)) & set(brep.explore_edges(m, inner[0]))]
+    counts = [m.count(t) for t in (brep.ShapeType.Vertex, brep.ShapeType.Edge, brep.ShapeType.Face)]
+    for sets, why in (((bottom, top, [outer[0]]), "no face of faces1 has an edge with the middle"),
+                      ((top, top, [outer[0]]), "a face given in faces1 and in middle"),
+                      (([inner[0]], top, next_inner[:1]), "they are on one side")):
+        with pytest.raises(brep.BRepError, match=why) as err:
+            brep.full_round_sets(m, s, *sets)
+        assert err.value.code == brep.BuildErrc.invalid_id
+    assert [m.count(t) for t in (brep.ShapeType.Vertex, brep.ShapeType.Edge, brep.ShapeType.Face)] == counts
+
+
 def test_fillet_full_round_loop():
     # stage 8, PR 4: the rim of a disc (R = 1, thickness 0.3) round a loop: the half of a torus of
     # radii 0.85 and 0.15, exact; the volume by Pappus; full_round_geometry gives the torus

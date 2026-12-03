@@ -2230,24 +2230,57 @@ namespace gbs::brep
          * nullopt where a point cannot be found.
          */
         template <std::floating_point T>
+        auto crease_curve_within(const std::shared_ptr<Surface<T, 3>> &s1, T t1, const std::shared_ptr<Surface<T, 3>> &s2, T t2, bool same, T tol)
+            -> std::optional<BlendCrease<T>>;
+
+        template <std::floating_point T>
         auto crease_curve(const std::shared_ptr<Surface<T, 3>> &s1, T t1, const std::shared_ptr<Surface<T, 3>> &s2, T t2, bool same, T tol)
+            -> std::optional<BlendCrease<T>>
+        {
+            // (a curve on a skin read past its bounds, the iterates or the curves between them: no
+            // crease, as where a point is not found; it used to escape as an internal error, PR 7b
+            // of stage 8; that error only, `OutOfBoundsEval`: any other, from the interpolation of
+            // the crease, escapes as before, code review of PR 7b)
+            try
+            {
+                return crease_curve_within(s1, t1, s2, t2, same, tol);
+            }
+            catch (const OutOfBoundsEval<T> &)
+            {
+                return std::nullopt;
+            }
+        }
+
+        template <std::floating_point T>
+        auto crease_curve_within(const std::shared_ptr<Surface<T, 3>> &s1, T t1, const std::shared_ptr<Surface<T, 3>> &s2, T t2, bool same, T tol)
             -> std::optional<BlendCrease<T>>
         {
             const T scale = T(1) + norm(s1->value(T(0.5), t1));
             auto solve = [&](T w, std::array<T, 3> x0) -> std::optional<std::array<T, 3>> {
                 thick_detail::Vec<T> x(3);
                 x << x0[0], x0[1], x0[2];
-                const T res = thick_detail::gauss_newton<T>(x, [&](const thick_detail::Vec<T> &y, thick_detail::Vec<T> &f, thick_detail::Mat<T> &J) {
-                    const auto d = s1->value(w, y[0]) - s2->value(y[1], y[2]);
-                    const auto a = s1->value(w, y[0], 0, 1), bu = s2->value(y[1], y[2], 1, 0), bv = s2->value(y[1], y[2], 0, 1);
-                    f.resize(3);
-                    J.resize(3, 3);
-                    for (int i = 0; i < 3; ++i)
-                    {
-                        f[i] = d[std::size_t(i)];
-                        J.row(i) << a[std::size_t(i)], -bu[std::size_t(i)], -bv[std::size_t(i)];
-                    }
-                });
+                // (an iterate off the bounds of a surface that is not continued past them, a skin
+                // of a fillet: no point there, as one not found; it used to escape as an internal
+                // error, PR 7b of stage 8)
+                T res;
+                try
+                {
+                    res = thick_detail::gauss_newton<T>(x, [&](const thick_detail::Vec<T> &y, thick_detail::Vec<T> &f, thick_detail::Mat<T> &J) {
+                        const auto d = s1->value(w, y[0]) - s2->value(y[1], y[2]);
+                        const auto a = s1->value(w, y[0], 0, 1), bu = s2->value(y[1], y[2], 1, 0), bv = s2->value(y[1], y[2], 0, 1);
+                        f.resize(3);
+                        J.resize(3, 3);
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            f[i] = d[std::size_t(i)];
+                            J.row(i) << a[std::size_t(i)], -bu[std::size_t(i)], -bv[std::size_t(i)];
+                        }
+                    });
+                }
+                catch (const OutOfBoundsEval<T> &)
+                {
+                    return std::nullopt;
+                }
                 // (near the contacts the surfaces become tangent: a point within tol / 100 of both)
                 if (!(res <= std::max(T(1e-11) * scale, tol / T(100))))
                     return std::nullopt;

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut | Questions 1 à 11 du § 8 validées (23 nov. 2026) ; PR 1 : [brep8_pr01_face_blends.md](brep8_pr01_face_blends.md) (fusionnée, #246) ; ajout du 24 nov. 2026 : bande partielle (§ 2.6), question 12 validée le même jour ; PR 2 : [brep8_pr02_partial_strips_laws.md](brep8_pr02_partial_strips_laws.md) (fusionnée, #249) ; PR 3 : [brep8_pr03_full_round.md](brep8_pr03_full_round.md) (congé tritangent, fusionnée, #251) ; bilan du palier au § 9 ; ajout du 25 nov. 2026 pour la PR 4 : face du milieu qui fait le tour (§ 3.5), bout arrondi (§ 3.6), surfaces exactes tirées des stations (§ 3.7), questions 13 à 18 validées le 25 nov. 2026 (telles que revues après la revue de conception), avec le découpage : PR 4 (boucle, surfaces exactes), PR 5 (bout arrondi), PR 6 (ensembles de faces) ; renuméroté le 30 nov. 2026 : PR 5 le déplacement de couture ([brep8_pr05_full_round_seam.md](brep8_pr05_full_round_seam.md)), PR 6 le bout arrondi ([brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md), § 9 validé le même jour, fusionnée, #270), PR 7 les ensembles de faces ([brep8_pr07_full_round_face_sets.md](brep8_pr07_full_round_face_sets.md), cadrage validé le 30 nov. 2026, chaînes ouvertes), PR 7b annoncée (boucles en chaîne, bouts en plusieurs faces) |
+| Statut | Questions 1 à 11 du § 8 validées (23 nov. 2026) ; PR 1 : [brep8_pr01_face_blends.md](brep8_pr01_face_blends.md) (fusionnée, #246) ; ajout du 24 nov. 2026 : bande partielle (§ 2.6), question 12 validée le même jour ; PR 2 : [brep8_pr02_partial_strips_laws.md](brep8_pr02_partial_strips_laws.md) (fusionnée, #249) ; PR 3 : [brep8_pr03_full_round.md](brep8_pr03_full_round.md) (congé tritangent, fusionnée, #251) ; bilan du palier au § 9 ; ajout du 25 nov. 2026 pour la PR 4 : face du milieu qui fait le tour (§ 3.5), bout arrondi (§ 3.6), surfaces exactes tirées des stations (§ 3.7), questions 13 à 18 validées le 25 nov. 2026 (telles que revues après la revue de conception), avec le découpage : PR 4 (boucle, surfaces exactes), PR 5 (bout arrondi), PR 6 (ensembles de faces) ; renuméroté le 30 nov. 2026 : PR 5 le déplacement de couture ([brep8_pr05_full_round_seam.md](brep8_pr05_full_round_seam.md)), PR 6 le bout arrondi ([brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md), § 9 validé le même jour, fusionnée, #270), PR 7 les ensembles de faces ([brep8_pr07_full_round_face_sets.md](brep8_pr07_full_round_face_sets.md), cadrage validé le 30 nov. 2026, chaînes ouvertes, fusionnée, #271) ; PR 7b les ensembles en boucle ([brep8_pr07b_full_round_chain_loops.md](brep8_pr07b_full_round_chain_loops.md), cadrage validé le 1ᵉʳ déc. 2026, implémentée) ; PR 7c annoncée (bout en plusieurs faces construit) |
 | Périmètre | **Congé entre deux faces** (*face-face fillet*) : deux faces, ou deux ensembles de faces jointes en tangence, sans arête commune ; la boule roule sur les deux, les faces entre elles sont englouties ; rayon constant ou en loi, sections du palier 7. **Congé tritangent** (*full round*) : la boule touche trois faces, la face du milieu disparaît, le rayon suit la géométrie. Pour chacun : géométrie, topologie, contrôles, Python, galerie, comparaison à OpenCascade. |
 | Dépend de | Palier 4 : congés (`fillet.h`, `blend.h`), fins libres. Palier 5 : lois, stations à rayon inconnu. Palier 6 : onglets, raccords de sommet. Palier 7 : sections, `BlendLaw`. Poches englouties ([brep_swallowed_faces.md](brep_swallowed_faces.md)) : arête de remplacement (`Bridge`), copie remplie (`fill`), contrôles d'engloutissement. Palier 2 : intersection de surfaces. |
 | Hors périmètre | Le **débordement** (la boule passe d'une paire de faces à une autre par-dessus une arête vive). Deux faces que **rien ne relie** (deux nervures sur une plaque : le congé aurait des bouts ouverts). Le congé tritangent à section G2 ou conique. Les raccords de sommet G2. |
@@ -554,7 +554,8 @@ le tritangent, les volumes en forme fermée seulement.
 | 5 | tritangent : couture déplacée (fusionnée, #268) | un côté fermé dont la couture est déplacée sur la copie ([brep8_pr05_full_round_seam.md](brep8_pr05_full_round_seam.md)) | 7 h |
 | 6 | tritangent : bout arrondi | § 3.6 : fuseau de la dernière boule, fin nouvelle, quatre conditions (questions 15 à 17) ; [brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md) | 12 à 15 h (11 à 13 h prévues) |
 | 7 | tritangent sur des ensembles de faces | une chaîne de guides ouverte : côtés et milieu en faces jointes en tangence (question 6 du congé de faces) ; la chaîne coupée en morceaux où les contacts changent de face, le guide coupé là sur la copie, les arêtes entre faces d'un côté rattachées où les contacts les croisent ; refus « ensemble incomplet » ; [brep8_pr07_full_round_face_sets.md](brep8_pr07_full_round_face_sets.md) | 16 à 18 h |
-| 7b | tritangent sur des ensembles de faces : la suite (annoncée) | la chaîne de guides fermée (paroi au chant en stade), une face de bout en plusieurs faces, `full_round_geometry` à listes | 8 à 10 h |
+| 7b | tritangent sur des ensembles de faces en boucle | la chaîne de guides fermée (paroi au chant en stade, plaque à coins arrondis, disque en deux moitiés, bout de tube à un flanc fermé), `full_round_geometry` à listes, `full_round_sets`, le refus du bout en plusieurs faces qui nomme ses faces et dit quoi faire ; [brep8_pr07b_full_round_chain_loops.md](brep8_pr07b_full_round_chain_loops.md) | 13 à 15 h prévues, ≈ 2,5 h passées |
+| 7c | tritangent : bout en plusieurs faces (annoncée) | la calotte coupée sur plusieurs faces (`cap_of`), la fin libre sur plusieurs faces (`free_end`, à sonder) | 6 à 8 h |
 | | | **Total** | **≈ 112 à 123 h** |
 
 ---
@@ -716,6 +717,9 @@ dernière :
   valider) : la chaîne coupée aussi où le contact sur le milieu change de face (une peau de plus
   par cassure du milieu : cinq congés sur l'aube coupée, deux annoncés) ; le bout en D garde le
   refus de la PR 6.
+- PR 7b ([brep8_pr07b_full_round_chain_loops.md](brep8_pr07b_full_round_chain_loops.md), § 10, à
+  valider) : le côté fermé donné en second pris en premier (les côtés permutés) ; `crease_curve`
+  (palier 4) qui ne laisse plus fuir une exception interne quand il lit une peau hors de ses bornes.
 
 **Ce qui reste hors périmètre**, refusé avec un message clair :
 
@@ -727,10 +731,11 @@ dernière :
   touchant qu'un côté) ;
 - pour le tritangent, en dessous de la cible CATIA / SolidWorks, en trois rangs
   (note de la PR 3, § 9, point 4, validé comme limite provisoire) :
-  - **à faire dans la suite** (PR 7b) : les ensembles de faces **en boucle**
-    (une paroi au chant en stade : refusée, avec le conseil de congéer les arêtes
-    du dessus), une face de bout en plusieurs faces, `full_round_geometry` sur
-    des ensembles ; les chaînes ouvertes sont faites (PR 7) ;
+  - **à faire dans la suite** (PR 7c) : une face de bout en plusieurs faces
+    (refusée en nommant ses faces, avec le conseil `unify_faces` quand il les
+    fond, le congé des arêtes sinon) ; les chaînes ouvertes (PR 7) et les boucles
+    (PR 7b) sont faites, ainsi que `full_round_geometry` sur des ensembles et
+    `full_round_sets` ;
   - **refusé par nature** : la face du milieu qui finit **en pointe** ou en
     **proue** (plusieurs faces à un bout) : le rayon y tend vers zéro ;
   - **refusé pour l'instant, contournable en coupant la face** : la face du
@@ -763,9 +768,9 @@ dernière :
 
 **Suite possible de la feuille de route :**
 
-- la **PR 7b**, annoncée : les ensembles de faces en boucle (une chaîne de
-  guides fermée), une face de bout en plusieurs faces, `full_round_geometry` à
-  listes ; la PR 7 a fait les chaînes ouvertes et les calottes à leurs bouts ;
+- la **PR 7c**, annoncée : une face de bout en plusieurs faces construite (la
+  calotte et la fin libre coupées sur plusieurs faces) ; la PR 7 a fait les
+  chaînes ouvertes et les calottes à leurs bouts, la PR 7b les boucles ;
 - le **débordement** des congés (*rolling ball overflow*), à partir de la
   station à trois faces ;
 - hors du palier, constaté par la revue de conception de la PR 4 : le congé

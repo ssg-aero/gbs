@@ -384,6 +384,8 @@ See [the chapter of the guide](../guide/08_fillets_and_chamfers.md).
 
 .. autofunction:: pygbs.gbs.brep.full_round_geometry
 
+.. autofunction:: pygbs.gbs.brep.full_round_sets
+
 .. autoclass:: pygbs.gbs.brep.FilletOptions
    :members:
    :undoc-members:

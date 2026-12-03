@@ -904,6 +904,23 @@ namespace gbs::brep
                 const bool outside = lo < box[2 * i] - uvt.eps[i] || hi > box[2 * i + 1] + uvt.eps[i];
                 if (per[i] > T(0))
                 {
+                    // (a periodic parameter: the window moved for any overshoot, however small,
+                    // when the face fits in a period; a pcurve left past the window is read
+                    // clamped to it, off its edge by the overshoot on the surface: 4e-6 for 5e-6
+                    // rad past it on a torus of the full round of a wall, code review of PR 7b)
+                    // (past by more than the rounding of the parameters: 64 ulp of the period or
+                    // of the window, whichever is larger, 9e-14 on a period of 2 pi; the pieces
+                    // of a fillet torus end within 1e-14 of their window from the arithmetic of
+                    // their pcurves, which widened it to a whole period, second code review of
+                    // PR 7b. A bound on rounding, not a tolerance: 5e-6 past is moved)
+                    const T ulp = T(64) * std::numeric_limits<T>::epsilon() * std::max({per[i], std::abs(box[2 * i]), std::abs(box[2 * i + 1])});
+                    const bool past = lo < box[2 * i] - ulp || hi > box[2 * i + 1] + ulp;
+                    if (!outside && past && hi - lo < per[i] - T(100) * uvt.eps[i])
+                    {
+                        const T mid = (lo + hi) / T(2);
+                        nb[2 * i] = mid - per[i] / T(2), nb[2 * i + 1] = mid + per[i] / T(2);
+                        continue;
+                    }
                     // a face across the seam gets a window centred on it; one that goes round the
                     // period starts its window on itself: at a vertex where it pinches (the double
                     // point of a curve), or along an edge that becomes its seam

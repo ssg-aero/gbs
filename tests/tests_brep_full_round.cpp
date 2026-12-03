@@ -3052,6 +3052,123 @@ TEST(tests_brep_full_round, rounded_end_drafted)
     ASSERT_NEAR(volume(m, rs), given - taken, 1e-9);
 }
 
+namespace
+{
+    /// The drafted stadium rib of `drafted_stadium` scaled by k, each flank in two planes (cut at x = L / 2), its ends
+    /// half cones of draft a.
+    SolidId drafted_stadium_split(Model<T> &m, T L, T yt, T h, T a, T k)
+    {
+        L *= k, yt *= k, h *= k;
+        const T yb = yt + h * std::tan(a), c = L / 2.;
+        auto end = [&](bool right) -> std::shared_ptr<Surface<T, 3>> {
+            return std::make_shared<ConicalSurface<T>>(yb, -a, ax2<T, 3>{{{right ? L : 0., 0., 0.}, Z, right ? X : T(-1) * X}}, std::array<T, 4>{-pi / 2., pi / 2., 0., h});
+        };
+        auto flat = [&](T y, T z) {
+            const std::vector<EdgeId> e{line(m, {0., -y, z}, {c, -y, z}), line(m, {c, -y, z}, {L, -y, z}), arc_edge(m, y, {L, 0., z}, -pi / 2., pi / 2.),
+                                        line(m, {L, y, z}, {c, y, z}),  line(m, {c, y, z}, {0., y, z}),  arc_edge(m, y, {0., 0., z}, pi / 2., 3. * pi / 2.)};
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-10. * k, 10. * k, -10. * k, 10. * k}), unwrap(make_wire(m, e))));
+        };
+        const std::vector<FaceId> faces{polygon(m, {{0., -yb, 0.}, {c, -yb, 0.}, {c, -yt, h}, {0., -yt, h}}), polygon(m, {{c, -yb, 0.}, {L, -yb, 0.}, {L, -yt, h}, {c, -yt, h}}),
+                                        polygon(m, {{L, yb, 0.}, {c, yb, 0.}, {c, yt, h}, {L, yt, h}}),   polygon(m, {{c, yb, 0.}, {0., yb, 0.}, {0., yt, h}, {c, yt, h}}),
+                                        unwrap(make_face(m, end(true))), unwrap(make_face(m, end(false))), flat(yt, h), flat(yb, 0.)};
+        return sewn_solid(m, faces, 1e-9 * k);
+    }
+}
+
+TEST(tests_brep_full_round, rounded_end_drafted_sides_in_part)
+{
+    // the drafted stadium rib, each flank in two planes, the first of each given with the top:
+    // full_round_sets completes each flank up to its half cone, 2/1/2 (it gave 1/1/1 from a draft
+    // of 1.43 degrees on, the normals of a half cone at the ends of its edge with the top 180 - 2 a
+    // degrees apart; fillet_full_round then said "a rounded end in several faces" of an end of one
+    // face, code review of PR 7b), and the sets returned build the volume of rounded_end_drafted
+    struct Case
+    {
+        T deg, k;
+    };
+    for (const auto &[deg, k] : {Case{0.5, 1.}, Case{2., 1.}, Case{8., 1.}, Case{15., 1.}, Case{8., 1e-3}, Case{8., 1e3}})
+    {
+        INFO("draft " << deg << " degrees, scale " << k);
+        const T L = 2., yt = 0.25, h = 1., a = deg * pi / 180., yb = yt + h * std::tan(a), ym = (yt + yb) / 2.;
+        Model<T> m;
+        const auto s = drafted_stadium_split(m, L, yt, h, a, k);
+        expect_valid(m, s);
+        const auto f1 = face_near(m, s, point<T, 3>{0.5, -ym, h / 2.} * k, k), f2 = face_near(m, s, point<T, 3>{0.5, ym, h / 2.} * k, k);
+        const auto top = face_near(m, s, point<T, 3>{1., 0., h} * k, k);
+        auto o = tight();
+        o.tol *= k;
+        const auto sets = full_round_sets(m, s, std::vector<FaceId>{f1}, std::vector<FaceId>{top}, std::vector<FaceId>{f2}, o);
+        INFO((sets ? std::string("completed") : sets.error().message));
+        REQUIRE(sets.has_value());
+        const auto &[g1, gm, g2] = *sets;
+        CHECK_EQ(g1.size(), 2u);
+        CHECK_EQ(gm.size(), 1u);
+        CHECK_EQ(g2.size(), 2u);
+        const auto r = fillet_full_round(m, s, g1, gm, g2, o);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        expect_valid(m, *r);
+        const T given = ((yb + yt) * h * L + pi * h * (yb * yb + yb * yt + yt * yt) / 3.);
+        const T rr = yt * std::cos(a) / (1. - std::sin(a)), b = pi / 4. - a / 2.;
+        const T taken = L * 2. * rr * rr * (std::tan(b) - b) + 2. * pi * rr * rr * rr * (1. - std::sin(a)) * (1. - std::sin(a)) / (6. * (1. + std::sin(a)));
+        MESSAGE(std::setprecision(17) << "draft " << deg << ", scale " << k << ": volume " << volume(m, *r) / (k * k * k) << ", closed form " << given - taken);
+        CHECK_LT(std::abs(volume(m, *r) / (k * k * k) - (given - taken)), 1e-8);
+    }
+}
+
+TEST(tests_brep_full_round, flat_end_with_rounded_edges)
+{
+    // a straight rib, each flank in two planes, one end a half cylinder, the other flat with its
+    // upright edges rounded (two quarter cylinders of radius rc, tangent to the flanks and to the
+    // flat end): not a rounded end, the quarter cylinders not read as one (normals 90 degrees
+    // apart); refused naming what the merges show, and only that (it said "a rounded end in several
+    // faces, the sides given in part up to it" whatever the end, and after unify_faces the same
+    // advice again, third code review of PR 7b): a face at the end on a side while the flanks are in
+    // pieces, then, merged, faces on different surfaces, the fillet of the edges advised: built
+    const T L = 3., h = 0.4, H = 1.;
+    for (T rc : {0.1, 0.3})
+    {
+        INFO("rc " << rc);
+        Model<T> m;
+        const auto s = prism_z(m, {line(m, {0., -h, 0.}, {L / 2., -h, 0.}), line(m, {L / 2., -h, 0.}, {L, -h, 0.}), arc_edge(m, rc, {L, -h + rc, 0.}, -pi / 2., 0.),
+                                   line(m, {L + rc, -h + rc, 0.}, {L + rc, h - rc, 0.}), arc_edge(m, rc, {L, h - rc, 0.}, 0., pi / 2.), line(m, {L, h, 0.}, {L / 2., h, 0.}),
+                                   line(m, {L / 2., h, 0.}, {0., h, 0.}), arc_edge(m, h, {0., 0., 0.}, pi / 2., 3. * pi / 2.)},
+                               0., H);
+        expect_valid(m, s);
+        auto given = [&] {
+            return std::array<std::vector<FaceId>, 3>{std::vector<FaceId>{face_near(m, s, {L / 4., -h, H / 2.})}, std::vector<FaceId>{face_near(m, s, {L / 2., 0., H})},
+                                                      std::vector<FaceId>{face_near(m, s, {L / 4., h, H / 2.})}};
+        };
+        auto g = given();
+        const auto sets = full_round_sets(m, s, g[0], g[1], g[2], tight());
+        REQUIRE(sets.has_value());
+        // (returned as given: the chain of each flank goes round the end to the other flank)
+        CHECK_EQ((*sets)[0].size(), 1u);
+        CHECK_EQ((*sets)[2].size(), 1u);
+        const auto before = census(m);
+        const auto res = fillet_full_round(m, s, g[0], g[1], g[2], tight());
+        expect_refused(res, BuildErrc::NonGeneric, "that are not one rounded end");
+        CHECK_NE(res.error().message.find("lying on the surface of a side"), std::string::npos);
+        CHECK_NE(res.error().message.find("merge the faces of the end first"), std::string::npos);
+        CHECK_EQ(res.error().message.find("a rounded end in several faces"), std::string::npos);
+        CHECK_EQ(census(m), before);
+        auto uses = m.shell(m.solid(s).outer).faces;
+        REQUIRE_GT(unify_faces(m, uses, 1e-6).faces_merged, 0u);
+        g = given();
+        const auto merged = fillet_full_round(m, s, g[0], g[1], g[2], tight());
+        expect_refused(merged, BuildErrc::NonGeneric, "on different surfaces, that unify_faces does not merge");
+        CHECK_EQ(merged.error().message.find("merge the faces of the end first"), std::string::npos);
+        CHECK_NE(merged.error().message.find("fillet the edges of the middle"), std::string::npos);
+        CHECK_NE(merged.error().message.find("under the radii of curvature of the faces of the end"), std::string::npos);
+        // (followed: under half the width and under rc; over rc, the fillet of the edges is refused
+        // for it, "the radius exceeds a radius of curvature of a face")
+        const auto filleted = fillet(m, s, explore<EdgeId>(m, ShapeId{g[1].front()}), 0.8 * std::min(h, rc));
+        INFO((filleted ? std::string{"built"} : filleted.error().message));
+        REQUIRE(filleted.has_value());
+        expect_valid(m, *filleted);
+    }
+}
+
 TEST(tests_brep_full_round, rounded_end_sloped_top)
 {
     // a stadium rib whose top slopes along it (z = 1.2 - 0.1 x) before vertical half cylinders:
@@ -3300,8 +3417,10 @@ TEST(tests_brep_full_round, rounded_end_refusals)
         ASSERT_NEAR(volume(m, rs), (2. * L * r + pi * r * r) * h - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.), 1e-9);
     }
     // an end of two faces, one coplanar with the second flank (the D end, the flank drawn in two
-    // edges): the refusal promises a rounded end only if the face unified is tangent to both
-    // sides; unified, it is tangent to one only, refused as such (usage report of the guide)
+    // edges): not a rounded end in pieces (unify_faces merges that face with the flank, not with
+    // the arc: second code review of PR 7b, it said "a rounded end of several faces"), refused as
+    // faces at an end that are not one rounded end, advising to merge first; unified, the end is
+    // tangent to one side only, refused as such (usage report of the guide)
     {
         Model<T> m;
         const T rho = 0.4, yc = -r + rho, a2 = std::asin((r - yc) / rho), x2 = L + rho * std::cos(a2);
@@ -3316,8 +3435,13 @@ TEST(tests_brep_full_round, rounded_end_refusals)
             return std::array<FaceId, 3>{f[0], f[1], f2};
         };
         const auto res = full_round_of(m, s, sides());
-        expect_refused(res, BuildErrc::NonGeneric, "a rounded end of several faces (not handled): unify them first (unify_faces)");
-        ASSERT_NE(res.error().message.find("a rounded end if it is tangent to both sides"), std::string::npos);
+        expect_refused(res, BuildErrc::NonGeneric, "that are not one rounded end");
+        ASSERT_NE(res.error().message.find("merge the faces of the end first"), std::string::npos);
+        ASSERT_EQ(res.error().message.find("a rounded end of several faces"), std::string::npos);
+        // (the cause given as one of two: it named only a rounded end in pieces with the sides
+        // given in part, the sides of this end given whole, third code review of PR 7b)
+        ASSERT_NE(res.error().message.find("a piece of the end on a side"), std::string::npos);
+        ASSERT_EQ(res.error().message.find("a rounded end in several faces"), std::string::npos);
         auto uses = m.shell(m.solid(s).outer).faces;
         unify_faces(m, uses, 1e-6);
         expect_refused(full_round_of(m, s, sides()), BuildErrc::NonGeneric, "an end face tangent to one side only");

@@ -388,6 +388,69 @@ TEST_CASE("full round on sets of faces in C++")
         CHECK(std::ranges::find(inner, std::get<FaceId>(f)) != inner.end());
 }
 
+TEST_CASE("full round round a loop in C++")
+{
+    // [full_round_loop]
+    Model<T> m;
+    // a wall 0.3 thick and 1 high whose edge is a stadium: runs of 2 between
+    // half circles round (-+1, 0), its flanks at 0.6 and 0.9 from them
+    const T L = 2., rho = 0.6, w = 0.3;
+    const point<T, 3> Z{0., 0., 1.}, X{1., 0., 0.};
+    auto stadium = [&](T r) {
+        auto half = [&](T cx, T a1) {
+            return unwrap(make_edge(m, std::make_shared<EllipseCurve<T>>(
+                                           r, r, ax2<T, 3>{{{cx, 0., 0.}, Z, X}}, a1, a1 + pi)));
+        };
+        return unwrap(make_wire(m, std::vector{
+            unwrap(make_edge(m, point<T, 3>{-L / 2., -r, 0.}, point<T, 3>{L / 2., -r, 0.})),
+            half(L / 2., -pi / 2.),
+            unwrap(make_edge(m, point<T, 3>{L / 2., r, 0.}, point<T, 3>{-L / 2., r, 0.})),
+            half(-L / 2., pi / 2.)}));
+    };
+    const auto base = std::make_shared<Plane<T>>(
+        ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-5., 5., -5., 5.});
+    const auto ring = unwrap(make_face(m, base, stadium(rho + w), std::vector{stadium(rho)}));
+    const auto wall = explore<SolidId>(
+        m, unwrap(make_prism(m, ring, point<T, 3>{0., 0., 1.})).shape).front();
+
+    // one face of each set picked: a plane of each flank, the top
+    auto plane_at = [&](T y) {
+        for (auto f : explore<FaceId>(m, wall))
+            if (std::ranges::all_of(explore<VertexId>(m, f), [&](VertexId v) {
+                    return std::abs(m.vertex(v).pnt[1] - y) < 1e-9;
+                }))
+                return f;
+        return FaceId{};
+    };
+    const FaceId top = face_at_height(m, wall, 1.);
+    const auto sets = full_round_sets(m, wall, std::vector{plane_at(-rho)},
+                                      std::vector{top}, std::vector{plane_at(-rho - w)});
+    REQUIRE(sets.has_value());
+    const auto &[inner, middle, outer] = *sets;   // the faces given first
+    CHECK(inner.size() == 4);                     // two planes, two half cylinders
+    CHECK(outer.size() == 4);
+
+    const auto rounded = fillet_full_round(m, wall, inner, middle, outer);
+    REQUIRE(rounded.has_value());
+    CHECK(check(m, *rounded).ok());
+    CHECK(explore<FaceId>(m, *rounded).size() == 13);  // 2 half cylinders, 2 half tori
+    // the section r^2 (2 - pi/2), r = w/2, along the middle line of the wall
+    const T r = w / 2., given = 2. * L * w + pi * ((rho + w) * (rho + w) - rho * rho);
+    const T taken = r * r * (2. - pi / 2.) * (2. * L + 2. * pi * (rho + r));
+    CHECK(std::abs(given - signed_volume(m, m.solid(*rounded).outer, 512) - taken) < 1e-9);
+
+    // the geometry alone, one EdgeBlend per piece in the order of the chain
+    const auto pieces = full_round_geometry(m, wall, inner, middle, outer);
+    REQUIRE(pieces.has_value());
+    CHECK(pieces->size() == 4);
+    // [/full_round_loop]
+    CHECK(std::abs(taken - 0.084136260437) < 1e-12);
+    CHECK(inner.front() == plane_at(-rho));
+    CHECK(std::ranges::count_if(*pieces, [](const EdgeBlend<T> &g) {
+              return dynamic_cast<const ToroidalSurface<T> *>(g.surface.get()) != nullptr;
+          }) == 2);
+}
+
 TEST_CASE("cooperative stop in C++")
 {
     // [stop]
