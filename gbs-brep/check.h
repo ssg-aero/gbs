@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <span>
 #include <utility>
@@ -135,6 +136,13 @@ namespace gbs::brep
             const Model<T> &m;
             CheckOptions opts;
             CheckReport report;
+            std::function<void()> between{}; ///< called between two steps of the work, if any (it may throw)
+
+            void pause() const
+            {
+                if (between)
+                    between();
+            }
 
             void add(const ShapeId &s, Issue i, std::string detail = {})
             {
@@ -319,6 +327,18 @@ namespace gbs::brep
                     add(id, Issue::ShellNotClosed);
             }
 
+            /// `signed_volume`, with a pause before each face.
+            T volume(ShellId id) const
+            {
+                T v{};
+                for (const auto &fu : m.shell(id).faces)
+                {
+                    pause();
+                    v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, fu.face);
+                }
+                return v;
+            }
+
             /// Orientation of a solid's shells, only when they are valid enough to integrate.
             void solid(SolidId id)
             {
@@ -337,13 +357,13 @@ namespace gbs::brep
                     return true;
                 };
                 const bool outer = usable(so.outer);
-                if (outer && !(signed_volume(m, so.outer) > T(0)))
+                if (outer && !(volume(so.outer) > T(0)))
                     add(id, Issue::SolidNotOutward);
                 for (auto v : so.voids)
                 {
                     if (!usable(v))
                         continue;
-                    if (!(signed_volume(m, v) < T(0)))
+                    if (!(volume(v) < T(0)))
                         add(v, Issue::VoidNotInward);
                     // a point of the cavity (inside one of its faces) is inside the region bounded by the
                     // outer shell; undecided (a face without inside, every ray capped) is not reported
@@ -351,6 +371,7 @@ namespace gbs::brep
                     const T tol = std::max(m.face(f).tol, brep_default_tolerance<T>);
                     if (!outer)
                         continue;
+                    pause();
                     if (const auto uv = interior_point(m, f, tol))
                     {
                         const auto p = m.face(f).surface->value((*uv)[0], (*uv)[1]);
@@ -360,6 +381,81 @@ namespace gbs::brep
                 }
             }
         };
+
+        /**
+         * `brep::check`, calling `between` (if not empty) between two steps of its work (256 vertices,
+         * edges or wires, two faces, two faces integrated, two shells). An operation that checks its
+         * result stops there by throwing from `between`: the exception goes through, the report lost (a
+         * partial one could look valid).
+         */
+        template <std::floating_point T>
+        [[nodiscard]] auto check_in_steps(const Model<T> &m, const ShapeId &shape, CheckOptions opts, std::function<void()> between) -> CheckReport
+        {
+            Checker<T> c{m, opts, {}, std::move(between)};
+            if (!m.alive(shape))
+            {
+                c.add(shape, Issue::DeadReference, "root");
+                return c.report;
+            }
+            // shells bounding a solid, and wires bounding a face, must close
+            std::vector<ShellId> solid_shells;
+            for (auto sid : explore<SolidId>(m, shape))
+            {
+                const auto &so = m.solid(sid);
+                if (!m.alive(so.outer))
+                    c.add(sid, Issue::DeadReference, "outer shell");
+                else
+                    solid_shells.push_back(so.outer);
+                for (auto v : so.voids)
+                    if (!m.alive(v))
+                        c.add(sid, Issue::DeadReference, "void shell");
+                    else
+                        solid_shells.push_back(v);
+            }
+            for (auto cid : explore<CompoundId>(m, shape))
+                for (const auto &s : m.compound(cid).shapes)
+                    if (!m.alive(s))
+                        c.add(cid, Issue::DeadReference, "compound member");
+
+            std::size_t k{};
+            for (auto vid : explore<VertexId>(m, shape))
+            {
+                if (k++ % 256 == 0)
+                    c.pause();
+                c.vertex(vid);
+            }
+            for (auto eid : explore<EdgeId>(m, shape))
+            {
+                if (k++ % 256 == 0)
+                    c.pause();
+                c.edge(eid);
+            }
+            const auto faces = explore<FaceId>(m, shape);
+            std::vector<WireId> face_wires;
+            for (auto fid : faces)
+            {
+                c.pause();
+                c.face(fid);
+                for (auto w : m.face(fid).wires)
+                    face_wires.push_back(w);
+            }
+            for (auto wid : explore<WireId>(m, shape))
+            {
+                if (k++ % 256 == 0)
+                    c.pause();
+                if (!std::ranges::contains(face_wires, wid))
+                    c.wire(wid, false); // free wire
+            }
+            for (auto sid : explore<ShellId>(m, shape))
+            {
+                c.pause();
+                c.shell(sid, std::ranges::contains(solid_shells, sid));
+            }
+            if (opts.geometry)
+                for (auto sid : explore<SolidId>(m, shape))
+                    c.solid(sid);
+            return c.report;
+        }
     } // namespace detail
 
     /**
@@ -371,53 +467,7 @@ namespace gbs::brep
     template <std::floating_point T>
     [[nodiscard]] auto check(const Model<T> &m, const ShapeId &shape, CheckOptions opts = {}) -> CheckReport
     {
-        detail::Checker<T> c{m, opts, {}};
-        if (!m.alive(shape))
-        {
-            c.add(shape, Issue::DeadReference, "root");
-            return c.report;
-        }
-        // shells bounding a solid, and wires bounding a face, must close
-        std::vector<ShellId> solid_shells;
-        for (auto sid : explore<SolidId>(m, shape))
-        {
-            const auto &so = m.solid(sid);
-            if (!m.alive(so.outer))
-                c.add(sid, Issue::DeadReference, "outer shell");
-            else
-                solid_shells.push_back(so.outer);
-            for (auto v : so.voids)
-                if (!m.alive(v))
-                    c.add(sid, Issue::DeadReference, "void shell");
-                else
-                    solid_shells.push_back(v);
-        }
-        for (auto cid : explore<CompoundId>(m, shape))
-            for (const auto &s : m.compound(cid).shapes)
-                if (!m.alive(s))
-                    c.add(cid, Issue::DeadReference, "compound member");
-
-        for (auto vid : explore<VertexId>(m, shape))
-            c.vertex(vid);
-        for (auto eid : explore<EdgeId>(m, shape))
-            c.edge(eid);
-        const auto faces = explore<FaceId>(m, shape);
-        std::vector<WireId> face_wires;
-        for (auto fid : faces)
-        {
-            c.face(fid);
-            for (auto w : m.face(fid).wires)
-                face_wires.push_back(w);
-        }
-        for (auto wid : explore<WireId>(m, shape))
-            if (!std::ranges::contains(face_wires, wid))
-                c.wire(wid, false); // free wire
-        for (auto sid : explore<ShellId>(m, shape))
-            c.shell(sid, std::ranges::contains(solid_shells, sid));
-        if (opts.geometry)
-            for (auto sid : explore<SolidId>(m, shape))
-                c.solid(sid);
-        return c.report;
+        return detail::check_in_steps(m, shape, opts, {});
     }
 
 } // namespace gbs::brep

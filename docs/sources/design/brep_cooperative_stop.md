@@ -140,7 +140,7 @@ sont apparus avec les tests (modèle comparé par `brep::equal` après compactag
 | `section` (deux formes, ou une forme et une surface), `split` | entre deux paires de faces dont les boîtes se touchent (la découpe qui suit la section, faite en place, ne s'arrête pas) |
 | `mesh` | entre deux faces ; dans une face : à chaque passe du raffinement, toutes les 4096 triangles examinés, tous les 1024 points insérés ; toutes les 4096 triangles orientés |
 | `MeshBuilder::face` | les points d'une face ci-dessus ; le constructeur, réutilisable après un arrêt |
-| `read_step` | avant chaque face construite, chaque instance placée (copie), et avant le contrôle final (`check`) |
+| `read_step` | pendant l'analyse du texte (toutes les 4096 instances, puis entre les étapes de sa fin) ; avant chaque face construite, chaque instance placée (copie) ; pendant le contrôle final (`check`) : tous les 256 sommets, arêtes ou contours, avant chaque face contrôlée, chaque coque, chaque face intégrée pour le volume d'un solide ; après lui (§ 11) |
 | `make_prism`, `make_revolution` | entre deux arêtes du profil balayées ; avant la couture |
 | `make_pipe` | entre deux morceaux du chemin balayés par chaque arête du profil ; ceux des balayages (message « make_pipe: stopped on request ») |
 | `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal` | entre deux arêtes (géométrie de chaque congé), avant chaque prolongement, avant les bouts, avant les contacts |
@@ -186,7 +186,7 @@ Mac M (Release, clang 21), machine chargée par d'autres compilations :
 |---|---|---|---|---|
 | booléen (`cut`) | 1,9 à 2,0 s | 7 034 | 15 à 17 ms | 0,2 à 0,3 ms |
 | maillage | 0,8 à 1,0 s | 2 187 | 21 à 27 ms | 0,3 à 2,6 ms |
-| lecture STEP (7,7 Mo) | 0,19 à 0,22 s | 475 | 83 à 97 ms (l'analyse du texte, avant la première face) | 0,2 à 6 ms |
+| lecture STEP (7,7 Mo) | 0,19 à 0,22 s | 475 | 83 à 97 ms (le contrôle final ; § 11 le ramène à 11 à 17 ms) | 0,2 à 6 ms |
 | booléen de faces B-spline (cas `delays_bspline`) | 0,84 à 0,94 s | 129, dont 90 de l'étape 0 | 236 à 258 ms (le volume de la coque, à l'assemblage) | 2 à 9 ms |
 
 Le cas `delays_bspline` : une pale lissée par 24 sections tordues (une face B-spline de nombreux
@@ -265,8 +265,8 @@ Comptes : `tests_brep_stop` 11 cas, 2 962 assertions ; `tests_brep_stop_oom` 1 c
   lu que par `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal` et, depuis la PR 6 du
   palier 8, `fillet_full_round` (qui le lisait déjà sans le dire : il passe ses options au congé
   de la copie).
-- L'analyse du texte STEP (`parse_p21`, environ 80 Mo/s) n'a pas de point d'arrêt : moins d'une
-  seconde jusqu'à 80 Mo environ.
+- L'analyse du texte STEP et le contrôle final de la lecture n'avaient pas de point d'arrêt : fait
+  depuis (§ 11).
 - Les liaisons Python n'exposent pas `stop` (un rappel Python appelé sans le GIL du thread de calcul
   demanderait un soin à part) ; elles connaissent `BuildErrc.cancelled`.
 
@@ -309,3 +309,29 @@ Chaque correctif a son test ; chaque test a été vu échouer, le correctif reti
 Comptes de ce tour (macOS, Release, clang 21, sans avertissement de compilation) : `ctest`
 1045/1045 ; pytest 196 réussis ; `tests_brep_stop` 11 cas, 2 962 assertions ;
 `tests_brep_stop_oom` 1 cas, 498 assertions.
+
+## 11. Suite : l'analyse du texte et le contrôle final de `read_step`
+
+**Constat.** Sur le cas `delays` (7,7 Mo, 475 points d'arrêt), le premier point venait 18 à 20 ms
+après le début (l'analyse du texte) et le dernier 80 à 95 ms avant la fin, sur 180 à 215 ms : le
+contrôle final, environ 40 % de la lecture. Un arrêt demandé pendant ce contrôle était ignoré et la
+lecture réussissait ; l'attente croît avec le fichier. Le § 7 attribuait à tort cet écart à
+l'analyse du texte.
+
+**Choix.** `parse_p21` (et `P21Parser`) prend un rappel facultatif `between`, et
+`brep::detail::check_in_steps` est `check` avec le même rappel ; ce qu'il lève passe au travers. Le
+lecteur y lève son `StrictStop`, comme à ses autres points : `Cancelled`, « read_step: stopped on
+request », le modèle comme avant. La couche Part 21 ne dépend ainsi pas de `brep`. `check` public
+et `CheckOptions` ne changent pas : un rapport interrompu, aux constats partiels, pourrait passer
+pour celui d'une forme valide (`ok()`). Un arrêt demandé avant le début est vu avant l'analyse : il
+rend `Cancelled`, même sur un texte invalide (auparavant `InvalidFile`).
+
+**Mesure** (même cas, Release) : 1 529 points d'arrêt, 11 à 17 ms au plus entre deux sur une
+machine peu chargée, la durée de la lecture inchangée.
+
+**Non couvert.** Une instance Part 21 très longue (une liste de millions de valeurs) est lue d'un
+seul tenant ; de même l'intégrale de volume d'une face et la classification d'un point d'une cavité.
+
+**Tests.** `read_step` : `expect_stops` s'arrête à chacun des points, anciens et nouveaux ; un
+compte indépendant de la machine exige des points avant la première face lue et au moins deux par
+face une fois toutes lues. `delays` : § 7.
