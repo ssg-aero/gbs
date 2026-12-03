@@ -537,8 +537,9 @@ TEST(tests_brep_full_round, refusals)
     expect_refused(round({f1}, {top}, {f2}, conic), BuildErrc::InvalidBounds, "a conic or G2 section");
     // a middle face convex along a side and concave along the other: the flank between the top and the plate
     expect_refused(round({top}, {f2}, {plate}), BuildErrc::NonGeneric, "convex along a side and concave along the other");
-    // the end face as the middle: the plate under it and the top are not both next to it along one edge each
-    expect_refused(round({f1}, {end}, {f2}), BuildErrc::NonGeneric, "several faces at an end");
+    // the end face as the middle: below it the plate and its foot, two faces that do not cut the ball (PR 7c;
+    // refused for being several before)
+    expect_refused(round({f1}, {end}, {f2}), BuildErrc::NonGeneric, "fillet the edges of the middle with the sides instead");
     ASSERT_TRUE(round({f1}, {top}, {f2}).has_value());
 }
 
@@ -569,16 +570,14 @@ TEST(tests_brep_full_round, refusals_of_shape)
         expect_refused(r, BuildErrc::NonGeneric, "narrowing to a point");
         ASSERT_EQ(census(m), before);
     }
-    // a rib ending in a prow: two faces at that end of its top
+    // a rib ending in a prow: two faces at that end of its top, each cutting the full round (refused before PR 7c)
     {
         Model<T> m;
         const T w = 0.5, h = 1., L = 2.;
         const auto s = tower(m, {{0., -w / 2.}, {L, -w / 2.}, {L + 0.4, 0.}, {L, w / 2.}, {0., w / 2.}}, h);
-        const auto before = census(m);
-        const auto r = fillet_full_round(m, s, std::vector<FaceId>{face_near(m, s, {1., -w / 2., h / 2.})}, std::vector<FaceId>{face_near(m, s, {1., 0., h})},
-                                         std::vector<FaceId>{face_near(m, s, {1., w / 2., h / 2.})});
-        expect_refused(r, BuildErrc::NonGeneric, "several faces at an end");
-        ASSERT_EQ(census(m), before);
+        const auto r = unwrap(fillet_full_round(m, s, std::vector<FaceId>{face_near(m, s, {1., -w / 2., h / 2.})}, std::vector<FaceId>{face_near(m, s, {1., 0., h})},
+                                                std::vector<FaceId>{face_near(m, s, {1., w / 2., h / 2.})}));
+        expect_valid(m, r);
     }
     // an end at 88 degrees (past the end of the guide by 57 radii): accepted, the fillet
     // continued from the start as far as the other edge runs (refused before the review: the
@@ -3399,14 +3398,17 @@ TEST(tests_brep_full_round, rounded_end_refusals)
         expect_valid(m, s);
         refused(m, s, rib_faces(m, s, r, h), "the circle where the last ball touches the end face leaves it", {});
     }
-    // a rounded end of two faces (the half cylinder in two quarters): unify_faces first, then built
+    // a rounded end of two faces (the half cylinder in two quarters): built as it is (PR 7c; refused
+    // before, saying to unify it first), and unified, the same volume
     {
         Model<T> m;
         const auto s = prism_z(m, {line(m, {0., -r, 0.}, {L, -r, 0.}), arc_edge(m, r, {L, 0., 0.}, -pi / 2., 0.), arc_edge(m, r, {L, 0., 0.}, 0., pi / 2.), line(m, {L, r, 0.}, {0., r, 0.}),
                                    arc_edge(m, r, {0., 0., 0.}, pi / 2., 3. * pi / 2.)},
                                0., h);
         const auto f = rib_faces(m, s, r, h);
-        refused(m, s, f, "a rounded end of several faces (not handled): unify them first (unify_faces)", {f[1]}, false);
+        const auto quarters = unwrap(full_round_of(m, s, f, tight()));
+        expect_valid(m, quarters);
+        ASSERT_NEAR(volume(m, quarters), (2. * L * r + pi * r * r) * h - (2. * r * r * (1. - pi / 4.) * L + pi * r * r * r / 3.), 1e-8);
         auto uses = m.shell(m.solid(s).outer).faces;
         const auto rep = unify_faces(m, uses, 1e-6);
         MESSAGE("unify: " << n_faces(m, s) << " faces, merged " << rep.faces_merged << ", edges joined " << rep.edges_joined);

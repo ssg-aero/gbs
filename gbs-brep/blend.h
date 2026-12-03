@@ -84,8 +84,9 @@
  * continued, a free end at a vertex of more than three edges meeting the edges round it out of
  * turn, a contact that does not meet
  * the face at an end within the blend continued or meets it beyond the edge between them (a blend
- * wider than a face next to it) or at a vertex of it (blends meeting there, as a full round), a
- * contact ending inside a face or at a vertex of it, a result that is not a valid solid; the
+ * wider than a face next to it) or at a vertex of it another blend ends at (blends meeting there,
+ * as a full round), a blend taking a face next to it whole (its contact along an edge of it), a
+ * contact ending inside a face, a result that is not a valid solid; the
  * refusals of the geometry. On failure the model is left as it was.
  */
 #include <gbs-brep/check.h>
@@ -192,9 +193,14 @@ namespace gbs::brep
             /// an end made of several curves, from the contact 0 to the contact 1 (a mitre, a free
             /// end at a vertex of more than three edges); `edge` its first
             std::vector<EndPiece<T>> pieces;
-            /// a cap: the arc where the ball touches F3 (the run of F3 through the vertex replaced
-            /// by it), `edge` the section of the blend there
-            EdgeId f3_edge;
+            /// a cap: the arcs where the ball touches the faces of the end, in turn (the run of each
+            /// through the vertex replaced by its arc), `edge` the section of the blend there
+            std::vector<EndPiece<T>> arcs;
+            /// the edges at the vertex that a free end keeps whole, meeting them at that vertex
+            /// (the edge between two end faces of a full round, met where it starts)
+            std::set<EdgeId> kept;
+            /// the contact k ends on a vertex of the solid given (`land`)
+            std::array<bool, 2> landed{};
         };
 
         template <std::floating_point T>
@@ -476,12 +482,12 @@ namespace gbs::brep
          * a loop through a, the whole wire only where no shorter run will do) holding a doomed
          * edge, the rest of the wire holding none, replaced by `chain` (co-edges from a to b;
          * tried the other way round too, and a closed chain both ways), its pcurves moved by
-         * periods to follow on. The edges of the run are added to `removed`. False when there is
+         * periods to follow on (`kept`: edges kept whole next to the run, `End::kept`). The edges of the run are added to `removed`. False when there is
          * no such run.
          */
         template <std::floating_point T>
         bool replace_run(Model<T> &m, FaceId f, const std::vector<CoEdge<T>> &chain, VertexId a, VertexId b, const std::set<EdgeId> &doomed,
-                         std::set<EdgeId> &removed)
+                         std::set<EdgeId> &removed, const std::set<EdgeId> &kept = {})
         {
             const auto &srf = *m.face(f).surface;
             const auto per = periods(srf);
@@ -515,7 +521,10 @@ namespace gbs::brep
                             if (!has_doomed(ia, count) || has_doomed(ib, n - count))
                                 continue;
                             // the chain from the (u, v) where the run starts, moved by periods
-                            const auto uv_in = coedge_uv(m, cs[ia], m.edge(cs[ia].edge).u1);
+                            // (after an edge of `kept`, where that edge ends: the edge of the middle of a
+                            // full round, taken out between them, leaves the run starting elsewhere)
+                            const auto &prev = cs[(ia + n - 1) % n];
+                            const auto uv_in = kept.contains(prev.edge) ? coedge_uv(m, prev, m.edge(prev.edge).u2) : coedge_uv(m, cs[ia], m.edge(cs[ia].edge).u1);
                             const auto uv_out = coedge_uv(m, cs[ib], m.edge(cs[ib].edge).u1);
                             auto cur = uv_in;
                             std::vector<CoEdge<T>> placed;
@@ -1130,12 +1139,35 @@ namespace gbs::brep
         }
 
         /**
+         * Refused: the curve c on [t0, t1] (a contact, an end curve starting at a vertex of the face
+         * f: `land`) running along an edge of f, within tol of it at its quarters: the face would
+         * be left without inside. The edges of `skip` are not looked at.
+         */
+        template <std::floating_point T>
+        void refuse_along_border(const Model<T> &m, FaceId f, const Curve<T, 3> &c, T t0, T t1, const std::set<EdgeId> &skip, T tol, const std::string &op,
+                                 const std::vector<ShapeId> &involved)
+        {
+            for (auto w : m.face(f).wires)
+                for (const auto &ce : m.wire(w).coedges)
+                {
+                    const auto &e = m.edge(ce.edge);
+                    if (e.degenerate || !e.curve || skip.contains(ce.edge))
+                        continue;
+                    bool along = true;
+                    for (int i = 1; i < 4 && along; ++i)
+                        along = fillet_detail::edge_point(e, c.value(t0 + (t1 - t0) * T(i) / T(4)))[1] <= tol;
+                    if (along)
+                        refuse<T>(RefusalReason::TooLarge, op, "a blend running along an edge of a face next to it, which it takes whole (not handled)", involved);
+                }
+        }
+
+        /**
          * The free end of the blend at its end j (at the vertex v): the third face, the contacts
          * met on the edges between it and the faces of the edge (split there), the end curve from
          * one to the other across the blend.
          */
         template <std::floating_point T>
-        void free_end(Model<T> &m, const SolidView<T> &sv, Blend<T> &bl, std::size_t j, T tol, const std::string &op)
+        void free_end(Model<T> &m, const SolidView<T> &sv, Blend<T> &bl, std::size_t j, std::set<VertexId> &free, T tol, const std::string &op)
         {
             auto &end = bl.ends[j];
             const auto &g = bl.g;
@@ -1171,6 +1203,15 @@ namespace gbs::brep
                 const T eps = T(1e-9) * (e.u2 - e.u1);
                 if (!(d <= T(100) * tol))
                     refuse<T>(RefusalReason::TooLarge, op, "a blend wider than a face at an end of its edge" + past_strip(), {g.edge, side[k]});
+                // (on the other vertex of that edge: the edge goes whole, the contact ends there, PR 7c of stage 8)
+                if (const VertexId w = e.v1 == v ? e.v2 : e.v1; w != v && free.contains(w) && norm(p - e.curve->value(e.v1 == v ? e.u2 : e.u1)) <= tol)
+                {
+                    end.v[k] = w;
+                    end.landed[k] = true;
+                    free.erase(w);
+                    cover(m, w, p, std::max(tol, e.tol));
+                    continue;
+                }
                 if (!(u > e.u1 + eps && u < e.u2 - eps))
                     refuse<T>(RefusalReason::TooLarge, op, "a contact meets the face at an end of its edge at a vertex of it (blends meeting there, as a full round: not handled)",
                               {g.edge, side[k]});
@@ -1188,6 +1229,8 @@ namespace gbs::brep
                                         {g.edge, f3});
             if (!(cc.dev <= tol))
                 refuse<T>(RefusalReason::Approximation, op, "the end curve of a blend cannot be approximated within the tolerance", {g.edge, f3});
+            if (end.landed[0] || end.landed[1])
+                refuse_along_border(m, f3, *cc.c3, T(0), T(1), std::set<EdgeId>{side[0], side[1]}, tol, op, {g.edge, f3});
             end.edge = add_edge(m, std::shared_ptr<Curve<T, 3>>{cc.c3}, T(0), T(1), end.v[0], end.v[1], std::max(tol, cc.dev),
                                 {{g.surface.get(), cc.on_blend}, {m.face(f3).surface.get(), cc.on_other}});
             end.on_blend = cc.on_blend;
@@ -1305,6 +1348,32 @@ namespace gbs::brep
             if (!split_detail::split_at_vertex(m, e, u, vx))
                 refuse<T>(RefusalReason::Geometry, op, "an edge that cannot be split where blends meet it", involved);
             sv.invalidate();
+        }
+
+        /**
+         * The vertex where a blend ending at the vertex v meets the edge e of v at the point of the
+         * vertex vx: vx, e split there; or the other vertex w of e where the blend meets e within
+         * tol of it (PR 7c of stage 8): e then goes whole with the corner, vx is erased. w only
+         * once, and only a vertex of the solid given that no blended edge ends at (`free`): two
+         * blends meeting there are not handled (`why`: as `split_at`).
+         */
+        template <std::floating_point T>
+        auto land(Model<T> &m, const SolidView<T> &sv, EdgeId e, VertexId v, VertexId vx, std::set<VertexId> &free, T tol, const std::string &op,
+                  const std::vector<ShapeId> &involved) -> std::pair<VertexId, bool>
+        {
+            const auto &ed = m.edge(e);
+            const VertexId w = ed.v1 == v ? ed.v2 : ed.v1;
+            const auto p = m.vertex(vx).pnt;
+            const auto q = ed.curve->value(ed.v1 == v ? ed.u2 : ed.u1);
+            if (w != v && free.contains(w) && norm(p - q) <= tol)
+            {
+                cover(m, w, p, std::max(tol, ed.tol));
+                free.erase(w);
+                m.erase(vx);
+                return {w, true};
+            }
+            split_at(m, sv, e, vx, tol, op, involved);
+            return {vx, false};
         }
 
         /// The parameter t within the blend g (continued).
@@ -1693,12 +1762,12 @@ namespace gbs::brep
          * before it. Refused: a point not found within the blend, or out of turn across it.
          */
         template <std::floating_point T>
-        void free_end_ring(Model<T> &m, const SolidView<T> &sv, Blend<T> &bl, std::size_t j, T tol, const std::string &op)
+        void free_end_ring(Model<T> &m, const SolidView<T> &sv, Blend<T> &bl, std::size_t j, std::set<VertexId> &free, T tol, const std::string &op)
         {
             auto &end = bl.ends[j];
             const auto &g = bl.g;
             const VertexId v = end.vertex;
-            const std::vector<ShapeId> involved{g.edge, v};
+            std::vector<ShapeId> involved{g.edge, v};
             const auto rg = ring(m, sv, v, g.edge, g.contacts[0].face);
             if (!rg)
                 refuse<T>(RefusalReason::Vertex, op, "a blend ending at a vertex whose edges and faces do not close round it", involved);
@@ -1706,12 +1775,19 @@ namespace gbs::brep
             const std::size_t n = es.size();
             if (fs[n - 1] != g.contacts[1].face)
                 refuse<T>(RefusalReason::Vertex, op, "a blend ending at a vertex whose edges and faces do not close round it", involved);
+            involved.insert(involved.end(), fs.begin() + 1, fs.end() - 1);
+            // (a full round, `full_round.h`: the faces at that end of its middle face)
+            const std::string instead = op.starts_with("fillet_full_round")
+                                            ? "; fillet the edges of the middle with the sides instead, at a radius under half its width"
+                                            : "";
             // the points in turn from the contact 0: on es[1], ..., es[n - 1]; (t, s) on the blend and (u, v) on the faces after and before
             struct Pt
             {
                 T t, s;
                 point<T, 3> p;
                 VertexId vx;
+                bool at_v{};     ///< the edge met at its end at v (the blend starts there: the edge is kept whole)
+                bool landed{};   ///< the edge met at its other vertex (`land`)
             };
             std::vector<Pt> pts;
             std::vector<std::shared_ptr<Surface<T, 3>>> sf(n);
@@ -1728,7 +1804,7 @@ namespace gbs::brep
                 const EdgeId e = k == 0 ? es[1] : es[n - 1];
                 const auto x = meet(*g.contacts[k].curve, *sf[k == 0 ? 1 : n - 2], end.t, uv_at_v(f, e), tol);
                 if (!x || !within(g, x->first))
-                    refuse<T>(RefusalReason::TooLarge, op, "a contact does not meet the face at an end of its edge within the blend continued", involved);
+                    refuse<T>(RefusalReason::TooLarge, op, "a contact does not meet the face at an end of its edge within the blend continued" + instead, involved);
                 const auto p = g.contacts[k].curve->value(x->first);
                 if (k == 0)
                     pts.push_back({x->first, T(0), p, {}});
@@ -1739,17 +1815,28 @@ namespace gbs::brep
                     {
                         const auto &ed = m.edge(es[i]);
                         const auto w0 = across(g, end.t, T(0.5));
+                        // (an edge met where it starts, within tol: the edge between two faces at the
+                        // end of a full round whose middle touches the ball there, PR 7c of stage 8;
+                        // the blend passes off the vertex of the edge of a fillet)
+                        if (const auto q0 = ed.curve->value(ed.v1 == v ? ed.u1 : ed.u2); true)
+                            if (const auto l0 = locate(g, q0, end.t, T(0.5), T(10) * tol))
+                            {
+                                if (!within(g, (*l0)[0]) || !((*l0)[1] > pts.back().s) || !((*l0)[1] < T(1)))
+                                    refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges meets the edges round it out of turn (not handled)" + instead, involved);
+                                pts.push_back({(*l0)[0], (*l0)[1], q0, {}, true});
+                                continue;
+                            }
                         const auto hit = meet(*ed.curve, *g.surface, ed.v1 == v ? ed.u1 : ed.u2, w0, tol);
                         if (!hit)
-                            refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges does not meet an edge round it", involved);
+                            refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges does not meet an edge round it" + instead, involved);
                         const auto q = ed.curve->value(hit->first);
                         const auto l = locate(g, q, end.t, T(0.5), tol);
                         if (!l || !within(g, (*l)[0]) || !((*l)[1] > pts.back().s))
-                            refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges meets the edges round it out of turn (not handled)", involved);
+                            refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges meets the edges round it out of turn (not handled)" + instead, involved);
                         pts.push_back({(*l)[0], (*l)[1], q, {}});
                     }
                     if (!(T(1) > pts.back().s))
-                        refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges meets the edges round it out of turn (not handled)", involved);
+                        refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges meets the edges round it out of turn (not handled)" + instead, involved);
                     pts.push_back({x->first, T(1), p, {}});
                 }
             }
@@ -1762,9 +1849,19 @@ namespace gbs::brep
             }
             for (std::size_t i = 0; i < pts.size(); ++i)
             {
-                pts[i].vx = m.add(Vertex<T>{pts[i].p, tol});
-                split_at(m, sv, es[i + 1], pts[i].vx, tol, op, involved);
+                if (pts[i].at_v)
+                {
+                    // the edge kept whole, v put where it starts (one such edge: two of them start at one point)
+                    if (!end.kept.empty())
+                        refuse<T>(RefusalReason::Vertex, op, "a blend meeting several edges at their common vertex (not handled)" + instead, involved);
+                    end.kept.insert(es[i + 1]);
+                    m.vertex(v) = Vertex<T>{pts[i].p, std::max(tol, m.edge(es[i + 1]).tol)};
+                    pts[i].vx = v;
+                    continue;
+                }
+                std::tie(pts[i].vx, pts[i].landed) = land(m, sv, es[i + 1], v, m.add(Vertex<T>{pts[i].p, tol}), free, tol, op, involved);
             }
+            end.landed = {pts.front().landed, pts.back().landed};
             end.f3 = fs[1];
             end.tc = {pts.front().t, pts.back().t};
             end.v = {pts.front().vx, pts.back().vx};
@@ -1772,9 +1869,11 @@ namespace gbs::brep
             for (std::size_t i = 0; i + 1 < pts.size(); ++i)
             {
                 const FaceId f = fs[i + 1];
-                const auto cc = cross_curve(g, *sf[i + 1], pts[i].s, pts[i + 1].s, pts[i].t, start[i], tol, op, "the blend does not meet a face at an end of its edge", involved);
+                const auto cc = cross_curve(g, *sf[i + 1], pts[i].s, pts[i + 1].s, pts[i].t, start[i], tol, op, "the blend does not meet a face at an end of its edge" + instead, involved);
                 if (!(cc.dev <= tol))
                     refuse<T>(RefusalReason::Approximation, op, "the end curve of a blend cannot be approximated within the tolerance", involved);
+                if (pts[i].landed || pts[i + 1].landed)
+                    refuse_along_border(m, f, *cc.c3, T(0), T(1), std::set<EdgeId>{es[i + 1], es[i + 2]}, tol, op, involved);
                 const auto eid = add_edge(m, std::shared_ptr<Curve<T, 3>>{cc.c3}, T(0), T(1), pts[i].vx, pts[i + 1].vx, std::max(tol, cc.dev),
                                           {{g.surface.get(), cc.on_blend}, {m.face(f).surface.get(), cc.on_other}});
                 end.pieces.push_back(EndPiece<T>{eid, cc.on_blend, true, {pts[i].vx, pts[i + 1].vx}, f, cc.on_other});
@@ -2687,24 +2786,45 @@ namespace gbs::brep
          * oriented later as a lune against the face of the blend (`LuneFace`, its index `owner`).
          */
         template <std::floating_point T>
-        void cap_end(Model<T> &m, const SolidView<T> &sv, Blend<T> &bl, std::size_t j, std::size_t owner, const BlendCap<T> &cap, T tol, const std::string &op,
+        void cap_end(Model<T> &m, const SolidView<T> &sv, Blend<T> &bl, std::size_t j, std::size_t owner, const BlendCap<T> &cap, std::set<VertexId> &free, T tol, const std::string &op,
                      std::vector<LuneFace> &lunes)
         {
             auto &end = bl.ends[j];
             const auto &g = bl.g;
-            const auto tf = third_face(m, sv, g, end.vertex, tol, op);
-            if (tf.face != cap.face)
-                refuse<T>(RefusalReason::Vertex, op, "the face at a rounded end is not the face the last ball touches", {g.edge, tf.face, cap.face});
+            // the faces of the end in turn round the vertex, the edges between them and with the sides
+            std::vector<FaceId> faces;
+            std::vector<EdgeId> between;
+            if (cap.pieces.size() == 1)
+            {
+                const auto tf = third_face(m, sv, g, end.vertex, tol, op);
+                faces = {tf.face};
+                between = {tf.side[0], tf.side[1]};
+            }
+            else
+            {
+                const auto rg = ring(m, sv, end.vertex, g.edge, g.contacts[0].face);
+                if (!rg || rg->second.back() != g.contacts[1].face)
+                    refuse<T>(RefusalReason::Vertex, op, "a blend ending at a vertex whose edges and faces do not close round it", {g.edge, end.vertex});
+                faces.assign(rg->second.begin() + 1, rg->second.end() - 1);
+                between.assign(rg->first.begin() + 1, rg->first.end());
+            }
+            if (!std::ranges::equal(faces, cap.pieces, {}, {}, &BlendCapPiece<T>::face))
+                refuse<T>(RefusalReason::Vertex, op, "the face at a rounded end is not the face the last ball touches", {g.edge, faces.front(), cap.face});
             end.kind = EndKind::Cap;
-            end.f3 = tf.face;
+            end.f3 = faces.front();
             end.t = cap.t;
             end.tc = {cap.t, cap.t};
-            for (std::size_t k = 0; k < 2; ++k)
+            std::vector<VertexId> vs;
+            for (std::size_t i = 0; i < between.size(); ++i)
             {
-                const auto p = g.contacts[k].curve->value(cap.t);
-                end.v[k] = m.add(Vertex<T>{p, tol});
-                split_at(m, sv, tf.side[k], end.v[k], tol, op, {g.edge, tf.side[k]});
+                const bool side = i == 0 || i + 1 == between.size();
+                const auto p = side ? g.contacts[i == 0 ? 0 : 1].curve->value(cap.t) : cap.pieces[i].arc->begin();
+                const auto [vx, landed] = land(m, sv, between[i], end.vertex, m.add(Vertex<T>{p, tol}), free, tol, op, {g.edge, between[i]});
+                vs.push_back(vx);
+                if (side)
+                    end.landed[i == 0 ? 0 : 1] = landed;
             }
+            end.v = {vs.front(), vs.back()};
             const auto &sphere = *cap.sphere;
             // the section of the blend at the last ball
             end.on_blend = fillet_detail::segment(across(g, cap.t, T(0)), across(g, cap.t, T(1)), T(0), T(1));
@@ -2713,26 +2833,33 @@ namespace gbs::brep
             end.edge = add_edge(m, std::shared_ptr<Curve<T, 3>>{section}, T(0), T(1), end.v[0], end.v[1], std::max(tol, gap1 * (T(1) + T(1e-6))),
                                 {{g.surface.get(), end.on_blend}, {cap.sphere.get(), on_s1}});
             end.forward = true;
-            // the arc on F3: its pcurve on the sphere by `sphere_pcurve` on [0, 1], put back on its bounds
-            const auto [u1, u2] = cap.arc->bounds();
-            const BSCfunction<T> to_arc{std::vector<T>{u1, u2}, std::vector<T>{T(0), T(0), T(1), T(1)}, std::size_t{1}};
-            const CurveReparametrized<T, 3> unit_arc{cap.arc, to_arc};
-            const auto [on_s01, gap2] = fillet_detail::sphere_pcurve(sphere, unit_arc, tol);
-            auto knots = on_s01->knotsFlats();
-            for (auto &x : knots)
-                x = u1 + (u2 - u1) * x;
-            const auto on_s2 = std::make_shared<BSCurve<T, 2>>(on_s01->poles(), knots, on_s01->degree());
-            end.f3_edge = add_edge(m, cap.arc, u1, u2, end.v[0], end.v[1], std::max(tol, std::max(gap2, cap.deviation) * (T(1) + T(1e-6))),
-                                   {{m.face(end.f3).surface.get(), cap.on_face}, {cap.sphere.get(), on_s2}});
-            end.on_f3 = cap.on_face;
-            for (const EdgeId x : {end.edge, end.f3_edge})
+            // the arc on each face of the end: its pcurve on the sphere by `sphere_pcurve` on [0, 1], put back on its bounds
+            std::vector<CoEdge<T>> cs{CoEdge<T>{end.edge, Orientation::Forward, on_s1}};
+            std::vector<EdgeId> made{end.edge};
+            for (std::size_t i = cap.pieces.size(); i-- > 0;)
+            {
+                const auto &pc = cap.pieces[i];
+                const auto [u1, u2] = pc.arc->bounds();
+                const BSCfunction<T> to_arc{std::vector<T>{u1, u2}, std::vector<T>{T(0), T(0), T(1), T(1)}, std::size_t{1}};
+                const CurveReparametrized<T, 3> unit_arc{pc.arc, to_arc};
+                const auto [on_s01, gap2] = fillet_detail::sphere_pcurve(sphere, unit_arc, tol);
+                auto knots = on_s01->knotsFlats();
+                for (auto &x : knots)
+                    x = u1 + (u2 - u1) * x;
+                const auto on_s2 = std::make_shared<BSCurve<T, 2>>(on_s01->poles(), knots, on_s01->degree());
+                const auto eid = add_edge(m, pc.arc, u1, u2, vs[i], vs[i + 1], std::max(tol, std::max(gap2, pc.deviation) * (T(1) + T(1e-6))),
+                                          {{m.face(pc.face).surface.get(), pc.on_face}, {cap.sphere.get(), on_s2}});
+                cs.push_back(CoEdge<T>{eid, Orientation::Reversed, on_s2});
+                made.push_back(eid);
+                end.arcs.insert(end.arcs.begin(), EndPiece<T>{eid, on_s2, true, {vs[i], vs[i + 1]}, pc.face, pc.on_face});
+            }
+            for (const EdgeId x : made)
             {
                 const auto &e = m.edge(x);
                 for (auto v : {e.v1, e.v2})
                     cover(m, v, m.vertex(v).pnt, e.tol);
             }
-            // the face of the sphere: both arcs from contact 0 to contact 1, one back
-            std::vector<CoEdge<T>> cs{CoEdge<T>{end.edge, Orientation::Forward, on_s1}, CoEdge<T>{end.f3_edge, Orientation::Reversed, on_s2}};
+            // the face of the sphere: the section from contact 0 to contact 1, the arcs back
             if (uv_signed_area(m, std::span<const CoEdge<T>>{cs}) < T(0))
                 cs = reversed(cs);
             const auto in_wire = std::ranges::find(cs, end.edge, &CoEdge<T>::edge)->orient;
@@ -2858,6 +2985,9 @@ namespace gbs::brep
                 bls.push_back(std::move(bl));
             }
             const SolidView<T> sv{m, ns};
+            std::set<VertexId> given_vertices;
+            for (auto v : explore<VertexId>(m, ShapeId{ns}))
+                given_vertices.insert(v);
             // the setbacks asked, on the copy: at a vertex of an edge blended
             std::map<std::pair<VertexId, EdgeId>, T> setbacks;
             for (const auto &sb : o.setbacks)
@@ -3154,6 +3284,10 @@ namespace gbs::brep
                         refuse<T>(RefusalReason::Vertex, op, "blended edges at a vertex where some edges are not blended (not handled)", {end.vertex});
                 }
             }
+            // the vertices of the solid given a contact may end on (`land`): no blended edge ends there
+            std::set<VertexId> free = given_vertices;
+            for (const auto &bl : bls)
+                free.erase(m.edge(bl.g.edge).v1), free.erase(m.edge(bl.g.edge).v2);
             for (auto &bl : bls)
             {
                 if (bl.g.closed)
@@ -3167,7 +3301,7 @@ namespace gbs::brep
                         continue;
                     if (const auto *cap = cap_at(g, j))
                     {
-                        cap_end(m, sv, bl, j, std::size_t(&bl - bls.data()), *cap, tol, op, lunes);
+                        cap_end(m, sv, bl, j, std::size_t(&bl - bls.data()), *cap, free, tol, op, lunes);
                         continue;
                     }
                     const T limit = j == 0 ? g.a : g.b;
@@ -3190,9 +3324,9 @@ namespace gbs::brep
                     }
                     end.kind = EndKind::Free;
                     if (sv.edges_at(end.vertex).size() > 3)
-                        free_end_ring(m, sv, bl, j, tol, op);
+                        free_end_ring(m, sv, bl, j, free, tol, op);
                     else
-                        free_end(m, sv, bl, j, tol, op);
+                        free_end(m, sv, bl, j, free, tol, op);
                 }
             }
 
@@ -3210,6 +3344,11 @@ namespace gbs::brep
                         refuse<T>(RefusalReason::TooLarge, op, "a contact reduced to a point or turned back", {bl.g.edge});
                     bl.contacts[k] = contact_edge(m, bl, k, tol);
                     const auto &ct = bl.g.contacts[k];
+                    if (bl.ends[0].landed[k] || bl.ends[1].landed[k])
+                    {
+                        std::set<EdgeId> own{bl.g.edge};
+                        refuse_along_border(m, ct.face, *ct.curve, bl.ends[0].tc[k], bl.ends[1].tc[k], own, tol, op, {bl.g.edge, ct.face});
+                    }
                     cuts[ct.face].push_back(Cut<T>{bl.contacts[k], ct.pcurve, bl.g.edge});
                 }
             std::set<EdgeId> removed;
@@ -3229,24 +3368,27 @@ namespace gbs::brep
                             std::set<EdgeId> doomed;
                             for (auto w : m.face(p.face).wires)
                                 for (const auto &ce : m.wire(w).coedges)
-                                    if (const auto &e = m.edge(ce.edge); !e.degenerate && (e.v1 == end.vertex || e.v2 == end.vertex))
+                                    if (const auto &e = m.edge(ce.edge); !e.degenerate && (e.v1 == end.vertex || e.v2 == end.vertex) && !end.kept.contains(ce.edge))
                                         doomed.insert(ce.edge);
                             const std::vector<CoEdge<T>> chain{CoEdge<T>{p.edge, p.forward ? Orientation::Forward : Orientation::Reversed, p.on_face}};
-                            if (!replace_run(m, p.face, chain, p.v[0], p.v[1], doomed, removed))
+                            if (!replace_run(m, p.face, chain, p.v[0], p.v[1], doomed, removed, end.kept))
                                 refuse<T>(RefusalReason::Vertex, op, "the end curve of a blend does not cut the corner of a face at the end", {bl.g.edge, p.face});
                         }
                     }
                     else if (end.kind == EndKind::Cap)
                     {
-                        // a cap: the run of F3 through the vertex replaced by the arc where the ball touches it
-                        std::set<EdgeId> doomed;
-                        for (auto w : m.face(end.f3).wires)
-                            for (const auto &ce : m.wire(w).coedges)
-                                if (const auto &e = m.edge(ce.edge); !e.degenerate && (e.v1 == end.vertex || e.v2 == end.vertex))
-                                    doomed.insert(ce.edge);
-                        const std::vector<CoEdge<T>> chain{CoEdge<T>{end.f3_edge, Orientation::Forward, end.on_f3}};
-                        if (!replace_run(m, end.f3, chain, end.v[0], end.v[1], doomed, removed))
-                            refuse<T>(RefusalReason::Vertex, op, "the circle where the last ball touches the face at a rounded end does not cut its corner", {bl.g.edge, end.f3});
+                        // a cap: the run of each face of the end through the vertex replaced by the arc where the ball touches it
+                        for (const auto &p : end.arcs)
+                        {
+                            std::set<EdgeId> doomed;
+                            for (auto w : m.face(p.face).wires)
+                                for (const auto &ce : m.wire(w).coedges)
+                                    if (const auto &e = m.edge(ce.edge); !e.degenerate && (e.v1 == end.vertex || e.v2 == end.vertex))
+                                        doomed.insert(ce.edge);
+                            const std::vector<CoEdge<T>> chain{CoEdge<T>{p.edge, Orientation::Forward, p.on_face}};
+                            if (!replace_run(m, p.face, chain, p.v[0], p.v[1], doomed, removed))
+                                refuse<T>(RefusalReason::Vertex, op, "the circle where the last ball touches the face at a rounded end does not cut its corner", {bl.g.edge, p.face});
+                        }
                     }
                     else if (end.kind == EndKind::Free)
                     {

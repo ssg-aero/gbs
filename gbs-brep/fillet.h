@@ -223,21 +223,34 @@ namespace gbs::brep
         T deviation{};                                         ///< largest gap between the pieces along it
     };
 
+    /// The part of the arc of a cap (`BlendCap`) on one face of the rounded end (PR 7c of stage 8).
+    template <std::floating_point T>
+    struct BlendCapPiece
+    {
+        FaceId face;                        ///< the face of the end the ball touches there
+        std::shared_ptr<Curve<T, 3>> arc;     ///< the part of the arc on it, from contact 0 toward contact 1 over its bounds
+        std::shared_ptr<Curve<T, 2>> on_face; ///< its pcurve on that face (same parameter)
+        T deviation{};                        ///< largest distance of that part from the face
+    };
+
     /**
      * Where a full round ends on a face tangent to both its sides (a rounded end: the half
      * cylinder at the end of a rib, stage 8, PR 6): the last ball, centred on the axis of that
      * face and touching it along a circle; the fillet ends on its section at t, the face of the
-     * sphere between that section and the arc where the ball touches the end face closes it.
+     * sphere between that section and the arc where the ball touches the end face closes it. The
+     * end may be in several faces (PR 7c): the arc is then cut where they meet (`pieces`), `face`
+     * and `on_face` those of its first part.
      */
     template <std::floating_point T>
     struct BlendCap
     {
         T t{};                                       ///< the parameter of the blend at the last ball
-        FaceId face;                                 ///< the end face the ball touches
+        FaceId face;                                 ///< the end face the ball touches (the first, next to contact 0, of several)
         std::shared_ptr<SphericalSurface<T>> sphere; ///< the last ball (its poles and seam off the cap)
         std::shared_ptr<Curve<T, 3>> arc;            ///< where it touches the end face, from contact 0 to contact 1 over its bounds
-        std::shared_ptr<Curve<T, 2>> on_face;        ///< its pcurve on the end face (same parameter)
+        std::shared_ptr<Curve<T, 2>> on_face;        ///< its pcurve on the end face (same parameter; of several, over the bounds of `pieces[0].arc`)
         T deviation{};                               ///< largest distance of the arc from the end face
+        std::vector<BlendCapPiece<T>> pieces;        ///< the arc in turn on each face of the end (one for an end of one face)
     };
 
     /// The geometry of a fillet or of a chamfer along an edge: every curve on the parameters [a, b].

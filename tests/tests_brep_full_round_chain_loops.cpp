@@ -862,9 +862,9 @@ namespace
 
 TEST(tests_brep_full_round_chain_loops, end_in_several_faces)
 {
-    // (E1 of the framing of PR 7b) an end of the middle in several faces that is not a rounded
-    // end: the faces named, with what to do, done, built. A flat end cut in two coplanar faces:
-    // unify_faces, which merges them; a prow (two planes in a V): the fillet of the edges
+    // an end of the middle in several faces that is not a rounded end, cut by each in turn (PR 7c;
+    // PR 7b refused it, naming the faces): a flat end cut in two coplanar faces, the volume of the
+    // end in one face, unified too; a prow (two planes in a V), and the fillet of its edges
     const T y = Wr / 2.;
     {
         Model<T> m;
@@ -872,10 +872,11 @@ TEST(tests_brep_full_round_chain_loops, end_in_several_faces)
         cut(m, w.solid, {3., 0., 0.}, {3., 0., Hr});
         const auto ends = faces_where(m, w.solid, [](const point<T, 3> &p) { return std::abs(p[0] - 3.) < 1e-12; });
         REQUIRE_EQ(ends.size(), 2u);
-        const auto res = refused(m, w, "unify_faces");
-        CHECK_NE(res.error().message.find("several faces at an end"), std::string::npos);
-        for (auto f : ends)
-            CHECK(std::ranges::contains(res.error().shapes, ShapeId{f}));
+        const auto res = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2);
+        INFO((res ? std::string("built") : res.error().message));
+        REQUIRE(res.has_value());
+        expect_valid(m, *res);
+        CHECK_LT(std::abs(3. * Wr * Hr - volume(m, *res) - y * y * taken_over_r2 * 3.), 1e-8);
         auto uses = m.shell(m.solid(w.solid).outer).faces;
         (void)unify_faces(m, uses, 1e-6);
         w = Sets{w.solid,
@@ -892,9 +893,10 @@ TEST(tests_brep_full_round_chain_loops, end_in_several_faces)
         Model<T> m;
         const auto w = rib(m, {line(m, {0., -y, 0.}, {2., -y, 0.}), line(m, {2., -y, 0.}, {2.4, 0., 0.}), line(m, {2.4, 0., 0.}, {2., y, 0.}), line(m, {2., y, 0.}, {0., y, 0.}),
                                line(m, {0., y, 0.}, {0., -y, 0.})});
-        const auto res = refused(m, w, "several faces at an end");
-        CHECK_NE(res.error().message.find("fillet the edges of the middle with the sides instead"), std::string::npos);
-        CHECK_EQ(res.error().message.find("unify_faces"), std::string::npos);
+        const auto res = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2);
+        INFO((res ? std::string("built") : res.error().message));
+        REQUIRE(res.has_value());
+        expect_valid(m, *res);
         const auto r = fillet_edges(m, w, 0.49 * y);
         INFO((r ? std::string("built") : r.error().message));
         REQUIRE(r.has_value());

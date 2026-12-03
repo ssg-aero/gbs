@@ -116,9 +116,8 @@ faces2 on one side (invalid_id); no
 ball touching the three faces, a contact out of its face (a rib lower than the radius: fillet its two edges instead);
 an end face that does not cut the fillet; a face more curved toward the ball than the ball at its contact, across or
 along (the fillet would fold: a fin thicker than the nose of its edge is round); a middle face with holes, narrowing to
-a point, with several faces at an end (a rounded end of several faces: unify_faces first; another end in several
-faces: the message names them and says to merge them with unify_faces where it does, to fillet the edges otherwise) or ending on a face tangent
-to one side only, all not handled; a rounded end that the last ball does not touch along a circle on it (fillet the
+a point, with several faces at an end, some tangent to a side, that are not one rounded end (a flat end with its edges
+rounded: the message names them and says what to do) or ending on a face tangent to one side only, all not handled; a rounded end that the last ball does not touch along a circle on it (fillet the
 edges of the middle face instead); a conic or G2 section.)";
 
     IntersectOptions<T> options(T tol, T angular_tol, std::size_t max_pairs, bool closed_forms)
@@ -502,13 +501,19 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("sphere", &BlendLune<T>::sphere)
         .def_readonly("arcs", &BlendLune<T>::arcs, "the characteristic circles before and after t, from contact 0 to contact 1")
         .def_readonly("on_sphere", &BlendLune<T>::on_sphere);
+    py::class_<BlendCapPiece<T>>(m, "BlendCapPiece", "The part of the arc of a BlendCap on one face of a rounded end")
+        .def_readonly("face", &BlendCapPiece<T>::face, "the face of the end the ball touches there")
+        .def_readonly("arc", &BlendCapPiece<T>::arc, "the part of the arc on it, from contact 0 toward contact 1 over its bounds")
+        .def_readonly("on_face", &BlendCapPiece<T>::on_face, "its pcurve on that face")
+        .def_readonly("deviation", &BlendCapPiece<T>::deviation, "largest distance of that part from the face");
     py::class_<BlendCap<T>>(m, "BlendCap", "The last ball of a full round at a rounded end, at t: the fillet ends on its section there, its sphere closes it")
         .def_readonly("t", &BlendCap<T>::t, "the parameter of the blend at the last ball: the fillet ends on its section there")
-        .def_readonly("face", &BlendCap<T>::face, "the end face the ball touches")
+        .def_readonly("face", &BlendCap<T>::face, "the end face the ball touches (the first, next to contact 0, of several: pieces)")
         .def_readonly("sphere", &BlendCap<T>::sphere, "the last ball")
         .def_readonly("arc", &BlendCap<T>::arc, "where the ball touches the end face, from contact 0 to contact 1 over its bounds")
-        .def_readonly("on_face", &BlendCap<T>::on_face, "its pcurve on the end face")
-        .def_readonly("deviation", &BlendCap<T>::deviation, "largest distance of the arc from the end face");
+        .def_readonly("on_face", &BlendCap<T>::on_face, "its pcurve on the end face (on the first of several, over the bounds of pieces[0].arc)")
+        .def_readonly("deviation", &BlendCap<T>::deviation, "largest distance of the arc from the end face")
+        .def_readonly("pieces", &BlendCap<T>::pieces, "the arc in turn on each face of the end (one for an end of one face)");
     py::class_<BlendCrease<T>>(m, "BlendCrease", "The crease where two pieces of a fillet meet, at t")
         .def_readonly("t", &BlendCrease<T>::t)
         .def_readonly("curve", &BlendCrease<T>::curve, "from contact 0 to contact 1, on [0, 1]")
@@ -671,9 +676,7 @@ void gbs_bind_brep_ops(py::module &parent)
         py::arg("model"), py::arg("solid"), py::arg("faces1"), py::arg("middle"), py::arg("faces2"), py::arg("options") = FilletOptions<T>{},
         "The sets of faces of a full round completed from those given: (faces1, middle, faces2), the faces given first, then those joined "
         "tangentially along the middle that the chain needs, as the refusal partial_chain of fillet_full_round names them. Not a propagation of "
-        "tangency: the end faces of the middle (a rounded end) are not added; each side stops at a rounded end of one face (a rounded end "
-        "in several faces is not recognised: the sides are then returned as given, and fillet_full_round says to merge the faces of the end "
-        "first with unify_faces, then to complete the sets). For an interface, a \"complete\" "
+        "tangency: the end faces of the middle (a rounded end) are not added; each side stops at a rounded end, in one face or several. For an interface, a \"complete\" "
         "action from one face of each set. Refused at once (BRepError, invalid_id): a face in two sets, a side with no edge with the middle "
         "given, a face of faces1 joined tangentially to a face of faces2 along an edge that ends on the middle (both on one side). The model "
         "is not modified");
