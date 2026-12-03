@@ -212,8 +212,8 @@ question 8). On any failure of the whole reading, the entities created are erase
 restored (`detail::arena_size` and `detail::rollback`, shared with the builders); the model is
 left as it was (design note `step_pr06_topology.md` § 3.5 and § 7), the part keys of the
 assemblies read given back (`Model::releasePartKeys`). The same rollback follows a stop asked by
-the caller (`StepReadOptions::stop`, between two faces built, two instances placed and before the
-final check: `cancelled`; design note `brep_cooperative_stop.md`); out of memory, the reading
+the caller (`StepReadOptions::stop`, while the text is parsed, between two faces built, two instances placed
+and along the final check: `cancelled`; design note `brep_cooperative_stop.md`); out of memory, the reading
 fails the same way instead of letting the exception go on.
 
 ### Assemblies flattened, and their provenance

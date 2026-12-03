@@ -52,8 +52,8 @@ namespace gbs::step
         double max_tolerance{1e-2};
         /// Points sampled per edge to bound the surface of a face.
         std::size_t edge_samples{16};
-        /// Asked between two faces built, two instances placed and before the final check: true
-        /// stops the reading (`Cancelled`, the model unchanged).
+        /// Asked while the text is parsed, between two faces built, two instances placed, and along
+        /// the final check (between two faces): true stops the reading (`Cancelled`, the model unchanged).
         brep::StopRequested stop{};
     };
 
@@ -1558,7 +1558,8 @@ namespace gbs::step
                 rep_.vertices = brep::explore<VertexId>(m_, root_shape).size();
                 for (auto e : brep::explore<EdgeId>(m_, root_shape))
                     rep_.max_tolerance = std::max(rep_.max_tolerance, m_.edge(e).tol);
-                rep_.check = brep::check(m_, root_shape);
+                rep_.check = brep::detail::check_in_steps(m_, root_shape, {}, o_.stop ? std::function<void()>{[this] { stop_point(); }} : std::function<void()>{});
+                stop_point();
                 return {root_shape, std::move(rep_)};
             }
         };
@@ -1580,7 +1581,19 @@ namespace gbs::step
         -> brep::BuildResult<StepReadResult>
     {
         using brep::BuildErrc;
-        auto file = parse_p21(content);
+        std::expected<P21File, P21Error> file;
+        try
+        {
+            file = parse_p21(content, opts.stop ? std::function<void()>{[&] {
+                                 if (brep::detail::stop_requested(opts.stop))
+                                     throw detail::StrictStop{brep::detail::cancelled("read_step")};
+                             }}
+                                                : std::function<void()>{});
+        }
+        catch (const detail::StrictStop &s) // (the model not touched yet)
+        {
+            return std::unexpected(s.error);
+        }
         if (!file)
             return std::unexpected(brep::BuildError{BuildErrc::InvalidFile,
                                                     "line " + std::to_string(file.error().line) + ", column " + std::to_string(file.error().column) + ": " + file.error().message,

@@ -526,10 +526,10 @@ With a `std::jthread`, the token is that of the thread, and its destructor asks 
 | `PipeOptions::stop` | `make_pipe` | two pieces of the path swept by each edge of the profile |
 | `FilletOptions::stop` | `fillet`, `chamfer`, `chamfer_angle`, `fillet_chordal`; `fillet_faces` and `fillet_full_round` through the fillet they build ([a full round](#a-full-round-with-rounded-ends)) | two edges blended, the stages of the operation |
 | `MeshOptions::stop` | `mesh` | two faces, two passes of the refinement of a face |
-| `step::StepReadOptions::stop` | `read_step`, `read_step_file` | two faces built, two instances placed, before the final check |
+| `step::StepReadOptions::stop` | `read_step`, `read_step_file` | blocks of instances of the text parsed, two faces built, two instances placed, two faces of the final check |
 
 The longest time between two stop points measured on the tests: 17 ms on a boolean of 62 solids,
-27 ms on the mesh of its result, 97 ms on the reading of a STEP file of 7.7 MB, 258 ms on a
+27 ms on the mesh of its result, 17 ms on the reading of a STEP file of 7.7 MB, 258 ms on a
 boolean of two close B-spline blades (design note `brep_cooperative_stop.md`). Not stopped yet:
 `check`, the volume and area integrals, the writing of STEP and of exact files, the
 `*_geometry` functions of the blends, the offsets and thick solids. `section`, which keeps what

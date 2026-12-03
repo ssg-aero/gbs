@@ -525,6 +525,22 @@ TEST(tests_brep_stop, read_step)
         return step::read_step(x, text, o);
     });
     MESSAGE("read_step: " << n << " stop points");
+    // stop points all along the reading: while the text is parsed (no face read yet) and along the
+    // final check (all of them read; each face checked, then integrated)
+    {
+        auto x = m;
+        std::vector<std::size_t> faces;
+        step::StepReadOptions o;
+        o.stop = [&] {
+            faces.push_back(x.ids<FaceId>().size());
+            return false;
+        };
+        const auto before = x.ids<FaceId>().size();
+        REQUIRE(step::read_step(x, text, o).has_value());
+        const auto after = x.ids<FaceId>().size();
+        CHECK(std::ranges::count(faces, before) >= 4); // (three of the parsing, then the first face)
+        CHECK(std::size_t(std::ranges::count(faces, after)) >= 2 * (after - before));
+    }
     // strict or not
     expect_stops(m, "read_step", [&](Model<T> &x, StopRequested stop) {
         step::StepReadOptions o;
@@ -699,7 +715,7 @@ TEST(tests_brep_stop, delays)
     const double ds = stop_delay([&](StopRequested stop) {
         so.stop = std::move(stop);
         return step::read_step(target, text, so);
-    }, 200); // (of 475)
+    }, 200); // (of 1529)
     expect_intact(target_before, target);
     const auto run_s = longest_gap([&](StopRequested stop) {
         so.stop = std::move(stop);

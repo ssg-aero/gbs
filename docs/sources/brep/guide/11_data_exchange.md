@@ -225,7 +225,7 @@ A reading fails as a whole, and leaves the model unchanged, in these cases:
 | `invalid_options` | invalid `face_options`; a model not empty whose unit differs from the target |
 | `unsupported_entity` | in strict mode, an entity gbs does not read |
 | the code of the builder | in strict mode, a face that cannot be built (`edge_off_surface`, `pcurve_approximation`...) |
-| `cancelled` | in C++, the `stop` of `StepReadOptions` returned true (asked between two faces built, two instances placed and before the final check; see [Stopping a long operation](12_cpp.md#stopping-a-long-operation)) |
+| `cancelled` | in C++, the `stop` of `StepReadOptions` returned true (asked while the text is parsed, between two faces built, two instances placed and along the final check; see [Stopping a long operation](12_cpp.md#stopping-a-long-operation)) |
 
 A reading that fails gives back the part keys of the assemblies it had read, in strict mode too:
 the next reading gets the same keys as if the failed one had not happened.

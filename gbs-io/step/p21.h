@@ -959,6 +959,13 @@ namespace gbs::step
         P21File f_;
         std::vector<std::uint32_t> scratch_;
         std::vector<std::pair<std::uint64_t, std::uint32_t>> ids_; // (#id, instance index)
+        std::function<void()> between_;
+
+        void pause() const
+        {
+            if (between_)
+                between_();
+        }
 
         /// List or typed parameter being read (parse_value keeps them on this stack, not on the call stack).
         struct Open
@@ -1252,6 +1259,8 @@ namespace gbs::step
                 return e;
             while (!(lx_.tok == detail::Tok::Keyword && lx_.text == "ENDSEC"))
             {
+                if (ids_.size() % 4096 == 0) // (a millisecond or two)
+                    pause();
                 if (lx_.tok != detail::Tok::Ref)
                     return lx_.error("expected an instance '#n=' or ENDSEC");
                 const auto id = instance_number();
@@ -1287,6 +1296,7 @@ namespace gbs::step
 
         std::optional<P21Error> finish()
         {
+            pause();
             // #id index: dense table when ids are reasonably compact, hash map otherwise
             std::uint64_t max_id = 0;
             for (const auto &[id, i] : ids_)
@@ -1305,6 +1315,7 @@ namespace gbs::step
                 for (const auto &[id, i] : ids_)
                     if (!f_.sparse_.try_emplace(id, i).second)
                         return P21Error{f_.instances_[i].line, 1, "instance #" + std::to_string(id) + " defined twice"};
+            pause();
             // type index, every partial type of a complex instance (counted first: no slack)
             std::vector<std::uint32_t> count(f_.types_.size());
             for (const auto &in : f_.instances_)
@@ -1340,7 +1351,9 @@ namespace gbs::step
         }
 
     public:
-        explicit P21Parser(std::string_view text) : lx_{text}
+        /// `between`, if any: called before each block of instances and between the steps of the end; what
+        /// it throws goes through (how a reading is stopped).
+        explicit P21Parser(std::string_view text, std::function<void()> between = {}) : lx_{text}, between_{std::move(between)}
         {
             // tables sized from the text (measured on real files: 7 to 9 bytes of text per value, 9 to 12 per
             // list item, 35 to 45 per partial entity, 37 and more per instance): no growth for a usual file
@@ -1395,10 +1408,11 @@ namespace gbs::step
         }
     };
 
-    /// Parses the text of a Part 21 exchange structure.
-    [[nodiscard]] inline auto parse_p21(std::string_view text) -> std::expected<P21File, P21Error>
+    /// Parses the text of a Part 21 exchange structure. `between`, if any, is called now and then (every
+    /// 4096 instances); what it throws goes through, the parsing stopped there.
+    [[nodiscard]] inline auto parse_p21(std::string_view text, std::function<void()> between = {}) -> std::expected<P21File, P21Error>
     {
-        return P21Parser{text}.run();
+        return P21Parser{text, std::move(between)}.run();
     }
 
     namespace detail
