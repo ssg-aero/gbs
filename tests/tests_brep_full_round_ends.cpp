@@ -4,6 +4,7 @@
 // blends of edges whose contact ends on a vertex of the solid given.
 #include <doctest_gtest.hpp>
 #include <gbs-brep/blend.h>
+#include <gbs-brep/boolean.h>
 #include <gbs-brep/full_round.h>
 #include <gbs-brep/mesh.h>
 #include <gbs-brep/sew.h>
@@ -86,6 +87,30 @@ namespace
         CHECK_EQ(explore<FaceId>(m2, ShapeId{solids.front()}).size(), explore<FaceId>(m, ShapeId{r}).size());
         // (at the scale 1e-3, 1.5e-5 off for the sphere of a rounded end of one face, as before this PR)
         CHECK_LT(std::abs(volume(m2, solids.front()) / volume(m, r) - 1.), k < 1. ? 2e-5 : 1e-6);
+    }
+
+    /// Valid and meshed closed (a solid whose faces have an inside: check alone does not see a face without one).
+    void expect_closed(const Model<T> &m, SolidId r)
+    {
+        REQUIRE(check(m, ShapeId{r}).ok());
+        const auto msh = mesh(m, ShapeId{r});
+        INFO((msh ? std::string("meshed") : msh.error().message));
+        REQUIRE(msh.has_value());
+        CHECK_EQ(open_sides(*msh), 0u);
+    }
+
+    /// Built and meshed closed, or refused as not generic with the model as it was: never a solid without inside (review of 770735f).
+    template <typename R>
+    void built_whole_or_clean(const Model<T> &m, const R &r, const std::array<std::size_t, 3> &before)
+    {
+        if (r)
+            expect_closed(m, *r);
+        else
+        {
+            INFO(r.error().message);
+            CHECK_EQ(r.error().code, BuildErrc::NonGeneric);
+            CHECK_EQ(census(m), before);
+        }
     }
 
     EdgeId line(Model<T> &m, const point<T, 3> &a, const point<T, 3> &b, T k)
@@ -389,7 +414,7 @@ TEST(tests_brep_full_round_ends, cut_near_the_middle)
                         const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, scaled(k, tol));
                         INFO((r ? std::string("built") : r.error().message));
                         REQUIRE(r.has_value());
-                        REQUIRE(check(m, ShapeId{*r}).ok());
+                        expect_closed(m, *r);
                         CHECK_LT(std::abs(volume(m, *r) / (k * k * k) - planes_volume(p)), tol);
                     }
 }
@@ -496,7 +521,7 @@ TEST(tests_brep_full_round_ends, edge_blend_on_a_vertex)
                             CHECK_EQ(explore<VertexId>(m, ShapeId{*r}).size(), explore<VertexId>(m, ShapeId{s}).size() + 1);
                         }
                         else
-                            REQUIRE(check(m, ShapeId{*r}).ok());
+                            expect_closed(m, *r);
                         const T taken = L * r0 * r0 * (round ? 1. - pi / 4. : 0.5);
                         CHECK_LT(std::abs((given - volume(m, *r)) / (k * k * k) - taken), std::max(1e-8, 2. * tol));
                     }
@@ -564,7 +589,8 @@ TEST(tests_brep_full_round_ends, edge_blends_taking_a_face_whole)
             {
                 INFO("scale " << k << ", width " << w << " less " << q << " tol");
                 Model<T> m;
-                const std::vector<point<T, 3>> p{{0., 0., 0.}, {L, 0., 0.}, {L, w - q * 1e-7, 0.}, {0., w - q * 1e-7, 0.}};
+                const T y = w - q * 1e-7;
+                const std::vector<point<T, 3>> p{{0., 0., 0.}, {L, 0., 0.}, {L, y, 0.}, {2., y, 0.}, {1., y, 0.}, {0., y, 0.}};
                 std::vector<EdgeId> e;
                 for (std::size_t i = 0; i < p.size(); ++i)
                     e.push_back(line(m, p[i], p[(i + 1) % p.size()], k));
@@ -574,9 +600,205 @@ TEST(tests_brep_full_round_ends, edge_blends_taking_a_face_whole)
                     if (const auto a = m.vertex(m.edge(x).v1).pnt, b = m.vertex(m.edge(x).v2).pnt;
                         std::abs(a[2] - H * k) < 1e-9 * k && std::abs(b[2] - H * k) < 1e-9 * k && std::abs(a[1] - b[1]) < 1e-9 * k && (w > 0.5 || a[1] < 0.1 * k))
                         es.push_back(x);
-                REQUIRE_EQ(es.size(), w > 0.5 ? 2u : 1u);
+                REQUIRE_EQ(es.size(), w > 0.5 ? 4u : 1u);
                 const auto before = census(m);
                 expect_clean(m, fillet(m, s, es, 0.3 * k, scaled(k)), before);
                 expect_clean(m, chamfer(m, s, es, 0.3 * k, scaled(k)), before);
             }
+}
+
+namespace
+{
+    /// The planar polygons F (in turn round their outward normal) sewn into a solid, at the scale k.
+    SolidId polyhedron(Model<T> &m, const std::vector<std::vector<point<T, 3>>> &F, T k)
+    {
+        std::vector<FaceId> fs;
+        for (const auto &P : F)
+        {
+            point<T, 3> n{};
+            for (std::size_t i = 1; i + 1 < P.size(); ++i)
+                n = n + cross(P[i] - P[0], P[i + 1] - P[0]);
+            std::vector<EdgeId> es;
+            for (std::size_t i = 0; i < P.size(); ++i)
+                es.push_back(line(m, P[i], P[(i + 1) % P.size()], k));
+            const auto x = P[1] - P[0];
+            fs.push_back(unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{P[0] * k, n / norm(n), x / norm(x)}}, std::array<T, 4>{-20. * k, 20. * k, -20. * k, 20. * k}),
+                                          unwrap(make_wire(m, es, 1e-9 * k)))));
+        }
+        SewOptions<T> so;
+        so.tol = 1e-9 * k;
+        return unwrap(make_solid(m, unwrap(sew(m, fs, so)).shells.front()));
+    }
+
+    /// The edges of s along x at y = 0, z = H (the top edge of the blocks below).
+    std::vector<EdgeId> top_edges(const Model<T> &m, SolidId s, T k, T z = H)
+    {
+        std::vector<EdgeId> r;
+        for (auto x : explore<EdgeId>(m, ShapeId{s}))
+            if (const auto a = m.vertex(m.edge(x).v1).pnt, b = m.vertex(m.edge(x).v2).pnt;
+                std::abs(a[1]) < 1e-9 * k && std::abs(b[1]) < 1e-9 * k && std::abs(a[2] - z * k) < 1e-9 * k && std::abs(b[2] - z * k) < 1e-9 * k)
+                r.push_back(x);
+        return r;
+    }
+}
+
+TEST(tests_brep_full_round_ends, edge_blend_landing_along_the_border)
+{
+    // the blend of an edge whose contact lands on a vertex then runs along the border of the face
+    // (review of 770735f, B1): the far edge of a top as wide as the radius in several edges, a
+    // top as wide as the radius over part of its length, a border along the contact next to the
+    // end, the triangle at the end of a frustum with its hypotenuse in pieces. It built a solid
+    // whose faces have no inside (check true, the mesh open); built and meshed closed, or refused
+    // as before PR 7c
+    const T r0 = 0.3;
+    using P = std::vector<point<T, 3>>;
+    std::vector<std::pair<std::string, P>> tops;
+    for (int n : {2, 3})
+    {
+        P p{{0., 0., 0.}, {L, 0., 0.}};
+        for (int i = 0; i <= n; ++i)
+            p.push_back({L - L * i / n, r0, 0.});
+        tops.emplace_back(std::format("far edge in {}", n), p);
+    }
+    for (T a : {1., 2.})
+        tops.emplace_back(std::format("as wide as the radius over {}", a), P{{0., 0., 0.}, {L, 0., 0.}, {L, r0, 0.}, {L - a, r0, 0.}, {L - a, 0.8, 0.}, {0., 0.8, 0.}});
+    for (T a : {0.01, 0.1, 0.5})
+        tops.emplace_back(std::format("border along the contact over {}", a), P{{0., 0., 0.}, {L, 0., 0.}, {L, r0, 0.}, {L - a, r0, 0.}, {L - a - 0.1, 0.8, 0.}, {0., 0.8, 0.}});
+    for (const T k : {1., 1e-3, 1e3})
+        for (const auto &[what, p] : tops)
+            for (const bool round : {true, false})
+            {
+                INFO(what << ", scale " << k << (round ? ", fillet" : ", chamfer"));
+                Model<T> m;
+                std::vector<EdgeId> e;
+                for (std::size_t i = 0; i < p.size(); ++i)
+                    e.push_back(line(m, p[i], p[(i + 1) % p.size()], k));
+                const auto s = prism(m, e, Z, {0., 0., H}, k);
+                const auto es = top_edges(m, s, k);
+                REQUIRE_EQ(es.size(), 1u);
+                const auto before = census(m);
+                built_whole_or_clean(m, round ? fillet(m, s, es, r0 * k, scaled(k, 1e-6)) : chamfer(m, s, es, r0 * k, scaled(k, 1e-6)), before);
+            }
+    for (const T k : {1., 1e-3, 1e3})
+        for (int n : {2, 3})
+            for (const bool round : {true, false})
+            {
+                INFO("frustum, hypotenuse in " << n << ", scale " << k << (round ? ", fillet" : ", chamfer"));
+                P hyp;
+                for (int i = 0; i <= n; ++i)
+                    hyp.push_back({L, r0 * (1. - T(i) / n), -r0 * T(i) / n});
+                const point<T, 3> A{L, 0., 0.}, B0{0., 0., 0.}, f0{0., 1., 0.}, f1{0., 0., -1.};
+                P end{A};
+                end.insert(end.end(), hyp.begin(), hyp.end());
+                P back{f0, f1};
+                back.insert(back.end(), hyp.rbegin(), hyp.rend());
+                Model<T> m;
+                const auto s = polyhedron(m, {end, {B0, f0, f1}, {B0, f0, hyp.front(), A}, {B0, f1, hyp.back(), A}, back}, k);
+                std::vector<EdgeId> es;
+                for (auto x : explore<EdgeId>(m, ShapeId{s}))
+                    if (const auto a = m.vertex(m.edge(x).v1).pnt, b = m.vertex(m.edge(x).v2).pnt;
+                        std::abs(a[1]) < 1e-9 * k && std::abs(b[1]) < 1e-9 * k && std::abs(a[2]) < 1e-9 * k && std::abs(b[2]) < 1e-9 * k)
+                        es.push_back(x);
+                REQUIRE_EQ(es.size(), 1u);
+                const auto before = census(m);
+                built_whole_or_clean(m, round ? fillet(m, s, es, r0 * k, scaled(k, 1e-6)) : chamfer(m, s, es, r0 * k, scaled(k, 1e-6)), before);
+            }
+}
+
+TEST(tests_brep_full_round_ends, rounded_end_on_a_step)
+{
+    // a rib whose rounded end, in one face or several, stands on a step as high as the foot of the
+    // last ball (review of 770735f, B2): the circle of the ball along the foot of the faces of the
+    // end, the contacts landing on their vertices. It built a solid whose end faces have no inside
+    // (one face at the scale 1e-3 too); built and meshed closed, or refused
+    for (const T k : {1., 1e-3, 1e3})
+        for (const auto &cuts : {std::vector<T>{}, std::vector<T>{0.}, std::vector<T>{-1., 0., 1.}})
+            for (const T d : {0., 1e-8, -1e-8})
+            {
+                INFO("scale " << k << ", cuts " << cuts.size() << ", step " << d << " off");
+                Model<T> m;
+                auto w = rib(m, round_end(cuts), k);
+                const T z = H - h - d;
+                const T x0 = L, x1 = L + 1.5, y0 = -1., y1 = 1., z0 = -0.5;
+                const auto step = polyhedron(m,
+                                             {{{x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, {x1, y0, z0}},
+                                              {{x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}},
+                                              {{x0, y0, z0}, {x1, y0, z0}, {x1, y0, z}, {x0, y0, z}},
+                                              {{x0, y1, z0}, {x0, y1, z}, {x1, y1, z}, {x1, y1, z0}},
+                                              {{x0, y0, z0}, {x0, y0, z}, {x0, y1, z}, {x0, y1, z0}},
+                                              {{x1, y0, z0}, {x1, y1, z0}, {x1, y1, z}, {x1, y0, z}}},
+                                             k);
+                const auto s = unwrap(fuse(m, ShapeId{w.solid}, ShapeId{step})).solids.front();
+                REQUIRE(check(m, ShapeId{s}).ok());
+                auto on = [&](int i, T v, T lo) { return faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[i] - v * k) < 1e-8 * k && p[2] > lo * k; }); };
+                const auto f1 = on(1, -h, -0.01), mid = on(2, H, 0.), f2 = on(1, h, -0.01);
+                const auto before = census(m);
+                built_whole_or_clean(m, fillet_full_round(m, s, f1, mid, f2, scaled(k)), before);
+            }
+}
+
+TEST(tests_brep_full_round_ends, edge_fillet_at_a_shallow_ridge)
+{
+    // the fillet of a ridge 0.26 degrees each side, its end in three faces meeting at its vertex
+    // (review of 770735f, I1): the ball passes within tol of the vertex, the edges of the end met
+    // inside them; built before PR 7c, refused by 770735f ("out of turn"): built, meshed closed
+    for (const T k : {1., 1e-3, 1e3})
+        for (const T x : {0., 0.1})
+        {
+            INFO("scale " << k << ", fan out " << x);
+            const T s = 4.5e-3, D = 0.3, r = 0.05;
+            const point<T, 3> top{1., 0., 0.}, l0{1., -1., -s}, l1{1., -1., -D}, r0{1., 1., -D}, r1{1., 1., -s}, a{1. + x, -0.2, -D}, b{1. + x, 0.2, -D};
+            std::vector<std::vector<point<T, 3>>> F{{{0., 0., 0.}, {0., -1., -s}, {0., -1., -D}, {0., 1., -D}, {0., 1., -s}},
+                                                    {{0., 0., 0.}, {0., -1., -s}, l0, top},
+                                                    {{0., 0., 0.}, {0., 1., -s}, r1, top},
+                                                    {{0., -1., -s}, {0., -1., -D}, l1, l0},
+                                                    {{0., 1., -s}, {0., 1., -D}, r0, r1},
+                                                    {{0., -1., -D}, l1, a, b, r0, {0., 1., -D}}};
+            if (x == 0.)
+                F.insert(F.end(), {{top, l0, l1, a}, {top, a, b}, {top, b, r0, r1}});
+            else
+                F.insert(F.end(), {{top, l0, l1}, {top, l1, a}, {top, a, b}, {top, b, r0}, {top, r0, r1}});
+            Model<T> m;
+            const auto so = polyhedron(m, F, k);
+            REQUIRE(check(m, ShapeId{so}).ok());
+            const auto es = top_edges(m, so, k, 0.);
+            REQUIRE_EQ(es.size(), 1u);
+            const auto res = fillet(m, so, es, r * k, scaled(k, 1e-6));
+            INFO((res ? std::string("built") : res.error().message));
+            REQUIRE(res.has_value());
+            expect_closed(m, *res);
+        }
+}
+
+TEST(tests_brep_full_round_ends, sets_past_a_u_turn)
+{
+    // a rib bent in U, its outer flank turning by 180 degrees in two or three faces round a centre
+    // that falls in the top (review of 770735f, I2): the turn is not an end (both its ends lead to
+    // the outer flank); full_round_sets completes the outer flank through it, as before PR 7c
+    constexpr T q = pi / 2.;
+    const T Ro = 1., ri = 0.6, d = 0.62, Lg = 3.;
+    for (int n : {2, 3})
+    {
+        INFO("outer turn in " << n);
+        Model<T> m;
+        std::vector<EdgeId> e{line(m, {-Lg, -Ro, 0.}, {0., -Ro, 0.}, 1.)};
+        for (int i = 0; i < n; ++i)
+            e.push_back(arc(m, {0., 0., 0.}, Ro, -q + pi * i / n, -q + pi * (i + 1) / n, 1.));
+        for (auto x : {line(m, {0., Ro, 0.}, {-Lg, Ro, 0.}, 1.), line(m, {-Lg, Ro, 0.}, {-Lg, ri, 0.}, 1.), line(m, {-Lg, ri, 0.}, {-d, ri, 0.}, 1.)})
+            e.push_back(x);
+        e.push_back(arc(m, {-d, 0., 0.}, ri, -q, q, 1.));
+        e.push_back(line(m, {-d, -ri, 0.}, {-Lg, -ri, 0.}, 1.));
+        e.push_back(line(m, {-Lg, -ri, 0.}, {-Lg, -Ro, 0.}, 1.));
+        const auto s = prism(m, e, Z, {0., 0., H}, 1.);
+        const auto top = faces_where(m, s, [](const point<T, 3> &p) { return std::abs(p[2] - H) < 1e-9; });
+        const auto fo = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] + Ro) < 1e-9; });
+        const auto fi = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] + ri) < 1e-9; });
+        REQUIRE_EQ(fo.size(), 1u);
+        REQUIRE_EQ(fi.size(), 1u);
+        const auto sets = full_round_sets(m, s, fo, top, fi, scaled(1.));
+        REQUIRE(sets.has_value());
+        CHECK_EQ((*sets)[0].size(), std::size_t(n + 2));
+        CHECK_EQ((*sets)[1].size(), 1u);
+        CHECK_EQ((*sets)[2].size(), 3u);
+    }
 }

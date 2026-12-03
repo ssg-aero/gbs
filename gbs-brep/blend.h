@@ -201,6 +201,8 @@ namespace gbs::brep
             std::set<EdgeId> kept;
             /// the contact k ends on a vertex of the solid given (`land`)
             std::array<bool, 2> landed{};
+            /// an edge between faces of a free end in several faces met at its other vertex (`land`)
+            bool lands{};
         };
 
         template <std::floating_point T>
@@ -1138,26 +1140,121 @@ namespace gbs::brep
             return x;
         }
 
+        /// The points of the edge e on [a, b] (its parameters), as a polyline within tol / 4 of it (4096 segments at most).
+        template <std::floating_point T>
+        auto polyline(const Edge<T> &e, T a, T b, T tol) -> std::vector<point<T, 3>>
+        {
+            std::size_t n = 16;
+            std::vector<point<T, 3>> p;
+            for (;;)
+            {
+                p.clear();
+                T dev{};
+                for (std::size_t i = 0; i <= n; ++i)
+                {
+                    p.push_back(e.curve->value(a + (b - a) * T(i) / T(n)));
+                    if (i > 0)
+                    {
+                        const auto mid = e.curve->value(a + (b - a) * (T(i) - T(0.5)) / T(n));
+                        dev = std::max(dev, norm(mid - (p[i - 1] + p[i]) / T(2)));
+                    }
+                }
+                if (dev <= tol / T(4) || n >= 4096)
+                    return p;
+                n *= 2;
+            }
+        }
+
+        /// The distance between the segments [a, b] and [c, d].
+        template <std::floating_point T>
+        T segment_distance(const point<T, 3> &a, const point<T, 3> &b, const point<T, 3> &c, const point<T, 3> &d)
+        {
+            const auto u = b - a, v = d - c, w = a - c;
+            const T A = u * u, B = u * v, C = v * v, D = u * w, E = v * w, den = A * C - B * B;
+            auto clamp01 = [](T x) { return std::clamp(x, T(0), T(1)); };
+            T s = den > T(1e-300) * (T(1) + A * C) ? clamp01((B * E - C * D) / den) : T(0);
+            T r = C > T(0) ? clamp01((B * s + E) / C) : T(0);
+            s = A > T(0) ? clamp01((B * r - D) / A) : T(0);
+            r = C > T(0) ? clamp01((B * s + E) / C) : T(0);
+            return norm(w + s * u - r * v);
+        }
+
         /**
-         * Refused: the curve c on [t0, t1] (a contact, an end curve starting at a vertex of the face
-         * f: `land`) running along an edge of f, within tol of it at its quarters: the face would
-         * be left without inside. The edges of `skip` are not looked at.
+         * Refused: a face f, its wires replaced where a blend ends on a vertex of the solid given
+         * (`land`, `End::kept`) or on several faces (PR 7c of stage 8), whose new edge e comes within
+         * tol of another edge of its wires away from their common vertices: the face would be left
+         * without inside, or crossed by its own boundary (a contact landing on a vertex then running
+         * along an edge of the face, in one edge or several, a circle of contact at the foot of the
+         * face of a rounded end). Near a vertex common to e and another edge, within
+         * max(4 tol, 3 tol / sin a) of it (a the angle between them there), they are not compared;
+         * an angle under 0.01 there (e leaving along that edge) is refused.
          */
         template <std::floating_point T>
-        void refuse_along_border(const Model<T> &m, FaceId f, const Curve<T, 3> &c, T t0, T t1, const std::set<EdgeId> &skip, T tol, const std::string &op,
-                                 const std::vector<ShapeId> &involved)
+        void refuse_touching(const Model<T> &m, FaceId f, EdgeId e, T tol, const std::string &op, const std::vector<ShapeId> &involved)
         {
+            const auto &ed = m.edge(e);
+            if (ed.degenerate || !ed.curve)
+                return;
+            const std::string why = "a blend whose edge on a face next to it touches the boundary of that face (it would take the face whole, or "
+                                    "cut it in a face without inside; not handled)";
+            auto out = [&](const Edge<T> &x, VertexId v) {
+                const bool at1 = x.v1 == v;
+                return fillet_detail::unit<T>((at1 ? T(1) : T(-1)) * x.curve->value(at1 ? x.u1 : x.u2, 1));
+            };
+            // the parameter of e where it is at the distance z from its end at v (by bisection)
+            auto clip = [&](VertexId v, T z) -> std::optional<T> {
+                const bool at1 = ed.v1 == v;
+                const auto c = m.vertex(v).pnt;
+                T lo = at1 ? ed.u1 : ed.u2, hi = at1 ? ed.u2 : ed.u1;
+                if (!(norm(ed.curve->value(hi) - c) > z))
+                    return std::nullopt;
+                for (int i = 0; i < 60; ++i)
+                {
+                    const T mid = (lo + hi) / T(2);
+                    (norm(ed.curve->value(mid) - c) > z ? hi : lo) = mid;
+                }
+                return hi;
+            };
             for (auto w : m.face(f).wires)
                 for (const auto &ce : m.wire(w).coedges)
                 {
-                    const auto &e = m.edge(ce.edge);
-                    if (e.degenerate || !e.curve || skip.contains(ce.edge))
+                    const auto &x = m.edge(ce.edge);
+                    if (ce.edge == e || x.degenerate || !x.curve)
                         continue;
-                    bool along = true;
-                    for (int i = 1; i < 4 && along; ++i)
-                        along = fillet_detail::edge_point(e, c.value(t0 + (t1 - t0) * T(i) / T(4)))[1] <= tol;
-                    if (along)
-                        refuse<T>(RefusalReason::TooLarge, op, "a blend running along an edge of a face next to it, which it takes whole (not handled)", involved);
+                    T a = ed.u1, b = ed.u2;
+                    for (const VertexId v : {ed.v1, ed.v2})
+                    {
+                        if (!(x.v1 == v || x.v2 == v))
+                            continue;
+                        const auto de = out(ed, v), dx = out(x, v);
+                        const T sine = norm(cross(de, dx));
+                        if (de * dx > T(0) && !(sine > T(0.01)))
+                            refuse<T>(RefusalReason::TooLarge, op, why, involved);
+                        const T z = std::max(T(4) * tol, de * dx > T(0) ? T(3) * tol / sine : T(0));
+                        const auto c = clip(v, z);
+                        if (!c)
+                            refuse<T>(RefusalReason::TooLarge, op, why, involved);
+                        (v == ed.v1 ? a : b) = *c;
+                    }
+                    if (!(b > a))
+                        refuse<T>(RefusalReason::TooLarge, op, why, involved);
+                    const auto pe = polyline(ed, a, b, tol), px = polyline(x, x.u1, x.u2, tol);
+                    // (the boxes first)
+                    std::array<T, 6> bx{px[0][0], px[0][0], px[0][1], px[0][1], px[0][2], px[0][2]};
+                    for (const auto &q : px)
+                        for (std::size_t k = 0; k < 3; ++k)
+                            bx[2 * k] = std::min(bx[2 * k], q[k]), bx[2 * k + 1] = std::max(bx[2 * k + 1], q[k]);
+                    for (std::size_t i = 0; i + 1 < pe.size(); ++i)
+                    {
+                        bool far = false;
+                        for (std::size_t k = 0; k < 3 && !far; ++k)
+                            far = std::min(pe[i][k], pe[i + 1][k]) > bx[2 * k + 1] + tol || std::max(pe[i][k], pe[i + 1][k]) < bx[2 * k] - tol;
+                        if (far)
+                            continue;
+                        for (std::size_t j = 0; j + 1 < px.size(); ++j)
+                            if (segment_distance(pe[i], pe[i + 1], px[j], px[j + 1]) <= tol)
+                                refuse<T>(RefusalReason::TooLarge, op, why, involved);
+                    }
                 }
         }
 
@@ -1203,8 +1300,10 @@ namespace gbs::brep
                 const T eps = T(1e-9) * (e.u2 - e.u1);
                 if (!(d <= T(100) * tol))
                     refuse<T>(RefusalReason::TooLarge, op, "a blend wider than a face at an end of its edge" + past_strip(), {g.edge, side[k]});
-                // (on the other vertex of that edge: the edge goes whole, the contact ends there, PR 7c of stage 8)
-                if (const VertexId w = e.v1 == v ? e.v2 : e.v1; w != v && free.contains(w) && norm(p - e.curve->value(e.v1 == v ? e.u2 : e.u1)) <= tol)
+                // (on the other vertex of that edge, where the split would be refused: the edge goes
+                // whole, the contact ends there, PR 7c of stage 8)
+                if (const VertexId w = e.v1 == v ? e.v2 : e.v1;
+                    w != v && free.contains(w) && norm(p - e.curve->value(e.v1 == v ? e.u2 : e.u1)) <= tol && !(u > e.u1 + eps && u < e.u2 - eps))
                 {
                     end.v[k] = w;
                     end.landed[k] = true;
@@ -1229,8 +1328,6 @@ namespace gbs::brep
                                         {g.edge, f3});
             if (!(cc.dev <= tol))
                 refuse<T>(RefusalReason::Approximation, op, "the end curve of a blend cannot be approximated within the tolerance", {g.edge, f3});
-            if (end.landed[0] || end.landed[1])
-                refuse_along_border(m, f3, *cc.c3, T(0), T(1), std::set<EdgeId>{side[0], side[1]}, tol, op, {g.edge, f3});
             end.edge = add_edge(m, std::shared_ptr<Curve<T, 3>>{cc.c3}, T(0), T(1), end.v[0], end.v[1], std::max(tol, cc.dev),
                                 {{g.surface.get(), cc.on_blend}, {m.face(f3).surface.get(), cc.on_other}});
             end.on_blend = cc.on_blend;
@@ -1337,13 +1434,17 @@ namespace gbs::brep
         template <std::floating_point T>
         void split_at(Model<T> &m, const SolidView<T> &sv, EdgeId e, VertexId vx, T tol, const std::string &op, const std::vector<ShapeId> &involved)
         {
+            // (a full round, `full_round.h`: what to do instead, PR 7c)
+            const std::string instead = op.starts_with("fillet_full_round")
+                                            ? "; fillet the edges of the middle with the sides instead, at a radius under half its width"
+                                            : "";
             const auto &ed = m.edge(e);
             const auto [u, d] = fillet_detail::edge_point(ed, m.vertex(vx).pnt);
             const T eps = T(1e-9) * (ed.u2 - ed.u1);
             if (!(d <= T(100) * tol))
-                refuse<T>(RefusalReason::TooLarge, op, "blends at a vertex wider than a face next to it", involved);
+                refuse<T>(RefusalReason::TooLarge, op, "blends at a vertex wider than a face next to it" + instead, involved);
             if (!(u > ed.u1 + eps && u < ed.u2 - eps))
-                refuse<T>(RefusalReason::Vertex, op, "blends at a vertex meeting an edge next to it at its other vertex (not handled)", involved);
+                refuse<T>(RefusalReason::Vertex, op, "blends at a vertex meeting an edge next to it at its other vertex (not handled)" + instead, involved);
             cover(m, vx, ed.curve->value(u), std::max(tol, ed.tol));
             if (!split_detail::split_at_vertex(m, e, u, vx))
                 refuse<T>(RefusalReason::Geometry, op, "an edge that cannot be split where blends meet it", involved);
@@ -1365,7 +1466,10 @@ namespace gbs::brep
             const VertexId w = ed.v1 == v ? ed.v2 : ed.v1;
             const auto p = m.vertex(vx).pnt;
             const auto q = ed.curve->value(ed.v1 == v ? ed.u2 : ed.u1);
-            if (w != v && free.contains(w) && norm(p - q) <= tol)
+            // (only where the split would be refused, at the vertex itself or past it: the blends of
+            // edges that split an edge within tol of its vertex as before)
+            const T u = fillet_detail::edge_point(ed, p)[0], eps = T(1e-9) * (ed.u2 - ed.u1);
+            if (w != v && free.contains(w) && norm(p - q) <= tol && !(u > ed.u1 + eps && u < ed.u2 - eps))
             {
                 cover(m, w, p, std::max(tol, ed.tol));
                 free.erase(w);
@@ -1778,7 +1882,8 @@ namespace gbs::brep
             involved.insert(involved.end(), fs.begin() + 1, fs.end() - 1);
             // (a full round, `full_round.h`: the faces at that end of its middle face)
             const std::string instead = op.starts_with("fillet_full_round")
-                                            ? "; fillet the edges of the middle with the sides instead, at a radius under half its width"
+                                            ? " (several faces at an end of the middle face); fillet the edges of the middle with the sides instead, at a "
+                                              "radius under half its width"
                                             : "";
             // the points in turn from the contact 0: on es[1], ..., es[n - 1]; (t, s) on the blend and (u, v) on the faces after and before
             struct Pt
@@ -1815,18 +1920,21 @@ namespace gbs::brep
                     {
                         const auto &ed = m.edge(es[i]);
                         const auto w0 = across(g, end.t, T(0.5));
-                        // (an edge met where it starts, within tol: the edge between two faces at the
-                        // end of a full round whose middle touches the ball there, PR 7c of stage 8;
-                        // the blend passes off the vertex of the edge of a fillet)
-                        if (const auto q0 = ed.curve->value(ed.v1 == v ? ed.u1 : ed.u2); true)
-                            if (const auto l0 = locate(g, q0, end.t, T(0.5), T(10) * tol))
-                            {
-                                if (!within(g, (*l0)[0]) || !((*l0)[1] > pts.back().s) || !((*l0)[1] < T(1)))
-                                    refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges meets the edges round it out of turn (not handled)" + instead, involved);
-                                pts.push_back({(*l0)[0], (*l0)[1], q0, {}, true});
-                                continue;
-                            }
+                        // (as before PR 7c: where the blend meets it, inside it; otherwise, met where it
+                        // starts within tol, the edge between two faces at the end of a full round
+                        // whose middle touches the ball there: kept whole)
                         const auto hit = meet(*ed.curve, *g.surface, ed.v1 == v ? ed.u1 : ed.u2, w0, tol);
+                        const T eps = T(1e-9) * (ed.u2 - ed.u1);
+                        const bool inside = hit && hit->first > ed.u1 + eps && hit->first < ed.u2 - eps;
+                        if (!inside)
+                            if (const auto q0 = ed.curve->value(ed.v1 == v ? ed.u1 : ed.u2); !hit || norm(ed.curve->value(hit->first) - q0) <= tol)
+                                if (const auto l0 = locate(g, q0, end.t, T(0.5), T(10) * tol))
+                                {
+                                    if (!within(g, (*l0)[0]) || !((*l0)[1] > pts.back().s) || !((*l0)[1] < T(1)))
+                                        refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges meets the edges round it out of turn (not handled)" + instead, involved);
+                                    pts.push_back({(*l0)[0], (*l0)[1], q0, {}, true});
+                                    continue;
+                                }
                         if (!hit)
                             refuse<T>(RefusalReason::Vertex, op, "a blend at a vertex of more than three edges does not meet an edge round it" + instead, involved);
                         const auto q = ed.curve->value(hit->first);
@@ -1862,6 +1970,7 @@ namespace gbs::brep
                 std::tie(pts[i].vx, pts[i].landed) = land(m, sv, es[i + 1], v, m.add(Vertex<T>{pts[i].p, tol}), free, tol, op, involved);
             }
             end.landed = {pts.front().landed, pts.back().landed};
+            end.lands = std::ranges::any_of(pts, &Pt::landed);
             end.f3 = fs[1];
             end.tc = {pts.front().t, pts.back().t};
             end.v = {pts.front().vx, pts.back().vx};
@@ -1872,8 +1981,6 @@ namespace gbs::brep
                 const auto cc = cross_curve(g, *sf[i + 1], pts[i].s, pts[i + 1].s, pts[i].t, start[i], tol, op, "the blend does not meet a face at an end of its edge" + instead, involved);
                 if (!(cc.dev <= tol))
                     refuse<T>(RefusalReason::Approximation, op, "the end curve of a blend cannot be approximated within the tolerance", involved);
-                if (pts[i].landed || pts[i + 1].landed)
-                    refuse_along_border(m, f, *cc.c3, T(0), T(1), std::set<EdgeId>{es[i + 1], es[i + 2]}, tol, op, involved);
                 const auto eid = add_edge(m, std::shared_ptr<Curve<T, 3>>{cc.c3}, T(0), T(1), pts[i].vx, pts[i + 1].vx, std::max(tol, cc.dev),
                                           {{g.surface.get(), cc.on_blend}, {m.face(f).surface.get(), cc.on_other}});
                 end.pieces.push_back(EndPiece<T>{eid, cc.on_blend, true, {pts[i].vx, pts[i + 1].vx}, f, cc.on_other});
@@ -2823,6 +2930,7 @@ namespace gbs::brep
                 vs.push_back(vx);
                 if (side)
                     end.landed[i == 0 ? 0 : 1] = landed;
+                end.lands = end.lands || landed;
             }
             end.v = {vs.front(), vs.back()};
             const auto &sphere = *cap.sphere;
@@ -3344,11 +3452,6 @@ namespace gbs::brep
                         refuse<T>(RefusalReason::TooLarge, op, "a contact reduced to a point or turned back", {bl.g.edge});
                     bl.contacts[k] = contact_edge(m, bl, k, tol);
                     const auto &ct = bl.g.contacts[k];
-                    if (bl.ends[0].landed[k] || bl.ends[1].landed[k])
-                    {
-                        std::set<EdgeId> own{bl.g.edge};
-                        refuse_along_border(m, ct.face, *ct.curve, bl.ends[0].tc[k], bl.ends[1].tc[k], own, tol, op, {bl.g.edge, ct.face});
-                    }
                     cuts[ct.face].push_back(Cut<T>{bl.contacts[k], ct.pcurve, bl.g.edge});
                 }
             std::set<EdgeId> removed;
@@ -3402,6 +3505,40 @@ namespace gbs::brep
                             refuse<T>(RefusalReason::Vertex, op, "the end curve of a blend does not cut the corner of the face at the end", {bl.g.edge, end.f3});
                     }
 
+            // the faces whose wires a blend ending on a vertex of the solid given, or on several faces,
+            // has replaced: no new edge touching their boundary (`refuse_touching`, PR 7c)
+            {
+                std::set<FaceId> touched;
+                for (const auto &bl : bls)
+                    for (const auto &end : bl.ends)
+                        // (not the free ends of the blends of edges at a vertex of more than three edges, as before
+                        // PR 7c: their end curves pass within tol of the edges round a vertex of a ridge)
+                        if (end.landed[0] || end.landed[1] || !end.kept.empty() || end.arcs.size() > 1 || end.lands ||
+                            (op.starts_with("fillet_full_round") && end.pieces.size() > 1))
+                        {
+                            touched.insert(bl.g.contacts[0].face);
+                            touched.insert(bl.g.contacts[1].face);
+                            for (const auto &p : end.pieces)
+                                if (p.face.valid())
+                                    touched.insert(p.face);
+                            for (const auto &p : end.arcs)
+                                touched.insert(p.face);
+                            if (end.f3.valid())
+                                touched.insert(end.f3);
+                        }
+                for (const FaceId f : touched)
+                {
+                    if (!m.alive(f))
+                        continue;
+                    std::set<EdgeId> fresh;
+                    for (auto w : m.face(f).wires)
+                        for (const auto &ce : m.wire(w).coedges)
+                            if (ce.edge.index >= first_new_edge)
+                                fresh.insert(ce.edge);
+                    for (const EdgeId e : fresh)
+                        refuse_touching(m, f, e, tol, op, {f});
+                }
+            }
             // ---- the faces of the blends, in the shell of their edge
             std::vector<FaceUse> faces_of;
             for (const auto &bl : bls)

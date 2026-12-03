@@ -487,9 +487,9 @@ namespace gbs::brep
                         const bool all = ends.size() == 1 && !others.contains(*ends.begin());
                         if (all)
                             blend_detail::refuse<T>(op,
-                                                    "a rounded end of several faces (not handled): unify them first (unify_faces); the faces that lie on "
-                                                    "one surface then make one face, a rounded end if it is tangent to both sides (new faces: find them on "
-                                                    "the solid)",
+                                                    std::string("several faces at an end of the middle face, tangent to a side, that lie on one surface but are not "
+                                                                "one rounded end (tangent to one side only, or off tangent to the other): ") +
+                                                        fillet_edges_instead,
                                                     std::move(faces));
                         // (what the merges say of the end, each said only where it holds: a face
                         // at the end merged with a side, a side given in part up to the end or a
@@ -678,12 +678,25 @@ namespace gbs::brep
          * edges along the middle, two faces or more in turn, that are one round (`round_run`), read
          * as a rounded end of one face is (`rounded_end_across`): tangent at their ends A and B to
          * the faces next to them there, the middle between A and B, their normals at A and B
-         * opposite once their component along the normal of the middle is taken off.
+         * opposite once their component along the normal of the middle is taken off. And an end
+         * between the sides: from it along the rim of the middle, through faces joined tangentially,
+         * one way reaches a face of `faces1` first, the other a face of `faces2` (not a bend of one
+         * side whose centre falls in the middle: both ways reach the same side, or stop at a sharp
+         * edge; review of 770735f), no rounded end of one face on the way; of several on one way
+         * between the same two faces given, the narrowest.
          */
         template <std::floating_point T>
-        auto rounded_ends_in_pieces(const Model<T> &m, const blend_detail::SolidView<T> &sv, const std::set<FaceId> &mid, T tol, T angular_tol) -> std::set<FaceId>
+        auto rounded_ends_in_pieces(const Model<T> &m, const blend_detail::SolidView<T> &sv, const std::array<std::set<FaceId>, 3> &sets, T tol, T angular_tol)
+            -> std::set<FaceId>
         {
-            std::set<FaceId> r;
+            const auto &mid = sets[1];
+            struct Candidate
+            {
+                std::set<FaceId> faces;
+                T chord{};
+                std::array<EdgeId, 2> reached; ///< the rim edges of the faces given reached each way
+            };
+            std::vector<Candidate> found;
             std::vector<RimEdge> rim;
             for (auto g : mid)
                 for (auto w : m.face(g).wires)
@@ -747,7 +760,40 @@ namespace gbs::brep
                                 !same_normal(normal_on(m, sv, before->face, before->edge, first.v1), na, angular_tol) || !same_normal(nb, normal_on(m, sv, after->face, after->edge, n->v2), angular_tol) ||
                                 !round_run(m, sv, std::span<const RimEdge>{run}, tol, angular_tol))
                                 break;
-                            r.insert(faces.begin(), faces.end());
+                            found.push_back(Candidate{faces, norm(B - A), {}});
+                            // (each way along the rim, through faces joined tangentially: the set of
+                            // the first face given met, none at a sharp edge or a rounded end of one face)
+                            auto walk = [&](bool forward) -> std::pair<int, EdgeId> {
+                                const RimEdge *x = forward ? next(*n) : &*before;
+                                const RimEdge *from = forward ? n : &first;
+                                for (std::size_t steps = 0; x && steps < rim.size(); ++steps)
+                                {
+                                    const VertexId at = forward ? x->v1 : x->v2;
+                                    if (!same_normal(normal_on(m, sv, from->face, from->edge, at), normal_on(m, sv, x->face, x->edge, at), angular_tol))
+                                        return {-1, EdgeId{}};
+                                    if (sets[0].contains(x->face))
+                                        return {0, x->edge};
+                                    if (sets[2].contains(x->face))
+                                        return {2, x->edge};
+                                    if (!faces.contains(x->face) && rounded_end_across(m, sv, x->face, mid, tol, angular_tol))
+                                        return {-1, EdgeId{}};
+                                    from = x;
+                                    if (forward)
+                                        x = next(*x);
+                                    else
+                                    {
+                                        const auto it = std::ranges::find(rim, x->v1, &RimEdge::v2);
+                                        x = it == rim.end() ? nullptr : &*it;
+                                    }
+                                }
+                                return {-1, EdgeId{}};
+                            };
+                            const auto [s0, e0] = walk(false);
+                            const auto [s1, e1] = walk(true);
+                            if (s0 < 0 || s1 < 0 || s0 == s1)
+                                found.pop_back();
+                            else
+                                found.back().reached = {std::min(e0, e1), std::max(e0, e1)};
                             break;
                         }
                         catch (const std::exception &)
@@ -756,6 +802,12 @@ namespace gbs::brep
                         }
                 }
             }
+            // of several between the same faces given, the narrowest (the end of a rib, not a bend
+            // of its flank that also separates them)
+            std::set<FaceId> r;
+            for (const auto &c : found)
+                if (std::ranges::none_of(found, [&](const Candidate &o) { return o.reached == c.reached && o.chord < c.chord; }))
+                    r.insert(c.faces.begin(), c.faces.end());
             return r;
         }
 
@@ -782,7 +834,7 @@ namespace gbs::brep
             // round it to the other side, both then reaching each other and nothing added)
             // (or at one in several faces, PR 7c)
             std::map<FaceId, bool> across;
-            const auto in_pieces = rounded_ends_in_pieces(m, sv, f[1], tol, angular_tol);
+            const auto in_pieces = rounded_ends_in_pieces(m, sv, f, tol, angular_tol);
             auto stop = [&](std::size_t k, FaceId h) {
                 if (k == 1)
                     return false;

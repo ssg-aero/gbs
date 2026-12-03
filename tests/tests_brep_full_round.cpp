@@ -537,9 +537,8 @@ TEST(tests_brep_full_round, refusals)
     expect_refused(round({f1}, {top}, {f2}, conic), BuildErrc::InvalidBounds, "a conic or G2 section");
     // a middle face convex along a side and concave along the other: the flank between the top and the plate
     expect_refused(round({top}, {f2}, {plate}), BuildErrc::NonGeneric, "convex along a side and concave along the other");
-    // the end face as the middle: below it the plate and its foot, two faces that do not cut the ball (PR 7c;
-    // refused for being several before)
-    expect_refused(round({f1}, {end}, {f2}), BuildErrc::NonGeneric, "fillet the edges of the middle with the sides instead");
+    // the end face as the middle: below it the plate and its foot, two faces that do not cut the ball in turn
+    expect_refused(round({f1}, {end}, {f2}), BuildErrc::NonGeneric, "several faces at an end");
     ASSERT_TRUE(round({f1}, {top}, {f2}).has_value());
 }
 
