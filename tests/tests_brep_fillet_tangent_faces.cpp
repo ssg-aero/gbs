@@ -365,8 +365,8 @@ TEST(tests_brep_fillet_tangent_faces, leaning_blade)
 TEST(tests_brep_fillet_tangent_faces, sides_of_fillet_faces_as_a_chain)
 {
     // fillet_faces between a floor and a wall in two planes turning by e about a vertical edge:
-    // the wall is one side where its faces are joined as the edges of a chain are in fillet
-    // (their normals within 1e-6 on their cosine, e up to 1.4e-3), whatever angular_tol
+    // the wall is one side where its faces are joined within angular_tol, as before, or as the
+    // edges of a chain are in fillet (their normals within 1e-6 on their cosine, e up to 1.4e-3)
     auto wall = [](Model<T> &m, T e) {
         const std::vector<point<T, 3>> p{{0., 0., 0.}, {1., 0., 0.}, {2., std::sin(e), 0.}, {2., 1., 0.}, {0., 1., 0.}};
         std::vector<EdgeId> es;
@@ -408,14 +408,26 @@ TEST(tests_brep_fillet_tangent_faces, sides_of_fillet_faces_as_a_chain)
         CHECK_EQ(volume(m, *by_faces), doctest::Approx(volume(m, by_edges)).epsilon(1e-12));
     }
     {
-        // e = 5e-3: not a side, though within an angular_tol of 1e-2 (accepted before)
+        // e = 5e-3: not a side, beyond angular_tol and the criterion of a chain
         Model<T> m;
         const auto [s, floor, side, edges] = wall(m, 5e-3);
-        FilletOptions<T> o;
-        o.angular_tol = 1e-2;
-        const auto r = fillet_faces(m, s, floor, side, 0.05, o);
+        const auto r = fillet_faces(m, s, floor, side, 0.05);
         REQUIRE_FALSE(r.has_value());
         CHECK_EQ(r.error().code, BuildErrc::InvalidId);
         CHECK_NE(r.error().message.find("not joined tangentially"), std::string::npos);
+    }
+    for (const T e : {0.1, 0.5})
+    {
+        // a crease of 0.1 and 0.5 rad, a side through an angular_tol of 0.6: built, as before
+        INFO("e = " << e);
+        Model<T> m;
+        const auto [s, floor, side, edges] = wall(m, e);
+        FilletOptions<T> o;
+        o.angular_tol = 0.6;
+        const auto r = fillet_faces(m, s, floor, side, 0.05, o);
+        INFO((r ? std::string("built") : r.error().message));
+        REQUIRE(r.has_value());
+        CHECK(check(m, ShapeId{*r}).ok());
+        CHECK_LT(volume(m, *r), volume(m, s));
     }
 }

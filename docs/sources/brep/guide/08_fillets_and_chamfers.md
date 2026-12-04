@@ -792,9 +792,9 @@ Refused, the model left as it was:
     next to them is swallowed (see [below](#which-faces-a-face-fillet-swallows)). Strips on
     both sides of a common edge are refused too.
 - `invalid_id`: a side without faces, a dead face, a face of another solid, a face on both sides,
-  the faces of a side not joined tangentially: their normals along their common edge within
-  1e-6 of each other on their cosine, as the edges of a chain in `fillet` (`angular_tol` does
-  not change it).
+  the faces of a side not joined tangentially: their normals along their common edge neither
+  within `angular_tol` nor within 1e-6 of each other on their cosine, as the edges of a chain
+  in `fillet`.
 
 The flanks of a rib show which strip can be swallowed. With a draft of 10°, the flanks
 continued meet above the top: `fillet_faces` swallows the top, for a radius larger than that of

@@ -60,8 +60,8 @@ edge). Which faces it swallows:
 
 Faces that meet along edges with no strip running on from them: the fillet of those edges.
 
-The faces of a side are joined tangentially where their normals along their common edges are within 1e-6 of each other
-on their cosine, as the edges of a chain in fillet; angular_tol does not change it.
+The faces of a side are joined tangentially where their normals along their common edges are within angular_tol, or
+within 1e-6 of each other on their cosine, as the edges of a chain in fillet.
 
 Refused (BRepError) when the fillet spills over the strip: its contacts off the sides, a face of the strip cut by it,
 a point of the strip not taken off (or not filled in, for a concave fillet). A larger radius swallows it: in a U of a

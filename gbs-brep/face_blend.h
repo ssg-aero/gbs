@@ -971,8 +971,9 @@ namespace gbs::brep
         /**
          * Whether the faces g and h are tangent along their edge e as the edges of a chain are in
          * `fillet` (`blend_detail::tangent_at`): their outward normals at 9 points within 1e-6 of
-         * each other on their cosine. The sides of `fillet_faces` (one criterion for both, design
-         * note `brep_fillet_blade_root.md`, PR 2: a side is what `fillet` joins round a chain).
+         * each other on their cosine. The sides of `fillet_faces` take it besides `angular_tol`
+         * (design note `brep_fillet_blade_root.md`, PR 2: a side is at least what `fillet` joins
+         * round a chain, and all that it was before).
          */
         template <std::floating_point T>
         bool smooth_as_chain(const Model<T> &m, const blend_detail::SolidView<T> &sv, EdgeId e, FaceId g, FaceId h)
@@ -984,8 +985,8 @@ namespace gbs::brep
          * The faces given as two sides, each once (§ 2.1): refused (`InvalidId`) where a face is
          * not one of the solid s, where a face is on both sides, and where the faces of a side are
          * not joined along edges where they are tangent: within `angular_tol` (`smooth`, the sets
-         * of a full round), or as the edges of a chain (`as_chain`, `smooth_as_chain`: the sides
-         * of `fillet_faces`).
+         * of a full round), or with `as_chain` (the sides of `fillet_faces`) within `angular_tol`
+         * or as the edges of a chain (`smooth_as_chain`), whichever is wider.
          */
         template <std::floating_point T>
         auto sides(const Model<T> &m, SolidId s, std::span<const FaceId> f1, std::span<const FaceId> f2, const FilletOptions<T> &o, const std::string &op,
@@ -1013,7 +1014,7 @@ namespace gbs::brep
                         for (const auto &ce : m.wire(wid).coedges)
                             if (!m.edge(ce.edge).degenerate)
                                 for (auto h : sv.users(ce.edge))
-                                    if (h != g && side.contains(h) && !reached.contains(h) && (as_chain ? smooth_as_chain(m, sv, ce.edge, g, h) : smooth(m, sv, ce.edge, g, h, o.angular_tol)))
+                                    if (h != g && side.contains(h) && !reached.contains(h) && ((as_chain && smooth_as_chain(m, sv, ce.edge, g, h)) || smooth(m, sv, ce.edge, g, h, o.angular_tol)))
                                         reached.insert(h), todo.push_back(h);
                 }
                 if (reached.size() != side.size())
@@ -1161,9 +1162,9 @@ namespace gbs::brep
      * fillet_faces swallows them").
      *
      * Refused (`InvalidId`): a side empty, a face dead, not of the solid or on both sides, the
-     * faces of a side not joined tangentially (their normals along their common edge within
-     * 1e-6 of each other on their cosine, as the edges of a chain in `fillet`; `angular_tol`
-     * does not change it). Refused (`NonGeneric`):
+     * faces of a side not joined tangentially (their normals along their common edge neither
+     * within `angular_tol` nor within 1e-6 of each other on their cosine, as the edges of a
+     * chain in `fillet`). Refused (`NonGeneric`):
      * faces that meet along edges in places only with a strip elsewhere, not next to those
      * edges; no strip joining the sides (or only the rest of the solid, as at a chamfer ending
      * on another chamfer); sides that do not meet under it (parallel faces); sides that meet,
