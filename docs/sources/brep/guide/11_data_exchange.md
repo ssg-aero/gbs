@@ -612,6 +612,7 @@ The format, its bounds and the reading of a hostile file are in
 | A vertex more than `max_tolerance` from its curve, an edge more than `max_tolerance` from its surface, fail | below the target |
 | Assemblies are flattened: the geometry is copied for each instance | below the target |
 | Instances placed by `MAPPED_ITEM` have no provenance, and are written back as separate parts | below the target |
+| Instances given to `write_step` at the first level, not in a compound, are written as separate parts, each at its place: their part is not shared in the file (give them in a compound to share it) | below the target |
 | AP203 is not written | below the target |
 | Surfaces of revolution, of extrusion, offsets of surfaces that are not C1, curves on surfaces off their iso lines are approximated when written | below the target |
 | Free wires, edges and vertices are not written to STEP | below the target |
