@@ -802,3 +802,163 @@ TEST(tests_brep_full_round_ends, sets_past_a_u_turn)
         CHECK_EQ((*sets)[2].size(), 3u);
     }
 }
+
+TEST(tests_brep_full_round_ends, refused_advice_followed)
+{
+    // the flat end with its edges rounded: the advice of the refusal followed as written, the
+    // edges of the middle with the sides and every edge joined tangentially to them (the rim of
+    // the top but its back edge: one tangent chain), built (the edges with the sides alone are a
+    // chain blended in part; finishing pass of PR 7c)
+    const T rc = 0.1;
+    Model<T> m;
+    const auto w = rib(m, [&](Model<T> &mm, T k, bool) {
+        return std::vector<EdgeId>{arc(mm, {L, -h + rc, 0.}, rc, -pi / 2., 0., k), line(mm, {L + rc, -h + rc, 0.}, {L + rc, h - rc, 0.}, k), arc(mm, {L, h - rc, 0.}, rc, 0., pi / 2., k)};
+    }, 1.);
+    const auto r = fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, scaled(1.));
+    REQUIRE_FALSE(r.has_value());
+    CHECK_NE(r.error().message.find("with every edge joined tangentially to them (a chain of tangent edges is filleted whole"), std::string::npos);
+    std::vector<EdgeId> chain, with_sides;
+    for (auto e : explore<EdgeId>(m, ShapeId{w.mid.front()}))
+    {
+        const auto a = m.vertex(m.edge(e).v1).pnt, b = m.vertex(m.edge(e).v2).pnt;
+        if (std::abs(a[0]) < 1e-9 && std::abs(b[0]) < 1e-9)
+            continue; // (the back edge, sharp)
+        chain.push_back(e);
+        if (std::abs(std::abs(a[1]) - h) < 1e-9 && std::abs(std::abs(b[1]) - h) < 1e-9)
+            with_sides.push_back(e);
+    }
+    REQUIRE_EQ(chain.size(), 5u);
+    REQUIRE_EQ(with_sides.size(), 2u);
+    const auto part = fillet(m, w.solid, with_sides, 0.09, scaled(1.));
+    REQUIRE_FALSE(part.has_value());
+    CHECK_NE(part.error().message.find("chain of tangent edges blended in part"), std::string::npos);
+    const auto whole = fillet(m, w.solid, chain, 0.09, scaled(1.));
+    INFO((whole ? std::string("built") : whole.error().message));
+    REQUIRE(whole.has_value());
+    expect_closed(m, *whole);
+}
+
+TEST(tests_brep_full_round_ends, narrow_piece_of_a_rounded_end)
+{
+    // a rounded end with a piece 10 to 1000 tol wide at its tip or off it, which make_prism makes a
+    // plane, turning from its neighbours by more than angular_tol: refused (as a set given in part,
+    // or the balls nesting once the sets are completed), the message giving the angular_tol that
+    // makes it a rounded end in pieces; followed, built, the volume of the closed form (it advised
+    // to add the pieces of the end to the sides, then to fillet the edges, both refused in turn;
+    // finishing pass of PR 7c)
+    const T exact = L * (2. * h * (H - h) + pi * h * h / 2.) + pi * h * h / 2. * (H - h) + pi * h * h * h / 3.;
+    int advised = 0;
+    for (const T n : {10., 100., 1000.})
+        for (const T at : {0., 0.5})
+            for (const bool sets : {false, true})
+            {
+                const T tol = 1e-6, d = n * tol / h;
+                INFO("piece " << n << " tol, at " << at << ", sets completed first " << sets);
+                Model<T> m;
+                const auto w = rib(m, round_end({at, at + d}), 1.);
+                auto o = scaled(1., tol);
+                auto run = [&](const FilletOptions<T> &oo) -> BuildResult<SolidId> {
+                    if (!sets)
+                        return fillet_full_round(m, w.solid, w.f1, w.mid, w.f2, oo);
+                    const auto s = full_round_sets(m, w.solid, w.f1, w.mid, w.f2, oo);
+                    REQUIRE(s.has_value());
+                    return fillet_full_round(m, w.solid, (*s)[0], (*s)[1], (*s)[2], oo);
+                };
+                const auto before = census(m);
+                auto r = run(o);
+                if (!r)
+                {
+                    INFO(r.error().message);
+                    CHECK_EQ(census(m), before);
+                    CHECK_EQ(r.error().message.find("fillet its two edges"), std::string::npos);
+                    const auto at_advice = r.error().message.find("raise angular_tol to ");
+                    REQUIRE_NE(at_advice, std::string::npos);
+                    o.angular_tol = std::stod(r.error().message.substr(at_advice + 21));
+                    ++advised;
+                    r = run(o);
+                }
+                INFO((r ? std::string("built") : r.error().message));
+                REQUIRE(r.has_value());
+                expect_closed(m, *r);
+                CHECK_EQ(n_on<SphericalSurface<T>>(m, *r), 1u);
+                CHECK_LT(std::abs(volume(m, *r) - exact), 1e-8);
+            }
+    CHECK_GT(advised, 0);
+}
+
+TEST(tests_brep_full_round_ends, flat_end_in_a_fan)
+{
+    // a flat end in three faces in a fan from one vertex of the top: in the middle, where the ball
+    // touches the top, refused (out of turn), the model as it was; off the middle, built, the
+    // volume of a flat end (review of 0c9bf15, minor 1)
+    using P = std::vector<point<T, 3>>;
+    for (const T k : {1., 1e-3, 1e3})
+        for (const T y0 : {0., 0.15, -0.15})
+        {
+            INFO("scale " << k << ", fan from y = " << y0);
+            const point<T, 3> Tp{L, y0, H}, A0{L, -h, 0.}, A1{L, -h, H}, B0{L, h, 0.}, B1{L, h, H}, l0{L, -0.1, 0.}, l1{L, 0.1, 0.};
+            const std::vector<P> F{{{0., -h, 0.}, A0, l0, l1, B0, {0., h, 0.}},
+                                   {{0., -h, H}, A1, Tp, B1, {0., h, H}},
+                                   {{0., -h, 0.}, A0, A1, {0., -h, H}},
+                                   {{0., h, 0.}, B0, B1, {0., h, H}},
+                                   {{0., -h, 0.}, {0., h, 0.}, {0., h, H}, {0., -h, H}},
+                                   {Tp, A1, A0, l0},
+                                   {Tp, l0, l1},
+                                   {Tp, l1, B0, B1}};
+            Model<T> m;
+            const auto s = polyhedron(m, F, k);
+            const auto f1 = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] + h * k) < 1e-9 * k; });
+            const auto f2 = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] - h * k) < 1e-9 * k; });
+            const auto mid = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[2] - H * k) < 1e-9 * k; });
+            REQUIRE_EQ(mid.size(), 1u);
+            const auto before = census(m);
+            const auto r = fillet_full_round(m, s, f1, mid, f2, scaled(k));
+            if (y0 == 0.)
+            {
+                expect_clean(m, r, before);
+                CHECK_NE(r.error().message.find("out of turn"), std::string::npos);
+                continue;
+            }
+            INFO((r ? std::string("built") : r.error().message));
+            REQUIRE(r.has_value());
+            expect_closed(m, *r);
+            CHECK_LT(std::abs(volume(m, *r) / (k * k * k) - planes_volume({})), 1e-8);
+        }
+}
+
+TEST(tests_brep_full_round_ends, flat_end_with_a_narrow_strip)
+{
+    // a flat end in three faces, the middle one a strip 0.5 to 1000 tol wide across the middle of
+    // the top: refused (a blend meeting several edges at their common vertex), the model as it
+    // was, or built and meshed closed with the volume of a flat end; never a solid without inside
+    // (review of 0c9bf15, minor 4: refused from 0.5 to 30 tol, built at 1000 tol)
+    using P = std::vector<point<T, 3>>;
+    const T tol = 1e-7;
+    for (const T k : {1., 1e-3, 1e3})
+        for (const T n : {0.5, 1., 2., 4., 8., 10., 30., 1000.})
+        {
+            INFO("scale " << k << ", strip " << n << " tol");
+            const T w = n * tol / 2.;
+            const point<T, 3> A0{L, -h, 0.}, A1{L, -h, H}, B0{L, h, 0.}, B1{L, h, H}, a0{L, -w, 0.}, a1{L, -w, H}, b0{L, w, 0.}, b1{L, w, H};
+            const std::vector<P> F{{{0., -h, 0.}, A0, a0, b0, B0, {0., h, 0.}},
+                                   {{0., -h, H}, A1, a1, b1, B1, {0., h, H}},
+                                   {{0., -h, 0.}, A0, A1, {0., -h, H}},
+                                   {{0., h, 0.}, B0, B1, {0., h, H}},
+                                   {{0., -h, 0.}, {0., h, 0.}, {0., h, H}, {0., -h, H}},
+                                   {A0, A1, a1, a0},
+                                   {a0, a1, b1, b0},
+                                   {b0, b1, B1, B0}};
+            Model<T> m;
+            const auto s = polyhedron(m, F, k);
+            const auto f1 = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] + h * k) < 1e-9 * k; });
+            const auto f2 = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[1] - h * k) < 1e-9 * k; });
+            const auto mid = faces_where(m, s, [&](const point<T, 3> &p) { return std::abs(p[2] - H * k) < 1e-9 * k; });
+            const auto before = census(m);
+            const auto r = fillet_full_round(m, s, f1, mid, f2, scaled(k, tol));
+            built_whole_or_clean(m, r, before);
+            if (r)
+                CHECK_LT(std::abs(volume(m, *r) / (k * k * k) - planes_volume({})), tol);
+            if (n == 1000.)
+                CHECK(r.has_value());
+        }
+}

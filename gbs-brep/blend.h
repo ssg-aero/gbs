@@ -1185,9 +1185,12 @@ namespace gbs::brep
          * tol of another edge of its wires away from their common vertices: the face would be left
          * without inside, or crossed by its own boundary (a contact landing on a vertex then running
          * along an edge of the face, in one edge or several, a circle of contact at the foot of the
-         * face of a rounded end). Near a vertex common to e and another edge, within
-         * max(4 tol, 3 tol / sin a) of it (a the angle between them there), they are not compared;
-         * an angle under 0.01 there (e leaving along that edge) is refused.
+         * face of a rounded end). Near a vertex common to e and another edge they are not
+         * compared: within 4 tol of it, and within 3 tol / sin a when both leave it on the same
+         * side (a the angle between them, under 90 degrees; the sine is what is compared), the
+         * sine under 0.01 there (e leaving along that edge) refused. An edge e that never leaves
+         * that zone (shorter than it from its vertices) is refused too. The edges are compared as
+         * polylines within tol / 4 of them, 4096 segments at most (`polyline`).
          */
         template <std::floating_point T>
         void refuse_touching(const Model<T> &m, FaceId f, EdgeId e, T tol, const std::string &op, const std::vector<ShapeId> &involved)
@@ -1436,7 +1439,8 @@ namespace gbs::brep
         {
             // (a full round, `full_round.h`: what to do instead, PR 7c)
             const std::string instead = op.starts_with("fillet_full_round")
-                                            ? "; fillet the edges of the middle with the sides instead, at a radius under half its width"
+                                            ? "; fillet the edges of the middle with the sides instead, with every edge joined tangentially to them (a "
+                                              "chain of tangent edges is filleted whole), at a radius under half its width"
                                             : "";
             const auto &ed = m.edge(e);
             const auto [u, d] = fillet_detail::edge_point(ed, m.vertex(vx).pnt);
@@ -1882,8 +1886,9 @@ namespace gbs::brep
             involved.insert(involved.end(), fs.begin() + 1, fs.end() - 1);
             // (a full round, `full_round.h`: the faces at that end of its middle face)
             const std::string instead = op.starts_with("fillet_full_round")
-                                            ? " (several faces at an end of the middle face); fillet the edges of the middle with the sides instead, at a "
-                                              "radius under half its width"
+                                            ? " (several faces at an end of the middle face); fillet the edges of the middle with the sides instead, with "
+                                              "every edge joined tangentially to them (a chain of tangent edges is filleted whole), at a radius under half "
+                                              "its width"
                                             : "";
             // the points in turn from the contact 0: on es[1], ..., es[n - 1]; (t, s) on the blend and (u, v) on the faces after and before
             struct Pt

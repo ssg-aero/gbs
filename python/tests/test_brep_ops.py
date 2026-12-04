@@ -462,6 +462,9 @@ def test_fillet_full_round_chain_loops():
     assert (len(f1), len(mid), len(f2)) == (4, 1, 4)
     assert f1[0] == inner[0] and set(f1) == set(inner) and set(f2) == set(outer)
     assert brep.check(m, brep.fillet_full_round(m, s, f1, mid, f2)).ok()
+    # a face for a set, as full_round_geometry takes: the same sets, always lists
+    assert brep.full_round_sets(m, s, inner[0], top[0], outer[0]) == (f1, mid, f2)
+    assert brep.full_round_sets(m, s, inner[0], top, [outer[0]]) == (f1, mid, f2)
     # a face of each flank only: refused as a set given in part, the faces to add named
     with pytest.raises(brep.BRepError, match="go on tangentially past the faces given") as err:
         brep.fillet_full_round(m, s, [inner[0]], top, [outer[0]])

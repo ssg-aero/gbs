@@ -265,7 +265,11 @@ namespace gbs::brep
         }
 
         /// What a refusal of a full round on sets of faces that is not handled says to do instead (PR 7).
-        inline constexpr const char *fillet_edges_instead = "fillet the edges of the middle with the sides instead, at a radius under half its width";
+        /// (the edges joined tangentially to those of the middle with the sides go with them: a
+        /// chain of tangent edges is filleted whole, finishing pass of PR 7c)
+        inline constexpr const char *fillet_edges_instead = "fillet the edges of the middle with the sides instead, with every edge joined tangentially to them "
+                                                            "(a chain of tangent edges is filleted whole: all the edges of the middle face where they "
+                                                            "join smoothly), at a radius under half its width";
 
         /// What a nearly tangent end face would need to be a rounded end (`cap_of` measuring only): the largest gap and turn, the radius of the ball.
         template <std::floating_point T>
@@ -1631,7 +1635,7 @@ namespace gbs::brep
             auto no_ball = [&] [[noreturn]] () {
                 blend_detail::refuse<T>(op,
                                         "no ball touches the three faces at a station of the middle face (sides that part from it, or a middle face too wide "
-                                        "for them): fillet its two edges with the sides instead",
+                                        "for them): " + std::string(fillet_edges_instead),
                                         {q.f[1]});
             };
 
@@ -2126,8 +2130,8 @@ namespace gbs::brep
                 const auto b0 = ball_of(raw(at(i))), b1 = ball_of(raw(at(i + 1)));
                 if (!(std::abs(b1.r - b0.r) < norm(b1.c - b0.c) * (T(1) - T(1e-6))))
                     blend_detail::refuse<T>(op,
-                                            "the balls of the full round nest (the middle face narrows or widens faster than the ball moves along it): "
-                                            "fillet its two edges with the sides instead",
+                                            "the balls of the full round nest (the middle face narrows or widens faster than the ball moves along it): " +
+                                                std::string(fillet_edges_instead),
                                             {q.f[1]});
             }
             auto station = [&](T t) {
@@ -4587,6 +4591,86 @@ namespace gbs::brep
         }
 
         /**
+         * The refusal err of a full round whose end is a rounded end in pieces at a looser
+         * `angular_tol` (finishing pass of PR 7c): a piece of the end 10 to 1000 tol wide made a
+         * plane (`make_prism` of an arc that short) turns by more than angular_tol from its
+         * neighbours, so the end is not read as one round; the sides then go on past it (a set
+         * given in part, naming the pieces of the end) and the balls nest once they are added.
+         * Where the faces next to each other across an edge ending on the rim of the middle turn
+         * by more than angular_tol but within `nearly_tangent`, and at twice the largest such turn
+         * the sets completed hold a rounded end in pieces, the message says to raise angular_tol
+         * there (followed, built), and no longer to fillet the edges (refused as a chain blended in
+         * part).
+         */
+        template <std::floating_point T>
+        void turned_end(const Model<T> &m, SolidId s, BuildError &err, const std::array<std::span<const FaceId>, 3> &given, const FilletOptions<T> &o)
+        {
+            const std::string nest = "the balls of the full round nest";
+            if (err.code != BuildErrc::NonGeneric || (err.reason != RefusalReason::PartialChain && err.message.find(nest) == std::string::npos))
+                return;
+            if (!m.alive(s))
+                return;
+            const blend_detail::SolidView<T> sv{m, s};
+            std::array<std::set<FaceId>, 3> f;
+            for (std::size_t k = 0; k < 3; ++k)
+                f[k].insert(given[k].begin(), given[k].end());
+            const auto &mid = f[1];
+            // the largest turn over angular_tol, within nearly_tangent, between two faces off the
+            // middle across an edge at a vertex of its rim
+            T turn{};
+            std::set<VertexId> rim;
+            for (auto g : mid)
+                for (auto w : m.face(g).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        if (const auto &ed = m.edge(ce.edge); !ed.degenerate)
+                            rim.insert(ed.v1), rim.insert(ed.v2);
+            for (const VertexId v : rim)
+                for (const EdgeId x : sv.edges_at(v))
+                {
+                    const auto us = sv.users(x);
+                    if (m.edge(x).degenerate || us.size() != 2 || mid.contains(us[0]) || mid.contains(us[1]))
+                        continue;
+                    const auto na = normal_on(m, sv, us[0], x, v), nb = normal_on(m, sv, us[1], x, v);
+                    if (!na || !nb || !(*na * *nb > T(0)))
+                        continue;
+                    if (const T t = norm(cross(*na, *nb)); t > o.angular_tol && t <= nearly_tangent<T>)
+                        turn = std::max(turn, t);
+                }
+            if (!(turn > T(0)))
+                return;
+            const T loose = std::min(T(2) * turn, nearly_tangent<T>);
+            try
+            {
+                for (bool grew = true; grew;)
+                {
+                    grew = false;
+                    const auto add = missing_faces(m, sv, f, o.tol, loose);
+                    for (std::size_t k = 0; k < 3; ++k)
+                        for (auto g : add[k])
+                            grew = f[k].insert(g).second || grew;
+                }
+                if (rounded_ends_in_pieces(m, sv, f, o.tol, loose).empty())
+                    return;
+            }
+            catch (const std::exception &)
+            {
+                return;
+            }
+            const std::string advice = std::format("an end of the middle is a rounded end in pieces whose faces turn by up to {:.3g} at their edges "
+                                                   "(over angular_tol = {:.3g}: a narrow piece of the end made a plane, say): raise angular_tol to {:.3g} "
+                                                   "(then complete the sets with full_round_sets)",
+                                                   turn, o.angular_tol, loose);
+            if (const auto at = err.message.find(nest); at != std::string::npos)
+            {
+                // (the advice to fillet the edges refused there: a chain of tangent edges blended in part)
+                const auto colon = err.message.find("): ", at);
+                err.message = err.message.substr(0, colon == std::string::npos ? err.message.size() : colon + 3) + advice;
+            }
+            else
+                err.message += "; rather than adding them: " + advice;
+        }
+
+        /**
          * The reason of a refusal of a full round: `PartialChain` for a set given in part (set by
          * `check_sets`, usage report of PR 7); unspecified otherwise, as before (the reasons of the
          * blends of edges it is built on speak of a radius it does not have, PR 3).
@@ -5579,12 +5663,18 @@ namespace gbs::brep
             return r;
         };
         const auto d1 = distinct(faces1), dm = distinct(middle), d2 = distinct(faces2);
+        // (a rounded end in pieces at a looser angular_tol: said so, finishing pass of PR 7c)
+        auto turned = [&](BuildResult<SolidId> r) {
+            if (!r)
+                full_round_detail::turned_end(m, s, r.error(), {faces1, middle, faces2}, o);
+            return r;
+        };
         if (d1.size() != 1 || dm.size() != 1 || d2.size() != 1)
-            return full_round_detail::given_faults(
+            return turned(full_round_detail::given_faults(
                 m, {faces1, middle, faces2},
-                full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] { return full_round_detail::chain_round(m, s, faces1, middle, faces2, o, op); })));
+                full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] { return full_round_detail::chain_round(m, s, faces1, middle, faces2, o, op); }))));
         faces1 = std::span<const FaceId>{d1}, middle = std::span<const FaceId>{dm}, faces2 = std::span<const FaceId>{d2};
-        return full_round_detail::given_faults(m, {faces1, middle, faces2}, full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] {
+        return turned(full_round_detail::given_faults(m, {faces1, middle, faces2}, full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] {
             const auto q = full_round_detail::setup(m, s, faces1, middle, faces2, o, op);
             const auto size = detail::arena_size(m);
             detail::ShapeCopier<T> copier{m, Placement<T>{}};
@@ -5655,7 +5745,7 @@ namespace gbs::brep
                 full_round_detail::runs_off(m, s, err, std::array<std::set<FaceId>, 3>{{{q.f[0]}, {q.f[1]}, {q.f[2]}}}, o);
                 throw BuildFailure(err);
             }
-        })));
+        }))));
     }
 
     template <std::floating_point T>

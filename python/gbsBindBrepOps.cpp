@@ -23,6 +23,7 @@
 #include <numbers>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace py = pybind11;
@@ -38,6 +39,8 @@ namespace
     using Crv2 = std::shared_ptr<Curve<T, 2>>;
     using Srf = std::shared_ptr<Surface<T, 3>>;
     using M = Model<T>;
+    // A set of faces from Python: one face or a list
+    using FacesArg = std::variant<FaceId, std::vector<FaceId>>;
 
     // The rule of the faces a fillet between faces swallows (stage 8, PR 2, § 5)
     constexpr const char *FILLET_FACES_DOC = R"(The solid with a fillet of a radius between two faces, or two sets of faces joined tangentially: a new solid, the
@@ -663,18 +666,23 @@ void gbs_bind_brep_ops(py::module &parent)
         release_gil());
     m.def(
         "full_round_sets",
-        [](const M &mdl, SolidId s, const std::vector<FaceId> &faces1, const std::vector<FaceId> &middle, const std::vector<FaceId> &faces2,
-           const FilletOptions<T> &o) {
-            // (the GIL released for the search only: the tuple is made with it held)
+        [](const M &mdl, SolidId s, const FacesArg &faces1, const FacesArg &middle, const FacesArg &faces2, const FilletOptions<T> &o) {
+            // (a face or a list of faces for each set, as full_round_geometry; the GIL released for
+            // the search only: the tuple is made with it held)
+            const auto list = [](const FacesArg &a) {
+                return std::holds_alternative<FaceId>(a) ? std::vector<FaceId>{std::get<FaceId>(a)} : std::get<std::vector<FaceId>>(a);
+            };
+            const auto f1 = list(faces1), mid = list(middle), f2 = list(faces2);
             std::array<std::vector<FaceId>, 3> r;
             {
                 py::gil_scoped_release unlocked;
-                r = value_or_raise(full_round_sets(mdl, s, faces1, middle, faces2, o));
+                r = value_or_raise(full_round_sets(mdl, s, f1, mid, f2, o));
             }
             return py::make_tuple(r[0], r[1], r[2]);
         },
         py::arg("model"), py::arg("solid"), py::arg("faces1"), py::arg("middle"), py::arg("faces2"), py::arg("options") = FilletOptions<T>{},
-        "The sets of faces of a full round completed from those given: (faces1, middle, faces2), the faces given first, then those joined "
+        "The sets of faces of a full round completed from those given: (faces1, middle, faces2), the faces given first (each set a face or "
+        "a list of faces; always lists in the tuple), then those joined "
         "tangentially along the middle that the chain needs, as the refusal partial_chain of fillet_full_round names them. Not a propagation of "
         "tangency: the end faces of the middle (a rounded end) are not added; each side stops at a rounded end, in one face or several. For an interface, a \"complete\" "
         "action from one face of each set. Refused at once (BRepError, invalid_id): a face in two sets, a side with no edge with the middle "
