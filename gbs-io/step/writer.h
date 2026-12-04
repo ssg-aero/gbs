@@ -13,7 +13,9 @@
  * - The instances of a same part (Model::instance, recorded by the STEP
  *   reader) are written once, in the coordinates of the part, and every
  *   occurrence carries its placement; option `flatten` writes everything as
- *   one part instead.
+ *   one part instead. A shape given at the first level has no occurrence to
+ *   place it: it is written where it is, a product of its own, even if it is
+ *   an instance (its part is then not shared with the other shapes).
  * - Topology as in the model: vertices and edges shared, edges with their
  *   pcurves (surface_curve, seam_curve for an edge used twice by a face),
  *   loops in the order of the wires, degenerate edges left out (STEP has
@@ -322,10 +324,12 @@ namespace gbs::step
                 return {&*scratch_, brep::copy_shape(*scratch_, scratch_map_.map(s), p.inverse())};
             }
 
-            /// A part (solid, shell or face): written once per part key, with a fresh product otherwise.
-            Written part(const brep::ShapeId &s)
+            /// A part (solid, shell or face): written once per part key, in the coordinates of its part, with a fresh
+            /// product otherwise. `in_place`: a shape given at the first level, which no occurrence places, is written
+            /// where it is, as a shape without provenance: a product of its own, not shared nor recorded for sharing.
+            Written part(const brep::ShapeId &s, bool in_place = false)
             {
-                const auto inst = m0_.instance(s);
+                const auto inst = in_place ? std::nullopt : m0_.instance(s);
                 const auto sig = signature(m0_, s);
                 if (inst)
                     if (auto it = parts_by_key_.find(inst->part); it != parts_by_key_.end() && it->second.signature == sig)
@@ -341,13 +345,14 @@ namespace gbs::step
                 return w;
             }
 
-            /// An assembly from a compound: its members are components placed relatively to it.
-            Written assembly(brep::CompoundId cid, int depth = 0)
+            /// An assembly from a compound: its members are components placed relatively to it. `in_place`: as for
+            /// part(), a compound given at the first level is written where it is, its members placed in the model.
+            Written assembly(brep::CompoundId cid, int depth = 0, bool in_place = false)
             {
                 if (depth > 64)
                     throw BRepError("compound nested deeper than 64 levels");
                 const brep::ShapeId s{cid};
-                const auto inst = m0_.instance(s);
+                const auto inst = in_place ? std::nullopt : m0_.instance(s);
                 const auto sig = signature(m0_, s);
                 if (inst)
                     if (auto it = parts_by_key_.find(inst->part); it != parts_by_key_.end() && it->second.signature == sig)
@@ -461,10 +466,11 @@ namespace gbs::step
                 else
                     for (const auto &s : shapes)
                     {
+                        // no occurrence places the shapes given: each written where it is
                         if (leaf(s))
-                            part(s);
+                            part(s, true);
                         else if (auto c = std::get_if<brep::CompoundId>(&s))
-                            assembly(*c);
+                            assembly(*c, 0, true);
                         else
                             rep_.skipped.push_back(s);
                     }

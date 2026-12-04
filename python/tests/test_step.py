@@ -124,6 +124,26 @@ def test_write_assembly_and_errors(tmp_path):
         brep.write_step(m, root, str(tmp_path / "no" / "such" / "dir.stp"))
 
 
+def test_write_instances_given_at_the_first_level():
+    # instances of a part given themselves, not in their assembly: each written at its place (issue #276)
+    m = brep.Model()
+    root, _ = brep.read_step(m, step_file("assembly.stp"))
+    s = m.compound(root).shapes
+    boxes = [s[0], s[1]]
+    for flatten, parts in ((False, 2), (True, 1)):
+        text, report = brep.write_step_text(m, boxes, flatten=flatten)
+        assert (report.parts, report.assemblies, report.occurrences, report.solids) == (parts, 0, 0, 2)
+        assert not report.skipped
+        m2 = brep.Model()
+        root2, r2 = brep.read_step_text(m2, text)
+        assert r2.check.ok()
+        got = sorted(tuple(brep.bounding_box(m2, so)[0]) for so in brep.explore_solids(m2, root2))
+        given = sorted(tuple(brep.bounding_box(m, b)[0]) for b in boxes)
+        assert len(got) == 2
+        for g, e in zip(got, given):
+            assert g == pytest.approx(e, abs=1e-6)
+        assert volume(m2, root2) == pytest.approx(48., abs=1e-9)
+
 def test_paths_and_iterables(tmp_path):
     # os.PathLike paths were refused (TypeError); shapes may be any iterable
     m = brep.Model()

@@ -423,3 +423,121 @@ TEST(tests_step_write, cone_of_negative_angle)
     ASSERT_GT(mid[2], 0.1);
     ASSERT_LT(mid[2], h - 0.1);
 }
+
+namespace
+{
+    struct Written
+    {
+        std::size_t parts, assemblies, occurrences, solids;
+    };
+
+    // what the report says is written, and what the file holds
+    void expect_written(const std::pair<std::string, StepWriteReport> &w, Written e)
+    {
+        ASSERT_EQ(w.second.parts, e.parts);
+        ASSERT_EQ(w.second.assemblies, e.assemblies);
+        ASSERT_EQ(w.second.occurrences, e.occurrences);
+        ASSERT_EQ(w.second.solids, e.solids);
+        ASSERT_TRUE(w.second.skipped.empty());
+        const auto f = parse_p21(w.first);
+        ASSERT_EQ(f->instances_of("PRODUCT").size(), e.parts + e.assemblies);
+        ASSERT_EQ(f->instances_of("NEXT_ASSEMBLY_USAGE_OCCURRENCE").size(), e.occurrences);
+        ASSERT_EQ(f->instances_of("MANIFOLD_SOLID_BREP").size(), e.solids);
+    }
+
+    // every solid of the shapes given read back once, at its place (box at the precision of the file) with its volume
+    void expect_same_solids(const Model<double> &m, std::span<const ShapeId> shapes, const std::string &text)
+    {
+        Model<double> m2;
+        auto r2 = read_back(m2, text);
+        std::vector<SolidId> given;
+        for (const auto &s : shapes)
+            for (auto so : explore<SolidId>(m, s))
+                given.push_back(so);
+        const auto got = explore<SolidId>(m2, r2.root);
+        ASSERT_EQ(got.size(), given.size());
+        std::vector<bool> used(got.size());
+        for (auto g : given)
+        {
+            const auto b1 = bounding_box(m, ShapeId{g}, 37);
+            const auto v1 = signed_volume(m, m.solid(g).outer, 256);
+            bool found = false;
+            for (std::size_t k = 0; k < got.size() && !found; ++k)
+            {
+                if (used[k])
+                    continue;
+                const auto b2 = bounding_box(m2, ShapeId{got[k]}, 37);
+                const auto v2 = signed_volume(m2, m2.solid(got[k]).outer, 256);
+                found = used[k] = norm(b1.min - b2.min) < 1e-6 && norm(b1.max - b2.max) < 1e-6 && std::abs(v1 - v2) < 1e-9 * std::abs(v1);
+            }
+            INFO("solid given with box min " << b1.min[0] << " " << b1.min[1] << " " << b1.min[2]);
+            ASSERT_TRUE(found);
+        }
+    }
+}
+
+TEST(tests_step_write, instances_given_at_the_first_level)
+{
+    // instances of a part given to write_step themselves, not in their assembly: no occurrence places them, each is
+    // written where it is, a product of its own (they were brought back to the coordinates of their part, the
+    // second one not written)
+    Model<double> m;
+    auto r = read_step_file(m, file("assembly.stp"));
+    REQUIRE(r.has_value());
+    const auto c1 = m.compound(std::get<CompoundId>(r->root)).shapes; // BOX at (10,0,0), BOX at (0,20,0) turned, SUB { CYL }
+    REQUIRE(m.instance(c1[0]));
+    REQUIRE(m.instance(c1[1]));
+    ASSERT_EQ(m.instance(c1[0])->part, m.instance(c1[1])->part);
+    ASSERT_LT(norm(bounding_box(m, c1[1], 37).min - point<double, 3>{-3., 20., 0.}), 1e-5); // the box padded by the tolerances
+    // a box without provenance
+    auto sewn = unwrap(sew(m, brep_tests::box_faces(m, {50., 0., 0.}, 2.)));
+    const ShapeId plain = unwrap(make_solid(m, sewn.shells.front()));
+    REQUIRE(!m.instance(plain));
+
+    const auto check = [&](std::vector<ShapeId> shapes, Written e) {
+        auto w = write_step(m, std::span<const ShapeId>{shapes});
+        REQUIRE(w.has_value());
+        expect_written(*w, e);
+        expect_same_solids(m, shapes, w->first);
+        // flatten: one part with every solid, at its place
+        auto fl = write_step(m, std::span<const ShapeId>{shapes}, {.flatten = true});
+        REQUIRE(fl.has_value());
+        std::size_t n = 0;
+        for (const auto &s : shapes)
+            n += explore<SolidId>(m, s).size();
+        expect_written(*fl, {1, 0, 0, n});
+        expect_same_solids(m, shapes, fl->first);
+    };
+    {
+        INFO("one instance alone");
+        check({c1[1]}, {1, 0, 0, 1});
+    }
+    {
+        INFO("two instances of the same part");
+        check({c1[0], c1[1]}, {2, 0, 0, 2});
+    }
+    {
+        INFO("instances and a shape without provenance");
+        check({c1[0], plain, c1[1]}, {3, 0, 0, 3});
+    }
+    {
+        INFO("an instance next to the assembly holding its part");
+        // the assembly as before (BOX, SUB, CYL: 2 parts, 2 assemblies, 4 occurrences), the instance a part of its own
+        check({c1[0], r->root}, {3, 2, 4, 3});
+        check({r->root, c1[0]}, {3, 2, 4, 3});
+    }
+    {
+        INFO("a sub-assembly given at the first level");
+        // SUB at (0,0,10): its member CYL placed in the model, not in SUB
+        check({c1[2]}, {1, 1, 1, 1});
+    }
+    {
+        INFO("the instances in a compound: the part shared, each occurrence placed");
+        Model<double> mc = m;
+        const ShapeId cid = mc.add(Compound{{c1[0], c1[1]}});
+        auto w = write_step(mc, cid);
+        REQUIRE(w.has_value());
+        expect_written(*w, {1, 1, 2, 1});
+        expect_same_solids(mc, std::span<const ShapeId>{&cid, 1}, w->first);
+    }
+}
