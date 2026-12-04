@@ -89,52 +89,60 @@ namespace
     }
 
     /**
-     * The largest sine between the outward normals of the two faces of an edge of a face without
-     * a name (a face of the fillet, the others named before) and of a face that is not named
-     * `cut` (a free end of the fillet on a face that cuts it, not tangent), at 21 points of each: the normal of each face where the point
-     * of the edge projects on its surface (the pcurves are within the tolerance of the edge, a
-     * tilt of tol / r at a ball of radius r).
+     * The largest sine between the outward normals of the two faces of an edge, over the edges
+     * whose faces have names a and b such that `of(a, b)`, at 21 points of each: the normal of
+     * each face where the point of the edge projects on its surface (the pcurves are within the
+     * tolerance of the edge, a tilt of tol / r at a ball of radius r).
      */
-    T largest_kink(const Model<T> &m, SolidId s, const std::string &cut = {})
+    template <typename Of>
+    T kink_where(const Model<T> &m, SolidId s, Of &&of)
     {
         const blend_detail::SolidView<T> sv{m, s};
         T worst = 0;
-        for (auto g : explore<FaceId>(m, ShapeId{s}))
+        for (auto e : explore<EdgeId>(m, ShapeId{s}))
         {
-            if (!m.name(ShapeId{g}).empty())
+            const auto &ed = m.edge(e);
+            const auto us = sv.users(e);
+            if (ed.degenerate || !ed.curve || us.size() != 2 || !of(m.name(ShapeId{us[0]}), m.name(ShapeId{us[1]})))
                 continue;
-            for (auto e : explore<EdgeId>(m, ShapeId{g}))
+            for (int i = 0; i <= 20; ++i)
             {
-                const auto &ed = m.edge(e);
-                const auto us = sv.users(e);
-                if (ed.degenerate || !ed.curve || us.size() != 2 || (!cut.empty() && (m.name(ShapeId{us[0]}) == cut || m.name(ShapeId{us[1]}) == cut)))
-                    continue;
-                for (int i = 0; i <= 20; ++i)
+                const T t = ed.u1 + (ed.u2 - ed.u1) * T(i) / 20.;
+                const auto p = ed.curve->value(t);
+                std::array<point<T, 3>, 2> n;
+                for (std::size_t q = 0; q < 2; ++q)
                 {
-                    const T t = ed.u1 + (ed.u2 - ed.u1) * T(i) / 20.;
-                    const auto p = ed.curve->value(t);
-                    std::array<point<T, 3>, 2> n;
-                    for (std::size_t q = 0; q < 2; ++q)
-                    {
-                        const auto &sf = *m.face(us[q]).surface;
-                        const auto uv = sv.pcurve(us[q], e)->value(t);
-                        const auto x = extrema_surf_pnt(sf, p, uv[0], uv[1], 1e-14);
-                        n[q] = sv.outward(us[q], sf, {x[0], x[1]});
-                        n[q] = n[q] / norm(n[q]);
-                    }
-                    worst = std::max(worst, n[0] * n[1] > 0. ? norm(cross(n[0], n[1])) : 1.);
+                    const auto &sf = *m.face(us[q]).surface;
+                    const auto uv = sv.pcurve(us[q], e)->value(t);
+                    const auto x = extrema_surf_pnt(sf, p, uv[0], uv[1], 1e-14);
+                    n[q] = sv.outward(us[q], sf, {x[0], x[1]});
+                    n[q] = n[q] / norm(n[q]);
                 }
+                worst = std::max(worst, n[0] * n[1] > 0. ? norm(cross(n[0], n[1])) : 1.);
             }
         }
         return worst;
     }
 
+    /// The largest kink across the contacts of the fillet (its faces have no name, the others one) with faces not named `cut` (a free end of the fillet on a face that cuts it, not tangent).
+    T contact_kink(const Model<T> &m, SolidId s, const std::string &cut = {})
+    {
+        return kink_where(m, s, [&](const std::string &a, const std::string &b) { return a.empty() != b.empty() && a != cut && b != cut; });
+    }
+
+    /// The largest kink across the arcs joining two blends (two faces without a name).
+    T joint_kink(const Model<T> &m, SolidId s)
+    {
+        return kink_where(m, s, [](const std::string &a, const std::string &b) { return a.empty() && b.empty(); });
+    }
+
     /**
-     * The tangency measured across the contacts and the arcs joining the blends: the normal of an
-     * approximated fillet is checked only on arcs longer than 1e3 approx_tol (`skinned`), 1 cm by
-     * default; on smaller ones it strays up to 2.5e-3 from the exact envelope (before this PR too).
+     * The tangency measured across the contacts and the arcs joining the blends, 6e-7 to 4.3e-6:
+     * the normal of an approximated fillet is checked against the exact envelope on arcs longer
+     * than 10 approx_tol (`skinned`). It was checked on arcs longer than 1e3 approx_tol only,
+     * 1 cm by default, and strayed up to 2.5e-3 on smaller ones.
      */
-    constexpr T tangency = 5e-3;
+    constexpr T tangency = 1e-5;
 
     /// The names of the faces of the solid.
     std::multiset<std::string> names(const Model<T> &m, SolidId s)
@@ -266,19 +274,25 @@ TEST(tests_brep_fillet_tangent_faces, trailing_edge_of_a_stator)
     REQUIRE_EQ(names(m, s), (std::multiset<std::string>{"blade_side1", "blade_side2", "blade_te", "hub"}));
     name_the_others(m, s, "box");
     const auto given = names(m, s);
+    // the kink of the blade at the edges between its faces
+    const T blade = kink_where(m, s, [](const std::string &a, const std::string &b) { return a.starts_with("blade") && b.starts_with("blade"); });
+    CHECK_LT(blade, 1e-4);
     for (const T r : {0.002, 0.001, 0.0005})
     {
         INFO("r = " << r);
         const auto res = fillet(m, s, root, r);
         INFO((res ? std::string("built") : res.error().message));
         REQUIRE(res.has_value());
-        // (read back, the piece alone is 2.3e-5 off in volume, filleted 3.3e-4 at 2 mm: open)
+        // (read back, the piece alone is 2.3e-5 off in volume, filleted 2.3e-4 at 2 mm: open)
         expect_whole(m, *res, 1e-3, 1e-3);
         CHECK_EQ(names(m, *res), given);
         CHECK_EQ(explore<FaceId>(m, ShapeId{*res}).size(), explore<FaceId>(m, ShapeId{s}).size() + 3u);
-        const T kink = largest_kink(m, *res, "box");
-        MESSAGE("r = " << r << ": largest kink " << kink);
-        CHECK_LE(kink, tangency);
+        // each blend tangent to its faces; two blends meet at their arc as the faces of the blade
+        // meet at their edge, 5.7e-5 to 6.6e-5 apart on the piece (a chain: 1.4e-3 at most)
+        const T contact = contact_kink(m, *res, "box"), joint = joint_kink(m, *res);
+        MESSAGE("r = " << r << ": largest kink " << contact << " across the contacts, " << joint << " across the joints");
+        CHECK_LE(contact, tangency);
+        CHECK_LE(joint, blade + tangency);
         CHECK_LT(volume(m, *res), volume(m, s));
     }
 }
@@ -310,7 +324,7 @@ TEST(tests_brep_fillet_tangent_faces, blade_in_a_sector)
             REQUIRE(res.has_value());
             expect_whole(m, *res, k);
             CHECK_EQ(names(m, *res), given);
-            const T kink = largest_kink(m, *res);
+            const T kink = std::max(contact_kink(m, *res), joint_kink(m, *res));
             MESSAGE("scale " << k << ": largest kink " << kink);
             CHECK_LE(kink, tangency);
             taken[i] = volume(m, P.s) - volume(m, *res);
@@ -318,8 +332,9 @@ TEST(tests_brep_fillet_tangent_faces, blade_in_a_sector)
         // the two sides 10 k longer: twice the corner area times 10 k more taken off
         const T straight = 2. * corner_area(0.1 * k, w, r) * 0.01 * k;
         MESSAGE("scale " << k << ": straight portion " << taken[1] - taken[0] << " for " << straight);
-        // (1.8e-4: the normal of the fillet of an end, not checked, `tangency`)
-        CHECK_LT(std::abs((taken[1] - taken[0]) / straight - 1.), 5e-4);
+        // (6e-6, 1.8e-5 at the scale 1e-3; 1.8e-4 while the normal of the fillet of an end was not
+        // checked, `tangency`)
+        CHECK_LT(std::abs((taken[1] - taken[0]) / straight - 1.), 5e-5);
     }
 }
 
@@ -341,7 +356,7 @@ TEST(tests_brep_fillet_tangent_faces, leaning_blade)
         REQUIRE(res.has_value());
         expect_whole(m, *res, 1.);
         CHECK_EQ(names(m, *res), names(m, P.s));
-        const T kink = largest_kink(m, *res);
+        const T kink = std::max(contact_kink(m, *res), joint_kink(m, *res));
         MESSAGE("r = " << r << ": largest kink " << kink);
         CHECK_LE(kink, tangency);
     }

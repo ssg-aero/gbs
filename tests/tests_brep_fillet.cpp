@@ -457,7 +457,7 @@ TEST(tests_brep_fillet, bspline_face)
 
     // refused for its normal: the message names angular_tol (it named approx_tol)
     FilletOptions<T> tight;
-    tight.approx_tol = 1e-4; // (the normals are checked where the arc is longer than 1e3 approx_tol)
+    tight.approx_tol = 1e-4; // (the normals are checked where the arc is longer than 10 approx_tol)
     tight.angular_tol = 1e-15;
     const auto refused = fillet_geometry(m, s, e, r, tight);
     ASSERT_FALSE(refused.has_value());
