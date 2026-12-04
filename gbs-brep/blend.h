@@ -35,7 +35,10 @@
  *      tangentially at the vertex: both blends end on the same arc across them at the vertex
  *      (their contacts meet there, checked; the arc of the second projected from that of the
  *      first where both surfaces put it on other parameters); a contact passing onto the next
- *      face splits the edge between both faces (that edge must run through it);
+ *      face splits the edge between both faces (that edge must run through it). Where that edge
+ *      leans off the section through the vertex (the faces round a blade, joined tangentially),
+ *      the blends join on the ball that touches it, where the contact crosses it
+ *      (`crossing_joint`, `brep_fillet_blade_root.md`, PR 2);
  *    - **vanishing**, where the faces become tangent at the vertex (`fillet_geometry` ends the
  *      fillet there): its contacts meet at the vertex, the face of the fillet ends in a point;
  *    - at a **corner**, a vertex of n edges all filleted (`fillet`): the n centre lines meet at
@@ -1995,6 +1998,118 @@ namespace gbs::brep
             end.forward = true;
         }
 
+        /**
+         * Two blends of a chain whose faces differ on one side at their vertex v (the faces B1 of
+         * the first and B2 of the second, joined along an edge eb at v: the faces round a blade on
+         * its root): the contact on that side passes from B1 onto B2 where it crosses eb, which is
+         * at the section through v only where eb lies in it. There the ball touches both faces at
+         * one point of eb with one normal (the faces tangent along eb): it is a ball of both
+         * blends, which join on it. The ends e1, e2 are moved there, to the parameters of that ball
+         * on each blend: the contact of the first ends on eb, that of the second starts there
+         * (`put_on_boundary` splits eb), the common side joined as before. Each blend continued
+         * past v covers it (by 1.5 radius along a chain). Nothing is moved where the faces are the
+         * same on both sides or differ on both, eb is not one edge of v between B1 and B2 or is
+         * blended, a crossing is not found within a blend continued or within eb, is within tol
+         * of the contacts at the section through v (the joint is there), or B1 and B2 are not tangent there: their normals within the criterion of a chain (`tangent_at`, on
+         * the normals); the joint at v refuses or not as before.
+         */
+        template <std::floating_point T>
+        void crossing_joint(const Model<T> &m, const SolidView<T> &sv, const std::set<EdgeId> &blended, const EdgeBlend<T> &g1, End<T> &e1,
+                            const EdgeBlend<T> &g2, End<T> &e2, T tol)
+        {
+            const VertexId v = e1.vertex;
+            // the side the faces share (k0 on g1, k1 on g2), the other differing
+            std::optional<std::array<std::size_t, 2>> same;
+            for (std::size_t k = 0; k < 2; ++k)
+                for (std::size_t q = 0; q < 2; ++q)
+                    if (g1.contacts[k].face == g2.contacts[q].face)
+                    {
+                        if (same)
+                            return;
+                        same = std::array{k, q};
+                    }
+            if (!same)
+                return;
+            const std::size_t c1 = 1 - (*same)[0], c2 = 1 - (*same)[1];
+            const FaceId b1 = g1.contacts[c1].face, b2 = g2.contacts[c2].face;
+            if (b1 == b2)
+                return;
+            std::optional<EdgeId> eb;
+            for (auto e : sv.edges_at(v))
+            {
+                if (e == g1.edge || e == g2.edge || m.edge(e).degenerate || !m.edge(e).curve)
+                    continue;
+                const auto us = sv.users(e);
+                if (us.size() == 2 && std::ranges::contains(us, b1) && std::ranges::contains(us, b2))
+                {
+                    if (eb)
+                        return;
+                    eb = e;
+                }
+            }
+            if (!eb || blended.contains(*eb))
+                return;
+            const auto &ed = m.edge(*eb);
+            const T u0 = ed.v1 == v ? ed.u1 : ed.u2;
+            // the parameter on g of its contact c where it crosses eb, and that of eb, in (u, v) of the face f
+            auto cross_eb = [&](const EdgeBlend<T> &g, std::size_t c, FaceId f, T t0) -> std::optional<std::pair<T, T>> {
+                const auto pe = sv.pcurve(f, *eb);
+                const auto &pc = g.contacts[c].pcurve;
+                if (!pe || !pc)
+                    return std::nullopt;
+                // (eb on the face and the contact on its support: the same (u, v), a period apart on a closed surface)
+                const auto per = periods(*m.face(f).surface);
+                point<T, 2> shift{};
+                const auto d0 = pc->value(t0) - pe->value(u0);
+                for (std::size_t d = 0; d < 2; ++d)
+                    if (per[d] > T(0))
+                        shift[d] = per[d] * std::round(d0[d] / per[d]);
+                Vec<T> x(2);
+                x << t0, u0;
+                const T res = thick_detail::gauss_newton<T>(x, [&](const Vec<T> &y, Vec<T> &r, Mat<T> &J) {
+                    const auto a = pc->value(y[0]), da = pc->value(y[0], 1), b = pe->value(y[1]), db = pe->value(y[1], 1);
+                    r.resize(2);
+                    J.resize(2, 2);
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        r[i] = a[std::size_t(i)] - b[std::size_t(i)] - shift[std::size_t(i)];
+                        J.row(i) << da[std::size_t(i)], -db[std::size_t(i)];
+                    }
+                });
+                const T eps = T(1e-9);
+                if (!(x[0] >= g.a - eps * (g.b - g.a) && x[0] <= g.b + eps * (g.b - g.a)) || !(x[1] >= ed.u1 - eps * (ed.u2 - ed.u1) && x[1] <= ed.u2 + eps * (ed.u2 - ed.u1)))
+                    return std::nullopt;
+                // (in space: the residual in (u, v) read as a distance)
+                if (!(norm(g.contacts[c].curve->value(x[0]) - ed.curve->value(x[1])) <= std::max(tol, ed.tol)) || !std::isfinite(res))
+                    return std::nullopt;
+                return std::pair{std::clamp(x[0], g.a, g.b), std::clamp(x[1], ed.u1, ed.u2)};
+            };
+            const auto x1 = cross_eb(g1, c1, b1, e1.t), x2 = cross_eb(g2, c2, b2, e2.t);
+            if (!x1 || !x2)
+                return;
+            // (the contacts at the section through v within tol of the crossings: the joint at v,
+            // nothing moved, no sliver of eb cut off)
+            if (norm(g1.contacts[c1].curve->value(e1.t) - ed.curve->value(x1->second)) <= tol &&
+                norm(g2.contacts[c2].curve->value(e2.t) - ed.curve->value(x2->second)) <= tol)
+                return;
+            // B1 and B2 tangent where the contact crosses eb (the criterion of a chain, on their normals)
+            try
+            {
+                auto outward = [&](FaceId f) {
+                    const auto uv = sv.pcurve(f, *eb)->value((*x1).second);
+                    return fillet_detail::unit<T>(sv.outward(f, *m.face(f).surface, uv));
+                };
+                if (!(outward(b1) * outward(b2) > T(1) - T(1e-6)))
+                    return;
+            }
+            catch (const std::exception &)
+            {
+                return;
+            }
+            e1.t = x1->first;
+            e2.t = x2->first;
+        }
+
         /// Two blends joined at the vertex v: the arc across both there, their contacts meeting at its ends.
         template <std::floating_point T>
         auto lune_face(Model<T> &m, const SolidView<T> &sv, Blend<T> &b1, std::size_t j1, Blend<T> &b2, std::size_t j2,
@@ -2045,10 +2160,19 @@ namespace gbs::brep
                 Edge<T> arc;
                 arc.curve = std::make_shared<CurveOnSurface<T, 3>>(pc1, g1.surface);
                 arc.u1 = T(0), arc.u2 = T(1);
+                // (within tol / 10; else within the limit of the joint itself: the ends of the arc,
+                // at the contacts of b1, lie up to the gaps off b2, on the bounds of its across
+                // direction, where a projection to tol / 10 stops and fails)
                 MakeFaceOptions<T> mo;
-                mo.pcurve_tol = tol / T(10);
-                if (const auto fit = project_pcurve(arc, *g2.surface, surface_closure(*g2.surface, tol), std::optional<point<T, 2>>{}, mo); fit && fit->deviation <= limit)
-                    pc2 = fit->pcurve, arc_gap = fit->deviation;
+                for (const T ptol : {tol / T(10), limit})
+                {
+                    mo.pcurve_tol = ptol;
+                    if (const auto fit = project_pcurve(arc, *g2.surface, surface_closure(*g2.surface, tol), std::optional<point<T, 2>>{}, mo); fit && fit->deviation <= limit)
+                    {
+                        pc2 = fit->pcurve, arc_gap = fit->deviation;
+                        break;
+                    }
+                }
             }
             if (k2[0] == k2[1] || gap[0] > limit || gap[1] > limit)
                 refuse<T>(RefusalReason::Vertex, op, "blended edges meeting at a vertex but not tangentially, or blends that do not join there (not handled)", {g1.edge, g2.edge, e1.vertex});
@@ -3343,7 +3467,10 @@ namespace gbs::brep
                     {
                         const auto [i2, j2] = others.front();
                         if (tangent(bls[i], bls[i2], end.vertex))
+                        {
+                            crossing_joint(m, sv, blended, bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol);
                             joint(m, sv, bls[i], j, bls[i2], j2, tol, o.approx_tol, op, lunes, i);
+                        }
                         else if (nv == 3)
                             mitre(m, sv, bls, {i, j}, others.front(), tol, o.approx_tol, op, face_cuts);
                         else
