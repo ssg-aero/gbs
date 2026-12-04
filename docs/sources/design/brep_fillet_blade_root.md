@@ -89,23 +89,23 @@ large que le bord d'attaque (0,57 mm le long du moyeu). Ce cas relève des PR 2 
   limite ; on refuse `Curvature` à 1,03, 1,1 et 1,5 fois, la limite à 2 % près. Ils passent aussi
   sur master : ils gardent la limite de la face.
 
-## 6. Points à valider (PR 1)
+## 6. Points validés (PR 1, 4 déc. 2026)
 
 1. **Les contacts cherchés dans le support réduit.** Là où le prolongement se replie, un contact qui
    en aurait besoin est refusé « runs off its face » (`TooLarge`), et non plus `Curvature`.
-   *Recommandé : oui.*
+   *Validé : oui.*
 2. **12 bisections par côté.** Le prolongement est rendu à 2⁻¹² près de sa longueur. Ce n'est pas
    une tolérance : la boîte gardée est toujours une boîte où le décalage ne se replie pas, et elle
    contient toujours la boîte de la face dans le support, et la bande de l'arête (sinon rien n'est
    coupé). Les sorties de la relecture sont identiques à 4, 12 et 24 bisections. Ce coût n'existe
    que sur le chemin de refus de master.
-   *Recommandé : oui.*
+   *Validé : oui.*
 3. **Le fichier de test de 122 ko** dans `tests/in/` (le plus gros y fait 68 ko). Une pièce de
    substitution faite de zéro (bord d'attaque B-spline étroit, demi-cercle interpolé) ne reproduit
-   pas le repli : il vient de la surface du rotor 37 prolongée sous le moyeu. *Recommandé : oui.*
+   pas le repli : il vient de la surface du rotor 37 prolongée sous le moyeu. *Validé : oui.*
 4. **L'arrondi de 10⁻⁹ de la boîte** dans le test de la bande (§ 4) : ce n'est pas une tolérance de
    géométrie, seulement l'arrondi d'une pcurve posée sur le bord de sa face (le haut du cône).
-   *Recommandé : oui.*
+   *Validé : oui.*
 
 ## 7. Relecture de 8787232
 
