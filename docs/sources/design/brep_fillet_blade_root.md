@@ -55,9 +55,13 @@ que si le décalage se replie sur la boîte du support. Partout où master const
   prolongement, aussi loin que le décalage ne se replie pas (12 bisections par côté). Les contacts
   ne sont cherchés que dans cette boîte. Un contact qui aurait besoin de la partie repliée sort de
   sa face : refus `TooLarge`, jamais un solide faux.
+- **La bande de l'arête gardée.** La boîte de la face doit contenir la bande de l'arête (la boîte de
+  sa pcurve, `Support::band`), à 10⁻⁹ de la boîte près (l'arrondi d'une bande posée sur le bord de la
+  face). Sinon (une face lue au-delà de la couture d'une surface, sa boîte prise autrement), rien
+  n'est coupé : le refus reste celui de master.
 - **La limite.** `curvature_limit` donne la limite quand la marge trouvée est au plus
-  `offset_fold`, c'est-à-dire quand le pli est trouvé au rayon demandé lui-même. Elle donnait NaN dès
-  que cette limite atteignait le rayon demandé.
+  `offset_fold`, c'est-à-dire quand le pli est trouvé au rayon demandé lui-même : c'est ce rayon,
+  refusé (la limite est exclusive, `BuildError::limit`). Elle donnait NaN.
 
 Le rotor 37 : l'arête moyeu / bord d'attaque était refusée `Curvature`, limite NaN. Elle est
 maintenant refusée « a contact runs off its face » (`TooLarge`) : la boule de 1 ou 2 mm est plus
@@ -72,9 +76,18 @@ large que le bord d'attaque (0,57 mm le long du moyeu). Ce cas relève des PR 2 
   6 mm, les surfaces B-spline réduites par `trimU` / `trimV` à la boîte de leur face élargie de 10 %,
   le modèle compacté (122 ko, 9 faces). Sur master, l'arête moyeu / bord d'attaque est refusée
   `Curvature`, limite NaN ; le test affirme que ce n'est plus le cas et nomme le refus qui vient.
-- `limit_on_a_cylinder`, `limit_on_a_bspline_face` : balayage du rayon autour de la vraie limite.
-  On construit à 0,5, 0,9 et 0,97 fois la limite. On refuse `Curvature` à 1,03, 1,1 et 1,5 fois,
-  avec la limite à 2 % près (rayon du cylindre ; b² / a au bout d'une demi-ellipse B-spline).
+- `top_of_a_truncated_cone` : le bord du haut d'un cône tronqué (rayons 3 et 1, hauteur 2 ; limite
+  √2). Son prolongement vers le sommet se repliait : master refusait dès 0,6 avec une limite fausse.
+  Il est construit à 0,6, 0,9 et 0,97 √2 : `check`, maillage fermé, volume ôté contre Pappus à
+  10⁻⁷ près aux échelles 1 et 10³, et à 10⁻⁴ à l'échelle 10⁻³ (l'erreur de `signed_volume` à cette
+  échelle, la même sur master). Il est refusé `Curvature` à 1,03 et 1,1 √2, limite √2 à 2 % près.
+- `limit_at_the_radius_asked` : un disque bordé d'un cercle NURBS exact, au rayon 1 − 5·10⁻¹⁰. La
+  limite est finie, au plus le rayon demandé, à 10⁻⁶ de 1 ; master donnait NaN.
+- `limit_on_a_cylinder_kept`, `limit_on_a_bspline_face_kept` : balayage du rayon autour de la vraie
+  limite là où le correctif ne change pas l'issue (le décalage d'un cylindre ne dépend pas de la
+  boîte ; le repli de la demi-ellipse est sur la face). On construit à 0,5, 0,9 et 0,97 fois la
+  limite ; on refuse `Curvature` à 1,03, 1,1 et 1,5 fois, la limite à 2 % près. Ils passent aussi
+  sur master : ils gardent la limite de la face.
 
 ## 6. Points à valider (PR 1)
 
@@ -83,8 +96,27 @@ large que le bord d'attaque (0,57 mm le long du moyeu). Ce cas relève des PR 2 
    *Recommandé : oui.*
 2. **12 bisections par côté.** Le prolongement est rendu à 2⁻¹² près de sa longueur. Ce n'est pas
    une tolérance : la boîte gardée est toujours une boîte où le décalage ne se replie pas, et elle
-   contient toujours la face. Ce coût n'existe que sur le chemin de refus de master.
+   contient toujours la boîte de la face dans le support, et la bande de l'arête (sinon rien n'est
+   coupé). Les sorties de la relecture sont identiques à 4, 12 et 24 bisections. Ce coût n'existe
+   que sur le chemin de refus de master.
    *Recommandé : oui.*
 3. **Le fichier de test de 122 ko** dans `tests/in/` (le plus gros y fait 68 ko). Une pièce de
    substitution faite de zéro (bord d'attaque B-spline étroit, demi-cercle interpolé) ne reproduit
    pas le repli : il vient de la surface du rotor 37 prolongée sous le moyeu. *Recommandé : oui.*
+4. **L'arrondi de 10⁻⁹ de la boîte** dans le test de la bande (§ 4) : ce n'est pas une tolérance de
+   géométrie, seulement l'arrondi d'une pcurve posée sur le bord de sa face (le haut du cône).
+   *Recommandé : oui.*
+
+## 7. Relecture de 8787232
+
+Revue du 4 déc. 2026 : 0 bloquant, 1 important, 2 mineurs, 2 soupçons, aucun solide faux.
+
+| Constat | Correctif | Test |
+|---|---|---|
+| Important : les tests de limite passent sans le correctif ; aucun congé que la PR construit, ni la limite corrigée | le cône tronqué (construit jusqu'à 0,97 √2, volume contre Pappus, trois échelles), la limite au rayon demandé ; les deux tests anciens renommés `_kept` et commentés | `top_of_a_truncated_cone`, `limit_at_the_radius_asked` (échouent sur master) |
+| Mineur : la doc de `curvature_limit` disait encore « NaN when it is not below \|d\| » | doc réécrite | — |
+| Mineur : la doc de `no_margin` restée au-dessus d'`unfold_support` | remise à sa place | — |
+| Soupçon : limite non exclusive de 10⁻⁹ dans la branche nouvelle | la limite est min(\|d\| / (1 − m), \|d\|) : exclusive | `limit_at_the_radius_asked` (limite ≤ rayon demandé) |
+| Soupçon : face à travers la couture d'une surface non primitive, `core` sans la face | la boîte de la face doit contenir la bande de l'arête, sinon rien n'est coupé (refus de master). Sondé sur le prisme d'une ellipse B-spline rationnelle fermée : mêmes issues que master | — |
+| Non couvert : rayon variable, tore | sondés : le cône à rayon variable (loi linéaire de 0,5–0,7 à 0,9–1,1) est construit, `check` vrai, maillage fermé, là où master refusait avec des limites fausses (0,42 à 0,0028) ; de 0,6–1,2 il reste refusé `Curvature`, limite √2. Le tore coupé à 60° : mêmes issues que master, tout ce qui est construit est valide et fermé | — |
+
