@@ -120,3 +120,134 @@ Revue du 4 déc. 2026 : 0 bloquant, 1 important, 2 mineurs, 2 soupçons, aucun s
 | Soupçon : face à travers la couture d'une surface non primitive, `core` sans la face | la boîte de la face doit contenir la bande de l'arête, sinon rien n'est coupé (refus de master). Sondé sur le prisme d'une ellipse B-spline rationnelle fermée : mêmes issues que master | — |
 | Non couvert : rayon variable, tore | sondés : le cône à rayon variable (loi linéaire de 0,5–0,7 à 0,9–1,1) est construit, `check` vrai, maillage fermé, là où master refusait avec des limites fausses (0,42 à 0,0028) ; de 0,6–1,2 il reste refusé `Curvature`, limite √2. Le tore coupé à 60° : mêmes issues que master, tout ce qui est construit est valide et fermé | — |
 
+
+## 8. PR 2 : le contact sur la face tangente voisine (as built)
+
+### 8.1 Ce qui refusait
+
+Le congé de chaque arête de pied vit sur ses deux faces prolongées. Deux congés d'une chaîne se
+joignaient à la section passant par leur sommet commun. Les faces d'aube changent pourtant à ce
+sommet : flanc d'un côté, bord de fuite de l'autre, jointes en tangence (G1, pas G2) le long de
+l'arête d'aube eb.
+
+À cette section, la boule du flanc touche le flanc prolongé au-delà d'eb dès qu'eb sort du plan
+de section (aube inclinée ou vrillée). Celle du bord de fuite touche, elle, le bord de fuite
+prolongé. Les deux boules s'écartent comme r², faute de G2 : 9,6·10⁻⁵ à 2 mm sur le stator, pour
+une limite de 3·10⁻⁵. D'où le refus « blended edges meeting at a vertex but not tangentially ».
+
+### 8.2 La jonction au franchissement (`blend_detail::crossing_joint`)
+
+La boule qui touche eb y touche les deux faces en un même point, avec une même normale (les faces
+sont tangentes le long d'eb). Elle appartient donc aux deux congés. Les deux congés se joignent
+sur cette boule :
+- le contact du premier finit sur eb ;
+- celui du second y commence (`put_on_boundary` coupe eb) ;
+- le côté commun (le moyeu) est joint comme avant.
+
+Chaque congé est prolongé de 1,5 rayon au-delà du sommet, le long d'une chaîne, ce qui couvre la
+jonction déplacée. Sur le stator, elle bouge de 6 µm à 0,4 mm ; sur l'aube inclinée de 0,1, de
+0,2 mm sur un flanc à 0,75 mm sur un bout.
+
+Rien n'est déplacé, et la jonction au sommet refuse ou non comme avant, dans ces cas :
+- les faces sont les mêmes des deux côtés, ou diffèrent des deux ;
+- eb n'est pas une seule arête du sommet entre ces faces, ou bien eb est congée ;
+- un franchissement n'est pas trouvé dans le congé prolongé ou dans eb ;
+- les contacts à la section du sommet sont déjà à `tol` des franchissements (sinon on couperait
+  un éclat d'eb : `full_round_sets.blade_in_patches` bougeait de 10⁻⁹ et son volume s'en
+  ressentait) ;
+- les faces ne sont pas tangentes au franchissement. Le critère est celui d'une chaîne, sur leurs
+  normales : 1 − cos ≤ 10⁻⁶. Une cassure plus forte relève de la pièce de coin (PR 3).
+
+### 8.3 L'arc commun projeté au seuil de la jonction
+
+À la jonction, l'arc d'un congé est reprojeté sur l'autre quand les deux sont le même arc
+paramétré autrement. Cette projection se faisait à `tol` / 10. Or les bouts de l'arc, aux contacts
+du premier congé, sont à l'écart des contacts près du second (6·10⁻⁷ sur le substitut à 2 mm). Ils
+tombent sur les bornes u de sa surface, et la projection y échouait (`BeyondBounds`). Le substitut A
+était refusé pour cela, ses deux arcs étant pourtant le même à 2,4·10⁻⁷ près.
+
+La projection est maintenant d'abord tentée à `tol` / 10. En cas d'échec, elle est refaite au
+seuil de la jonction elle-même (`limit`, qui existait déjà) : l'arc n'est accepté que dans cette
+limite, comme avant.
+
+### 8.4 Un critère de tangence pour `fillet` et `fillet_faces`
+
+Les faces d'un côté de `fillet_faces` sont jointes si leurs normales le long de leur arête commune
+vérifient 1 − cos ≤ 10⁻⁶ (`smooth_as_chain`), comme les arêtes d'une chaîne dans `fillet`.
+`angular_tol` n'y joue plus. Les ensembles de la pleine ronde gardent `angular_tol`, que leurs refus
+conseillent (PR 7c) : ils partagent `smooth` et `sides`, hors périmètre.
+
+Ce qui change, mesuré sur un sol et une paroi de deux plans cassée de e autour d'une arête
+verticale, r = 0,05 :
+
+| e (rad) | `angular_tol` | master | PR 2 |
+|---|---|---|---|
+| 10⁻⁵ | 10⁻⁵, 0,6 | construit | construit |
+| 10⁻⁴ | 10⁻⁵ | refusé `InvalidId` « not joined tangentially » | **construit** (le congé de la chaîne, comme `fillet`) |
+| 10⁻⁴ | 0,6 | construit | construit |
+| 10⁻³ | 10⁻⁵ | refusé `InvalidId` | refusé par `fillet` (« not tangentially ») |
+| 5·10⁻³ | 10⁻⁵ | refusé `InvalidId` | refusé `InvalidId` |
+| 5·10⁻³ | 10⁻², 0,6 | refusé par `fillet` (onglet) | refusé `InvalidId` |
+| 0,1 ; 0,5 | 10⁻⁵ | refusé `InvalidId` | refusé `InvalidId` |
+| 0,1 ; 0,5 | 0,6 | **construit** (onglet) | **refusé** `InvalidId` (`fillet` des arêtes construit) |
+
+Le stator : `fillet_faces(moyeu, faces d'aube)` était refusé (raccords à 0,001–0,003°, au-delà
+d'`angular_tol`) ; il revient maintenant au `fillet` des arêtes de pied, qui construit.
+
+### 8.5 Mesuré
+
+- **Stator entier** (le fichier), au moyeu, au carter et aux deux : construit à 2, 1 et 0,5 mm,
+  avec `check` vrai et le maillage fermé. Master refuse à 2 mm.
+- **Morceau du stator** autour du pied du bord de fuite (`tests/in/blade_root_trailing_edge.json`,
+  le `common` avec un cube de 10 mm, 114 ko, 9 faces) :
+  - master refuse à 2, 1 et 0,5 mm ; la PR construit aux trois, `check` vrai, maillage fermé ;
+  - les noms des faces sont gardés ;
+  - le STEP est relu avec autant de faces, voir le point 3 du § 8.6 pour le volume.
+- **Substitut A** (secteur de 60° d'un anneau de moyeu 0,1 ; aube en stade, bouts de 0,6 mm, G1) à
+  2 mm, aux échelles 10⁻³, 1 et 10³ :
+  - construit, `check` vrai, maillage fermé ;
+  - STEP relu avec 14 faces et le volume à 2,5·10⁻⁷ près ;
+  - noms gardés.
+  - Volume d'une portion droite : la différence de deux aubes de flancs plus longs de 10 k, contre
+    deux fois l'aire exacte du coin (le flanc, le cercle du moyeu, la boule) fois 10 k. Écart de
+    1,8·10⁻⁴ en relatif (point 1 du § 8.6) ; 6·10⁻⁸ avec le contrôle de normale rétabli.
+  - Master le refuse à 2 mm à toutes les échelles.
+- **Aube inclinée de 0,1** : master refuse à 1 et 2 mm ; la PR construit.
+- **Rotor 37 et troisième pièce** (moyeu, carter, les deux ; 2, 1 et 0,5 mm) : mêmes refus que
+  master, modèle inchangé, aucun solide faux.
+  - Rotor 37 : « a contact runs off its face » (bord d'attaque de 0,57 mm, PR 3).
+  - Troisième pièce : « do not meet along a curve across the narrower » (coin de l'aube, PR 3).
+
+### 8.6 Points à valider
+
+1. **La tangence mesurée, et le contrôle de normale des petits congés.** De part et d'autre des
+   contacts et des arcs de jonction, la tangence mesurée vaut 1,6·10⁻³ rad (substitut, stator) et
+   2,5·10⁻³ (aube inclinée), et non `angular_tol`.
+   - C'est antérieur à la PR : master, sur le substitut à 1 mm qu'il construit, donne 1,2·10⁻³.
+   - La cause : `fillet_detail::skinned` ne contrôle la normale de la surface approchée que sur
+     les arcs de plus de 10³ `approx_tol`, soit 1 cm par défaut. Un congé de moins de ~6 mm de
+     rayon n'a donc pas sa normale contrôlée. Contre l'enveloppe exacte, on mesure un écart de
+     1,9·10⁻³ rad pour 3·10⁻⁷ m de position.
+   - Essai avec 10 `approx_tol` : 64 tronçons au lieu de 8 sur le congé du bout, tangence mesurée
+     3 à 5·10⁻⁶. ctest complet 1206 sur 1206, 61 s contre 80 s.
+   - En attente de décision : corriger ici en commit séparé, ou dans une PR à part. Les tests
+     bornent pour l'instant la tangence à 5·10⁻³ et la portion droite à 5·10⁻⁴.
+   - *Validé : oui / non.*
+2. **Le critère unique de `fillet_faces`** (§ 8.4) : une paroi cassée de 0,1 ou 0,5 rad, acceptée
+   comme un seul côté avec `angular_tol` 0,6, construisait (onglet) ; elle est maintenant refusée
+   `InvalidId`. Le `fillet` des arêtes construit toujours. La variante serait de garder le plus
+   large des deux critères (chaîne ou `angular_tol`). *Validé : oui / non.*
+3. **Le volume relu de STEP du morceau de stator.**
+   - Le morceau seul revient à 2,3·10⁻⁵ en relatif, quelle que soit la tolérance d'écriture. Congé,
+     il revient à 3,3·10⁻⁴ (2 mm), 8·10⁻⁵ (1 mm) et 6·10⁻⁵ (0,5 mm), quadrature convergée
+     (128 à 2048 points). Le solide relu passe `check`.
+   - Non expliqué ; le test borne l'écart à 10⁻³.
+   - Sur le substitut (faces exactes et congés approchés), l'écart est de 2,5·10⁻⁷.
+   - *Validé : oui / non.*
+4. **Les tolérances aux petites échelles.** À l'échelle 10⁻³ (bouts de 0,6 µm), le substitut
+   demande `intersect.tol` à l'échelle : `extrema_tol` vaut 10⁻⁶, absolu. Il demande aussi `tol`
+   = 10⁻⁷ k, et non 10⁻⁶ k ; avec 10⁻⁶ k, « the contacts do not bound a band » sur la face du bout,
+   jusqu'à l'échelle 5·10⁻³. Les pleines rondes à trois échelles prennent déjà 10⁻⁷ k.
+   Antérieur, non corrigé ici. *Validé : oui / non.*
+5. **Le fichier de 114 ko** dans `tests/in/`, morceau du stator réduit comme celui du rotor 37
+   (PR 1). *Validé : oui / non.*
