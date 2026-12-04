@@ -1716,7 +1716,8 @@ With `extension` 0 the blend stops at the vertices: `a` and `b` are `t1` and `t2
 does not reach the face at an end, `fillet` and `chamfer` try again with the blend continued 2, 4
 and 8 times further. Looser tolerances give a lighter surface: the fillet of the crossed
 cylinders, 5.4e-8 from the rolling ball with the default tolerances (258 poles along it), is
-1.4e-4 from it with 1e-3 (34 poles).
+1e-5 from it with 1e-3 (66 poles; its normal, within 1e-3 of the exact one, takes more poles
+than its position).
 An `angular_tol` of 1e-6 is not reached on that fillet: it is refused, with a message that names
 the tolerance missed, here `angular_tol`.
 
