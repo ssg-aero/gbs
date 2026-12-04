@@ -44,9 +44,12 @@ sommet emporte l'arête entière et finit sur lui. Aucun autre congé ne doit fi
 **La garde des faces touchées** (`refuse_touching`). Après la construction, dans chaque face dont un
 bout nouveau (atterrissage, arête gardée, calotte ou fin libre en plusieurs faces) a remplacé le
 contour, aucune nouvelle arête ne doit passer à `tol` d'une autre arête du contour. Le voisinage d'un
-sommet commun est exclu, sur max(4 `tol`, 3 `tol` / sin a), a étant l'angle entre les deux arêtes ;
-un angle sous 0,01 est refusé. La comparaison se fait sur des polylignes à `tol` / 4. Sinon la face
-resterait sans intérieur ou serait croisée par son propre bord.
+sommet commun est exclu : sur 4 `tol` toujours ; sur 3 `tol` / sin a quand les deux arêtes partent du
+même côté (a, l'angle entre elles, sous 90°), et c'est alors le sinus qui est comparé : sous 0,01, refus.
+Une nouvelle arête qui ne sort jamais de cette zone (plus courte qu'elle depuis ses sommets) est
+refusée aussi. La comparaison se fait sur des polylignes à `tol` / 4, plafonnées à 4096 segments
+(au-delà, l'écart n'est plus garanti). Sinon la face resterait sans intérieur ou serait croisée par son
+propre bord.
 
 **`full_round_sets`.** `rounded_ends_in_pieces` cherche les suites de faces le long du milieu qui sont
 un bout arrondi, avec les conditions de `rounded_end_across` ; chaque côté s'y arrête.
@@ -70,7 +73,7 @@ Le modèle est inchangé après chaque refus.
 | congé d'arête : face de bout plus basse que le rayon de plus de `tol` | débordement, hors périmètre |
 | congé d'arête : deux congés au même sommet | inchangé |
 | congé d'arête ou tritangent dont une nouvelle arête touche le bord d'une face (contact qui longe un bord en une ou plusieurs arêtes, ou en partie ; face prise entière ; calotte au pied d'une marche) | refus, comme avant la PR (§ 10) |
-| bout en éventail : plusieurs arêtes d'un bout partant du même sommet du dessus (face de bout plate en éventail, bout en pyramide, proue à pointe multiple) | refus « out of turn », avec le congé des arêtes |
+| bout en éventail : plusieurs arêtes d'un bout partant du même sommet du dessus, au milieu du dessus (là où la boule le touche) ou rencontrées hors d'ordre (face de bout plate en éventail depuis le milieu, bout en pyramide, proue à pointe multiple) | refus « out of turn », avec le congé des arêtes ; l'éventail depuis un sommet décentré est construit (`flat_end_in_a_fan`) |
 
 ## 5. Ce qui change pour un appelant
 
@@ -105,9 +108,14 @@ Quatre tests existants attendaient les refus levés et ont changé : `refusals`,
 - **Volume près du milieu.** L'arête n'est gardée entière que si le congé ne la rencontre pas à
   l'intérieur d'elle-même. Ailleurs, elle est coupée et le bout de moins de `tol` part avec le coin.
   Écart de volume sous `tol` sur tout le balayage.
+- **Bout plat en trois faces à bande étroite.** La bande du milieu, centrée, de 0,5 à 30 `tol` : refus
+  propre (« a blend meeting several edges at their common vertex… »), modèle inchangé, aux trois échelles ;
+  à 1000 `tol`, construit et juste. La base refusait tout. Test : `flat_end_with_a_narrow_strip`.
 - **Bande étroite à un bout arrondi.** Un morceau de 10 à 1000 `tol` de large devient un plan à la
-  construction du prisme, hors tangence : refus propre, modèle inchangé. Le conseil (« add to faces2 »)
-  n'y est pas utile.
+  construction du prisme ; il tourne de w / 2r par rapport à ses voisins, plus que `angular_tol` : refus
+  propre, modèle inchangé. Le message donne l'`angular_tol` qui en fait un bout arrondi en morceaux
+  (deux fois ce tour) ; suivi, construit, volume de la forme close (`narrow_piece_of_a_rounded_end`).
+  Il conseillait d'ajouter les quarts du bout aux côtés, puis de congéer les arêtes : deux refus.
 - **STEP à l'échelle 10⁻³.** La relecture d'une calotte s'écarte de 4 à 6·10⁻⁶ en volume ; le bout d'une
   face s'écartait déjà de 1,5·10⁻⁵ avant cette PR.
 
@@ -128,7 +136,11 @@ Quatre tests existants attendaient les refus levés et ont changé : `refusals`,
 2. **La garde `refuse_touching`** refuse aussi les faces à bande plus étroite que `tol` le long du
    nouveau bord, quand le congé y atterrit sur un sommet. Dans ces cas la base refusait aussi, ou
    construisait sans atterrissage, et rien ne change là. *Recommandé : oui.*
-3. **Laisser refusée la bande étroite du § 7**, sans changer `make_prism`. *Recommandé : oui.*
+3. **Laisser refusée la bande étroite du § 7**, sans changer `make_prism` ni relâcher `angular_tol` de
+   soi-même : le refus donne l'`angular_tol` qui construit. *Recommandé : oui.*
+4. **Le seuil de sinus 0,01 de `refuse_touching`** (§ 2). C'est une tolérance angulaire nouvelle, fixe,
+   qui ne suit pas `angular_tol` : elle décide seule entre construit et refusé quand une nouvelle arête
+   part le long d'une arête de la face. La base refusait ces pièces. *Recommandé : oui, tel quel.*
 
 ## 10. Relecture de 770735f
 
@@ -151,3 +163,17 @@ là où la base refusait proprement et où la PR ne construit pas juste, le refu
 Antérieur à la PR, non corrigé ici : un contact qui sort de sa face entre deux stations, ou qui longe un
 bord sans atteindre de sommet, donne un solide faux avec `check` vrai (72 cas de la sonde `dip`,
 identiques sur la base) ; écrit dans `limits.md`.
+
+## 11. Relecture de 0c9bf15 et rapport d'usage
+
+Relecture des docs du 4 déc. 2026 (4 mineurs) et rapport d'usage de la documentation (points 1, 2, 5).
+
+| Constat | Correctif | Test |
+|---|---|---|
+| Usage 1. `full_round_sets` refuse une face seule en Python (TypeError), `full_round_geometry` l'accepte | la liaison prend une face ou une liste pour chaque ensemble ; le tuple rendu est toujours de listes | `test_fillet_full_round_chain_loops` |
+| Usage 2. Bout plat aux arêtes arrondies : le conseil « fillet the edges of the middle with the sides », suivi tel quel, est refusé (chaîne en partie) | le conseil dit d'y joindre toute arête jointe en tangence (une chaîne tangente se congée entière) ; dans `fillet_edges_instead`, `split_at`, `free_end_ring` et les refus « no ball » et « balls nest » | `refused_advice_followed` |
+| Usage 5. Petit morceau d'un bout arrondi (10 à 1000 `tol`) : aucun conseil ne construit | `turned_end` : là où un tour entre faces au bord du milieu dépasse `angular_tol` (au plus 0,05) et où, à deux fois ce tour, les ensembles complétés tiennent un bout arrondi en morceaux, le refus donne cet `angular_tol` (et ne conseille plus le congé des arêtes) | `narrow_piece_of_a_rounded_end` |
+| Mineur 1. « plusieurs arêtes au même sommet ⇒ refus » trop large | guide, News, `limits.md`, § 4 : refus au milieu ou hors d'ordre ; l'éventail décentré construit | `flat_end_in_a_fan` |
+| Mineurs 2 et 3. Zone d'exclusion décrite sans condition ; refus d'une arête restée dans la zone non documenté | § 2 et commentaire de `refuse_touching` : la condition réelle, le sinus, le plafond de 4096 segments, ce refus | — |
+| Mineur 4. `architecture/fillets.md` en retard sur 4788006 ; bande étroite d'un bout plat non citée | `fillets.md` suit le code ; § 7 et `limits.md` citent le refus de 0,5 à 30 `tol` | `flat_end_with_a_narrow_strip` |
+

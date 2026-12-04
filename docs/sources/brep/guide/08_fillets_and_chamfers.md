@@ -1317,8 +1317,8 @@ end does.
 An end of the middle may be in several faces: they are kept as they are, nothing is merged and
 nothing is given for them. A rib 3 long, 0.8 wide and 1 high, flat at one end, its other end a
 half cylinder imported in two quarters: the sides and the top are given as for one face, the
-quarters are not part of any set. `full_round_sets` takes lists, even of one face each, and
-returns the sets to pass on:
+quarters are not part of any set. `full_round_sets` takes a face or a list of faces for each set, as
+`full_round_geometry` does, and returns the sets to pass on, always as lists:
 
 ```{literalinclude} ../examples/full_round.py
 :start-after: "# [rib_ends]"
@@ -1333,8 +1333,10 @@ returns the sets to pass on:
   fillet.
 - **Another end**, none of its faces tangent to a side, cuts the fillet by each face in turn: a
   flat end in several faces, a chamfered end, a prow, centred or not. Several edges of the end
-  leaving the same vertex of the top (a flat end in a fan, a pyramid, a prow with several edges
-  down from its point) are refused: fillet the edges of the middle.
+  leaving the same vertex of the top are refused ("out of turn") where that vertex is in the
+  middle of the top, where the ball touches it, or where the fillet meets them out of turn (a
+  pyramid, a prow with several edges down from its point): fillet the edges of the middle. A flat
+  end in a fan from a vertex off the middle is built.
 
 The same rib, its flat end cut in two faces, chamfered, or ending in a prow off centre:
 
@@ -1382,10 +1384,13 @@ middle face). The edges with the sides alone are refused as a chain blended in p
 :dedent: 4
 ```
 
-The same advice, *fillet the edges of the middle*, holds for a flat end in a fan, a pyramid or a
-prow with several edges down from its point (refused "out of turn"). A piece of the end drawn between two points closer than the tolerance of
+The same advice, *fillet the edges of the middle*, holds for a flat end in a fan from the middle
+of the top, a pyramid or a prow with several edges down from its point (refused "out of turn"; a
+fan from a vertex off the middle is built). A piece of the end drawn between two points closer than the tolerance of
 `make_prism` allows to tell from a segment becomes a plane, off tangent to the rest of the end: such
-an end is refused too.
+an end is refused, the message giving the `angular_tol` at which the end is one rounded end in pieces
+(twice the turn of that plane from its neighbours, w / 2r for a piece w wide on an end of radius r);
+with it, the fillet is built. Filleting the edges instead does not build there.
 
 In C++, `fillet_full_round` asks `FilletOptions::stop` at the stop points of the fillet it builds
 on its guide, not during the march of the balls ([the C++ chapter](12_cpp.md#a-full-round-with-rounded-ends)).

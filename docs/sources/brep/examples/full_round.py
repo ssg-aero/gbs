@@ -637,8 +637,9 @@ def chapter():
         brep.fillet_full_round(m, rcs, *brep.full_round_sets(m, rcs, [rc1], [rc_top], [rc2]))
     except brep.BRepError as error:
         print(error)   # ... a flat end with its edges rounded, say): fillet the edges of the middle
-        #                with the sides instead, at a radius under half its width, and under the
-        #                radii of curvature of the faces of the end
+        #                with the sides instead, with every edge joined tangentially to them (a
+        #                chain of tangent edges is filleted whole: ...), at a radius under half its
+        #                width, and under the radii of curvature of the faces of the end
     loop = brep.explore_edges(m, rc_top)                 # the whole edge of the top: one tangent chain
     rounded_top = brep.fillet(m, rcs, loop, 0.09)        # under rc = 0.1
     print(brep.check(m, rounded_top).ok())

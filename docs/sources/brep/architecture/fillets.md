@@ -863,9 +863,10 @@ the middle toward one axis, read by the pcurves) make a cap: `cap_of` cuts the c
 ball at the edges between them and checks each part on its face (`BlendCap::pieces`), `cap_end`
 splits those edges and makes one face of the sphere. The others are left to `free_end_ring`, the
 free end at a vertex of more than three edges: the collapse of the middle has made that vertex. Two
-cases where the blend passes through a vertex are handled there, for every blend: an edge round the
-vertex met where it starts, within `tol` (the edge between two end faces, symmetric about the
-middle) is kept whole, the vertex moved onto it (`End::kept`); an edge met at its other vertex,
+cases where the blend passes through a vertex are handled there, for every blend: the meeting of
+the blend with each edge round the vertex is sought first, as for an end of one face; an edge the
+blend does not meet inside itself, met where it starts, within `tol` (the edge between two end
+faces, symmetric about the middle), is kept whole, the vertex moved onto it (`End::kept`); an edge met at its other vertex,
 within `tol`, goes whole, the blend ending on that vertex (`land`, in `free_end` and `cap_end` too),
 where the edge would otherwise not be split, provided no other blend ends there. Every face whose
 boundary such an end replaced (or a cap or free end in several faces) is checked after the blend
