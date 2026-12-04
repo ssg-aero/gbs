@@ -429,6 +429,43 @@ TEST(tests_brep_fillet, crossed_cylinders)
     expect_chamfer(m, s, ch, f, 0.1, 0.1, o.approx_tol);
 }
 
+TEST(tests_brep_fillet, normal_of_a_small_fillet_checked)
+{
+    // the saddle of crossed_cylinders at r = 0.005: an arc of 7.8e-3, shorter than 1e3 approx_tol,
+    // had its normal unchecked and was given whatever angular_tol. It is checked on arcs longer
+    // than 10 approx_tol: within an angular_tol of 1e-6, which the circular and conic sections
+    // do not reach in 2048 spans, refused for its normal (Approximation, the message naming
+    // angular_tol); the G2 section, its curvature continuous across the contacts, reaches it
+    Model<T> m;
+    const auto s = fused(m, cylinder_along(m, 1., 4., {-2., 0., 0.}, Y, Z, X), cylinder(m, 0.4, 1.5, {0., 0., 0.}));
+    const auto e = edge_near(m, s, {0.4 * std::cos(1.), 0.4 * std::sin(1.), std::sqrt(1. - 0.16 * std::sin(1.) * std::sin(1.))});
+    const T r = 0.005;
+    {
+        // at the default tolerances: built, its normal within angular_tol
+        FilletOptions<T> o;
+        const auto b = unwrap(fillet_geometry(m, s, e, r, o));
+        ASSERT_FALSE(b.exact);
+        expect_blend(m, s, b, r, o.approx_tol, o.angular_tol);
+    }
+    FilletOptions<T> tight;
+    tight.angular_tol = 1e-6;
+    for (const auto &section : {BlendSection<T>{}, BlendSection<T>::conic(0.3)})
+    {
+        tight.section = section;
+        const auto refused = fillet_geometry(m, s, e, r, tight);
+        ASSERT_FALSE(refused.has_value());
+        INFO(refused.error().message);
+        ASSERT_EQ(refused.error().reason, RefusalReason::Approximation);
+        ASSERT_NE(refused.error().message.find("angular_tol"), std::string::npos);
+        ASSERT_FALSE(fillet(m, s, std::vector<EdgeId>{e}, r, tight).has_value());
+    }
+    tight.section = BlendSection<T>::g2();
+    const auto b = unwrap(fillet_geometry(m, s, e, r, tight));
+    ASSERT_LE(b.deviation, tight.approx_tol);
+    const auto res = unwrap(fillet(m, s, std::vector<EdgeId>{e}, r, tight));
+    ASSERT_TRUE(check(m, ShapeId{res}).ok());
+}
+
 TEST(tests_brep_fillet, bspline_face)
 {
     // the top edge of the prism of a B-spline bump: a plane and a B-spline face

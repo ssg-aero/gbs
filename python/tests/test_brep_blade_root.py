@@ -41,6 +41,17 @@ def on_blade(m, e):
     return all(abs(m.vertex(v).pnt[1]) <= W * (1 + 1e-9) for v in brep.explore_vertices(m, e))
 
 
+def corner_area(R, w, r):
+    """The area taken off by a ball of radius r rolling in a plane z = const between the side y = w
+    of the blade and the hub circle of radius R (Green's theorem on the side and the two arcs)."""
+    yc = w + r
+    xc, x0 = math.sqrt((R + r) ** 2 - yc ** 2), math.sqrt(R * R - w * w)
+    arc = lambda cx, cy, rr, a1, a2: (rr * rr * (a2 - a1) + rr * (cx * (math.sin(a2) - math.sin(a1)) - cy * (math.cos(a2) - math.cos(a1)))) / 2
+    on_side, on_hub = -math.pi / 2, math.atan2(-yc, -xc)
+    return abs((x0 * w - xc * w) / 2 + arc(xc, yc, r, on_side, on_hub - 2 * math.pi if on_hub > on_side else on_hub)
+               + arc(0, 0, R, math.atan2(yc, xc), math.atan2(w, x0)))
+
+
 def volume(m, s):
     return brep.signed_volume(m, m.solid(s).outer, 512)
 
@@ -67,8 +78,12 @@ def test_blade_root_scenario(tmp_path):
     assert len(brep.explore_faces(m2, s2)) == len(brep.explore_faces(m, r)) == len(brep.explore_faces(m, s)) + 4
     u = m2.unit_scale / m.unit_scale  # (read back in millimetres)
     assert volume(m2, s2) * u ** 3 == pytest.approx(volume(m, r), rel=1e-6)
-    # the hub keeps its name; volume taken off ~ (1 - pi/4) r^2 L, L the length of the root
+    # the hub keeps its name; the volume taken off: the corner along the sides, and the ends by
+    # Pappus (the corner (1 - pi/4) r^2 turned half round at its centroid, as on a flat hub).
+    # Within 10 %: the volume itself is 8 % off on this sector at 2 mm (a known limit of
+    # signed_volume, design note section 8.6)
     assert [f for f in brep.explore_faces(m, r) if m.name(f) == "hub"]
-    L = 2 * (Z2 - Z1) + 2 * math.pi * W
+    rr = 0.002
+    ends = 2 * math.pi * (W + rr * (10 - 3 * math.pi) / (12 - 3 * math.pi)) * (1 - math.pi / 4) * rr ** 2
     taken = volume(m, s) - volume(m, r)
-    assert taken == pytest.approx((1 - math.pi / 4) * 0.002 ** 2 * L, rel=0.2)
+    assert taken == pytest.approx(2 * corner_area(RH, W, rr) * (Z2 - Z1) + ends, rel=0.1)

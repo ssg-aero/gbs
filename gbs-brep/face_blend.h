@@ -978,7 +978,7 @@ namespace gbs::brep
         template <std::floating_point T>
         bool smooth_as_chain(const Model<T> &m, const blend_detail::SolidView<T> &sv, EdgeId e, FaceId g, FaceId h)
         {
-            return smooth_by(m, sv, e, g, h, [](const point<T, 3> &a, const point<T, 3> &b) { return fillet_detail::unit<T>(a) * fillet_detail::unit<T>(b) > T(1) - T(1e-6); });
+            return smooth_by(m, sv, e, g, h, [](const point<T, 3> &a, const point<T, 3> &b) { return fillet_detail::unit<T>(a) * fillet_detail::unit<T>(b) > T(1) - blend_detail::chain_cos_tol<T>; });
         }
 
         /**

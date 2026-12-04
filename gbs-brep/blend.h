@@ -128,6 +128,14 @@ namespace gbs::brep
 {
     namespace blend_detail
     {
+        /**
+         * The tangency of a chain: two directions (the edges at a vertex, `tangent_at`) or two
+         * normals (the faces at a crossing, `crossing_joint`; the faces of a side of
+         * `fillet_faces`) are one where 1 - cos of their angle is within it (about 1.4e-3 rad).
+         */
+        template <std::floating_point T>
+        inline constexpr T chain_cos_tol = T(1e-6);
+
         template <std::floating_point T>
         using Vec = thick_detail::Vec<T>;
         template <std::floating_point T>
@@ -2099,13 +2107,15 @@ namespace gbs::brep
                     const auto uv = sv.pcurve(f, *eb)->value((*x1).second);
                     return fillet_detail::unit<T>(sv.outward(f, *m.face(f).surface, uv));
                 };
-                if (!(outward(b1) * outward(b2) > T(1) - T(1e-6)))
+                if (!(outward(b1) * outward(b2) > T(1) - chain_cos_tol<T>))
                     return;
             }
             catch (const std::exception &)
             {
                 return;
             }
+            // (the crossings x1 and x2 are not compared here: where they are two points of eb, the
+            // balls there apart, `joint` refuses them by its own limit, as balls apart at v)
             e1.t = x1->first;
             e2.t = x2->first;
         }
@@ -3173,7 +3183,7 @@ namespace gbs::brep
                 const auto d = ed.v1 == v ? ed.curve->value(ed.u1, 1) : T(-1) * ed.curve->value(ed.u2, 1);
                 return fillet_detail::unit<T>(d);
             };
-            return out(e1) * out(e2) < -(T(1) - T(1e-6));
+            return out(e1) * out(e2) < -(T(1) - chain_cos_tol<T>);
         }
 
         /// Whether two of the edges at v go on one into the other there (`tangent_at`): a chain

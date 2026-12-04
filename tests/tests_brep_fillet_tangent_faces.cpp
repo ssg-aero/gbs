@@ -283,8 +283,9 @@ TEST(tests_brep_fillet_tangent_faces, trailing_edge_of_a_stator)
         const auto res = fillet(m, s, root, r);
         INFO((res ? std::string("built") : res.error().message));
         REQUIRE(res.has_value());
-        // (read back, the piece alone is 2.3e-5 off in volume, filleted 2.3e-4 at 2 mm: open)
-        expect_whole(m, *res, 1e-3, 1e-3);
+        // (read back, the piece alone is 2.3e-5 off in volume, filleted 2.3e-4 at 2 mm: the same
+        // solid point by point, the volume itself off, a known limit of signed_volume)
+        expect_whole(m, *res, 1e-3, 3e-4);
         CHECK_EQ(names(m, *res), given);
         CHECK_EQ(explore<FaceId>(m, ShapeId{*res}).size(), explore<FaceId>(m, ShapeId{s}).size() + 3u);
         // each blend tangent to its faces; two blends meet at their arc as the faces of the blade
