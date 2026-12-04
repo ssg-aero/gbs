@@ -462,6 +462,9 @@ def test_fillet_full_round_chain_loops():
     assert (len(f1), len(mid), len(f2)) == (4, 1, 4)
     assert f1[0] == inner[0] and set(f1) == set(inner) and set(f2) == set(outer)
     assert brep.check(m, brep.fillet_full_round(m, s, f1, mid, f2)).ok()
+    # a face for a set, as full_round_geometry takes: the same sets, always lists
+    assert brep.full_round_sets(m, s, inner[0], top[0], outer[0]) == (f1, mid, f2)
+    assert brep.full_round_sets(m, s, inner[0], top, [outer[0]]) == (f1, mid, f2)
     # a face of each flank only: refused as a set given in part, the faces to add named
     with pytest.raises(brep.BRepError, match="go on tangentially past the faces given") as err:
         brep.fillet_full_round(m, s, [inner[0]], top, [outer[0]])
@@ -567,6 +570,33 @@ def test_fillet_full_round_rounded_ends():
     rounded = brep.fillet_full_round(m, s, [f1], [bottom], [f2])
     assert brep.check(m, rounded).ok() and len(brep.explore_faces(m, rounded)) == 13
     assert brep.signed_volume(m, m.solid(rounded).outer, 512) == pytest.approx(7.59147310454834, abs=1e-7)
+
+
+def test_fillet_full_round_ends_in_faces():
+    # stage 8, PR 7c: a rib whose flat end is cut in its middle and whose other end is a half
+    # cylinder in two quarters, built as they are, one sphere; the volume of the closed form; the
+    # sets completed from one face of each side; a fillet whose contact ends on a vertex
+    m = brep.Model()
+    h, L, H, q = 0.4, 3.0, 1.0, math.pi / 2
+    z, x = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+    line = lambda a, b: brep.make_edge(m, (*a, 0.0), (*b, 0.0))
+    arc = lambda a, b: brep.make_edge(m, gbs.EllipseCurve(h, h, [[L, 0.0, 0.0], z, x], a, b))
+    loop = [line((0, -h), (1, -h)), line((1, -h), (L, -h)), arc(-q, 0.0), arc(0.0, q), line((L, h), (0, h)), line((0, h), (0, 0)), line((0, 0), (0, -h))]
+    plane = gbs.Plane([[0.0, 0.0, 0.0], z, x], [-5.0, 5.0, -5.0, 5.0])
+    s = brep.explore_solids(m, brep.make_prism(m, brep.make_face(m, plane, brep.make_wire(m, loop)), [0.0, 0.0, H]).shape)[0]
+    on = lambda i, v: [f for f in brep.explore_faces(m, s) if all(abs(m.vertex(w).pnt[i] - v) < 1e-9 for w in brep.explore_vertices(m, f))]
+    f1, top, f2 = on(1, -h), on(2, H), on(1, h)
+    sets = brep.full_round_sets(m, s, f1[:1], top, f2)
+    assert [set(g) for g in sets] == [set(f1), set(top), set(f2)]
+    r = brep.fillet_full_round(m, s, *sets)
+    kinds = [type(m.face(f).surface).__name__ for f in brep.explore_faces(m, r)]
+    assert brep.check(m, r).ok() and len(kinds) == 10 and kinds.count("SphericalSurface") == 1
+    exact = L * (2 * h * (H - h) + math.pi * h * h / 2) + math.pi * h * h / 2 * (H - h) + math.pi * h ** 3 / 3
+    assert brep.signed_volume(m, m.solid(r).outer, 512) == pytest.approx(exact, abs=1e-8)
+    caps = [c for g in brep.full_round_geometry(m, s, f1, top, f2) for c in g.caps]
+    assert len(caps) == 1 and len(caps[0].pieces) == 2
+    cap, (a, b) = caps[0], caps[0].pieces
+    assert cap.face == a.face != b.face and a.arc.bounds()[1] == b.arc.bounds()[0] and max(a.deviation, b.deviation) <= cap.deviation
 
 
 def test_fillet_full_round_rounded_end_refused():

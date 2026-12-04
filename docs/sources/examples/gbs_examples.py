@@ -911,6 +911,24 @@ def _full_round_stadium(m):
     return brep.fillet_full_round(m, s, [f1], [top], [f2]), s, volume
 
 
+def _full_round_ends_in_faces(m):
+    # a rib whose ends are in several faces, kept as they are: a prow of two planes (0.4 long), each
+    # cutting the cylinder, and a half cylinder in two faces, closed by one quarter of a sphere
+    L, r, h, p = 2.0, 0.25, 1.0, 0.4
+    z, x = [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]
+    line = lambda a, b: brep.make_edge(m, (*a, 0.0), (*b, 0.0))
+    arc = lambda a1, a2: brep.make_edge(m, gbs.EllipseCurve(r, r, [[L, 0.0, 0.0], z, x], a1, a2))
+    edges = [line((0.0, -r), (L, -r)), arc(-math.pi / 2, 0.3), arc(0.3, math.pi / 2), line((L, r), (0.0, r)), line((0.0, r), (-p, 0.0)), line((-p, 0.0), (0.0, -r))]
+    plane = gbs.Plane([[0.0, 0.0, 0.0], z, x], [-10.0, 10.0, -10.0, 10.0])
+    s = solid_of(m, brep.make_prism(m, brep.make_face(m, plane, brep.make_wire(m, edges)), [0.0, 0.0, h]))
+    f1 = face_where(m, s, lambda q: abs(q[1] + r) < 1e-12)
+    top = face_where(m, s, lambda q: abs(q[2] - h) < 1e-12)
+    f2 = face_where(m, s, lambda q: abs(q[1] - r) < 1e-12)
+    volume = (L * (2 * r * (h - r) + math.pi * r * r / 2) + math.pi * r * r / 2 * (h - r) + math.pi * r ** 3 / 3
+              + p * ((h - r) * r + math.pi * r * r / 2 - 2 * r * r / 3))
+    return brep.fillet_full_round(m, s, [f1], [top], [f2]), s, volume
+
+
 def blunt_blade(m):
     """A blade with a blunt trailing edge: two cubic B-spline sides from a sharp leading edge,
     the face of the trailing edge ruled between their ends (0.08 thick at the root, 0.044 at the
@@ -1106,6 +1124,10 @@ FILLETS = [
                "no radius given: the ball touches the top and both flanks; a cylinder of radius (w / 2) cos a / (1 - sin a), the top gone"),
     FilletCase("full_round_stadium", "Stadium rib on a plate: its top replaced by a full round fillet, its ends rounded", _full_round_stadium,
                "each end face tangent to both flanks: the fillet ends on the section of its last ball, a quarter of its sphere closes it"),
+    FilletCase("full_round_ends_in_faces", "Rib with a prow and a rounded end in two faces: its top replaced by a full round fillet", _full_round_ends_in_faces,
+               "ends in several faces, kept as they are: each plane of the prow cuts the cylinder, the circle of the last ball is cut between "
+               "the two faces of the rounded end, one quarter of a sphere closes it",
+               camera=[(-4.0, -5.0, 4.0), (0.8, 0.0, 0.5), (0.0, 0.0, 1.0)]),
     FilletCase("full_round_blade", "Blade with a blunt trailing edge: a full round fillet between its sides", _full_round_blade,
                "the face of the trailing edge replaced by the fillet tangent to it and to both B-spline sides, its radius following the thickness",
                camera=[(2.6, -1.5, 1.9), (0.9, 0.05, 0.75), (0.0, 0.0, 1.0)]),

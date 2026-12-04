@@ -116,11 +116,16 @@ def wide_end(rho, length=2.0, w=0.5):
     return lambda m, z: ([brep.make_edge(m, gbs.EllipseCurve(rho, rho, [[length - d, 0.0, z], Z_AXIS, X_AXIS], -a, a))], length)
 
 
-def split_end(length=2.0, w=0.5, at=0.3):
-    """The far end of a stadium as a half circle split by a vertex at the angle `at`."""
+def ends_in_faces(m, length=2.0, w=0.5, h=1.0, at=0.3, prow=0.4):
+    """A rib standing alone, its far end a half cylinder in two faces (split at the angle `at`), its
+    near end a prow of two planes `prow` long. Returns the solid, a flank, the top and the other
+    flank."""
     r = w / 2
-    arc = lambda m, z, a1, a2: brep.make_edge(m, gbs.EllipseCurve(r, r, [[length, 0.0, z], Z_AXIS, X_AXIS], a1, a2))
-    return lambda m, z: ([arc(m, z, -math.pi / 2, at), arc(m, z, at, math.pi / 2)], length)
+    arc = lambda a1, a2: brep.make_edge(m, gbs.EllipseCurve(r, r, [[length, 0.0, 0.0], Z_AXIS, X_AXIS], a1, a2))
+    line = lambda p, q: brep.make_edge(m, [*p, 0.0], [*q, 0.0])
+    s = extrude(m, [line((0.0, -r), (length, -r)), arc(-math.pi / 2, at), arc(at, math.pi / 2), line((length, r), (0.0, r)),
+                    line((0.0, r), (-prow, 0.0)), line((-prow, 0.0), (0.0, -r))], 0.0, h)
+    return (s, *flanks_and(m, s, w, h))
 
 
 def one_sided_end(rho=0.4, length=2.0, w=0.5):
@@ -547,19 +552,99 @@ def chapter():
     # [/nearly_tangent]
 
     # [split_end]
-    sp, sp1, sp_top, sp2 = lone_rib(m, split_end())  # the far end in two faces
-    try:
-        brep.fillet_full_round(m, sp, [sp1], [sp_top], [sp2])
-    except brep.BRepError as error:
-        print(error)   # ... a rounded end of several faces (not handled): unify them first
-        #                (unify_faces); the faces that lie on one surface then make one face, a
-        #                rounded end if it is tangent to both sides
-    brep.unify_faces(m, m.shell(m.solid(sp).outer).faces)    # in place, on the solid
-    sp1, sp_top, sp2 = flanks_and(m, sp, 0.5, 1.0)           # (the faces, found again)
-    unified = brep.fillet_full_round(m, sp, [sp1], [sp_top], [sp2])
-    print(faces(m, sp), faces(m, unified))
-    # 6 8
+    sp, sp1, sp_top, sp2 = ends_in_faces(m)          # a prow, and a half cylinder in two faces
+    split = brep.fillet_full_round(m, sp, [sp1], [sp_top], [sp2])
+    print(brep.check(m, split).ok(), faces(m, sp), faces(m, split), surfaces(m, split).count("SphericalSurface"))
+    # True 8 9 1: the faces of the ends kept, the fillet in the place of the top, one sphere
+    cap, = brep.full_round_geometry(m, sp, sp1, sp_top, sp2).caps
+    print(len(cap.pieces), cap.pieces[0].arc.bounds()[1] == cap.pieces[1].arc.bounds()[0])
+    # 2 True: the circle of the last ball, cut where it passes from a face to the other
     # [/split_end]
+
+    # [rib_ends]
+    # a rib 3 long, 0.8 wide and 1 high: a flat end at x = 0, at x = 3 a half cylinder in two quarters
+    w, L3 = 0.8, 3.0
+    pt = lambda x, y: [x, y, 0.0]
+    quarter = lambda a1, a2: brep.make_edge(m, gbs.EllipseCurve(w / 2, w / 2, [pt(L3, 0.0), Z_AXIS, X_AXIS], a1, a2))
+    outline = [brep.make_edge(m, pt(0.0, -w / 2), pt(L3, -w / 2)), quarter(-math.pi / 2, 0.0), quarter(0.0, math.pi / 2),
+               brep.make_edge(m, pt(L3, w / 2), pt(0.0, w / 2)), brep.make_edge(m, pt(0.0, w / 2), pt(0.0, -w / 2))]
+    plane = gbs.Plane([pt(0.0, 0.0), Z_AXIS, X_AXIS], [-10.0, 10.0, -10.0, 10.0])
+    sketch = brep.make_face(m, plane, brep.make_wire(m, outline))
+    re_, = brep.explore_solids(m, brep.make_prism(m, sketch, [0.0, 0.0, 1.0]).shape)
+    re1, re_top, re2 = flanks_and(m, re_, w, 1.0)   # the flank y < 0, the top, the flank y > 0
+    sets = brep.full_round_sets(m, re_, [re1], [re_top], [re2])   # lists, even of one face
+    print([len(s_) for s_ in sets])
+    # [1, 1, 1]: nothing to add, the quarters of the end are not part of a set
+    rib_ends = brep.fillet_full_round(m, re_, *sets)
+    print(brep.check(m, rib_ends).ok(), faces(m, re_), faces(m, rib_ends), surfaces(m, rib_ends).count("SphericalSurface"))
+    # True 7 8 1: the top replaced by the fillet, one sphere closing it over both quarters
+    re_cap, = brep.full_round_geometry(m, re_, *sets)[0].caps
+    print(len(re_cap.pieces), re_cap.pieces[0].face == re_cap.face, round(re_cap.sphere.radius(), 12))
+    # 2 True 0.4: the circle of the last ball cut where it crosses the edge between the quarters
+    # [/rib_ends]
+
+    # [other_ends]
+    def rib_ending(near, far=outline[1:3]):
+        """The rib above, its near end at x = 0 drawn by the points `near` from (0, w/2) to (0, -w/2),
+        its far end the edges `far` (the two quarters by default)."""
+        pts = [(0.0, w / 2)] + near + [(0.0, -w / 2)]
+        ends = [brep.make_edge(m, pt(*a), pt(*b)) for a, b in zip(pts, pts[1:])]
+        sk = brep.make_face(m, plane, brep.make_wire(m, [outline[0], *far, outline[3]] + ends))
+        s_, = brep.explore_solids(m, brep.make_prism(m, sk, [0.0, 0.0, 1.0]).shape)
+        return (s_, *flanks_and(m, s_, w, 1.0))
+    others = {}
+    for name, near in [("flat in two", [(0.0, 0.0)]), ("chamfered", [(-0.15, 0.25), (-0.15, -0.25)]),
+                       ("prow off centre", [(-0.5, 0.1)])]:
+        s_, o1, o_top, o2 = rib_ending(near)
+        others[name] = (s_, brep.fillet_full_round(m, s_, *brep.full_round_sets(m, s_, [o1], [o_top], [o2])))
+        print(name, faces(m, s_), faces(m, others[name][1]))
+    # flat in two 8 9; chamfered 9 10; prow off centre 8 9: one face more, the fillet; the
+    # faces of the near end cut it each in turn, the far end closed by the sphere
+    # [/other_ends]
+
+    # [end_vertex]
+    # both ends flat, the near one in two faces split at y = 0
+    sv, v1, v_top, v2 = rib_ending([(0.0, 0.0)], [brep.make_edge(m, pt(L3, -w / 2), pt(L3, w / 2))])
+    edge1 = [e for e in brep.explore_edges(m, v_top) if e in brep.explore_edges(m, v1)]   # the top and the flank y < 0
+    landed = brep.fillet(m, sv, edge1, w / 2)            # its contact on the top lands at y = 0
+    print(brep.check(m, landed).ok(), faces(m, sv), faces(m, landed))
+    # True 7 8: the contact ends on the vertex between the two faces of the end
+    try:
+        brep.fillet(m, sv, edge1, w / 2 + 0.01)
+    except brep.BRepError as error:
+        print(error.reason)   # RefusalReason.too_large: wider than the face at the end of the edge
+    edge2 = [e for e in brep.explore_edges(m, v_top) if e in brep.explore_edges(m, v2)]
+    try:
+        brep.fillet(m, sv, edge1 + edge2, w / 2)         # both contacts on the same vertex
+    except brep.BRepError as error:
+        print(error)   # ... a contact meets the face at an end of its edge at a vertex of it
+        #                (blends meeting there, as a full round: not handled)
+    print(brep.check(m, brep.fillet_full_round(m, sv, [v1], [v_top], [v2])).ok())
+    # True: the full round is the fillet of both edges at w/2
+    # [/end_vertex]
+
+    # [rounded_corners]
+    rc = 0.1                                             # a flat end whose upright edges are rounded
+    corner_arc = lambda c, a1, a2: brep.make_edge(m, gbs.EllipseCurve(rc, rc, [pt(*c), Z_AXIS, X_AXIS], a1, a2))
+    rounded_outline = [brep.make_edge(m, pt(rc, -w / 2), pt(L3, -w / 2)), quarter(-math.pi / 2, 0.0), quarter(0.0, math.pi / 2),
+                       brep.make_edge(m, pt(L3, w / 2), pt(rc, w / 2)), corner_arc((rc, w / 2 - rc), math.pi / 2, math.pi),
+                       brep.make_edge(m, pt(0.0, w / 2 - rc), pt(0.0, -w / 2 + rc)),
+                       corner_arc((rc, -w / 2 + rc), math.pi, 1.5 * math.pi)]
+    rcs, = brep.explore_solids(m, brep.make_prism(m, brep.make_face(m, plane, brep.make_wire(m, rounded_outline)),
+                                                  [0.0, 0.0, 1.0]).shape)
+    rc1, rc_top, rc2 = flanks_and(m, rcs, w, 1.0)
+    try:
+        brep.fillet_full_round(m, rcs, *brep.full_round_sets(m, rcs, [rc1], [rc_top], [rc2]))
+    except brep.BRepError as error:
+        print(error)   # ... a flat end with its edges rounded, say): fillet the edges of the middle
+        #                with the sides instead, with every edge joined tangentially to them (a
+        #                chain of tangent edges is filleted whole: ...), at a radius under half its
+        #                width, and under the radii of curvature of the faces of the end
+    loop = brep.explore_edges(m, rc_top)                 # the whole edge of the top: one tangent chain
+    rounded_top = brep.fillet(m, rcs, loop, 0.09)        # under rc = 0.1
+    print(brep.check(m, rounded_top).ok())
+    # True
+    # [/rounded_corners]
 
     # [one_side]
     os_, os1, os_top, os2 = lone_rib(m, one_sided_end())  # tangent to the flank y < 0 only
@@ -582,8 +667,8 @@ def chapter():
                 shaft_faces=(low_wall, groove_floor, high_wall), shaft=shaft, cr=cr, cr_faces=(inside, cr_top, outside),
                 curved=curved, kinked=(kr, k1, kt, k2),
                 st=st, st_faces=(st1, st_top, st2), stadium=stadium, kw=kw, kw_faces=(wall1, kw_bottom, wall2), key=key,
-                nt=nt, nt_faces=(nt1, nt_top, nt2), nearly=nearly, sp=sp, unified=unified, one_side=(os_, os1, os_top, os2),
-                edges=edges)
+                nt=nt, nt_faces=(nt1, nt_top, nt2), nearly=nearly, sp=sp, split=split, one_side=(os_, os1, os_top, os2),
+                edges=edges, rib_ends=(re_, rib_ends, re_cap), others=others, landed=landed, rounded_top=rounded_top)
 
 
 def corner(r, a=0.0):
@@ -817,12 +902,31 @@ def verify():
     assert abs(float(advice.group(2)) / 3.53553e-06 - 1.0) < 0.01 and count() == before, message
     assert brep.check(m, r["nearly"]).ok() and faces(m, r["nearly"]) == 8
     assert surfaces(m, r["nearly"]).count("SphericalSurface") == 2
-    # the end in two faces: refused, unify_faces advised; unified, built
-    sp = lone_rib(m, split_end())
-    code, message = refusal(brep.fillet_full_round, m, sp[0], [sp[1]], [sp[2]], [sp[3]])
-    assert code == brep.BuildErrc.non_generic_configuration and "unify them first (unify_faces)" in message, message
-    assert faces(m, r["sp"]) == 6 and brep.check(m, r["unified"]).ok() and faces(m, r["unified"]) == 8
-    assert abs(volume(m, r["unified"]) - (stadium_volume(L, w, 1.0) - rounded_off(L, r_))) < 1e-8
+    # the ends in two faces each, built as they are: the closed form (a cylinder under a prow, a
+    # quarter of a sphere at the half cylinder)
+    prow = 0.4
+    expected = (L * (w * (1.0 - r_) + math.pi * r_ * r_ / 2) + math.pi * r_ * r_ / 2 * (1.0 - r_) + math.pi * r_ ** 3 / 3
+                + prow * ((1.0 - r_) * r_ + math.pi * r_ * r_ / 2 - 2.0 * r_ * r_ / 3))
+    assert faces(m, r["sp"]) == 8 and brep.check(m, r["split"]).ok() and faces(m, r["split"]) == 9
+    assert abs(volume(m, r["split"]) - expected) < 1e-8
+    # the rib of 3 x 0.8 x 1, flat at one end, a half cylinder in two quarters at the other: the
+    # sets as given, 8 faces, one sphere over both quarters, the closed form of the volume
+    re_, rib_ends, cap = r["rib_ends"]
+    assert faces(m, re_) == 7 and faces(m, rib_ends) == 8 and brep.check(m, rib_ends).ok()
+    assert surfaces(m, rib_ends).count("SphericalSurface") == 1 and len(cap.pieces) == 2
+    assert cap.pieces[0].face == cap.face and cap.pieces[0].face != cap.pieces[1].face
+    assert cap.pieces[0].arc.bounds()[1] == cap.pieces[1].arc.bounds()[0] and max(p.deviation for p in cap.pieces) < 1e-9
+    r4 = 0.4
+    assert abs(volume(m, rib_ends) - (3.0 * 0.8 + math.pi * r4 * r4 / 2 - 2.0 * 3.0 * corner(r4) - math.pi * r4 ** 3 / 6)) < 1e-8
+    # the other ends in several faces: one face more, the volume that of the flat end in one face
+    # less what the faces of the near end add
+    for name, (s_, f) in r["others"].items():
+        assert brep.check(m, f).ok() and faces(m, f) == faces(m, s_) + 1, name
+        assert surfaces(m, f).count("SphericalSurface") == 1, name
+    assert abs(volume(m, r["others"]["flat in two"][1]) - volume(m, rib_ends)) < 1e-8
+    # a fillet of an edge whose contact lands on the vertex of the end: one face more, its volume
+    assert brep.check(m, r["landed"]).ok() and abs(volume(m, r["landed"]) - (2.4 - 3.0 * corner(r4))) < 1e-8
+    assert brep.check(m, r["rounded_top"]).ok()
     # tangent to one side only: refused, the edges of the top advised and built
     os_, a1, t, a2 = r["one_side"]
     code, message = refusal(brep.fillet_full_round, m, os_, [a1], [t], [a2])
@@ -904,6 +1008,26 @@ def render(out=None):
     # rounded ends: the stadium rib on its plate and the keyway, before and after
     pair("fr_stadium.png", r["st"], r["stadium"], (0.0, -2.6, 0.0), [(-5.5, -9.0, 7.0), (1.0, -1.3, 0.6), (0.0, 0.0, 1.0)], 1.15)
     pair("fr_keyway.png", r["kw"], r["key"], (0.0, -2.6, 0.0), [(-5.5, -9.0, 8.0), (1.0, -1.3, 0.5), (0.0, 0.0, 1.0)], 1.2)
+    # ends in several faces: the prow (green) and the half cylinder in two faces (orange), the fillet blue,
+    # the sphere red
+    p = rd.plotter()
+    for k, s in enumerate((r["sp"], r["split"])):
+        for f in brep.explore_faces(m, s):
+            q = [m.vertex(v).pnt for v in brep.explore_vertices(m, f)]
+            kind, flat = type(m.face(f).surface).__name__, all(abs(x[2] - q[0][2]) < 1e-9 for x in q)
+            color = "#d9d9d9"
+            if kind == "SphericalSurface":
+                color = "#d62728"
+            elif kind == "CylindricalSurface":
+                color = rd.PALETTE[1] if any(x[2] < 1e-9 for x in q) else rd.PALETTE[0]
+            elif not flat and any(x[0] < -0.1 for x in q):
+                color = rd.PALETTE[2]
+            move = brep.Placement.frame([0.0, -1.6 * k, 0.0], [1, 0, 0], [0, 1, 0], [0, 0, 1])
+            rd.add_shape(p, m, brep.copy_shape(m, f, move), color=color, options=fine)
+    p.camera_position = [(-4.5, -6.5, 5.0), (0.8, -0.8, 0.5), (0.0, 0.0, 1.0)]
+    p.reset_camera()
+    p.camera.zoom(1.25)
+    rd.save(p, out / "fr_ends_in_faces.png")
     # a close look at the end x = 2 of the rib: the face of the sphere (orange) between the
     # section of the last ball, at the end of the fillet (blue), and the circle where it touches
     # the end face (red, `caps[1].arc`), the end face cut along it (green)

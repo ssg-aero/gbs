@@ -73,6 +73,15 @@
  * circle closes it (`EdgeBlend::caps`, `BlendCap`; a cap end, `blend_detail::cap_end`), E is cut
  * along the circle (the part above goes with M) and its edges with the sides where the contacts end.
  *
+ * **Ends in several faces** (PR 7c). A rounded end drawn in several faces (a half cylinder in two
+ * quarters, a half cone in strips: `round_run`) is one rounded end: the circle of the last ball is
+ * cut where it crosses the edges between its faces, checked on each, one sphere closes it
+ * (`BlendCap::pieces`). Another end in several faces, none tangent to a side (a flat end cut in
+ * faces, a chamfered end, a prow), cuts the fillet by each in turn (`blend_detail::free_end_ring`),
+ * the fillet continued as far as the end goes; the edge between two faces that touches the ball
+ * where it starts, on M (an end symmetric about the middle), is kept whole. The faces of the end are
+ * kept as they are.
+ *
  * **One face on both sides** (F1 = F2: a blade of one patch lofted from open sections, a U swept
  * from one curve): the face meets M along two edges, the guide the first. On the copy it is split
  * along the isoparametric line halfway between them (`split_between`: both edges isoparametric
@@ -98,16 +107,16 @@
  * (`reduce`): the breaks of the three sets need not fall at the same places along the guide. The
  * blends of the pieces, a chain of tangent edges, join at their vertices; the fillets of pieces
  * next to each other on one primitive are merged (`merge_primitives`). Free ends and rounded ends
- * at the ends of the chain as for one face. Refused, not handled yet (PR 7b): a chain round a
- * loop, an end of several faces, the same face on both sides with sets.
+ * at the ends of the chain as for one face. Refused, not handled yet: the same face on both sides
+ * with sets.
  *
  * Refused (`InvalidId`): a face dead or not of the solid, a face both a side and the middle, a
  * middle face that has no edge with a side (or not two with a face on both sides), the faces of a
  * side not joined tangentially. Refused (`InvalidBounds`): a section other than the arc of circle,
  * setbacks, tolerances not positive. Refused (`NonGeneric`): a set stopping inside a tangent chain
  * (the faces to add named), a middle whose faces are not joined tangentially (a ridge), a middle face with holes, meeting a
- * side along several edges, narrowing to a point, with several faces at an end (a rounded end of
- * several faces: unify them first, `unify_faces`), or ending on a face tangent to one side only,
+ * side along several edges, narrowing to a point, with several faces at an end, some tangent to a
+ * side, that are not one rounded end (a flat end with its edges rounded), or ending on a face tangent to one side only,
  * all not handled; a rounded end not coaxial with the last ball, that it does not touch along a
  * circle, or whose circle leaves it (each advising to fillet the edges of M instead); a loop
  * that does not close, an edge of M closed and the other not, a guide that kinks (its tangent
@@ -167,7 +176,8 @@ namespace gbs::brep
             /// a rounded end at the end v1 of the guide, at its end v2 (PR 6): the end face there
             /// tangent to both sides, the full round closed by the sphere of its last ball
             std::array<bool, 2> cap{};
-            std::array<FaceId, 2> end_face;             ///< the end face at each end (none: a loop)
+            std::array<FaceId, 2> end_face;             ///< the end face at each end (none: a loop), the first from the guide of several
+            std::array<std::vector<FaceId>, 2> end_faces; ///< the faces at each end in turn, from the guide to the other edge of M (PR 7c; none: a loop)
             /// an end face nearly tangent to both sides, beyond `angular_tol` (`nearly_tangent`):
             /// the larger sine, named if its free end is refused; zero otherwise
             std::array<T, 2> near{};
@@ -255,7 +265,11 @@ namespace gbs::brep
         }
 
         /// What a refusal of a full round on sets of faces that is not handled says to do instead (PR 7).
-        inline constexpr const char *fillet_edges_instead = "fillet the edges of the middle with the sides instead, at a radius under half its width";
+        /// (the edges joined tangentially to those of the middle with the sides go with them: a
+        /// chain of tangent edges is filleted whole, finishing pass of PR 7c)
+        inline constexpr const char *fillet_edges_instead = "fillet the edges of the middle with the sides instead, with every edge joined tangentially to them "
+                                                            "(a chain of tangent edges is filleted whole: all the edges of the middle face where they "
+                                                            "join smoothly), at a radius under half its width";
 
         /// What a nearly tangent end face would need to be a rounded end (`cap_of` measuring only): the largest gap and turn, the radius of the ball.
         template <std::floating_point T>
@@ -265,9 +279,108 @@ namespace gbs::brep
         };
 
         /**
+         * The outward normal of the face f at the point of its edge e at t, by the pcurve of e on f
+         * (not by a projection: on a face some tol to a thousand tol wide it may stop short of the
+         * foot); none where the edge has no pcurve there.
+         */
+        template <std::floating_point T>
+        auto normal_on(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId f, EdgeId e, T t) -> std::optional<point<T, 3>>
+        {
+            try
+            {
+                const auto pc = sv.pcurve(f, e);
+                if (!pc)
+                    return std::nullopt;
+                return sv.outward(f, *m.face(f).surface, pc->value(t));
+            }
+            catch (const std::exception &)
+            {
+                return std::nullopt;
+            }
+        }
+
+        /// The same at the vertex v of e.
+        template <std::floating_point T>
+        auto normal_on(const Model<T> &m, const blend_detail::SolidView<T> &sv, FaceId f, EdgeId e, VertexId v) -> std::optional<point<T, 3>>
+        {
+            return normal_on(m, sv, f, e, m.edge(e).v1 == v ? m.edge(e).u1 : m.edge(e).u2);
+        }
+
+        /// Whether two normals are one within `angular_tol` (as `tangent_at`); false where one is missing.
+        template <std::floating_point T>
+        bool same_normal(const std::optional<point<T, 3>> &a, const std::optional<point<T, 3>> &b, T angular_tol)
+        {
+            return a && b && *a * *b > T(0) && norm(cross(*a, *b)) <= angular_tol;
+        }
+
+        /// An edge of the middle and the face next to it there, out of the middle.
+        struct RimEdge
+        {
+            EdgeId edge;
+            FaceId face;
+            VertexId v1, v2; ///< in turn along the rim
+        };
+
+        /**
+         * Whether the faces along the run of edges of the middle (in turn) are one rounded end
+         * drawn in several faces (PR 7c of stage 8: a half cylinder in two quarters, in strips,
+         * a half cone): each joined tangentially to the next (within `angular_tol`), their normals
+         * at the edges of the middle toward one axis, through the middle of the ends of the run,
+         * within `nearly_tangent` (a cylinder or a cone, whatever the slope of the middle; not a
+         * flat end with its edges rounded, nor the sides with their end). That the last ball
+         * touches each face along one circle is checked by `cap_of`.
+         */
+        template <std::floating_point T>
+        bool round_run(const Model<T> &m, const blend_detail::SolidView<T> &sv, std::span<const RimEdge> run, T tol, T angular_tol)
+        {
+            using fillet_detail::unit;
+            std::set<FaceId> seen{run.front().face};
+            for (std::size_t i = 0; i + 1 < run.size(); ++i)
+            {
+                const FaceId a = run[i].face, b = run[i + 1].face;
+                if (a == b)
+                    continue;
+                if (!seen.insert(b).second || !same_normal(normal_on(m, sv, a, run[i].edge, run[i].v2), normal_on(m, sv, b, run[i + 1].edge, run[i].v2), angular_tol))
+                    return false;
+            }
+            const auto A = m.vertex(run.front().v1).pnt, B = m.vertex(run.back().v2).pnt;
+            const point<T, 3> c = (A + B) / T(2);
+            const T r = norm(A - B) / T(2);
+            const auto na = normal_on(m, sv, run.front().face, run.front().edge, run.front().v1), nb = normal_on(m, sv, run.back().face, run.back().edge, run.back().v2);
+            if (!na || !nb || !(r > tol))
+                return false;
+            std::vector<std::array<point<T, 3>, 2>> at;
+            for (const auto &x : run)
+            {
+                const auto &e = m.edge(x.edge);
+                for (const T s : {T(0.25), T(0.5), T(0.75)})
+                {
+                    const T t = e.u1 + s * (e.u2 - e.u1);
+                    const auto p = e.curve->value(t);
+                    const auto n = normal_on(m, sv, x.face, x.edge, t);
+                    if (!n)
+                        return false;
+                    at.push_back({p, *n});
+                }
+            }
+            // the axis: across the differences of the normals (they make one angle with it)
+            point<T, 3> axis{};
+            for (const auto &[p, n] : at)
+                if (const auto x = cross(*nb - *na, n - *na); norm(x) > norm(axis))
+                    axis = x;
+            if (!(norm(axis) > T(0.5)))
+                return false;
+            axis = unit(axis);
+            return std::ranges::all_of(at, [&](const auto &x) {
+                const auto b = cross(x[1], axis);
+                return norm(b) > T(0) && std::abs((x[0] - c) * unit(b)) <= nearly_tangent<T> * r;
+            });
+        }
+
+        /**
          * The faces at the ends of the middle face of the setup q (its runs `q.ends` known): an end
          * face each, whether it is a rounded end (`cap`) or nearly one (`near`); refused where an
-         * end is a point, several faces, or a face tangent to one side only (file header). `mid`:
+         * end is a point, several faces tangent to a side that are not one rounded end, or a face tangent to one side only (file header). `mid`:
          * the other faces of the middle (a chain of guides, PR 7), not end faces; `only`: one end
          * (0 or 1), both otherwise.
          */
@@ -303,7 +416,34 @@ namespace gbs::brep
                 // (one end face met along several edges: an arc of the top split by a vertex, a
                 // rounded end unified from two faces; one end all the same)
                 const bool one_face = std::ranges::all_of(run, [&](EdgeId e) { return end_of(e).valid() && end_of(e) == end_of(run.front()); });
-                if (run.size() != 1 && !one_face)
+                // the faces in turn from the guide, as the vertices of its run
+                std::vector<RimEdge> rim;
+                {
+                    std::vector<EdgeId> left(run.begin(), run.end());
+                    const auto &ge = m.edge(q.guide[0]);
+                    VertexId v = kr == 0 ? ge.v1 : ge.v2;
+                    while (!left.empty())
+                    {
+                        const auto it = std::ranges::find_if(left, [&](EdgeId e) { return m.edge(e).v1 == v || m.edge(e).v2 == v; });
+                        if (it == left.end())
+                            break;
+                        const VertexId w = m.edge(*it).v1 == v ? m.edge(*it).v2 : m.edge(*it).v1;
+                        rim.push_back(RimEdge{*it, end_of(*it), v, w});
+                        v = w;
+                        left.erase(it);
+                    }
+                    q.end_faces[kr].clear();
+                    for (const auto &x : rim)
+                        if (x.face.valid() && (q.end_faces[kr].empty() || q.end_faces[kr].back() != x.face))
+                            q.end_faces[kr].push_back(x.face);
+                }
+                const bool in_turn = rim.size() == run.size() && std::ranges::all_of(rim, [](const RimEdge &x) { return x.face.valid(); });
+                // (a rounded end in several faces, PR 7c: the faces at its ends tangent to the sides, one round)
+                q.cap[kr] = !one_face && in_turn &&
+                            same_normal(normal_on(m, sv, rim.front().face, rim.front().edge, rim.front().v1), normal_on(m, sv, q.f[0], q.guide[0], rim.front().v1), o.angular_tol) &&
+                            same_normal(normal_on(m, sv, rim.back().face, rim.back().edge, rim.back().v2), normal_on(m, sv, q.f[2], q.guide[1], rim.back().v2), o.angular_tol) &&
+                            round_run(m, sv, std::span<const RimEdge>{rim}, o.tol, o.angular_tol);
+                if (run.size() != 1 && !one_face && !q.cap[kr])
                 {
                     // a rounded end in several faces (a half cylinder in two quarters, an import):
                     // the first face of the run tangent to a side, or the last to the other
@@ -351,9 +491,9 @@ namespace gbs::brep
                         const bool all = ends.size() == 1 && !others.contains(*ends.begin());
                         if (all)
                             blend_detail::refuse<T>(op,
-                                                    "a rounded end of several faces (not handled): unify them first (unify_faces); the faces that lie on "
-                                                    "one surface then make one face, a rounded end if it is tangent to both sides (new faces: find them on "
-                                                    "the solid)",
+                                                    std::string("several faces at an end of the middle face, tangent to a side, that lie on one surface but are not "
+                                                                "one rounded end (tangent to one side only, or off tangent to the other): ") +
+                                                        fillet_edges_instead,
                                                     std::move(faces));
                         // (what the merges say of the end, each said only where it holds: a face
                         // at the end merged with a side, a side given in part up to the end or a
@@ -393,23 +533,14 @@ namespace gbs::brep
                                                             faces.size() - 1, what, fillet_edges_instead),
                                                 std::move(faces));
                     }
-                    // (not a rounded end: a flat end cut in faces, an end of two surfaces joined
-                    // smoothly, a prow; the faces named, unify_faces advised where it merges them,
-                    // tried on a copy, the fillet of the edges otherwise, PR 7b)
-                    detail::stop_point(o.stop, op);
-                    bool merges = false;
-                    {
-                        Model<T> trial = m;
-                        auto uses = trial.shell(sv.shells.front()).faces;
-                        if (unify_faces(trial, uses, o.tol).faces_merged > 0)
-                            merges = std::ranges::any_of(faces, [&](ShapeId x) { return std::get<FaceId>(x) != q.f[1] && !trial.alive(std::get<FaceId>(x)); });
-                    }
-                    blend_detail::refuse<T>(op,
-                                            std::format("several faces at an end of the middle face ({} faces, not a rounded end: not handled): {}", faces.size() - 1,
-                                                        merges ? "merge them first (unify_faces on the faces of the solid), then give the faces merged (new faces: find them "
-                                                                 "on the solid)"
-                                                               : fillet_edges_instead),
-                                            std::move(faces));
+                    // (not a rounded end: a flat end cut in faces, a chamfered end, a prow: a free
+                    // end cut by each in turn, `free_end_ring`, PR 7c; in the way of an end whose
+                    // edges with the middle do not follow on)
+                    if (!in_turn)
+                        blend_detail::refuse<T>(op,
+                                                std::format("several faces at an end of the middle face ({} faces, not a rounded end: not handled): {}", faces.size() - 1,
+                                                            fillet_edges_instead),
+                                                std::move(faces));
                 }
             }
             // an end face tangent to both sides where they meet it at the end of M: a rounded end
@@ -423,6 +554,11 @@ namespace gbs::brep
                 q.end_face[k] = end;
                 if (!end.valid())
                     continue;
+                if (q.end_faces[k].size() > 1)
+                {
+                    q.end_face[k] = q.end_faces[k].front();
+                    continue;
+                }
                 // (the sine on each side: the smallest over the edges of the end)
                 std::array<T, 2> sine{T(1), T(1)};
                 for (auto e : q.ends[k])
@@ -542,6 +678,144 @@ namespace gbs::brep
         }
 
         /**
+         * The faces of the rounded ends in several faces across the middle (the faces mid): runs of
+         * edges along the middle, two faces or more in turn, that are one round (`round_run`), read
+         * as a rounded end of one face is (`rounded_end_across`): tangent at their ends A and B to
+         * the faces next to them there, the middle between A and B, their normals at A and B
+         * opposite once their component along the normal of the middle is taken off. And an end
+         * between the sides: from it along the rim of the middle, through faces joined tangentially,
+         * one way reaches a face of `faces1` first, the other a face of `faces2` (not a bend of one
+         * side whose centre falls in the middle: both ways reach the same side, or stop at a sharp
+         * edge; review of 770735f), no rounded end of one face on the way; of several on one way
+         * between the same two faces given, the narrowest.
+         */
+        template <std::floating_point T>
+        auto rounded_ends_in_pieces(const Model<T> &m, const blend_detail::SolidView<T> &sv, const std::array<std::set<FaceId>, 3> &sets, T tol, T angular_tol)
+            -> std::set<FaceId>
+        {
+            const auto &mid = sets[1];
+            struct Candidate
+            {
+                std::set<FaceId> faces;
+                T chord{};
+                std::array<EdgeId, 2> reached; ///< the rim edges of the faces given reached each way
+            };
+            std::vector<Candidate> found;
+            std::vector<RimEdge> rim;
+            for (auto g : mid)
+                for (auto w : m.face(g).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        if (const auto &e = m.edge(ce.edge); !e.degenerate)
+                            if (const auto us = sv.users(ce.edge); us.size() == 2 && mid.contains(us[0]) != mid.contains(us[1]))
+                            {
+                                const bool fwd = ce.orient == Orientation::Forward;
+                                rim.push_back(RimEdge{ce.edge, mid.contains(us[0]) ? us[1] : us[0], fwd ? e.v1 : e.v2, fwd ? e.v2 : e.v1});
+                            }
+            // (one way round: where the uses of two faces of the middle run apart, the runs stop there)
+            auto next = [&](const RimEdge &x) -> const RimEdge * {
+                const RimEdge *n = nullptr;
+                for (const auto &y : rim)
+                    if (y.v1 == x.v2 && y.edge != x.edge)
+                    {
+                        if (n)
+                            return nullptr;
+                        n = &y;
+                    }
+                return n;
+            };
+            for (const auto &first : rim)
+            {
+                std::vector<RimEdge> run{first};
+                std::set<FaceId> faces{first.face};
+                const auto na = normal_on(m, sv, first.face, first.edge, first.v1);
+                if (!na)
+                    continue;
+                while (run.size() < rim.size())
+                {
+                    const auto *n = next(run.back());
+                    if (!n || n->edge == first.edge || !same_normal(normal_on(m, sv, run.back().face, run.back().edge, n->v1), normal_on(m, sv, n->face, n->edge, n->v1), angular_tol))
+                        break;
+                    run.push_back(*n);
+                    faces.insert(n->face);
+                    const auto B = m.vertex(n->v2).pnt, A = m.vertex(first.v1).pnt;
+                    const auto nb = normal_on(m, sv, n->face, n->edge, n->v2);
+                    if (!nb)
+                        break;
+                    if (faces.size() < 2)
+                        continue;
+                    const point<T, 3> c = (A + B) / T(2);
+                    for (auto g : mid)
+                        try
+                        {
+                            const auto &sg = *m.face(g).surface;
+                            const auto y = extrema_surf_pnt(sg, c, tol / T(100), std::array<std::size_t, 2>{10, 10});
+                            const auto per = fillet_detail::periods_of(sg, tol);
+                            if (classify(m, g, fillet_detail::into_face(per, classify_detail::face_uv_box(m, g), point<T, 2>{y[0], y[1]}), tol) == Location::Out)
+                                continue;
+                            const auto nm = sv.outward(g, sg, point<T, 2>{y[0], y[1]});
+                            const point<T, 3> pa = *na - (*na * nm) * nm, pb = *nb - (*nb * nm) * nm;
+                            const T la = norm(pa), lb = norm(pb);
+                            if (!(la > T(0.5)) || !(lb > T(0.5)) || !(pa * pb < T(0)) || !(norm(cross(pa / la, pb / lb)) <= nearly_tangent<T>))
+                                break;
+                            // tangent to the faces before and after, across the edges of the rim there
+                            const auto before = std::ranges::find(rim, first.v1, &RimEdge::v2);
+                            const auto *after = next(*n);
+                            if (before == rim.end() || !after || faces.contains(before->face) || faces.contains(after->face) ||
+                                !same_normal(normal_on(m, sv, before->face, before->edge, first.v1), na, angular_tol) || !same_normal(nb, normal_on(m, sv, after->face, after->edge, n->v2), angular_tol) ||
+                                !round_run(m, sv, std::span<const RimEdge>{run}, tol, angular_tol))
+                                break;
+                            found.push_back(Candidate{faces, norm(B - A), {}});
+                            // (each way along the rim, through faces joined tangentially: the set of
+                            // the first face given met, none at a sharp edge or a rounded end of one face)
+                            auto walk = [&](bool forward) -> std::pair<int, EdgeId> {
+                                const RimEdge *x = forward ? next(*n) : &*before;
+                                const RimEdge *from = forward ? n : &first;
+                                for (std::size_t steps = 0; x && steps < rim.size(); ++steps)
+                                {
+                                    const VertexId at = forward ? x->v1 : x->v2;
+                                    if (!same_normal(normal_on(m, sv, from->face, from->edge, at), normal_on(m, sv, x->face, x->edge, at), angular_tol))
+                                        return {-1, EdgeId{}};
+                                    if (sets[0].contains(x->face))
+                                        return {0, x->edge};
+                                    if (sets[2].contains(x->face))
+                                        return {2, x->edge};
+                                    if (!faces.contains(x->face) && rounded_end_across(m, sv, x->face, mid, tol, angular_tol))
+                                        return {-1, EdgeId{}};
+                                    from = x;
+                                    if (forward)
+                                        x = next(*x);
+                                    else
+                                    {
+                                        const auto it = std::ranges::find(rim, x->v1, &RimEdge::v2);
+                                        x = it == rim.end() ? nullptr : &*it;
+                                    }
+                                }
+                                return {-1, EdgeId{}};
+                            };
+                            const auto [s0, e0] = walk(false);
+                            const auto [s1, e1] = walk(true);
+                            if (s0 < 0 || s1 < 0 || s0 == s1)
+                                found.pop_back();
+                            else
+                                found.back().reached = {std::min(e0, e1), std::max(e0, e1)};
+                            break;
+                        }
+                        catch (const std::exception &)
+                        {
+                            // (a point that cannot be read or classified: not counted)
+                        }
+                }
+            }
+            // of several between the same faces given, the narrowest (the end of a rib, not a bend
+            // of its flank that also separates them)
+            std::set<FaceId> r;
+            for (const auto &c : found)
+                if (std::ranges::none_of(found, [&](const Candidate &o) { return o.reached == c.reached && o.chord < c.chord; }))
+                    r.insert(c.faces.begin(), c.faces.end());
+            return r;
+        }
+
+        /**
          * The faces missing from the sets f (F1, M, F2) for each to hold its whole tangent chain
          * along the middle: a face next to a face of the middle, not given, tangent to it along
          * their edge (the middle goes on: added to it), or tangent to a face of one side across
@@ -562,10 +836,14 @@ namespace gbs::brep
             // the faces joined tangentially to each set (across edges where they are tangent); a
             // side stops at a rounded end across the middle (`rounded_end_across`: its chain went
             // round it to the other side, both then reaching each other and nothing added)
+            // (or at one in several faces, PR 7c)
             std::map<FaceId, bool> across;
+            const auto in_pieces = rounded_ends_in_pieces(m, sv, f, tol, angular_tol);
             auto stop = [&](std::size_t k, FaceId h) {
                 if (k == 1)
                     return false;
+                if (in_pieces.contains(h))
+                    return true;
                 if (!across.contains(h))
                     across[h] = rounded_end_across(m, sv, h, f[1], tol, angular_tol);
                 return across[h];
@@ -601,7 +879,7 @@ namespace gbs::brep
                                         around.emplace_back(h, ce.edge, g);
                 for (const auto &[h, e, g] : around)
                 {
-                    if (given(h))
+                    if (given(h) || in_pieces.contains(h))
                         continue;
                     std::size_t to = 3;
                     if (smooth(m, sv, e, g, h, angular_tol))
@@ -1073,7 +1351,8 @@ namespace gbs::brep
          * parallel of E, the edge a meridian), at 9 points of its arc toward the end, on E within
          * tol, the normal of E along the radius of the ball within `angular_tol`, inside E; the
          * sphere framed with its poles and its seam off the cap (between the section of the fillet
-         * at t* and that arc). `ball(t)`: the ball of the station at t.
+         * at t* and that arc). `ball(t)`: the ball of the station at t. An end in several faces (PR 7c):
+         * the arc cut at the edges between them, each part checked on its face.
          */
         template <std::floating_point T, typename BallAt>
         auto cap_of(const Model<T> &m, const Setup<T> &q, const EdgeBlend<T> &rb, std::size_t k, const Curve<T, 3> &guide, BallAt &&ball, const FilletOptions<T> &o,
@@ -1083,6 +1362,10 @@ namespace gbs::brep
             constexpr T pi = std::numbers::pi_v<T>;
             const T tol = o.tol;
             const FaceId end = q.end_face[k];
+            const auto &ends = q.end_faces[k];
+            const FaceId last = ends.back();
+            std::vector<ShapeId> involved{q.f[1]};
+            involved.insert(involved.end(), ends.begin(), ends.end());
             const auto &run = q.ends[k];
             const auto &g1 = m.edge(q.guide[0]), &g2 = m.edge(q.guide[1]);
             const VertexId w1 = k == 0 ? g1.v1 : g1.v2;
@@ -1092,10 +1375,15 @@ namespace gbs::brep
                 if (std::ranges::any_of(run, [&](EdgeId e) { return m.edge(e).v1 == x || m.edge(e).v2 == x; }))
                     w2 = x;
             if (!w2.valid())
-                blend_detail::refuse<T>(op, "a rounded end whose edges with the middle face do not join its edges with the sides (not handled)", {q.f[1], end});
-            const std::array<EdgeId, 2> side{other_edge_at(m, end, run, w1), other_edge_at(m, end, run, w2)};
+                blend_detail::refuse<T>(op, "a rounded end whose edges with the middle face do not join its edges with the sides (not handled)", involved);
+            auto with = [&](ShapeId x) {
+                auto r = involved;
+                r.push_back(x);
+                return r;
+            };
+            const std::array<EdgeId, 2> side{other_edge_at(m, end, run, w1), other_edge_at(m, last, run, w2)};
             if (!side[0].valid() || !side[1].valid())
-                blend_detail::refuse<T>(op, "a rounded end without edges with the sides (not handled)", {q.f[1], end});
+                blend_detail::refuse<T>(op, "a rounded end without edges with the sides (not handled)", involved);
             const T t_end = k == 0 ? g1.u1 : g1.u2;
             // t*: the contact on F1 crossing the edge between E and F1
             const auto &es = m.edge(side[0]);
@@ -1105,13 +1393,13 @@ namespace gbs::brep
                 blend_detail::refuse<T>(op,
                                         "a rounded end whose edge with the first side the contact of the full round does not cross (not handled); "
                                         "fillet the edges of the middle face instead, at a radius under half its width",
-                                        {q.f[1], end, side[0]});
+                                        with(side[0]));
             // (the contact crossing that edge beyond its ends: the end face higher, or lower, than the ball there)
             if (const T eps = T(1e-9) * (es.u2 - es.u1); !((*x)[1] >= es.u1 - eps && (*x)[1] <= es.u2 + eps))
                 blend_detail::refuse<T>(op,
                                         "the circle where the last ball touches the end face leaves it (the end face ends higher or lower than the ball "
                                         "there); fillet the edges of the middle face instead, at a radius under half its width",
-                                        {q.f[1], end});
+                                        involved);
             BlendCap<T> cap;
             cap.t = (*x)[0];
             cap.face = end;
@@ -1135,13 +1423,13 @@ namespace gbs::brep
                                                     "meets the end face {:.3g} away from its edge with it, over tol = {:.3g}; ",
                                                     d2, tol) +
                                             advice("tol", d2, d2 <= nearly_tangent<T> * r),
-                                        {q.f[1], end, q.f[2]});
+                                        with(q.f[2]));
             // the circle through P1 and P2, tangent at P1 to E across its edge with F1
             const auto te = unit(es.curve->value(fillet_detail::edge_point(es, P1)[0], 1));
             const auto tc = unit(cross(unit(P1 - C), te));
             auto nc = cross(tc, P2 - P1);
             if (!(norm(nc) > T(1e-9) * (T(1) + norm(P2 - P1))))
-                blend_detail::refuse<T>(op, "a rounded end whose contacts on the sides are aligned with the end face", {q.f[1], end});
+                blend_detail::refuse<T>(op, "a rounded end whose contacts on the sides are aligned with the end face", involved);
             nc = unit(nc);
             const auto O = C - ((C - P1) * nc) * nc;
             const T rho = norm(P1 - O);
@@ -1164,17 +1452,64 @@ namespace gbs::brep
             // of P2 but off its surface), the largest gap and turn found first, then refused with
             // them, so that raising tol or angular_tol over the values shown builds it (code review
             // of PR 6)
-            const auto &srf = *m.face(end).surface;
-            constexpr int na = 10;
-            std::array<std::array<T, 3>, na + 1> ys;
-            T turn{};
-            for (int i = 0; i <= na; ++i)
+            // where the arc passes from a face of the end to the next: on the edge between them, the
+            // nearest points of both (the arc may be off the faces within tol, PR 7c)
+            std::vector<T> cuts{T(0)};
+            for (std::size_t i = 0; i + 1 < ends.size(); ++i)
             {
-                const auto X = arc->value(th * T(i) / T(na));
-                ys[std::size_t(i)] = extrema_surf_pnt(srf, X, tol / T(100), std::array<std::size_t, 2>{10, 10});
-                const auto &y = ys[std::size_t(i)];
-                cap.deviation = std::max(cap.deviation, y[2]);
-                turn = std::max(turn, norm(cross(normal_direction(srf, y[0], y[1]), unit(X - C))));
+                EdgeId between;
+                for (auto w : m.face(ends[i]).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        if (!m.edge(ce.edge).degenerate && std::ranges::any_of(run, [&](EdgeId x) {
+                                const auto &a = m.edge(x), &b = m.edge(ce.edge);
+                                return x != ce.edge && (b.v1 == a.v1 || b.v1 == a.v2 || b.v2 == a.v1 || b.v2 == a.v2);
+                            }))
+                            for (auto w2 : m.face(ends[i + 1]).wires)
+                                if (std::ranges::contains(m.wire(w2).coedges, ce.edge, &CoEdge<T>::edge))
+                                    between = ce.edge;
+                if (!between.valid())
+                    blend_detail::refuse<T>(op, "faces of a rounded end that do not meet along an edge (not handled)", involved);
+                const auto &eb = m.edge(between);
+                constexpr int ns = 64;
+                T best = std::numeric_limits<T>::infinity(), at{};
+                for (int s = 0; s <= ns; ++s)
+                    if (const T d = fillet_detail::edge_point(eb, arc->value(th * T(s) / T(ns)))[1]; d < best)
+                        best = d, at = th * T(s) / T(ns);
+                const T lo = std::max(T(0), at - th / T(ns)), hi = std::min(th, at + th / T(ns));
+                {
+                    // (within tol of the crossing where the arc is on the faces; the nearest point sampled kept otherwise, refused if off the edge)
+                    const auto u0 = fillet_detail::edge_point(eb, arc->value(at))[0];
+                    const auto x = blend_detail::crossing(*arc, *eb.curve, at, u0, T(10) * tol);
+                    if (x && (*x)[0] >= lo && (*x)[0] <= hi)
+                        at = (*x)[0];
+                }
+                best = fillet_detail::edge_point(eb, arc->value(at))[1];
+                if (!(best <= T(10) * tol) || !(at > cuts.back()) || !(at < th))
+                    blend_detail::refuse<T>(op,
+                                            std::format("the circle where the last ball touches a rounded end in several faces does not cross the edge between two of them "
+                                                        "in turn (the end faces end higher or lower than the ball there, or the circle is {:.3g} off it); ",
+                                                        best) +
+                                                fillet_instead,
+                                            with(between));
+                cuts.push_back(at);
+            }
+            cuts.push_back(th);
+            constexpr int na = 10;
+            T turn{};
+            std::vector<std::array<std::array<T, 3>, na + 1>> ys(ends.size());
+            std::vector<T> devs(ends.size());
+            for (std::size_t f = 0; f < ends.size(); ++f)
+            {
+                const auto &srf = *m.face(ends[f]).surface;
+                for (int i = 0; i <= na; ++i)
+                {
+                    const auto X = arc->value(i == na ? cuts[f + 1] : cuts[f] + (cuts[f + 1] - cuts[f]) * T(i) / T(na));
+                    ys[f][std::size_t(i)] = extrema_surf_pnt(srf, X, tol / T(100), std::array<std::size_t, 2>{10, 10});
+                    const auto &y = ys[f][std::size_t(i)];
+                    devs[f] = std::max(devs[f], y[2]);
+                    turn = std::max(turn, norm(cross(normal_direction(srf, y[0], y[1]), unit(X - C))));
+                }
+                cap.deviation = std::max(cap.deviation, devs[f]);
             }
             // (measuring only, a nearly tangent end: what it would need, the arc inside E still)
             if (measure)
@@ -1185,44 +1520,53 @@ namespace gbs::brep
                                                     "over tol = {:.3g}; ",
                                                     cap.deviation, tol) +
                                             advice("tol", cap.deviation, cap.deviation <= nearly_tangent<T> * r),
-                                        {q.f[1], end});
+                                        involved);
             if (!measure && !(turn <= o.angular_tol))
                 blend_detail::refuse<T>(op,
                                         std::format("a rounded end the last ball does not touch along a circle: the end face turns from the ball by a sine up "
                                                     "to {:.3g}, over angular_tol = {:.3g}; ",
                                                     turn, o.angular_tol) +
                                             advice("angular_tol", turn, turn <= nearly_tangent<T>),
-                                        {q.f[1], end});
-            for (int i = 1; i < na; ++i)
-                if (classify(m, end, point<T, 2>{ys[std::size_t(i)][0], ys[std::size_t(i)][1]}, tol) == Location::Out)
-                    blend_detail::refuse<T>(op,
-                                            "the circle where the last ball touches the end face leaves it (the end face ends higher or lower than the ball "
-                                            "there); fillet the edges of the middle face instead, at a radius under half its width",
-                                            {q.f[1], end});
+                                        involved);
+            for (std::size_t f = 0; f < ends.size(); ++f)
+                for (int i = 1; i < na; ++i)
+                    if (classify(m, ends[f], point<T, 2>{ys[f][std::size_t(i)][0], ys[f][std::size_t(i)][1]}, tol) == Location::Out)
+                        blend_detail::refuse<T>(op,
+                                                "the circle where the last ball touches the end face leaves it (the end face ends higher or lower than the "
+                                                "ball there); fillet the edges of the middle face instead, at a radius under half its width",
+                                                involved);
             if (measure)
                 return cap;
             cap.arc = arc;
+            for (std::size_t f = 0; f < ends.size(); ++f)
             {
+                BlendCapPiece<T> pc;
+                pc.face = ends[f];
+                pc.arc = ends.size() == 1 ? arc : std::make_shared<EllipseCurve<T>>(arc->radius1(), arc->radius2(), arc->frame(), cuts[f], cuts[f + 1]);
+                const auto &srf = *m.face(ends[f]).surface;
                 Edge<T> tmp;
-                tmp.curve = arc;
-                tmp.u1 = T(0), tmp.u2 = th;
+                tmp.curve = pc.arc;
+                tmp.u1 = cuts[f], tmp.u2 = cuts[f + 1];
                 MakeFaceOptions<T> mo;
                 // (the circle may be off E within tol: a rounded end tangent within angular_tol only;
                 // the edge as loose as that, `cap.deviation`)
-                mo.pcurve_tol = std::max(tol / T(10), T(2) * cap.deviation);
+                mo.pcurve_tol = std::max(tol / T(10), T(2) * devs[f]);
                 mo.n_samples_max = 8193;
                 const auto fit = project_pcurve(tmp, srf, surface_closure(srf, tol), std::optional<point<T, 2>>{}, mo);
                 if (!fit)
-                    blend_detail::refuse<T>(op, "the circle where the last ball touches the end face has no pcurve on it within the tolerance", {q.f[1], end});
-                cap.on_face = fit->pcurve;
-                cap.deviation = std::max(cap.deviation, fit->deviation);
+                    blend_detail::refuse<T>(op, "the circle where the last ball touches the end face has no pcurve on it within the tolerance", involved);
+                pc.on_face = fit->pcurve;
+                pc.deviation = std::max(devs[f], fit->deviation);
+                cap.deviation = std::max(cap.deviation, pc.deviation);
+                cap.pieces.push_back(std::move(pc));
             }
+            cap.on_face = cap.pieces.front().on_face;
             // the sphere, framed as the lunes: x toward the middle of both arcs, z across P1 P2;
             // its poles and its seam off the cap (ahead of the plane of the section, on the side
             // of M of the plane of the circle)
             const auto sec = fillet_detail::circle3(P1, PM, P2);
             if (!sec)
-                blend_detail::refuse<T>(op, "the contacts of the last ball of a rounded end are aligned", {q.f[1], end});
+                blend_detail::refuse<T>(op, "the contacts of the last ball of a rounded end are aligned", involved);
             const auto Os = std::get<0>(*sec);
             auto ns = std::get<1>(*sec);
             if (ns * out < T(0))
@@ -1239,7 +1583,7 @@ namespace gbs::brep
                 clear = !in_cap(C + r * (-std::cos(v) * xs + std::sin(v) * zs));
             }
             if (!clear)
-                blend_detail::refuse<T>(op, "the sphere of a rounded end cannot be framed clear of its poles (not handled)", {q.f[1], end});
+                blend_detail::refuse<T>(op, "the sphere of a rounded end cannot be framed clear of its poles (not handled)", involved);
             cap.sphere = std::make_shared<SphericalSurface<T>>(r, ax2<T, 3>{C, zs, xs}, std::array<T, 4>{-pi, pi, -pi / T(2), pi / T(2)});
             return cap;
         }
@@ -1291,7 +1635,7 @@ namespace gbs::brep
             auto no_ball = [&] [[noreturn]] () {
                 blend_detail::refuse<T>(op,
                                         "no ball touches the three faces at a station of the middle face (sides that part from it, or a middle face too wide "
-                                        "for them): fillet its two edges with the sides instead",
+                                        "for them): " + std::string(fillet_edges_instead),
                                         {q.f[1]});
             };
 
@@ -1432,6 +1776,11 @@ namespace gbs::brep
                 const auto out = (start ? T(-1) : T(1)) * unit(ed.curve->value(u, 1));
                 const VertexId w = (start == q.same) ? ed2.v1 : ed2.v2;
                 overhang = std::max(overhang, (m.vertex(w).pnt - ed.curve->value(u)) * out);
+                // (an end cut by several faces, PR 7c: as far as a prow goes)
+                if (const std::size_t k = start ? 0 : 1; q.end_faces[k].size() > 1 && !q.cap[k])
+                    for (auto e : q.ends[k])
+                        for (const VertexId x : {m.edge(e).v1, m.edge(e).v2})
+                            overhang = std::max(overhang, (m.vertex(x).pnt - ed.curve->value(u)) * out);
             }
             // (a loop: none, no end face to cut)
             const T ext = q.closed ? T(0) : o.extension * r0 + overhang;
@@ -1781,8 +2130,8 @@ namespace gbs::brep
                 const auto b0 = ball_of(raw(at(i))), b1 = ball_of(raw(at(i + 1)));
                 if (!(std::abs(b1.r - b0.r) < norm(b1.c - b0.c) * (T(1) - T(1e-6))))
                     blend_detail::refuse<T>(op,
-                                            "the balls of the full round nest (the middle face narrows or widens faster than the ball moves along it): "
-                                            "fillet its two edges with the sides instead",
+                                            "the balls of the full round nest (the middle face narrows or widens faster than the ball moves along it): " +
+                                                std::string(fillet_edges_instead),
                                             {q.f[1]});
             }
             auto station = [&](T t) {
@@ -3569,6 +3918,7 @@ namespace gbs::brep
                         r.which[k] = j;
                         q.ends[k] = qe.ends[ke];
                         q.end_face[k] = qe.end_face[ke];
+                        q.end_faces[k] = qe.end_faces[ke];
                         q.cap[k] = qe.cap[ke];
                         q.near[k] = qe.near[ke];
                     }
@@ -4241,6 +4591,86 @@ namespace gbs::brep
         }
 
         /**
+         * The refusal err of a full round whose end is a rounded end in pieces at a looser
+         * `angular_tol` (finishing pass of PR 7c): a piece of the end 10 to 1000 tol wide made a
+         * plane (`make_prism` of an arc that short) turns by more than angular_tol from its
+         * neighbours, so the end is not read as one round; the sides then go on past it (a set
+         * given in part, naming the pieces of the end) and the balls nest once they are added.
+         * Where the faces next to each other across an edge ending on the rim of the middle turn
+         * by more than angular_tol but within `nearly_tangent`, and at twice the largest such turn
+         * the sets completed hold a rounded end in pieces, the message says to raise angular_tol
+         * there (followed, built), and no longer to fillet the edges (refused as a chain blended in
+         * part).
+         */
+        template <std::floating_point T>
+        void turned_end(const Model<T> &m, SolidId s, BuildError &err, const std::array<std::span<const FaceId>, 3> &given, const FilletOptions<T> &o)
+        {
+            const std::string nest = "the balls of the full round nest";
+            if (err.code != BuildErrc::NonGeneric || (err.reason != RefusalReason::PartialChain && err.message.find(nest) == std::string::npos))
+                return;
+            if (!m.alive(s))
+                return;
+            const blend_detail::SolidView<T> sv{m, s};
+            std::array<std::set<FaceId>, 3> f;
+            for (std::size_t k = 0; k < 3; ++k)
+                f[k].insert(given[k].begin(), given[k].end());
+            const auto &mid = f[1];
+            // the largest turn over angular_tol, within nearly_tangent, between two faces off the
+            // middle across an edge at a vertex of its rim
+            T turn{};
+            std::set<VertexId> rim;
+            for (auto g : mid)
+                for (auto w : m.face(g).wires)
+                    for (const auto &ce : m.wire(w).coedges)
+                        if (const auto &ed = m.edge(ce.edge); !ed.degenerate)
+                            rim.insert(ed.v1), rim.insert(ed.v2);
+            for (const VertexId v : rim)
+                for (const EdgeId x : sv.edges_at(v))
+                {
+                    const auto us = sv.users(x);
+                    if (m.edge(x).degenerate || us.size() != 2 || mid.contains(us[0]) || mid.contains(us[1]))
+                        continue;
+                    const auto na = normal_on(m, sv, us[0], x, v), nb = normal_on(m, sv, us[1], x, v);
+                    if (!na || !nb || !(*na * *nb > T(0)))
+                        continue;
+                    if (const T t = norm(cross(*na, *nb)); t > o.angular_tol && t <= nearly_tangent<T>)
+                        turn = std::max(turn, t);
+                }
+            if (!(turn > T(0)))
+                return;
+            const T loose = std::min(T(2) * turn, nearly_tangent<T>);
+            try
+            {
+                for (bool grew = true; grew;)
+                {
+                    grew = false;
+                    const auto add = missing_faces(m, sv, f, o.tol, loose);
+                    for (std::size_t k = 0; k < 3; ++k)
+                        for (auto g : add[k])
+                            grew = f[k].insert(g).second || grew;
+                }
+                if (rounded_ends_in_pieces(m, sv, f, o.tol, loose).empty())
+                    return;
+            }
+            catch (const std::exception &)
+            {
+                return;
+            }
+            const std::string advice = std::format("an end of the middle is a rounded end in pieces whose faces turn by up to {:.3g} at their edges "
+                                                   "(over angular_tol = {:.3g}: a narrow piece of the end made a plane, say): raise angular_tol to {:.3g} "
+                                                   "(then complete the sets with full_round_sets)",
+                                                   turn, o.angular_tol, loose);
+            if (const auto at = err.message.find(nest); at != std::string::npos)
+            {
+                // (the advice to fillet the edges refused there: a chain of tangent edges blended in part)
+                const auto colon = err.message.find("): ", at);
+                err.message = err.message.substr(0, colon == std::string::npos ? err.message.size() : colon + 3) + advice;
+            }
+            else
+                err.message += "; rather than adding them: " + advice;
+        }
+
+        /**
          * The reason of a refusal of a full round: `PartialChain` for a set given in part (set by
          * `check_sets`, usage report of PR 7); unspecified otherwise, as before (the reasons of the
          * blends of edges it is built on speak of a radius it does not have, PR 3).
@@ -4905,7 +5335,11 @@ namespace gbs::brep
                         g.contacts[0].face = cc.copy(copier.copy(ps[j].f[0]));
                         g.contacts[1].face = cc.copy(copier.copy(ps[j].f[2]));
                         for (auto &cap : g.caps)
+                        {
                             cap.face = cc.copy(copier.copy(cap.face));
+                            for (auto &pc : cap.pieces)
+                                pc.face = cc.copy(copier.copy(pc.face));
+                        }
                         return g;
                     },
                     o, op, true);
@@ -5089,7 +5523,7 @@ namespace gbs::brep
      * faces joined tangentially to a set along the middle that its chain needs, added to it until
      * none is missing, as the refusal `PartialChain` of `fillet_full_round` names them; in the
      * order given, the faces added after. Not a propagation of tangency: the end faces of the
-     * middle (a rounded end, an end tangent to one side) are not added. For an interface, a
+     * middle (a rounded end, in one face or several, an end tangent to one side) are not added. For an interface, a
      * "complete" action from one face of each set.
      *
      * Refused (`InvalidId`): a set empty, a face dead or not of the solid, a face in two sets, a
@@ -5198,8 +5632,8 @@ namespace gbs::brep
      * add to each set), a middle whose faces meet at a ridge (fillet its edges instead), sets of
      * faces round a loop along closed edges with both sides, a middle whose edges with one side go
      * round a loop and with the other not, the same face on both sides with sets of faces (not
-     * handled yet), an end of the middle in several faces that is not a rounded end (the faces
-     * named, unify_faces advised where it merges them, the fillet of the edges otherwise), no ball touching the
+     * handled yet), an end of the middle in several faces, some tangent to a side, that are not one
+     * rounded end (the faces named), or that do not cut the fillet in turn, no ball touching the
      * three faces (fillet the two edges of the middle face instead), a contact out of its face,
      * balls that nest, an end face that does not cut the fillet, a face more curved toward the
      * ball than the ball at its contact (across or along: folding), an end face tangent to one side
@@ -5209,7 +5643,9 @@ namespace gbs::brep
      * An end face tangent to both sides (the half cylinder at the end of a stadium rib, PR 6) is
      * a rounded end: the fillet ends there on the section of its last ball, centred on the axis of
      * that face, closed by the face of the sphere of that ball (`EdgeBlend::caps`); the end face is
-     * cut along the circle where the ball touches it. `o.stop` is asked at the stop points of the
+     * cut along the circle where the ball touches it. An end may be in several faces (PR 7c), kept as
+     * they are: a rounded end in pieces, the circle cut between them (`BlendCap::pieces`); a flat
+     * end in pieces, a chamfered end, a prow, each face cutting the fillet in turn. `o.stop` is asked at the stop points of the
      * blend the full round is built on (not during the march of its geometry): true stops it
      * (`Cancelled`, the model as it was).
      */
@@ -5227,12 +5663,18 @@ namespace gbs::brep
             return r;
         };
         const auto d1 = distinct(faces1), dm = distinct(middle), d2 = distinct(faces2);
+        // (a rounded end in pieces at a looser angular_tol: said so, finishing pass of PR 7c)
+        auto turned = [&](BuildResult<SolidId> r) {
+            if (!r)
+                full_round_detail::turned_end(m, s, r.error(), {faces1, middle, faces2}, o);
+            return r;
+        };
         if (d1.size() != 1 || dm.size() != 1 || d2.size() != 1)
-            return full_round_detail::given_faults(
+            return turned(full_round_detail::given_faults(
                 m, {faces1, middle, faces2},
-                full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] { return full_round_detail::chain_round(m, s, faces1, middle, faces2, o, op); })));
+                full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] { return full_round_detail::chain_round(m, s, faces1, middle, faces2, o, op); }))));
         faces1 = std::span<const FaceId>{d1}, middle = std::span<const FaceId>{dm}, faces2 = std::span<const FaceId>{d2};
-        return full_round_detail::given_faults(m, {faces1, middle, faces2}, full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] {
+        return turned(full_round_detail::given_faults(m, {faces1, middle, faces2}, full_round_detail::full_round_reason(blend_detail::guarded(m, op, [&] {
             const auto q = full_round_detail::setup(m, s, faces1, middle, faces2, o, op);
             const auto size = detail::arena_size(m);
             detail::ShapeCopier<T> copier{m, Placement<T>{}};
@@ -5280,7 +5722,11 @@ namespace gbs::brep
                         g.contacts[0].face = c.copy(qc.f[0]);
                         g.contacts[1].face = c.copy(qc.f[2]);
                         for (auto &cap : g.caps)
+                        {
                             cap.face = c.copy(copier.copy(cap.face));
+                            for (auto &pc : cap.pieces)
+                                pc.face = c.copy(copier.copy(pc.face));
+                        }
                         return g;
                     },
                     o, op, true);
@@ -5299,7 +5745,7 @@ namespace gbs::brep
                 full_round_detail::runs_off(m, s, err, std::array<std::set<FaceId>, 3>{{{q.f[0]}, {q.f[1]}, {q.f[2]}}}, o);
                 throw BuildFailure(err);
             }
-        })));
+        }))));
     }
 
     template <std::floating_point T>
