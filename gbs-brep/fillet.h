@@ -297,15 +297,19 @@ namespace gbs::brep
          * `found`, the one `offset_surface` found refusing the offset (no search more); for a primitive or an
          * offset surface, which `offset_surface` does not search (`found` NaN), `offset_margin` is searched (on
          * closed forms). It is the curvature anywhere on the box of the support, the face continued beyond the
-         * edge: a small limit tells a point much curved there. NaN when it is not below |d| or not above tol (a
-         * radius no fillet would take).
+         * edge: a small limit tells a point much curved there. Exclusive (`BuildError::limit`): a margin at or
+         * under `offset_fold` (the fold found at |d| itself, the limit |d| to within that margin) gives |d|, the
+         * radius refused. NaN when the margin does not fold at d (a limit above |d|) or the limit is not above
+         * tol (a radius no fillet would take).
          */
         template <std::floating_point T>
         auto curvature_limit(const Surface<T, 3> &s, T d, T tol, const std::array<T, 4> &box, const OffsetMargin<T> &found) -> T
         {
             const T m = std::isnan(found.margin) ? offset_margin(s, d, box).margin : found.margin;
             const T limit = std::abs(d) / (T(1) - m);
-            return m < T(1) && limit > tol && limit < std::abs(d) ? limit : std::numeric_limits<T>::quiet_NaN();
+            // (a margin at or under offset_fold: the fold found at d itself; |d| refused, the limit no larger)
+            const T x = m <= offset_fold<T> ? std::min(limit, std::abs(d)) : limit;
+            return m < T(1) && x > tol && (x < std::abs(d) || m <= offset_fold<T>) ? x : std::numeric_limits<T>::quiet_NaN();
         }
 
         /// A refusal with its reason (`RefusalReason`) and the limit of the size asked when it is known.
@@ -441,6 +445,7 @@ namespace gbs::brep
         {
             std::shared_ptr<Surface<T, 3>> surface;
             std::array<T, 4> box{};
+            std::array<T, 4> band{}; ///< the box of the pcurve of the edge (`unfold_support` keeps it)
         };
 
         /**
@@ -483,7 +488,7 @@ namespace gbs::brep
                 }
             if (!(box[1] > box[0]) || !(box[3] > box[2]))
                 box = ex.box;
-            return {ex.surface, box};
+            return {ex.surface, box, band};
         }
 
         /**
@@ -510,6 +515,63 @@ namespace gbs::brep
                     limit = std::isnan(l) || std::isnan(limit) ? std::numeric_limits<T>::quiet_NaN() : std::min(limit, l);
                 }
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Curvature, op, "the radius exceeds a radius of curvature of a face", std::move(shapes), limit);
+        }
+
+        /**
+         * The support sup of a face whose offset at d folds on its box (`off` nullopt): where the
+         * offset of the face itself (the box of the support within that of the face, `fbox`) does
+         * not fold, the continuation past the face is cut back, side by side, as far as its offset
+         * does not fold (by bisection on each side), and the offset made on that box: a fold of the
+         * continuation alone (a narrow face much curved, continued by several radii: the leading
+         * edge of a blade) no longer refuses; the contacts are then sought on that box only. Where
+         * the face itself folds, the box is that of the face, `found` its margin: the refusal and
+         * its limit (`refuse_folded`) are those of the face, not of its continuation. The box kept
+         * always holds the band of the edge (`Support::band`); where the box of the face does not hold
+         * it (a face across the seam of a surface seen past it, its box read otherwise), nothing is
+         * cut back: the refusal stays that of the support.
+         */
+        template <std::floating_point T>
+        void unfold_support(Support<T> &sup, const std::array<T, 4> &fbox, T d, T tol, std::optional<ExactOffset<T>> &off, OffsetMargin<T> &found)
+        {
+            if (off)
+                return;
+            const std::array<T, 4> core{std::max(sup.box[0], fbox[0]), std::min(sup.box[1], fbox[1]), std::max(sup.box[2], fbox[2]), std::min(sup.box[3], fbox[3])};
+            if (!(core[1] > core[0]) || !(core[3] > core[2]) || core == sup.box)
+                return;
+            // (the band on the boundary of the face to rounding: 1e-9 of the box)
+            const T eu = T(1e-9) * (sup.box[1] - sup.box[0]), ev = T(1e-9) * (sup.box[3] - sup.box[2]);
+            if (!(core[0] <= sup.band[0] + eu && core[1] >= sup.band[1] - eu && core[2] <= sup.band[2] + ev && core[3] >= sup.band[3] - ev))
+                return;
+            OffsetMargin<T> on_face{std::numeric_limits<T>::quiet_NaN(), {}};
+            if (!offset_surface<T>(sup.surface, d, tol, core, offset_fold<T>, &on_face))
+            {
+                sup.box = core;
+                found = on_face;
+                return;
+            }
+            std::array<T, 4> box = core;
+            for (std::size_t k = 0; k < 4; ++k)
+            {
+                if (box[k] == sup.box[k])
+                    continue;
+                auto at = [&](T f) {
+                    auto b = box;
+                    b[k] = core[k] + f * (sup.box[k] - core[k]);
+                    return b;
+                };
+                T lo = T(0), hi = T(1);
+                if (offset_surface<T>(sup.surface, d, tol, at(hi)))
+                    lo = hi;
+                else
+                    for (int i = 0; i < 12; ++i)
+                    {
+                        const T mid = (lo + hi) / T(2);
+                        (offset_surface<T>(sup.surface, d, tol, at(mid)) ? lo : hi) = mid;
+                    }
+                box = at(lo);
+            }
+            sup.box = box;
+            off = offset_surface<T>(sup.surface, d, tol, box, offset_fold<T>, &found);
         }
 
         /// No margin found yet (`refuse_folded`).
@@ -1796,6 +1858,7 @@ namespace gbs::brep
                         sup[k].surface = std::make_shared<SeamlessSurface<T>>(sup[k].surface, per);
                 dist[k] = side * r * (sd.orient == Orientation::Forward ? T(1) : T(-1));
                 offsets[k] = offset_surface<T>(sup[k].surface, dist[k], tol, sup[k].box, offset_fold<T>, &margins[k]);
+                unfold_support(sup[k], classify_detail::face_uv_box(m, sd.face), dist[k], tol, offsets[k], margins[k]);
             }
             refuse_folded(sup, offsets, margins, dist, tol, op, eid, {st.sides[0].face, st.sides[1].face});
             for (std::size_t k = 0; k < 2; ++k)
@@ -2503,6 +2566,7 @@ namespace gbs::brep
                             sup[k].surface = std::make_shared<SeamlessSurface<T>>(sup[k].surface, per);
                     sign[k] = side * (sd.orient == Orientation::Forward ? T(1) : T(-1));
                     offsets[k] = offset_surface<T>(sup[k].surface, sign[k] * rmax, tol, sup[k].box, offset_fold<T>, &margins[k]);
+                    unfold_support(sup[k], classify_detail::face_uv_box(m, sd.face), sign[k] * rmax, tol, offsets[k], margins[k]);
                 }
                 refuse_folded(sup, offsets, margins, {sign[0] * rmax, sign[1] * rmax}, tol, op, eid, {st.sides[0].face, st.sides[1].face});
                 // the edge, continued past its vertices: the planes of the stations; further than
