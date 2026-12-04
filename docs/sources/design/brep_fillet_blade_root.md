@@ -253,6 +253,21 @@ d'`angular_tol`) ; il revient maintenant au `fillet` des arêtes de pied, qui co
    - As built : contrôlée sur les arcs de plus de 10 `approx_tol` (64 tronçons au lieu de 8 sur
      le congé du bout). Tangence mesurée au § 8.5 ; ctest complet plus court (61 s contre 80 s à
      l'essai). Les tests bornent la tangence à 10⁻⁵ et la portion droite à 5·10⁻⁵.
+   - **Ce que cela change hors du pied d'aube** (revue) : tout congé approché dont l'arc est plus
+     court que 10³ `approx_tol` a désormais sa normale contrôlée.
+     - Surfaces plus lourdes : la selle des cylindres croisés à r = 0,005 passe de 74 à 258 pôles
+       le long (section circulaire), de 66 à 226 (coniques), de 154 à 226 (G2) aux tolérances
+       par défaut ; à 10⁻³ (`approx_tol` et `angular_tol`), de 34 à 50–66 pôles. L'exemple du
+       guide sur les tolérances lâches est mis à jour (10⁻⁵ et 66 pôles).
+     - Refus `Approximation` (« the normal of the surface cannot be approximated within
+       angular_tol ») là où `angular_tol` est plus serré que ce que la subdivision atteint
+       (2048 tronçons) : la selle à r = 0,005 avec `angular_tol` = 10⁻⁶, sections circulaire et
+       coniques, aux trois échelles. Ces congés étaient livrés hors d'`angular_tol` ; le refus
+       suit le contrat des options. La section G2 l'atteint et construit (test
+       `normal_of_a_small_fillet_checked`).
+     - Sur un catalogue de 189 congés (selle, 5 rayons, 4 sections, 3 jeux de tolérances,
+       3 échelles, lois linéaires), ces 9 refus sont les seuls changements ; rien ne passe de
+       refusé à construit.
 2. **Le critère de `fillet_faces`** (§ 8.4). *Validé le 4 décembre 2026 : oui, le plus large des
    deux critères.*
    - Le premier jet prenait le seul critère de chaîne : une paroi cassée de 0,1 ou 0,5 rad,
@@ -262,13 +277,31 @@ d'`angular_tol`) ; il revient maintenant au `fillet` des arêtes de pied, qui co
    - Le morceau seul revient à 2,3·10⁻⁵ en relatif, quelle que soit la tolérance d'écriture. Congé,
      il revient à 2,3·10⁻⁴ (2 mm), 1,2·10⁻⁴ (1 mm) et 3,3·10⁻⁵ (0,5 mm), quadrature convergée
      (128 à 2048 points). Le solide relu passe `check`.
-   - Non expliqué ; le test borne l'écart à 10⁻³.
+   - La revue l'attribue à `signed_volume` et non au solide : par classification de 20 000
+     points autour du pied, le modèle en mémoire et le relu ne diffèrent en aucun point à
+     0,5 mm. Le test borne l'écart à 3·10⁻⁴.
    - Sur le substitut (faces exactes et congés approchés), l'écart est de 2,5·10⁻⁷.
    - *Validé : oui / non.*
 4. **Les tolérances aux petites échelles.** À l'échelle 10⁻³ (bouts de 0,6 µm), le substitut
    demande `intersect.tol` à l'échelle : `extrema_tol` vaut 10⁻⁶, absolu. Il demande aussi `tol`
    = 10⁻⁷ k, et non 10⁻⁶ k ; avec 10⁻⁶ k, « the contacts do not bound a band » sur la face du bout,
    jusqu'à l'échelle 5·10⁻³. Les pleines rondes à trois échelles prennent déjà 10⁻⁷ k.
-   Antérieur, non corrigé ici. *Validé : oui / non.*
+   Antérieur, non corrigé ici. En Python, `FilletOptions` n'expose ni `intersect` ni
+   `extrema_tol` : le scénario du § 5 à l'échelle 10⁻³ y est refusé à tous les rayons (« no
+   centre line near the edge »), sur master comme ici. *Validé : oui / non.*
 5. **Le fichier de 114 ko** dans `tests/in/`, morceau du stator réduit comme celui du rotor 37
    (PR 1). *Validé : oui / non.*
+
+### 8.7 Limites connues de la mesure (antérieures, non corrigées ici)
+
+Relevées par la revue, identiques sur master ; les tests de la PR les contournent.
+
+- **`signed_volume` sur le secteur.** Il se trompe de 10⁻¹⁰ à 3·10⁻⁹ (2·10⁻⁷ à 7,5·10⁻⁶ du volume
+  du secteur), quadrature convergée ; le maillage donne la même erreur. Sur l'aube droite à
+  0,5 mm, le volume enlevé qu'il donne est négatif (−5,9·10⁻¹⁰, contre +2,3·10⁻⁹ par
+  classification) ; à 2 mm, 8 % sous la forme close. Cause probable : la face du moyeu, grande et
+  bordée de contacts approchés. Les tests mesurent donc la portion droite par différence de deux
+  longueurs, qui annule l'erreur, et le test Python borne le volume enlevé à 10 % de la forme close.
+- **`classify`** met dans de rares cas un point du mauvais côté (un point sous la boîte du
+  morceau de stator relu classé dedans, un point du fluide du secteur classé dehors) : des rayons
+  mal tranchés, pas des solides faux.
