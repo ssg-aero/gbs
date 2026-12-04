@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut | Cadrage validé le 3 déc. 2026 (§ 8) ; implémentée ; revue de 770735f traitée (§ 10) ; points du § 9 à valider |
+| Statut | Cadrage validé le 3 déc. 2026 (§ 8) ; implémentée ; revue de 770735f traitée (§ 10) ; points du § 9 validés le 4 déc. 2026 |
 | Périmètre | Un bout de la face du milieu en plusieurs faces : bout arrondi (calotte coupée) et fin libre ; `full_round_sets` jusqu'à un bout arrondi en plusieurs faces ; le congé d'arête dont le contact finit sur un sommet. |
 | Dépend de | [brep8_pr06_rounded_end.md](brep8_pr06_rounded_end.md) (`cap_of`, `cap_end`), [brep8_pr07b_full_round_chain_loops.md](brep8_pr07b_full_round_chain_loops.md) (§ 2.7, § 14 points 5 et 7), fins libres du palier 4 (`blend.h`). |
 | Hors périmètre | Le bout de tube sur une B-spline fermée, l'autre flanc en faces ; un bout plat aux arêtes arrondies. |
@@ -128,19 +128,19 @@ Quatre tests existants attendaient les refus levés et ont changé : `refusals`,
 5. **Traiter le contact sur un sommet dans le code commun des congés**, sans branche propre au
    tritangent. Oui (le cadrage recommandait non) ; les congés d'arêtes concernés ont leurs tests.
 
-## 9. Points à valider
+## 9. Points validés (4 déc. 2026)
 
 1. **Prolonger le congé jusqu'au bout de la proue** (au lieu de refuser au-delà d'environ un rayon) : la
    « proue hors de portée » de la décision 2 est alors construite dans tous les cas essayés.
-   *Recommandé : oui.*
+   *Validé : oui.*
 2. **La garde `refuse_touching`** refuse aussi les faces à bande plus étroite que `tol` le long du
    nouveau bord, quand le congé y atterrit sur un sommet. Dans ces cas la base refusait aussi, ou
-   construisait sans atterrissage, et rien ne change là. *Recommandé : oui.*
+   construisait sans atterrissage, et rien ne change là. *Validé : oui.*
 3. **Laisser refusée la bande étroite du § 7**, sans changer `make_prism` ni relâcher `angular_tol` de
-   soi-même : le refus donne l'`angular_tol` qui construit. *Recommandé : oui.*
+   soi-même : le refus donne l'`angular_tol` qui construit. *Validé : oui.*
 4. **Le seuil de sinus 0,01 de `refuse_touching`** (§ 2). C'est une tolérance angulaire nouvelle, fixe,
    qui ne suit pas `angular_tol` : elle décide seule entre construit et refusé quand une nouvelle arête
-   part le long d'une arête de la face. La base refusait ces pièces. *Recommandé : oui, tel quel.*
+   part le long d'une arête de la face. La base refusait ces pièces. *Validé : oui, tel quel.*
 
 ## 10. Relecture de 770735f
 
