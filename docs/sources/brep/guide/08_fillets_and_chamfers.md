@@ -1314,7 +1314,18 @@ end does.
 
 ### Ends in several faces
 
-An end of the middle may be in several faces: they are kept as they are.
+An end of the middle may be in several faces: they are kept as they are, nothing is merged and
+nothing is given for them. A rib 3 long, 0.8 wide and 1 high, flat at one end, its other end a
+half cylinder imported in two quarters: the sides and the top are given as for one face, the
+quarters are not part of any set. `full_round_sets` takes lists, even of one face each, and
+returns the sets to pass on:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [rib_ends]"
+:end-before: "# [/rib_ends]"
+:dedent: 4
+```
+
 
 - **A rounded end in pieces** (an arc split by a vertex in the sketch, a half cylinder imported in
   quarters, a half cone in strips) is one rounded end: the circle where the last ball touches it is
@@ -1324,6 +1335,16 @@ An end of the middle may be in several faces: they are kept as they are.
   flat end in several faces, a chamfered end, a prow, centred or not. Several edges of the end
   leaving the same vertex of the top (a flat end in a fan, a pyramid, a prow with several edges
   down from its point) are refused: fillet the edges of the middle.
+
+The same rib, its flat end cut in two faces, chamfered, or ending in a prow off centre:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [other_ends]"
+:end-before: "# [/other_ends]"
+:dedent: 4
+```
+
+A prow and a half cylinder in two faces on one rib:
 
 ```{literalinclude} ../examples/full_round.py
 :start-after: "# [split_end]"
@@ -1335,9 +1356,34 @@ An end of the middle may be in several faces: they are kept as they are.
 :alt: At the back, a rib whose near end is a prow of two green faces and whose far end is a half cylinder in two orange faces; in front, the same rib with its top replaced by a full round fillet in blue, cut by each face of the prow, and closed at the far end by one piece of sphere in red
 ```
 
+**A fillet of an edge whose contact lands on a vertex of the end.** The refusals above advise the
+fillet of the edges of the middle. On an end in several faces, at a radius that puts the contact
+on the top exactly on a vertex of the end (here half the width, on a flat end cut at its middle),
+the fillet ends there, within `tol`: the end face is not narrower than the fillet. Past `tol`
+the fillet is wider than the face at the end of its edge (`too_large`); two fillets whose contacts
+land on the same vertex are refused (that is a full round: give the three faces to
+`fillet_full_round`):
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [end_vertex]"
+:end-before: "# [/end_vertex]"
+:dedent: 4
+```
+
 A flat end whose upright edges are rounded (faces tangent to the sides that are not one round) is
-refused, the faces named: fillet the edges of the middle with the sides, under the radii of the
-faces of the end. A piece of the end drawn between two points closer than the tolerance of
+refused, the faces named: fillet the edges of the middle instead, under the radii of the faces
+of the end. Its edges with the sides, with the rounded faces and with the flat end (and with a
+rounded far end) are one chain of tangent edges: give them all (`brep.explore_edges` of the
+middle face). The edges with the sides alone are refused as a chain blended in part:
+
+```{literalinclude} ../examples/full_round.py
+:start-after: "# [rounded_corners]"
+:end-before: "# [/rounded_corners]"
+:dedent: 4
+```
+
+The same advice, *fillet the edges of the middle*, holds for a flat end in a fan, a pyramid or a
+prow with several edges down from its point (refused "out of turn"). A piece of the end drawn between two points closer than the tolerance of
 `make_prism` allows to tell from a segment becomes a plane, off tangent to the rest of the end: such
 an end is refused too.
 
@@ -1574,7 +1620,8 @@ the reason `partial_chain` too.
   (`unify_faces`), then complete the sets (`full_round_sets`); followed, built (an end with a piece
   on a side is then an end face tangent to one side only: fillet the edges of the middle); faces
   at an end on different surfaces that merging does not help (a flat end with its upright edges
-  rounded): fillet the edges of the middle, under the radii of the faces of the end; sides
+  rounded): fillet the edges of the middle, all of them, one tangent chain, under the radii of the
+  faces of the end ([Ends in several faces](#ends-in-several-faces)); sides
   given in part before a rounded end, upright or drafted, are a set given in part
   (`partial_chain`, the faces to add named);
 - a face of a side along the middle that holds no contact (a band narrower than the ball), or a
@@ -1789,7 +1836,8 @@ a code ([Invariants and errors](../concepts/invariants_and_errors.md#errors)).
   of a sphere.
   Each side and the middle may be a set of faces joined tangentially, along an open chain or
   round a loop; a set given in part is refused, naming the faces to add, not completed by
-  `fillet_full_round`: `full_round_sets` completes it, but not on a wall ending on a rounded end.
+  `fillet_full_round`: `full_round_sets` completes it, a rounded end in one face or in several
+left out of the sets.
 - A chain of tangent edges is not completed automatically.
 - Vertex blends are tangent (G1) to what surrounds them, not curvature continuous: their curvature
   jumps in a narrow band along their sides.
