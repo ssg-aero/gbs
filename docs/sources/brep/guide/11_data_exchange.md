@@ -351,6 +351,13 @@ model.
 A member without provenance is a part of its own. The two boxes of `mapped_items.stp` are written
 as two parts.
 
+A shape given to `write_step` itself, at the first level, has no occurrence to place it: it is
+written where it is, a part of its own, even if it is an instance. The two BOX of `assembly.stp`
+given as `[shapes[0], shapes[1]]` are written as two parts, each at its place; their part is not
+shared in the file. To share it, give them in a compound, which becomes an assembly. A
+sub-assembly given at the first level (SUB) is written with its members placed in the
+coordinates of the model.
+
 ### Uncertainty and knot cleanup
 
 The uncertainty written is the one given. By default it is computed when everything else is
