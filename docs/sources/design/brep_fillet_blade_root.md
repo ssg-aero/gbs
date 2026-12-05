@@ -239,7 +239,7 @@ d'`angular_tol`) ; il revient maintenant au `fillet` des arêtes de pied, qui co
   - Le test borne la tangence des contacts à 10⁻⁵ ; celle des arcs de jonction du stator, au
     pli mesuré de ses faces d'aube plus 10⁻⁵.
 
-### 8.6 Points à valider
+### 8.6 Points validés (4 et 5 déc. 2026)
 
 1. **La tangence mesurée, et le contrôle de normale des petits congés.** *Validé le 4 décembre
    2026 : oui, dans la PR 2 en commit séparé.*
@@ -281,16 +281,16 @@ d'`angular_tol`) ; il revient maintenant au `fillet` des arêtes de pied, qui co
      points autour du pied, le modèle en mémoire et le relu ne diffèrent en aucun point à
      0,5 mm. Le test borne l'écart à 3·10⁻⁴.
    - Sur le substitut (faces exactes et congés approchés), l'écart est de 2,5·10⁻⁷.
-   - *Validé : oui / non.*
+   - *Validé le 5 décembre 2026 : oui.*
 4. **Les tolérances aux petites échelles.** À l'échelle 10⁻³ (bouts de 0,6 µm), le substitut
    demande `intersect.tol` à l'échelle : `extrema_tol` vaut 10⁻⁶, absolu. Il demande aussi `tol`
    = 10⁻⁷ k, et non 10⁻⁶ k ; avec 10⁻⁶ k, « the contacts do not bound a band » sur la face du bout,
    jusqu'à l'échelle 5·10⁻³. Les pleines rondes à trois échelles prennent déjà 10⁻⁷ k.
    Antérieur, non corrigé ici. En Python, `FilletOptions` n'expose ni `intersect` ni
    `extrema_tol` : le scénario du § 5 à l'échelle 10⁻³ y est refusé à tous les rayons (« no
-   centre line near the edge »), sur master comme ici. *Validé : oui / non.*
+   centre line near the edge »), sur master comme ici. *Validé le 5 décembre 2026 : oui.*
 5. **Le fichier de 114 ko** dans `tests/in/`, morceau du stator réduit comme celui du rotor 37
-   (PR 1). *Validé : oui / non.*
+   (PR 1). *Validé le 5 décembre 2026 : oui.*
 
 ### 8.7 Limites connues de la mesure (antérieures, non corrigées ici)
 
