@@ -287,8 +287,8 @@ def chapter():
     print((ch.a, ch.b) == (ch.t1, ch.t2))              # True: not continued
     coarse = brep.FilletOptions(approx_tol=1e-3, angular_tol=1e-3)
     y = brep.fillet_geometry(m, tee, saddle, 0.15, coarse)
-    print(f"{x.deviation:.2g} {y.deviation:.3g}")      # 5.4e-08 0.000137
-    print(x.surface.nPolesV(), y.surface.nPolesV())    # 258 34 (along)
+    print(f"{x.deviation:.2g} {y.deviation:.3g}")      # 5.4e-08 1.02e-05
+    print(x.surface.nPolesV(), y.surface.nPolesV())    # 258 66 (along)
     # [/options]
 
     # [error]
@@ -421,7 +421,7 @@ def verify():
     x = r["x"]
     assert type(x.surface).__name__ == "BSSurfaceRational3d" and not x.exact and x.closed and x.deviation < 1e-5
     assert all(ct.deviation < 1e-5 for ct in x.contacts)
-    assert x.deviation < 1e-7 and 1e-4 < r["y"].deviation < 1e-3
+    assert x.deviation < 1e-7 and 1e-6 < r["y"].deviation < 1e-4
     # a tangency tighter than the normals of the stations can be: refused, the message names angular_tol
     msg = refused(brep.BuildErrc.non_generic_configuration, brep.fillet_geometry, m, r["tee"], r["saddle"], 0.15,
                   brep.FilletOptions(angular_tol=1e-6))
@@ -510,7 +510,7 @@ def verify():
     assert math.isclose(volume(m, s), 7.0 + 3.0 * corner(rr) * (1.0 - rr) + rr ** 3 * (1.0 - math.pi / 6.0), rel_tol=1e-9)
 
     # lighter surfaces with looser tolerances
-    assert (r["x"].surface.nPolesV(), r["y"].surface.nPolesV()) == (258, 34)
+    assert (r["x"].surface.nPolesV(), r["y"].surface.nPolesV()) == (258, 66)
     # a mitre of two chamfers: 1 - d^2 + d^3 / 3; a mitre of a convex and a concave edge refused
     d = 0.2
     s = brep.chamfer(m, r["cube"], r["edges"][:2], d)

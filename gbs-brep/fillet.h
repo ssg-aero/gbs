@@ -1601,7 +1601,7 @@ namespace gbs::brep
                                 d = std::max(d, norm(r.surface->value(u, s) - exact.value(u)));
                                 // the normal of the envelope, along the radius (undefined where the arc
                                 // is reduced to a point: a fillet vanishing where its faces become tangent)
-                                if (arc_length > T(1e3) * approx_tol)
+                                if (arc_length > T(10) * approx_tol)
                                 {
                                     point<T, 3> nx;
                                     if (!circular)
