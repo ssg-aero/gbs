@@ -120,6 +120,8 @@ namespace gbs::step
             std::unordered_map<std::uint64_t, VertexId> vertices_;
             /// edge_curve -> its edges from its v1 to its v2 (several once split at a seam)
             std::unordered_map<std::uint64_t, std::optional<std::vector<EdgeId>>> edges_;
+            /// edge -> the geometry of its edge_curve, for its pcurves (an edge parametrized like that curve)
+            std::unordered_map<EdgeId, std::uint64_t> edge_geometry_;
             std::unordered_map<std::uint64_t, std::optional<FaceUse>> faces_;
             std::unordered_map<std::uint64_t, std::pair<ShellId, bool>> shells_; // shell, complete
 
@@ -298,6 +300,8 @@ namespace gbs::step
                     ++rep_.raised_tolerances;
                 const auto e = brep::unwrap(brep::make_edge(m_, curve, u1, u2, v1, v2, tol));
                 tag(e, in);
+                if (forward && !across) // (else the edge is not parametrized like its pcurves)
+                    edge_geometry_.emplace(e, a[3].as_ref());
                 return e;
             }
 
@@ -476,6 +480,8 @@ namespace gbs::step
             void split(EdgeId e, double t, std::vector<Loop> &ls)
             {
                 const auto r = brep::unwrap(brep::split_edge(m_, e, t));
+                if (auto it = edge_geometry_.find(e); it != edge_geometry_.end()) // (same curve, same parameters)
+                    edge_geometry_.emplace(r.second, it->second);
                 for (auto &l : ls)
                     for (std::size_t i = 0; i < l.coedges.size(); ++i)
                         if (l.coedges[i].edge == e)
@@ -966,19 +972,24 @@ namespace gbs::step
                 const std::size_t candidates = std::ranges::any_of(*ls, [](const Loop &l) { return l.outer; }) ? 1 : wires.size();
 
                 std::optional<BuildError> last;
+                // last resort, where the projections fail: the pcurves of the file (read once)
+                std::optional<brep::GivenPCurves<double>> given;
                 for (std::size_t c = 0; c < candidates; ++c)
                 {
                     std::vector<WireId> holes;
                     for (std::size_t i = 0; i < wires.size(); ++i)
                         if (i != order[c])
                             holes.push_back(wires[i]);
-                    // accuracy ladder: files whose curves are off their surfaces by more than pcurve_tol
+                    // accuracy ladder: files whose curves are off their surfaces by more than pcurve_tol;
+                    // run again with the pcurves of the file if it ends in a failure
                     auto opts = o_.face;
                     opts.tol = std::max(opts.tol, base_tol_);
                     opts.sense = expected; // places a seam between two poles (half sphere)
-                    for (;;)
+                    std::optional<BuildError> projected;
+                    for (bool with_file = false;;)
                     {
-                        auto r = brep::make_face_use(m_, nurbs, wires[order[c]], holes, opts);
+                        auto r = with_file ? brep::make_face_use(m_, nurbs, wires[order[c]], holes, opts, *given)
+                                           : brep::make_face_use(m_, nurbs, wires[order[c]], holes, opts);
                         if (r)
                         {
                             // the geometry gives the region of the face, same_sense its normal: the loops of
@@ -991,9 +1002,23 @@ namespace gbs::step
                         }
                         last = r.error();
                         const bool accuracy = r.error().code == BuildErrc::EdgeOffSurface || r.error().code == BuildErrc::PCurveApproximation;
-                        if (!accuracy || opts.pcurve_tol * 10. > o_.max_tolerance)
+                        if (accuracy && opts.pcurve_tol * 10. <= o_.max_tolerance)
+                        {
+                            opts.pcurve_tol *= 10.;
+                            continue;
+                        }
+                        if (with_file) // (the failure reported is that of the projections)
+                        {
+                            last = projected;
                             break;
-                        opts.pcurve_tol *= 10.;
+                        }
+                        if (!given)
+                            given = file_pcurves(in.args()[2].as_ref(), wires);
+                        if (given->empty())
+                            break;
+                        projected = last;
+                        with_file = true;
+                        opts.pcurve_tol = o_.face.pcurve_tol;
                     }
                     if (last->code != BuildErrc::HoleOutsideOuter && last->code != BuildErrc::DegenerateWire)
                         break;
@@ -1001,6 +1026,57 @@ namespace gbs::step
                 drop_wires();
                 failed(in.id(), in.type(), std::string(brep::to_string(last->code)) + ": " + last->message, last->code);
                 return std::nullopt;
+            }
+
+            /**
+             * The pcurves the file gives on the surface `srf` (its #id) for the edges of `wires`: the
+             * `pcurve`s of a `surface_curve` (the curve of an edge_curve) whose basis is `srf`, read
+             * through their `definitional_representation` over the range of the edge. Not for an
+             * edge with two of them on `srf` (a seam: the face builder places its sides), nor for an
+             * edge reversed against its curve or across the closure point of a closed one; a
+             * pcurve that cannot be read is left out.
+             */
+            brep::GivenPCurves<double> file_pcurves(std::uint64_t srf, std::span<const WireId> wires)
+            {
+                brep::GivenPCurves<double> r;
+                for (auto w : wires)
+                    for (const auto &ce : m_.wire(w).coedges)
+                    {
+                        const auto it = edge_geometry_.find(ce.edge);
+                        if (it == edge_geometry_.end() || r.contains(ce.edge))
+                            continue;
+                        try
+                        {
+                            const auto sc = f_.instance(it->second);
+                            if (!sc.has_type("SURFACE_CURVE") && !sc.has_type("SEAM_CURVE"))
+                                continue;
+                            const auto &e = m_.edge(ce.edge);
+                            std::shared_ptr<Curve<double, 2>> pc;
+                            std::size_t on = 0;
+                            for (const auto &ref : sc.args()[2].as_list())
+                            {
+                                const auto p = f_.instance(ref.as_ref());
+                                if (!p.has_type("PCURVE") || p.args()[1].as_ref() != srf)
+                                    continue;
+                                ++on;
+                                const auto dr = f_.instance(p.args()[2].as_ref());
+                                const auto items = dr.args()[1].as_list();
+                                if (items.empty())
+                                    continue;
+                                pc = g_->curve<2>(items[0].as_ref())->to_curve(e.u1, e.u2).curve;
+                            }
+                            if (on == 1 && pc)
+                                r.emplace(ce.edge, std::move(pc));
+                        }
+                        catch (const StrictStop &)
+                        {
+                            throw;
+                        }
+                        catch (const std::exception &)
+                        {
+                        }
+                    }
+                return r;
             }
 
             /// Use of a face of a shell, or nullopt if it failed (reported).

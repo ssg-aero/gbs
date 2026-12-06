@@ -418,6 +418,52 @@ namespace gbs::brep
     }
 
     /**
+     * @brief A pcurve given for an edge on `srf` (read from a file), checked: parametrized like the
+     * edge, inside the parametric rectangle (to 1e-9 of its sides) and on the edge within
+     * `pcurve_tol`, the gap measured at 129 parameters spread over the edge, then between them
+     * (`detail::interpolation_gap`).
+     *
+     * @return the pcurve and its deviation, or nullopt if it is not on the edge within `pcurve_tol`
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto given_pcurve(const Edge<T> &e, const Surface<T, 3> &srf, const std::shared_ptr<Curve<T, 2>> &pc,
+                                    const MakeFaceOptions<T> &opts) -> std::optional<PCurveFit<T>>
+    {
+        if (!pc || !e.curve)
+            return std::nullopt;
+        const auto [k1, k2] = pc->bounds();
+        const T et = T(1e-9) * (e.u2 - e.u1);
+        if (k1 > e.u1 + et || k2 < e.u2 - et)
+            return std::nullopt;
+        const auto [bu1, bu2, bv1, bv2] = srf.bounds();
+        const T eu = T(1e-9) * (bu2 - bu1), ev = T(1e-9) * (bv2 - bv1);
+        bool inside = true;
+        auto gap = [&](T s) {
+            s = std::clamp(s, k1, k2);
+            const auto w = pc->value(s);
+            if (!(w[0] >= bu1 - eu && w[0] <= bu2 + eu && w[1] >= bv1 - ev && w[1] <= bv2 + ev))
+            {
+                inside = false;
+                return std::numeric_limits<T>::infinity();
+            }
+            return distance(srf.value(std::clamp(w[0], bu1, bu2), std::clamp(w[1], bv1, bv2)), e.curve->value(s));
+        };
+        constexpr std::size_t n = 129;
+        std::vector<T> t(n);
+        T dev{};
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            t[i] = e.u1 + (e.u2 - e.u1) * T(i) / T(n - 1);
+            dev = std::max(dev, gap(t[i]));
+        }
+        if (inside && dev <= opts.pcurve_tol)
+            dev = detail::interpolation_gap(std::span<const T>{t}, gap, dev, opts.pcurve_tol);
+        if (!inside || !(dev <= opts.pcurve_tol))
+            return std::nullopt;
+        return PCurveFit<T>{pc, dev, false};
+    }
+
+    /**
      * @brief Pcurve of an edge on `srf` by projection (exact for a B-spline on a plane,
      * `plane_pcurve`): the edge is sampled at
      * n parameters t_i, each C(t_i) is projected on the surface (global search
