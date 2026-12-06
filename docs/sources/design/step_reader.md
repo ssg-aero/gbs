@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut | **Réalisé** (PR 127 à 137, octobre 2026) ; bilan au § 13. Les écarts de réalisation sont dans les notes `step_pr01_p21.md` à `step_pr10_python.md`. Pcurves du fichier en dernier recours : § 14 (décembre 2026, à valider) |
+| Statut | **Réalisé** (PR 127 à 137, octobre 2026) ; bilan au § 13. Les écarts de réalisation sont dans les notes `step_pr01_p21.md` à `step_pr10_python.md`. Pcurves du fichier en dernier recours : § 14 (décembre 2026, points validés le 6 déc. 2026) |
 | Périmètre | Lecture de fichiers STEP (ISO 10303-21) AP203, AP214 et la partie BREP d'AP242 vers le noyau BREP natif `gbs::brep` |
 | Dépend de | palier 1 du BREP natif ([brep_core.md](brep_core.md), notes PR 1 à 11) |
 | Hors périmètre | écriture STEP, PMI, couleurs et calques, maillages tessellés AP242, BREP facettés |
@@ -659,7 +659,7 @@ sur une erreur interne (surface évaluée hors de ses bornes) avant la revue. Le
 candidat en échec » (face sans boucle extérieure déclarée) n'a pas été atteint par un fichier de
 test.
 
-### 14.4 Points à valider
+### 14.4 Points validés (6 déc. 2026)
 
 1. **Dernier recours plutôt que premier choix.** Ce choix garde tout résultat d'aujourd'hui.
    En contrepartie, une face que les projections construisent mal n'en profite pas. Cas
@@ -670,9 +670,13 @@ test.
    - *Recommandé* : garder le dernier recours.
    - Autre voie : prendre les pcurves du fichier d'abord. Elles sont vérifiées, mais le
      résultat change alors pour tous les fichiers qui en ont.
+
+   *Validé le 6 décembre 2026 : dernier recours.*
 2. **`GivenPCurves` en dernier argument de `make_face_use`.** C'est un ajout à l'API, sans
-   rupture. *Recommandé* : le garder ; le lecteur IGES pourra s'en servir.
+   rupture. *Recommandé* : le garder ; le lecteur IGES pourra s'en servir. *Validé le
+   6 décembre 2026 : gardé.*
 3. **Les seams sont exclus**, puisque leur côté se déduit des co-arêtes voisines (PR 5).
+   *Validé le 6 décembre 2026.*
 4. **Pôles presque exacts (hors de ce correctif).** Une pièce de coin dont les deux boules
    touchent l'arête au même point, à `tol` près, a un côté dégénéré. STEP ne l'écrit pas, et
    le constructeur ne le réinsère qu'en un pôle exact (`free_coordinate`, dérivée relative
@@ -683,12 +687,17 @@ test.
    - le lecteur insère une arête dégénérée où deux co-arêtes se rejoignent en 3D, à la
      tolérance du sommet, le long d'une isoparamétrique.
 
-   *Recommandé* : la première, sans tolérance nouvelle.
+   *Recommandé* : la première, sans tolérance nouvelle. *Validé le 6 décembre 2026 : la PR 3
+   fait du côté pincé un pôle exact.*
 5. **Seam sur un cylindre de 1 µm (hors de ce correctif).** À l'échelle 10⁻³, le congé de
    1 mm d'un bord de fuite coupé carré donne des cylindres de 1 µm. Le lecteur ne trouve pas le
    paramètre du seam sur leur boucle : « a loop does not reach the parameter of the seam ».
    La limite vient du découpage au seam (§ 5.4), pas des pcurves ; elle reste à étudier.
+   *Validé le 6 décembre 2026 : étudiée à part, hors de ce correctif.*
 6. **Les deux marges relatives de 10⁻⁹** (§ 14.2) : plage de paramètres de la pcurve, et
    pôles d'une B-spline au-delà d'un côté du rectangle, ramenés dessus. *Recommandé* : les
    garder. Sans la seconde, une pcurve écrite à 1 ulp au-delà d'un bord serait refusée, et la
-   face échouerait comme aujourd'hui.
+   face échouerait comme aujourd'hui. *Validé le 6 décembre 2026 : gardées.*
+7. **Pas de compte des pcurves illisibles dans `StepReadReport`.** Une pcurve du fichier qui
+   ne se lit pas est laissée de côté sans être comptée ; le rapport ne change pas. *Validé le
+   6 décembre 2026 : pas de compteur.*
