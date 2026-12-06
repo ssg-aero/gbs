@@ -202,7 +202,7 @@ namespace
         std::array<EdgeId, 2> at; ///< the two top edges at the reentrant corner
     };
 
-    Block l_block(T k, T turn, T lean = 0.)
+    Block l_block(T k, T turn, T lean = 0., T lean_y = 0.)
     {
         Block B;
         auto &m = B.m;
@@ -218,10 +218,10 @@ namespace
         mo.tol = tol;
         SweepOptions<T> so;
         so.tol = tol;
-        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2 * k, 2 * k, -2 * k, 2 * k}), unwrap(make_wire(m, es, tol)),
-                                        std::vector<WireId>{}, mo));
-        B.s = solid_of(m, make_prism(m, f, point<T, 3>{lean * k, 0., k}, so));
-        const point<T, 3> corner{lean * k, 0., k};
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2 * k, 2 * k, -2 * k, 2 * k}),
+                                        unwrap(make_wire(m, es, tol)), std::vector<WireId>{}, mo));
+        B.s = solid_of(m, make_prism(m, f, point<T, 3>{lean * k, lean_y * k, k}, so));
+        const point<T, 3> corner{lean * k, lean_y * k, k};
         std::size_t n = 0;
         for (auto e : explore<EdgeId>(m, ShapeId{B.s}))
         {
@@ -420,6 +420,37 @@ TEST(tests_brep_fillet_sharp_corner, round_a_leaning_edge)
     CHECK_LE(arcs, tangency);
     // (the two edges filleted become two contacts each, plus the arcs, the hub arc and the sharp edge in three)
     CHECK_GT(explore<EdgeId>(m, ShapeId{*res}).size(), before);
+}
+
+TEST(tests_brep_fillet_sharp_corner, a_nearly_upright_edge)
+{
+    // the reentrant edge of the block leaning by 1e-7 to 2.5e-6 (rad) in x and in y, the noise of
+    // an edge upright in another system: the balls touch it at points up to a few 1e-7 apart, the
+    // side of the corner on it nearly a point. The arcs of the fillets are put on the end sections
+    // of the corner: projected on its surface, an end of an arc landed anywhere along that side
+    // (check true, but the volume 15 to 25 % off and the default mesh folded). The volume and the
+    // default mesh are checked (design note, section 9.4: the classification of points is not)
+    const T r = 0.2;
+    const T exact = straight(r, 2.) + rolled(r, pi / 2.);
+    for (const T lean : {1e-7, 5e-7, 1e-6, 2e-6, 2.5e-6})
+        for (const bool along_y : {false, true})
+        {
+            INFO("lean " << lean << (along_y ? " in y" : " in x"));
+            auto B = along_y ? l_block(1., 90., 0., lean) : l_block(1., 90., lean);
+            auto &m = B.m;
+            given_edges(m, B.s);
+            const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, r, scaled(1.));
+            INFO((res ? std::string("built") : res.error().message));
+            REQUIRE(res.has_value());
+            REQUIRE(check(m, ShapeId{*res}).ok());
+            CHECK_LT(std::abs((volume(m, B.s) - volume(m, *res)) / exact - 1.), 1e-4);
+            const auto msh = mesh(m, ShapeId{*res});
+            REQUIRE(msh.has_value());
+            CHECK_EQ(open_sides(*msh), 0u);
+            CHECK(msh->folded.empty());
+            CHECK_LT(std::abs((gbs::brep::volume(*msh) - volume(m, *res)) / exact), 0.05);
+            CHECK_LE(arc_kink(m, *res), tangency);
+        }
 }
 
 TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)

@@ -1819,8 +1819,6 @@ namespace gbs::brep
                     refuse<T>(RefusalReason::Geometry, op, "a sharp edge that cannot be split where the balls of a corner touch it", involved);
             }
             // the ends of the fillets: on the arc of the ball that touches c, from contact 0 to contact 1
-            MakeFaceOptions<T> mo;
-            const auto closure = surface_closure(*cp.surface, tol);
             std::array<VertexId, 2> va; // the ends of the contacts on H
             std::array<EdgeId, 2> arc;
             std::array<std::shared_ptr<Curve<T, 2>>, 2> arc_on;
@@ -1844,20 +1842,40 @@ namespace gbs::brep
                 Edge<T> ae;
                 ae.curve = std::make_shared<CurveOnSurface<T, 3>>(end.on_blend, g.surface);
                 ae.u1 = T(0), ae.u2 = T(1);
-                std::optional<PCurveFit<T>> fit;
-                for (const T ptol : {tol / T(10), limit})
+                // its pcurve on the corner along the end section of the corner there (v = a or b,
+                // u from 0 on H to 1 on c), u the foot of each point of the arc on it: a projection
+                // on the surface lands anywhere along a side on c nearly a point
+                const T vs = s == 0 ? cp.a : cp.b;
+                const CurveOnSurface<T, 3> iso{fillet_detail::segment<T>({T(0), vs}, {T(1), vs}, T(0), T(1)), cp.surface};
+                T dev = std::numeric_limits<T>::max();
+                for (const int n : {32, 128, 512})
                 {
-                    mo.pcurve_tol = ptol;
-                    if (auto f = project_pcurve(ae, *cp.surface, closure, std::optional<point<T, 2>>{}, mo); f && f->deviation <= limit)
+                    std::vector<point<T, 2>> pts;
+                    std::vector<T> ts;
+                    T u = k == 0 ? T(0) : T(1);
+                    for (int i = 0; i <= n; ++i)
                     {
-                        fit = *f;
-                        break;
+                        const T t = T(i) / T(n);
+                        u = std::clamp(extrema_curve_point(iso, ae.curve->value(t), u, T(1e-14))[0], T(0), T(1));
+                        pts.push_back(point<T, 2>{u, vs});
+                        ts.push_back(t);
                     }
+                    pts.front()[0] = k == 0 ? T(0) : T(1), pts.back()[0] = k == 0 ? T(1) : T(0);
+                    const auto pc = std::make_shared<BSCurve<T, 2>>(interpolate<T, 2>(pts, ts, std::size_t{3}));
+                    T d{};
+                    for (int i = 0; i <= 4 * n; ++i)
+                    {
+                        const T t = T(i) / T(4 * n);
+                        const auto w = pc->value(t);
+                        d = std::max(d, norm(cp.surface->value(w[0], w[1]) - ae.curve->value(t)));
+                    }
+                    arc_on[s] = pc, dev = d;
+                    if (dev <= tol / T(10))
+                        break;
                 }
-                if (!fit)
+                if (!(dev <= limit))
                     refuse<T>(RefusalReason::Approximation, op, "the arc of a fillet at a corner round a sharp edge is not on the corner within the tolerance", involved);
-                arc_on[s] = fit->pcurve;
-                end.edge = arc[s] = add_edge(m, ae.curve, T(0), T(1), end.v[0], end.v[1], std::max(tol, fit->deviation * (T(1) + T(1e-6))),
+                end.edge = arc[s] = add_edge(m, ae.curve, T(0), T(1), end.v[0], end.v[1], std::max(tol, dev * (T(1) + T(1e-6))),
                                              {{g.surface.get(), end.on_blend}, {cp.surface.get(), arc_on[s]}});
             }
             // the arc on H, from the contact of the first to that of the second
