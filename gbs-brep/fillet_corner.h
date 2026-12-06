@@ -158,10 +158,6 @@ namespace gbs::brep::fillet_detail
         std::map<T, std::array<T, 3>> solved;
         solved[T(0)] = {uvh[0], uvh[1] + oh.dv, cp.tc[0]};
         const T sgn = phi2 < T(0) ? T(-1) : T(1);
-        // where both balls touch c within tol of one point, its foot pinned there: the side of the
-        // corner on c exactly a point (a pole, as STEP readers find it), the arcs ending on it
-        // within the stray of the foot between them
-        const bool pinned = norm(c1.value(cp.tc[0]) - c1.value(cp.tc[1])) <= tol;
         auto ball = [&, sgn](T s) -> Station<T> {
             const T phi = sgn * s;
             auto it = solved.lower_bound(s);
@@ -194,7 +190,10 @@ namespace gbs::brep::fillet_detail
             st.c = oh.surface->value(x[0], x[1]);
             st.uv1 = {x[0], x[1] - oh.dv};
             st.p1 = H.support->value(st.uv1[0], st.uv1[1]);
-            const T t = pinned ? cp.tc[0] : std::clamp(x[2], lo, hi);
+            // (never pinned to one point where both end balls touch c within tol of one another:
+            // the foot between them may stray by as much, the arc then no circle of the ball; c
+            // normal to a plane H keeps it at one point, a pole as STEP readers find it)
+            const T t = std::clamp(x[2], lo, hi);
             // (the foot of the ball on c as the face has it, where Gauss-Newton put it: the arc a
             // circle of the ball)
             st.p2 = c1.value(t);
