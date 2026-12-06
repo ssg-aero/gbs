@@ -29,7 +29,10 @@
 
 #include <gbs/offsets.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <memory>
@@ -189,6 +192,87 @@ namespace gbs::brep::fillet_detail
     }
 
     /**
+     * The surface of a corner whose side on c (u = 1) is the point p: its poles there moved onto p,
+     * their weights kept, so that the side is a pole exactly (as readers find it,
+     * `free_coordinate`), the surface moved by no more than they are (a convex combination). Only
+     * where they are all within tol of p (the side a point within the tolerance of its vertex);
+     * `moved`: the largest move. Otherwise, or a surface that is not a rational B-spline, it is
+     * returned as it is, `moved` 0.
+     */
+    template <std::floating_point T>
+    auto pinched(const std::shared_ptr<Surface<T, 3>> &S, const point<T, 3> &p, T tol, T &moved) -> std::shared_ptr<Surface<T, 3>>
+    {
+        moved = T(0);
+        const auto *bs = dynamic_cast<const BSSurfaceRational<T, 3> *>(S.get());
+        if (!bs)
+            return S;
+        auto poles = bs->poles();
+        const std::size_t nu = bs->nPolesU(), nv = bs->nPolesV();
+        T most{};
+        for (std::size_t i = 0; i < nv; ++i)
+        {
+            auto &h = poles[nu - 1 + i * nu];
+            const T w = h[3];
+            most = std::max(most, norm(point<T, 3>{h[0] / w, h[1] / w, h[2] / w} - p));
+            h = {p[0] * w, p[1] * w, p[2] * w, w};
+        }
+        if (!(most <= tol))
+            return S;
+        moved = most;
+        return std::make_shared<BSSurfaceRational<T, 3>>(poles, bs->knotsFlatsU(), bs->knotsFlatsV(), bs->degreeU(), bs->degreeV());
+    }
+
+    /// x with 3 significant digits (a refusal message).
+    template <std::floating_point T>
+    std::string short_number(T x)
+    {
+        std::array<char, 32> buf{};
+        std::snprintf(buf.data(), buf.size(), "%.3g", static_cast<double>(x));
+        return buf.data();
+    }
+
+    /**
+     * The part of the arcs of a corner surface (u across, v along on [0, span], the centre line
+     * `spine`) where its normal S_u x S_v turns against the direction from the centre line, the
+     * way it has at the foot on H (u = 0, middle of the span): the largest share of an arc, over
+     * 33 sections, 129 points each crowded toward both ends as u^3 (the reversed part is a sliver
+     * near the foot on c), u = 1 left out (a side that may be a point, its normal undefined). 0
+     * where none is: a sign, no threshold.
+     */
+    template <std::floating_point T>
+    T reversed_part(const Surface<T, 3> &S, const Curve<T, 3> &spine, T span)
+    {
+        auto side = [&](T u, T v) -> T {
+            const auto n = cross(S.value(u, v, 1, 0), S.value(u, v, 0, 1));
+            const T d = n * (S.value(u, v) - spine.value(v));
+            return std::isfinite(d) ? d : T(0);
+        };
+        const T ref = side(T(0), span / T(2));
+        if (!(ref != T(0)))
+            return T(0);
+        std::vector<T> us;
+        for (int j = 0; j <= 64; ++j)
+            us.push_back(std::pow(T(j) / T(64), T(3))), us.push_back(T(1) - std::pow(T(1) - T(j) / T(64), T(3)));
+        std::ranges::sort(us);
+        const auto [b, e] = std::ranges::unique(us);
+        us.erase(b, e);
+        us.pop_back(); // (u = 1)
+        T worst{};
+        for (int i = 0; i <= 32; ++i)
+        {
+            const T v = span * T(i) / T(32);
+            // (the share of the arc: from the first point reversed to u = 1)
+            for (const T u : us)
+                if (side(u, v) * ref < T(0))
+                {
+                    worst = std::max(worst, T(1) - u);
+                    break;
+                }
+        }
+        return worst;
+    }
+
+    /**
      * The corner around the sharp edge c (file header) of the fillets g1 and g2 ending at a vertex
      * (at t1 on g1, t2 on g2), r their radius: h1 and h2 the indices of their contacts on the face
      * H between them (the other contact of g1 on a face carrying c, `c_on` the pcurve of c on its
@@ -272,9 +356,9 @@ namespace gbs::brep::fillet_detail
             st.c = oh.surface->value(x[0], x[1]);
             st.uv1 = {x[0], x[1] - oh.dv};
             st.p1 = H.support->value(st.uv1[0], st.uv1[1]);
-            // (never pinned to one point where both end balls touch c within tol of one another:
-            // the foot between them may stray by as much, the arc then no circle of the ball; c
-            // normal to a plane H keeps it at one point, a pole as STEP readers find it)
+            // (a station never pinned to one point where both end balls touch c within tol of one
+            // another: the foot between them may stray by as much, the arc then no circle of the
+            // ball. The side of the surface made is, once approximated: `pinched`, `round_corner`)
             const T t = std::clamp(x[2], lo, hi);
             // (the foot of the ball on c as the face has it, where Gauss-Newton put it: the arc a
             // circle of the ball)
@@ -289,7 +373,7 @@ namespace gbs::brep::fillet_detail
         const T dip = fold_depth(ball, span, g1, t1, cp.t[0], g2, t2, cp.t[1], r);
         if (dip > o.approx_tol)
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
-                      "the ball rolling round a sharp edge at a corner reaches into its own envelope by " + std::to_string(dip) +
+                      "the ball rolling round a sharp edge at a corner reaches into its own envelope by " + short_number(dip) +
                           ", over approx_tol (the sharp edge leans too far off the normal of the face between the fillets): fillet that edge "
                           "first, take a smaller radius, or a looser approx_tol",
                       {g1.edge, g2.edge});
@@ -335,12 +419,23 @@ namespace gbs::brep::fillet_detail
                     throw;
                 refuse<T>(e.error().code, RefusalReason::Approximation, op,
                           "the surface of a corner rolled round a sharp edge cannot be approximated (" + e.error().message +
-                              "); the ball reaches into its own envelope there by " + std::to_string(dip) +
+                              "); the ball reaches into its own envelope there by " + short_number(dip) +
                               " (where the sharp edge leans off the normal of the face between the fillets, the envelope turns back on itself near "
                               "it): fillet that edge first",
                           {g1.edge, g2.edge});
             }
         }();
+        // decision 6 (b): refused wherever the fold reaches the arcs, however shallow. Past the
+        // edge of regression of the fold the envelope turns back, and its normal (S_u x S_v)
+        // points the other way round the centre line than at the foot on H: a sliver of the
+        // face facing the wrong way (`reversed_part`)
+        if (const T part = reversed_part(*sk.surface, *sk.spine, span); part > T(0))
+            refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
+                      "the envelope of the ball rolling round a sharp edge at a corner turns back on itself near that edge, its normal reversed over " +
+                          short_number(part * T(100)) +
+                          " % of an arc (the sharp edge leans off the normal of the face between the fillets; the ball reaches into its own envelope by " +
+                          short_number(dip) + "): fillet that edge first",
+                      {g1.edge, g2.edge});
         cp.surface = sk.surface;
         cp.deviation = sk.deviation;
         cp.spine = sk.spine;

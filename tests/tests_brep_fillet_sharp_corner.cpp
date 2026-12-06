@@ -190,6 +190,40 @@ namespace
     }
 
     /**
+     * The sides of the faces made (no name) that are a point (degenerate co-edges): how many, and
+     * the largest distance between the points of the surface along them (65 each), 0 where each
+     * is a pole of its surface exactly.
+     */
+    std::pair<std::size_t, T> pinched_sides(const Model<T> &m, SolidId s)
+    {
+        std::size_t n = 0;
+        T spread = 0;
+        for (auto g : explore<FaceId>(m, ShapeId{s}))
+        {
+            if (!m.name(ShapeId{g}).empty())
+                continue;
+            const auto &sf = *m.face(g).surface;
+            for (auto w : m.face(g).wires)
+                for (const auto &ce : m.wire(w).coedges)
+                {
+                    const auto &ed = m.edge(ce.edge);
+                    if (!ed.degenerate || !ce.pcurve)
+                        continue;
+                    ++n;
+                    const auto [t1, t2] = ce.pcurve->bounds();
+                    const auto uv0 = ce.pcurve->value(t1);
+                    const auto p0 = sf.value(uv0[0], uv0[1]);
+                    for (int i = 1; i <= 64; ++i)
+                    {
+                        const auto uv = ce.pcurve->value(t1 + (t2 - t1) * T(i) / 64.);
+                        spread = std::max(spread, norm(sf.value(uv[0], uv[1]) - p0));
+                    }
+                }
+        }
+        return {n, spread};
+    }
+
+    /**
      * A block: the square [-k, k]^2 less the wedge from the origin between the x axis and the
      * direction at `turn` degrees, swept along (lean k, 0, k). Its reentrant edge from the origin
      * is concave, sharp; the two edges of the top at its end are convex. The top is named "top",
@@ -352,6 +386,12 @@ TEST(tests_brep_fillet_sharp_corner, round_the_reentrant_edge_of_a_block)
         MESSAGE("scale " << k << ": largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
         CHECK_LE(contact, tangency);
         CHECK_LE(arcs, tangency);
+        // (both balls touch the edge at one point: the side of the corner there a pole of its
+        // surface exactly, as a reader of the solid written finds it: its points one but for the
+        // rounding of their evaluation)
+        const auto [sides, spread] = pinched_sides(m, *res);
+        CHECK_EQ(sides, 1u);
+        CHECK_LE(spread, 4. * std::numeric_limits<T>::epsilon() * k);
         const T exact = straight(r, 2. * k) + rolled(r, pi / 2.);
         const T by_mesh = mesh_volume(m, B.s, 1e-7 * k) - mesh_volume(m, *res, 1e-7 * k);
         const T by_integral = volume(m, B.s) - volume(m, *res);
@@ -385,13 +425,27 @@ TEST(tests_brep_fillet_sharp_corner, round_a_leaning_edge)
 {
     // the sharp edge leaning by 1.1 degrees off the normal of the top: the balls of the two
     // fillets touch it at points 4e-3 r apart; the edge is split at both, its part between them
-    // bounds the corner and the side whose fillet ends nearer the top. (The ball rolling round
-    // the edge reaches into its own envelope near the edge by 5e-5 r: at r = 0.1, half of
-    // approx_tol; 1e-5 at r = 0.2, the limit, see refuse_a_folding_corner. Past the edge of
-    // regression of that fold, over the last 2.5 % of the arc between the corner and the second
-    // fillet, the envelope turns back and its normal is reversed: measured over the whole arc,
-    // reported (WARN) while the decision on it is pending, design note, section 9)
-    auto B = l_block(1., 90., 0.02);
+    // bounds the corner and the side whose fillet ends nearer the top
+    {
+        // leaning over the corner: the ball rolling round the edge reaches into its own envelope
+        // near the edge by 5e-5 r (at r = 0.1, half of approx_tol); past the edge of regression of
+        // that fold, over the last 2.6 % of the arc between the corner and the second fillet, the
+        // envelope turns back, its normal reversed. Refused however shallow the fold (design note,
+        // section 9, decision 6), saying what to do, the model left as it was
+        auto B = l_block(1., 90., 0.02);
+        auto &m = B.m;
+        const auto count = [&] { return std::array{m.template ids<FaceId>().size(), m.template ids<EdgeId>().size(), m.template ids<VertexId>().size()}; };
+        const auto before = count();
+        const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.1);
+        REQUIRE_FALSE(res.has_value());
+        MESSAGE(res.error().message);
+        CHECK_EQ(res.error().reason, RefusalReason::Geometry);
+        CHECK_NE(res.error().message.find("turns back on itself"), std::string::npos);
+        CHECK_NE(res.error().message.find("fillet that edge first"), std::string::npos);
+        CHECK_EQ(count(), before);
+    }
+    // leaning away from the corner: no fold reaches the arcs, built
+    auto B = l_block(1., 90., -0.02);
     auto &m = B.m;
     const auto before = explore<EdgeId>(m, ShapeId{B.s}).size();
     given_edges(m, B.s);
@@ -400,10 +454,10 @@ TEST(tests_brep_fillet_sharp_corner, round_a_leaning_edge)
     REQUIRE(res.has_value());
     expect_whole(m, *res, 1., false);
     CHECK_EQ(unnamed(m, *res), 3u);
-    CHECK_LE(contact_kink(m, *res), tangency);
-    const T arcs = arc_kink(m, *res);
-    MESSAGE("leaning 1.1 degrees: largest kink across the arcs " << arcs << " (1: normals opposite)");
-    WARN_LE(arcs, tangency);
+    const T contact = contact_kink(m, *res), arcs = arc_kink(m, *res);
+    MESSAGE("leaning away by 1.1 degrees: largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
+    CHECK_LE(contact, tangency);
+    CHECK_LE(arcs, tangency);
     // (the two edges filleted become two contacts each, plus the arcs, the hub arc and the sharp edge in three)
     CHECK_GT(explore<EdgeId>(m, ShapeId{*res}).size(), before);
 }
@@ -434,19 +488,16 @@ TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)
     CHECK_NE(small.error().message.find("reaches into its own envelope"), std::string::npos);
     CHECK_NE(small.error().message.find("fillet that edge first"), std::string::npos);
     CHECK_EQ(count(), before);
-    // leaning by 2.9 degrees, at r = 0.01: the fold within approx_tol, built (the envelope; past
-    // the edge of regression of the fold, over the last 6 % of the arc between the corner and the
-    // second fillet, its normal reversed: reported, WARN, while the decision on it is pending)
+    // leaning by 2.9 degrees, at r = 0.01: the fold within approx_tol, but reaching the arc
+    // between the corner and the second fillet over its last 6.7 %: refused as reversed
     auto L = l_block(1., 90., 0.05);
-    given_edges(L.m, L.s);
+    const auto before2 = std::array{L.m.template ids<FaceId>().size(), L.m.template ids<EdgeId>().size(), L.m.template ids<VertexId>().size()};
     const auto res2 = fillet(L.m, L.s, std::vector<EdgeId>{L.at[0], L.at[1]}, 0.01);
-    INFO((res2 ? std::string("built") : res2.error().message));
-    REQUIRE(res2.has_value());
-    expect_whole(L.m, *res2, 1., false);
-    CHECK_LE(contact_kink(L.m, *res2), tangency);
-    const T arcs2 = arc_kink(L.m, *res2);
-    MESSAGE("leaning 2.9 degrees: largest kink across the arcs " << arcs2 << " (1: normals opposite)");
-    WARN_LE(arcs2, tangency);
+    REQUIRE_FALSE(res2.has_value());
+    MESSAGE(res2.error().message);
+    CHECK_EQ(res2.error().reason, RefusalReason::Geometry);
+    CHECK_NE(res2.error().message.find("turns back on itself"), std::string::npos);
+    CHECK_EQ((std::array{L.m.template ids<FaceId>().size(), L.m.template ids<EdgeId>().size(), L.m.template ids<VertexId>().size()}), before2);
 }
 
 TEST(tests_brep_fillet_sharp_corner, concave_fillets_round_a_convex_edge)
@@ -553,25 +604,25 @@ TEST(tests_brep_fillet_sharp_corner, blade_with_ends_of_segments)
             r.push_back(seg(q[i][0], q[i][1], q[(i + 1) % q.size()][0], q[(i + 1) % q.size()][1]));
         return r;
     };
+    // (the hub curved, the sharp edges of the segments lean off its normal: at some of the 52
+    // arcs the envelope turns back near the edge, over up to 2.6 % of the arc at 2 mm, its normal
+    // reversed there. Refused however shallow the fold, design note, section 9, decision 6, the
+    // model left as it was)
     for (const T r : {0.002, 0.0001})
     {
         INFO("r " << r);
         auto P = sector(1., profile);
         auto &m = P.m;
         REQUIRE_EQ(P.root.size(), 26u);
-        given_edges(m, P.s);
+        const auto count = [&] { return std::array{m.template ids<FaceId>().size(), m.template ids<EdgeId>().size(), m.template ids<VertexId>().size()}; };
+        const auto before = count();
         const auto res = fillet(m, P.s, P.root, r, scaled(1.));
-        INFO((res ? std::string("built") : res.error().message));
-        REQUIRE(res.has_value());
-        expect_whole(m, *res, 1., false);
-        CHECK_EQ(unnamed(m, *res), 26u + 26u);
-        // (the hub curved, the sharp edges of the segments lean off its normal: at 8 of the 52
-        // arcs the envelope turns back near the edge, over up to 2.6 % of the arc, its normal
-        // reversed there; reported, WARN, while the decision on it is pending)
-        const T contact = contact_kink(m, *res), arcs = arc_kink(m, *res);
-        MESSAGE("r " << r << ": largest kink " << contact << " across the contacts, " << arcs << " across the arcs (1: normals opposite)");
-        CHECK_LE(contact, tangency);
-        WARN_LE(arcs, tangency);
+        REQUIRE_FALSE(res.has_value());
+        MESSAGE("r " << r << ": " << res.error().message);
+        CHECK_EQ(res.error().reason, RefusalReason::Geometry);
+        CHECK_NE(res.error().message.find("turns back on itself"), std::string::npos);
+        CHECK_NE(res.error().message.find("fillet that edge first"), std::string::npos);
+        CHECK_EQ(count(), before);
     }
 }
 
