@@ -384,12 +384,17 @@ TEST(tests_brep_fillet_sharp_corner, round_a_leaning_edge)
 {
     // the sharp edge leaning by 1.1 degrees off the normal of the top: the balls of the two
     // fillets touch it at points 4e-3 r apart; the edge is split at both, its part between them
-    // bounds the corner and the side whose fillet ends nearer the top
+    // bounds the corner and the side whose fillet ends nearer the top. (The ball rolling round
+    // the edge reaches into its own envelope near the edge by 5e-5 r: at r = 0.1, half of
+    // approx_tol; 1e-5 at r = 0.2, the limit, see refuse_a_folding_corner. Past the edge of
+    // regression of that fold, over the last 2.5 % of the arc between the corner and the second
+    // fillet, the envelope turns back and its normal is reversed: the 20 points of arc_kink stop
+    // before; design note, section 9)
     auto B = l_block(1., 90., 0.02);
     auto &m = B.m;
     const auto before = explore<EdgeId>(m, ShapeId{B.s}).size();
     given_edges(m, B.s);
-    const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2);
+    const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.1);
     INFO((res ? std::string("built") : res.error().message));
     REQUIRE(res.has_value());
     expect_whole(m, *res, 1., false);
@@ -398,6 +403,44 @@ TEST(tests_brep_fillet_sharp_corner, round_a_leaning_edge)
     CHECK_LE(arc_kink(m, *res), tangency);
     // (the two edges filleted become two contacts each, plus the arcs, the hub arc and the sharp edge in three)
     CHECK_GT(explore<EdgeId>(m, ShapeId{*res}).size(), before);
+}
+
+TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)
+{
+    // the sharp edge leaning by 5.7 degrees: the ball rolling round it reaches into its own
+    // envelope near the edge by about 0.13 lambda^2 r, 2.5e-4 at r = 0.2, over approx_tol. Only
+    // the envelope is built (the exact fillet is the envelope cut along its self-intersection):
+    // refused, saying what to do, the model left as it was
+    auto B = l_block(1., 90., 0.1);
+    auto &m = B.m;
+    const auto count = [&] { return std::array{m.template ids<FaceId>().size(), m.template ids<EdgeId>().size(), m.template ids<VertexId>().size()}; };
+    const auto before = count();
+    const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2);
+    REQUIRE_FALSE(res.has_value());
+    MESSAGE(res.error().message);
+    CHECK_EQ(res.error().reason, RefusalReason::Geometry);
+    CHECK_NE(res.error().message.find("reaches into its own envelope"), std::string::npos);
+    CHECK_NE(res.error().message.find("fillet that edge first"), std::string::npos);
+    CHECK_EQ(count(), before);
+    // at a smaller radius the fold is within approx_tol, but the surface of the corner is not
+    // approximated within angular_tol: refused as such, saying how deep the fold is
+    const auto small = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.002);
+    REQUIRE_FALSE(small.has_value());
+    MESSAGE(small.error().message);
+    CHECK_EQ(small.error().reason, RefusalReason::Approximation);
+    CHECK_NE(small.error().message.find("reaches into its own envelope"), std::string::npos);
+    CHECK_NE(small.error().message.find("fillet that edge first"), std::string::npos);
+    CHECK_EQ(count(), before);
+    // leaning by 2.9 degrees, at r = 0.01: the fold within approx_tol, built (the envelope; past
+    // the edge of regression of the fold, over the last 6 % of the arc between the corner and the
+    // second fillet, its normal reversed: not measured, design note, section 9)
+    auto L = l_block(1., 90., 0.05);
+    given_edges(L.m, L.s);
+    const auto res2 = fillet(L.m, L.s, std::vector<EdgeId>{L.at[0], L.at[1]}, 0.01);
+    INFO((res2 ? std::string("built") : res2.error().message));
+    REQUIRE(res2.has_value());
+    expect_whole(L.m, *res2, 1., false);
+    CHECK_LE(contact_kink(L.m, *res2), tangency);
 }
 
 TEST(tests_brep_fillet_sharp_corner, concave_fillets_round_a_convex_edge)

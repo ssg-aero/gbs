@@ -30,11 +30,13 @@
 #include <gbs/offsets.h>
 
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace gbs::brep::fillet_detail
 {
@@ -104,6 +106,86 @@ namespace gbs::brep::fillet_detail
         if (!(res <= T(1e-12) * scale) || x[0] < g.a || x[0] > g.b || x[1] < lo || x[1] > hi)
             return std::nullopt;
         return std::pair{x[0], x[1]};
+    }
+
+    /**
+     * How deep the envelope of the balls round a sharp edge at a corner reaches into other balls:
+     * the exact arcs of 33 sections (`ball` on [0, span], the arc from its foot on H to its foot on c
+     * round its centre, 130 points crowded toward its ends) against the balls of radius r centred on 257 stations of the
+     * corner and on the kept part of each fillet over 2 r from its end ball (at te of the spine,
+     * the vertex at tv, the kept part toward the other end of its edge), and the arcs of 17 sections of each fillet there against the balls of the
+     * corner. 0 where the envelope is the boundary of the union of the balls.
+     */
+    template <std::floating_point T, typename Ball>
+    T fold_depth(Ball &&ball, T span, const EdgeBlend<T> &g1, T tv1, T te1, const EdgeBlend<T> &g2, T tv2, T te2, T r)
+    {
+        struct Arc
+        {
+            point<T, 3> c, a, b;
+        };
+        auto points = [&](const Arc &x) {
+            std::vector<point<T, 3>> pts;
+            const auto e1 = x.a - x.c, e2 = x.b - x.c;
+            const auto n = cross(e1, e2);
+            const T ang = std::atan2(norm(n), e1 * e2);
+            if (!(norm(n) > T(0)))
+                return std::vector<point<T, 3>>{x.a};
+            const auto u = e1 / norm(e1), w = cross(n / norm(n), u);
+            // (the fold is a sliver near the foot on c, within a few % of the arc at a lean of 1
+            // degree: points crowded toward both ends, as u^3)
+            for (int i = 0; i <= 64; ++i)
+                for (const T f : {std::pow(T(i) / T(64), T(3)), T(1) - std::pow(T(1) - T(i) / T(64), T(3))})
+                {
+                    const T th = ang * f;
+                    pts.push_back(x.c + r * (std::cos(th) * u + std::sin(th) * w));
+                }
+            return pts;
+        };
+        std::vector<point<T, 3>> corner;
+        std::vector<Arc> corner_arcs;
+        for (int i = 0; i <= 256; ++i)
+        {
+            const auto st = ball(span * T(i) / T(256));
+            corner.push_back(st.c);
+            if (i % 8 == 0)
+                corner_arcs.push_back({st.c, st.p1, st.p2});
+        }
+        // the kept part of a fillet: from its end ball toward the other end of its edge (the end
+        // ball may be past the vertex), over 2 r of its centre line
+        auto kept = [&](const EdgeBlend<T> &g, T tv, T te, std::vector<point<T, 3>> &centres, std::vector<Arc> &arcs) {
+            const T other = std::abs(g.t1 - tv) < std::abs(g.t2 - tv) ? g.t2 : g.t1;
+            const T dir = other > tv ? T(1) : T(-1);
+            const T speed = norm(g.spine->value(te, 1));
+            if (!(speed > T(0)))
+                return;
+            const T end = std::clamp(te + dir * T(2) * r / speed, std::min(g.a, g.b), std::max(g.a, g.b));
+            for (int i = 0; i <= 64; ++i)
+            {
+                const T t = te + (end - te) * T(i) / T(64);
+                centres.push_back(g.spine->value(t));
+                if (i % 4 == 0 && g.contacts[0].curve && g.contacts[1].curve)
+                    arcs.push_back({centres.back(), g.contacts[0].curve->value(t), g.contacts[1].curve->value(t)});
+            }
+        };
+        std::vector<point<T, 3>> fillets;
+        std::vector<Arc> fillet_arcs;
+        kept(g1, tv1, te1, fillets, fillet_arcs);
+        kept(g2, tv2, te2, fillets, fillet_arcs);
+        auto dip = [&](const std::vector<Arc> &arcs, const std::vector<point<T, 3>> &balls) {
+            T d{};
+            for (const auto &x : arcs)
+                for (const auto &p : points(x))
+                {
+                    T m = std::numeric_limits<T>::max();
+                    for (const auto &c : balls)
+                        m = std::min(m, distance(p, c));
+                    d = std::max(d, r - m);
+                }
+            return d;
+        };
+        auto all = corner;
+        all.insert(all.end(), fillets.begin(), fillets.end());
+        return std::max(dip(corner_arcs, all), dip(fillet_arcs, corner));
     }
 
     /**
@@ -200,6 +282,17 @@ namespace gbs::brep::fillet_detail
             st.uv2 = c_on->value(t);
             return st;
         };
+        // decision 6: the envelope only, refused where it folds into itself by more than approx_tol
+        // (the sharp edge leaning off the normal of H: the ball touching H and c reaches past the
+        // neighbouring sections near c, by about 0.13 lambda^2 r; the exact fillet there is the
+        // envelope cut along its self-intersection, not built)
+        const T dip = fold_depth(ball, span, g1, t1, cp.t[0], g2, t2, cp.t[1], r);
+        if (dip > o.approx_tol)
+            refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
+                      "the ball rolling round a sharp edge at a corner reaches into its own envelope by " + std::to_string(dip) +
+                          ", over approx_tol (the sharp edge leans too far off the normal of the face between the fillets): fillet that edge "
+                          "first, take a smaller radius, or a looser approx_tol",
+                      {g1.edge, g2.edge});
         // (its side on c may stop moving: where the foot of the ball turns along c, or stays at
         // one point; its normal there not checked where it cannot be resolved, `skinned`. The
         // derivatives of the stations over 1e-4 of the span, of the second order at its ends:
@@ -228,8 +321,26 @@ namespace gbs::brep::fillet_detail
             sup[k].surface = k == 0 ? H.support : F.support;
         }
         const auto breaks = knot_breaks<T>(ball, rpc, sup, T(0), span);
-        const auto sk = skinned(ball, std::array<const Surface<T, 3> *, 2>{H.support.get(), F.support.get()}, T(0), span, o.approx_tol, o.angular_tol, breaks, {},
-                                std::array<bool, 2>{false, true}, step, true);
+        // (a corner that cannot be approximated: said so, with how far the ball reaches into its
+        // own envelope, the fold whose edge of regression may cross the arcs at a smaller radius)
+        const auto sk = [&] {
+            try
+            {
+                return skinned(ball, std::array<const Surface<T, 3> *, 2>{H.support.get(), F.support.get()}, T(0), span, o.approx_tol, o.angular_tol, breaks, {},
+                               std::array<bool, 2>{false, true}, step, true);
+            }
+            catch (const BuildFailure &e)
+            {
+                if (e.error().reason != RefusalReason::Approximation)
+                    throw;
+                refuse<T>(e.error().code, RefusalReason::Approximation, op,
+                          "the surface of a corner rolled round a sharp edge cannot be approximated (" + e.error().message +
+                              "); the ball reaches into its own envelope there by " + std::to_string(dip) +
+                              " (where the sharp edge leans off the normal of the face between the fillets, the envelope turns back on itself near "
+                              "it): fillet that edge first",
+                          {g1.edge, g2.edge});
+            }
+        }();
         cp.surface = sk.surface;
         cp.deviation = sk.deviation;
         cp.spine = sk.spine;
