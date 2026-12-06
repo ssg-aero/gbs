@@ -391,6 +391,62 @@ edge. OpenCascade's fillet of the same root, on the same solid, is not a valid s
 :alt: Close view of the leading edge of a blade on its hub, the fillet of radius 0.03 round its root
 ```
 
+### A blade in faces joined tangentially
+
+A blade read from a file is rarely one face: its sides, its leading edge and its trailing edge are
+faces joined tangentially (G1, not G2), and its root on the hub is a loop of several edges. That
+loop is a chain: `fillet` takes it whole, at one radius, with no option. Where the faces of the
+blade change, the fillets of two edges of the root join on the ball that touches the edge between
+those faces, wherever the edge leans. The script
+[`blade_root.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/brep/examples/blade_root.py)
+checks the results of this section.
+
+A sector of 60° of the fluid between a hub of radius 0.1 m and a shroud of radius 0.15 m, a blade
+cut out of it: a prism along x of a stadium 1.2 mm thick, 20 mm between the centres of its ends, two planes and two half
+cylinders. Its root is filleted at 2 mm, more than three times the half thickness of the blade:
+
+```{literalinclude} ../examples/blade_root.py
+:start-after: "# [tangent_root]"
+:end-before: "# [/tangent_root]"
+:dedent: 4
+```
+
+```{image} ../images/fi_blade_root_tangent.png
+:alt: Seen from the fluid, the foot of a thin blade on its hub, the fillet of 2 mm round its root in four faces, one along each side and one round each rounded end
+```
+
+The volume taken off is that of the corner of the section, (1 − π/4) r² times the length of the
+root, within 10 % (the hub is curved and the fillet goes round the ends). The solid is meshed
+closed, written to STEP and read back with the same faces and volume, and the faces keep their
+names (`set_name` on the hub before the fillet).
+
+**Sharp corners are refused**, at the radii of a blade root, to come: a sharp edge between two
+faces of the blade (a blade whose profile is a polygon, a trailing edge cut square) stops the
+fillets of the two edges of the root that meet there. Under the thickness of the blade the
+corners cut the fillets, and it is built:
+
+```{literalinclude} ../examples/blade_root.py
+:start-after: "# [sharp_corners]"
+:end-before: "# [/sharp_corners]"
+:dedent: 4
+```
+
+Round the corners first: a fillet of the edges of the blade along its span, under half its
+thickness, makes the root a loop of edges joined tangentially, filleted at once:
+
+```{literalinclude} ../examples/blade_root.py
+:start-after: "# [corners_first]"
+:end-before: "# [/corners_first]"
+:dedent: 4
+```
+
+```{image} ../images/fi_blade_root_corners.png
+:alt: The foot of a blade of rectangular section whose four edges along its span are rounded first, then its root filleted at 2 mm, the fillet in eight faces
+```
+
+A blade whose leading or trailing edge is narrower than the ball in another way, where the contact
+of the fillet would leave the face of that edge, is refused with *a contact runs off its face*.
+
 ## Pockets swallowed by a fillet
 
 The script
@@ -792,7 +848,9 @@ Refused, the model left as it was:
     next to them is swallowed (see [below](#which-faces-a-face-fillet-swallows)). Strips on
     both sides of a common edge are refused too.
 - `invalid_id`: a side without faces, a dead face, a face of another solid, a face on both sides,
-  the faces of a side not joined tangentially (within `angular_tol`).
+  the faces of a side not joined tangentially: their normals along their common edge neither
+  within `angular_tol` nor within 1e-6 of each other on their cosine, as the edges of a chain
+  in `fillet`.
 
 The flanks of a rib show which strip can be swallowed. With a draft of 10°, the flanks
 continued meet above the top: `fillet_faces` swallows the top, for a radius larger than that of
@@ -1714,7 +1772,8 @@ With `extension` 0 the blend stops at the vertices: `a` and `b` are `t1` and `t2
 does not reach the face at an end, `fillet` and `chamfer` try again with the blend continued 2, 4
 and 8 times further. Looser tolerances give a lighter surface: the fillet of the crossed
 cylinders, 5.4e-8 from the rolling ball with the default tolerances (258 poles along it), is
-1.4e-4 from it with 1e-3 (34 poles).
+1e-5 from it with 1e-3 (66 poles; its normal, within 1e-3 of the exact one, takes more poles
+than its position).
 An `angular_tol` of 1e-6 is not reached on that fillet: it is refused, with a message that names
 the tolerance missed, here `angular_tol`.
 
