@@ -420,6 +420,25 @@ TEST(tests_step_read, pcurves_of_the_file)
     std::ifstream in(file("corner_nearly_pinched.stp"));
     const std::string content{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     REQUIRE_FALSE(content.empty());
+    // the face read whole, its pcurves those of the file: one ends on the pole #258 written, (1,
+    // 1.23e-10), where a projection along the side nearly a point lands anywhere
+    auto reads = [](const std::string &text) {
+        Model<double> m;
+        auto rr = read_step(m, text);
+        REQUIRE(rr.has_value());
+        INFO(dump(rr->report));
+        REQUIRE(rr->report.failed.empty());
+        REQUIRE(rr->report.check.ok());
+        ASSERT_EQ(rr->report.faces, 1u);
+        const auto f = explore<FaceId>(m, rr->root).front();
+        ASSERT_TRUE(check(m, ShapeId{f}).ok());
+        bool pole = false;
+        for (const auto &ce : m.wire(m.face(f).wires.front()).coedges)
+            for (const double t : {m.edge(ce.edge).u1, m.edge(ce.edge).u2})
+                pole = pole || norm(ce.pcurve->value(t) - point<double, 2>{1., 1.230106684040837e-10}) < 1e-15;
+        ASSERT_TRUE(pole);
+    };
+    reads(content);
     {
         Model<double> m;
         auto r = read_ok(m, "corner_nearly_pinched.stp");
@@ -472,6 +491,12 @@ TEST(tests_step_read, pcurves_of_the_file)
     moved.append(last, content.cend());
     ASSERT_NE(moved, content);
     fails_as_projected(moved);
+    // a pole 1e-12 past the side u = 1 of the surface (#309), as other systems write them: the
+    // B-spline brought onto the rectangle, read whole (it failed on an internal error, the
+    // surface evaluated out of its bounds)
+    const std::string past = std::regex_replace(content, std::regex(R"(#309=CARTESIAN_POINT\('',\(1\.,)"), "#309=CARTESIAN_POINT('',(1.000000000001,");
+    ASSERT_NE(past, content);
+    reads(past);
 }
 
 TEST(tests_step_read, assemblies)

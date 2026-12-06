@@ -986,10 +986,27 @@ namespace gbs::step
                     opts.tol = std::max(opts.tol, base_tol_);
                     opts.sense = expected; // places a seam between two poles (half sphere)
                     std::optional<BuildError> projected;
+                    static const brep::GivenPCurves<double> none;
                     for (bool with_file = false;;)
                     {
-                        auto r = with_file ? brep::make_face_use(m_, nurbs, wires[order[c]], holes, opts, *given)
-                                           : brep::make_face_use(m_, nurbs, wires[order[c]], holes, opts);
+                        // (the pass with the pcurves of the file fails as the projections did on an
+                        // exception, the model then left as it was: the wires dropped below)
+                        brep::BuildResult<FaceUse> r = std::unexpected(BuildError{BuildErrc::PCurveApproximation, "", {}});
+                        try
+                        {
+                            r = brep::make_face_use(m_, nurbs, wires[order[c]], holes, opts, with_file ? *given : none);
+                        }
+                        catch (const StrictStop &)
+                        {
+                            throw;
+                        }
+                        catch (const std::exception &)
+                        {
+                            if (!with_file)
+                                throw;
+                            last = projected;
+                            break;
+                        }
                         if (r)
                         {
                             // the geometry gives the region of the face, same_sense its normal: the loops of
@@ -1033,7 +1050,7 @@ namespace gbs::step
              * `pcurve`s of a `surface_curve` (the curve of an edge_curve) whose basis is `srf`, read
              * through their `definitional_representation` over the range of the edge. Not for an
              * edge with two of them on `srf` (a seam: the face builder places its sides), nor for an
-             * edge reversed against its curve or across the closure point of a closed one; a
+             * edge reversed against its converted curve or across the closure point of a closed one; a
              * pcurve that cannot be read is left out.
              */
             brep::GivenPCurves<double> file_pcurves(std::uint64_t srf, std::span<const WireId> wires)
@@ -1051,21 +1068,18 @@ namespace gbs::step
                             if (!sc.has_type("SURFACE_CURVE") && !sc.has_type("SEAM_CURVE"))
                                 continue;
                             const auto &e = m_.edge(ce.edge);
-                            std::shared_ptr<Curve<double, 2>> pc;
-                            std::size_t on = 0;
-                            for (const auto &ref : sc.args()[2].as_list())
-                            {
+                            const auto assoc = sc.args()[2].as_list();
+                            auto on_srf = [&](const auto &ref) {
                                 const auto p = f_.instance(ref.as_ref());
-                                if (!p.has_type("PCURVE") || p.args()[1].as_ref() != srf)
-                                    continue;
-                                ++on;
-                                const auto dr = f_.instance(p.args()[2].as_ref());
-                                const auto items = dr.args()[1].as_list();
-                                if (items.empty())
-                                    continue;
-                                pc = g_->curve<2>(items[0].as_ref())->to_curve(e.u1, e.u2).curve;
-                            }
-                            if (on == 1 && pc)
+                                return p.has_type("PCURVE") && p.args()[1].as_ref() == srf;
+                            };
+                            if (std::ranges::count_if(assoc, on_srf) != 1)
+                                continue;
+                            const auto p = f_.instance((*std::ranges::find_if(assoc, on_srf)).as_ref());
+                            const auto items = f_.instance(p.args()[2].as_ref()).args()[1].as_list();
+                            if (items.empty())
+                                continue;
+                            if (auto pc = g_->curve<2>(items[0].as_ref())->to_curve(e.u1, e.u2).curve)
                                 r.emplace(ce.edge, std::move(pc));
                         }
                         catch (const StrictStop &)
