@@ -1,0 +1,580 @@
+// Fillets parting at a vertex round a sharp edge whose convexity is not theirs: the ball of each
+// fillet goes on until it touches that edge, then rolls round it, touching it and the face between
+// the fillets, to the ball of the other (docs/sources/design/brep_fillet_blade_root.md, PR 3).
+#include <doctest_gtest.hpp>
+#include <gbs-brep/brep>
+#include <gbs-brep/boolean.h>
+#include <gbs-io/brep_json.h>
+#include <gbs-io/step/reader.h>
+#include <gbs-io/step/writer.h>
+
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace gbs;
+using namespace gbs::brep;
+
+namespace
+{
+    using T = double;
+    constexpr T pi = std::numbers::pi_v<T>;
+    const point<T, 3> X{1., 0., 0.}, Y{0., 1., 0.}, Z{0., 0., 1.};
+
+    T volume(const Model<T> &m, SolidId s)
+    {
+        return signed_volume(m, m.solid(s).outer, 512);
+    }
+
+    /// The volume of the solid meshed within `deflection` (closed): a measure that does not go through `signed_volume`.
+    T mesh_volume(const Model<T> &m, SolidId s, T deflection)
+    {
+        MeshOptions<T> mo;
+        mo.deflection = deflection;
+        const auto msh = mesh(m, ShapeId{s}, mo);
+        REQUIRE(msh.has_value());
+        REQUIRE_EQ(open_sides(*msh), 0u);
+        return gbs::brep::volume(*msh);
+    }
+
+    SolidId solid_of(Model<T> &m, const BuildResult<SweepResult<T>> &r)
+    {
+        return explore<SolidId>(m, unwrap(r).shape).front();
+    }
+
+    /// The solid s written to STEP and read back: its number of faces.
+    std::size_t faces_through_step(const Model<T> &m, SolidId s, T k)
+    {
+        const std::array<ShapeId, 1> sh{ShapeId{s}};
+        step::StepWriteOptions so;
+        so.approx_tol = 1e-5 * k;
+        so.knot_tol = 1e-6 * k;
+        const auto st = step::write_step(m, sh, so);
+        REQUIRE(st.has_value());
+        Model<T> m2;
+        const auto rd = step::read_step(m2, st->first);
+        REQUIRE(rd.has_value());
+        const auto solids = explore<SolidId>(m2, rd->root);
+        for (const auto &f : rd->report.failed)
+            MESSAGE("STEP: #" << f.id << " " << f.type << ": " << f.message);
+        for (const auto &e : rd->report.check.entries)
+            MESSAGE("STEP check: " << to_string(e.issue) << " " << e.detail);
+        REQUIRE_EQ(solids.size(), 1u);
+        REQUIRE(check(m2, ShapeId{solids.front()}).ok());
+        return explore<FaceId>(m2, ShapeId{solids.front()}).size();
+    }
+
+    /**
+     * Valid, meshed closed, written to STEP and read back valid with as many faces (`read_back`:
+     * not where a corner touches the sharp edge along a part of it much shorter than its radius,
+     * the side of its surface there nearly a point: the reader projects the edges on the surface
+     * without the pcurves written, and the part of the sharp edge lands anywhere along that side,
+     * design note, section 9).
+     */
+    void expect_whole(const Model<T> &m, SolidId r, T k, bool read_back = true)
+    {
+        const auto report = check(m, ShapeId{r});
+        for (const auto &e : report.entries)
+            MESSAGE(to_string(e.issue) << " " << e.detail);
+        REQUIRE(report.ok());
+        const auto msh = mesh(m, ShapeId{r});
+        REQUIRE(msh.has_value());
+        CHECK_EQ(open_sides(*msh), 0u);
+        if (read_back)
+            CHECK_EQ(faces_through_step(m, r, k), explore<FaceId>(m, ShapeId{r}).size());
+    }
+
+    /// The options of a fillet at the scale k: tol 1e-7 k (as the full rounds at three scales), approx_tol and the tolerance of the intersections times k.
+    FilletOptions<T> scaled(T k)
+    {
+        FilletOptions<T> o;
+        o.tol = 1e-7 * k;
+        o.approx_tol *= k;
+        o.intersect.tol *= k;
+        return o;
+    }
+
+    /// The curves of the edges of the solids given (set by `given_edges`): their parts left after a fillet are no contacts.
+    std::vector<const Curve<T, 3> *> &sharp_curves()
+    {
+        static std::vector<const Curve<T, 3> *> c;
+        return c;
+    }
+
+    void given_edges(const Model<T> &m, SolidId s)
+    {
+        sharp_curves().clear();
+        for (auto e : explore<EdgeId>(m, ShapeId{s}))
+            if (m.edge(e).curve)
+                sharp_curves().push_back(m.edge(e).curve.get());
+    }
+
+    /**
+     * The largest sine between the outward normals of the two faces of an edge, over the edges
+     * whose faces have names a and b such that `of(a, b)`, at 21 points of each: the normal of
+     * each face where the point of the edge projects on its surface.
+     */
+    template <typename Of>
+    T kink_where(const Model<T> &m, SolidId s, Of &&of, bool ends = true)
+    {
+        const blend_detail::SolidView<T> sv{m, s};
+        T worst = 0;
+        for (auto e : explore<EdgeId>(m, ShapeId{s}))
+        {
+            const auto &ed = m.edge(e);
+            const auto us = sv.users(e);
+            if (ed.degenerate || !ed.curve || us.size() != 2 || !of(m.name(ShapeId{us[0]}), m.name(ShapeId{us[1]})))
+                continue;
+            // (a part of an edge of the solid given: the sharp edge between a corner and a side, not a contact)
+            if (std::ranges::any_of(sharp_curves(), [&](const Curve<T, 3> *c) { return c == ed.curve.get(); }))
+                continue;
+            for (int i = ends ? 0 : 1; i <= (ends ? 20 : 19); ++i)
+            {
+                const T t = ed.u1 + (ed.u2 - ed.u1) * T(i) / 20.;
+                const auto p = ed.curve->value(t);
+                std::array<point<T, 3>, 2> n;
+                for (std::size_t q = 0; q < 2; ++q)
+                {
+                    const auto &sf = *m.face(us[q]).surface;
+                    const auto uv = sv.pcurve(us[q], e)->value(t);
+                    const auto x = extrema_surf_pnt(sf, p, uv[0], uv[1], 1e-14);
+                    n[q] = sv.outward(us[q], sf, {x[0], x[1]});
+                    n[q] = n[q] / norm(n[q]);
+                }
+                worst = std::max(worst, n[0] * n[1] > 0. ? norm(cross(n[0], n[1])) : 1.);
+            }
+        }
+        return worst;
+    }
+
+    /// The largest kink across the contacts of the fillets and of the corners (their faces have no name, the others one), with faces not named `cut`.
+    T contact_kink(const Model<T> &m, SolidId s, const std::string &cut = {})
+    {
+        return kink_where(m, s, [&](const std::string &a, const std::string &b) { return a.empty() != b.empty() && a != cut && b != cut; });
+    }
+
+    /// The largest kink across the arcs between a fillet and a corner (two faces without a name), at their inner points (where the corner touches the sharp edge, at an end of the arc, its side there may be a point: its normal undefined).
+    T arc_kink(const Model<T> &m, SolidId s)
+    {
+        return kink_where(m, s, [](const std::string &a, const std::string &b) { return a.empty() && b.empty(); }, false);
+    }
+
+    /// The tangency asked across the contacts and the arcs (as for the blends of a chain, PR 2).
+    constexpr T tangency = 1e-5;
+
+    void name_all(Model<T> &m, SolidId s, const std::string &name)
+    {
+        for (auto g : explore<FaceId>(m, ShapeId{s}))
+            if (m.name(ShapeId{g}).empty())
+                m.setName(ShapeId{g}, name);
+    }
+
+    /// The fillet faces made (no name).
+    std::size_t unnamed(const Model<T> &m, SolidId s)
+    {
+        std::size_t n = 0;
+        for (auto g : explore<FaceId>(m, ShapeId{s}))
+            n += m.name(ShapeId{g}).empty() ? 1 : 0;
+        return n;
+    }
+
+    /**
+     * A block: the square [-k, k]^2 less the wedge from the origin between the x axis and the
+     * direction at `turn` degrees, swept along (lean k, 0, k). Its reentrant edge from the origin
+     * is concave, sharp; the two edges of the top at its end are convex. The top is named "top",
+     * the other faces "side".
+     */
+    struct Block
+    {
+        Model<T> m;
+        SolidId s;
+        std::array<EdgeId, 2> at; ///< the two top edges at the reentrant corner
+    };
+
+    Block l_block(T k, T turn, T lean = 0.)
+    {
+        Block B;
+        auto &m = B.m;
+        const T a = turn * pi / 180.;
+        std::vector<point<T, 3>> P{{-k, -k, 0.}, {k, -k, 0.}, {k, 0., 0.}, {0., 0., 0.}, {k * std::cos(a), k * std::sin(a), 0.}};
+        if (turn < 135.)
+            P.push_back({-k, k, 0.});
+        const T tol = 1e-9 * k;
+        std::vector<EdgeId> es;
+        for (std::size_t i = 0; i < P.size(); ++i)
+            es.push_back(unwrap(make_edge(m, P[i], P[(i + 1) % P.size()], tol)));
+        MakeFaceOptions<T> mo;
+        mo.tol = tol;
+        SweepOptions<T> so;
+        so.tol = tol;
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2 * k, 2 * k, -2 * k, 2 * k}), unwrap(make_wire(m, es, tol)),
+                                        std::vector<WireId>{}, mo));
+        B.s = solid_of(m, make_prism(m, f, point<T, 3>{lean * k, 0., k}, so));
+        const point<T, 3> corner{lean * k, 0., k};
+        std::size_t n = 0;
+        for (auto e : explore<EdgeId>(m, ShapeId{B.s}))
+        {
+            const auto &ed = m.edge(e);
+            const bool top = std::abs(ed.curve->value((ed.u1 + ed.u2) / 2.)[2] - k) < 1e-9 * k;
+            if (top && (norm(m.vertex(ed.v1).pnt - corner) < 1e-9 * k || norm(m.vertex(ed.v2).pnt - corner) < 1e-9 * k))
+                B.at[std::min<std::size_t>(n++, 1)] = e;
+        }
+        REQUIRE_EQ(n, 2u);
+        for (auto g : explore<FaceId>(m, ShapeId{B.s}))
+        {
+            const auto vs = explore<VertexId>(m, ShapeId{g});
+            m.setName(ShapeId{g}, std::ranges::all_of(vs, [&](VertexId v) { return std::abs(m.vertex(v).pnt[2] - k) < 1e-9 * k; }) ? "top" : "side");
+        }
+        return B;
+    }
+
+    /// The volume a fillet of radius r takes off along a length L of a straight edge between planes at right angles.
+    T straight(T r, T L)
+    {
+        return (1. - pi / 4.) * r * r * L;
+    }
+
+    /// The volume the ball of radius r takes off rolling by `angle` round a sharp edge normal to a plane (Pappus: the area of the corner times the path of its centroid, r (10 - 3 pi) / (12 - 3 pi) from the edge).
+    T rolled(T r, T angle)
+    {
+        return angle * (1. - pi / 4.) * r * r * r * (10. - 3. * pi) / (12. - 3. * pi);
+    }
+
+    /// Every edge whose faces are named a and b.
+    std::vector<EdgeId> edges_between(const Model<T> &m, SolidId s, const std::string &a, const std::string &b)
+    {
+        const blend_detail::SolidView<T> sv{m, s};
+        std::vector<EdgeId> r;
+        for (auto e : explore<EdgeId>(m, ShapeId{s}))
+        {
+            const auto us = sv.users(e);
+            if (us.size() != 2)
+                continue;
+            const std::string x = m.name(ShapeId{us[0]}), y = m.name(ShapeId{us[1]});
+            if ((x == a && y.starts_with(b)) || (y == a && x.starts_with(b)))
+                r.push_back(e);
+        }
+        return r;
+    }
+
+    /**
+     * A sector of an annulus about z (hub radius 0.1 k, outer 0.15 k, 60 degrees, height 0.06 k)
+     * less a blade swept along x by 0.1 k from a profile in the plane x = 0.08 k, (u, v) = (z, -y).
+     * The hub is named "hub", the faces of the blade "blade", the others "sector".
+     */
+    struct Sector
+    {
+        Model<T> m;
+        SolidId s;
+        std::vector<EdgeId> root;
+    };
+
+    template <typename Profile>
+    Sector sector(T k, Profile &&profile)
+    {
+        Sector P;
+        auto &m = P.m;
+        const T RH = 0.1 * k, RS = 0.15 * k, H = 0.06 * k, a = pi / 6.;
+        auto p = [&](T r, T t) { return point<T, 3>{r * std::cos(t), r * std::sin(t), 0.}; };
+        const T tol = 1e-9 * k;
+        MakeFaceOptions<T> mo;
+        mo.tol = tol;
+        SweepOptions<T> so;
+        so.tol = tol;
+        auto line = [&](const point<T, 3> &a1, const point<T, 3> &a2) { return unwrap(make_edge(m, a1, a2, tol)); };
+        auto curve = [&](std::shared_ptr<Curve<T, 3>> c) { return unwrap(make_edge(m, std::move(c), tol)); };
+        auto plane = [&](const ax2<T, 3> &ax, const std::vector<EdgeId> &es) {
+            return unwrap(make_face(m, std::make_shared<Plane<T>>(ax, std::array<T, 4>{-k, k, -k, k}), unwrap(make_wire(m, es, tol)), std::vector<WireId>{}, mo));
+        };
+        auto circle = [&](T r) { return curve(std::make_shared<EllipseCurve<T>>(r, r, ax2<T, 3>{{{0., 0., 0.}, Z, X}}, -a, a)); };
+        const auto f = plane(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, {circle(RH), line(p(RH, a), p(RS, a)), circle(RS), line(p(RS, -a), p(RH, -a))});
+        const auto annulus = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., H}, so));
+        const T x0 = 0.08 * k;
+        auto pt = [&](T u, T v) { return point<T, 3>{x0, -v, u}; };
+        auto seg = [&](T u1, T v1, T u2, T v2) { return line(pt(u1, v1), pt(u2, v2)); };
+        auto arc = [&](T cu, T cv, T rr, T t1, T t2) { return curve(std::make_shared<EllipseCurve<T>>(rr, rr, ax2<T, 3>{{pt(cu, cv), X, Z}}, t1, t2)); };
+        const auto pf = plane(ax2<T, 3>{{pt(0., 0.), X, Z}}, profile(seg, arc));
+        const auto blade = solid_of(m, make_prism(m, pf, point<T, 3>{0.1 * k, 0., 0.}, so));
+        BooleanOptions<T> bo;
+        bo.tol *= k;
+        const auto c = unwrap(cut(m, ShapeId{annulus}, ShapeId{blade}, bo));
+        REQUIRE_EQ(c.solids.size(), 1u);
+        P.s = c.solids.front();
+        for (auto g : explore<FaceId>(m, ShapeId{P.s}))
+        {
+            const auto vs = explore<VertexId>(m, ShapeId{g});
+            if (std::ranges::all_of(vs, [&](VertexId v) { return std::abs(std::hypot(m.vertex(v).pnt[0], m.vertex(v).pnt[1]) - RH) < 1e-6 * k; }))
+                m.setName(ShapeId{g}, "hub");
+            else if (std::ranges::all_of(vs, [&](VertexId v) { return std::abs(m.vertex(v).pnt[1]) < 0.01 * k && m.vertex(v).pnt[2] > 0.01 * k && m.vertex(v).pnt[2] < 0.05 * k; }))
+                m.setName(ShapeId{g}, "blade");
+            else
+                m.setName(ShapeId{g}, "sector");
+        }
+        P.root = edges_between(m, P.s, "hub", "blade");
+        return P;
+    }
+}
+
+TEST(tests_brep_fillet_sharp_corner, round_the_reentrant_edge_of_a_block)
+{
+    // the two top edges of a block at its reentrant corner, filleted: they part there round the
+    // sharp edge (concave, the fillets convex). Each fillet ends on the arc of its ball that
+    // touches the edge, and the ball rolls round the edge on the top a quarter turn: the corner
+    // is a quarter of the torus of its centre circle (radius r round the edge), pinched on the
+    // edge. It was refused ("two blends at a vertex that neither cut one another nor meet on the
+    // sharp edge"). The volume taken off: the two straight fillets, and the corner by Pappus,
+    // measured on a closed mesh and by signed_volume
+    for (const T k : {1e-3, 1., 1e3})
+    {
+        INFO("scale " << k);
+        auto B = l_block(k, 90.);
+        auto &m = B.m;
+        const T r = 0.2 * k;
+        given_edges(m, B.s);
+        const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, r, scaled(k));
+        INFO((res ? std::string("built") : res.error().message));
+        REQUIRE(res.has_value());
+        expect_whole(m, *res, k);
+        CHECK_EQ(explore<FaceId>(m, ShapeId{*res}).size(), explore<FaceId>(m, ShapeId{B.s}).size() + 3u);
+        CHECK_EQ(unnamed(m, *res), 3u);
+        const T contact = contact_kink(m, *res), arcs = arc_kink(m, *res);
+        MESSAGE("scale " << k << ": largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
+        CHECK_LE(contact, tangency);
+        CHECK_LE(arcs, tangency);
+        const T exact = straight(r, 2. * k) + rolled(r, pi / 2.);
+        const T by_mesh = mesh_volume(m, B.s, 1e-7 * k) - mesh_volume(m, *res, 1e-7 * k);
+        const T by_integral = volume(m, B.s) - volume(m, *res);
+        MESSAGE("scale " << k << ": taken off " << by_mesh << " (mesh), " << by_integral << " (signed_volume) for " << exact);
+        CHECK_LT(std::abs(by_mesh / exact - 1.), 1e-3);
+        CHECK_LT(std::abs(by_integral / exact - 1.), 1e-4);
+    }
+}
+
+TEST(tests_brep_fillet_sharp_corner, round_corners_of_any_angle)
+{
+    // the reentrant corner of 30 to 179.7 degrees: the ball rolls by 150 to 0.3 degrees round the
+    // edge. The corner narrower than tol (its two balls within tol) is a joint of a chain
+    for (const T turn : {30., 120., 150., 170., 179., 179.7})
+    {
+        INFO("turn " << turn);
+        auto B = l_block(1., turn);
+        auto &m = B.m;
+        given_edges(m, B.s);
+        const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2);
+        INFO((res ? std::string("built") : res.error().message));
+        REQUIRE(res.has_value());
+        expect_whole(m, *res, 1.);
+        CHECK_EQ(unnamed(m, *res), 3u);
+        CHECK_LE(contact_kink(m, *res), tangency);
+        CHECK_LE(arc_kink(m, *res), tangency);
+    }
+}
+
+TEST(tests_brep_fillet_sharp_corner, round_a_leaning_edge)
+{
+    // the sharp edge leaning by 1.1 degrees off the normal of the top: the balls of the two
+    // fillets touch it at points 4e-3 r apart; the edge is split at both, its part between them
+    // bounds the corner and the side whose fillet ends nearer the top
+    auto B = l_block(1., 90., 0.02);
+    auto &m = B.m;
+    const auto before = explore<EdgeId>(m, ShapeId{B.s}).size();
+    given_edges(m, B.s);
+    const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2);
+    INFO((res ? std::string("built") : res.error().message));
+    REQUIRE(res.has_value());
+    expect_whole(m, *res, 1., false);
+    CHECK_EQ(unnamed(m, *res), 3u);
+    CHECK_LE(contact_kink(m, *res), tangency);
+    CHECK_LE(arc_kink(m, *res), tangency);
+    // (the two edges filleted become two contacts each, plus the arcs, the hub arc and the sharp edge in three)
+    CHECK_GT(explore<EdgeId>(m, ShapeId{*res}).size(), before);
+}
+
+TEST(tests_brep_fillet_sharp_corner, concave_fillets_round_a_convex_edge)
+{
+    // an L-shaped pocket in a block: the edges of its floor are concave, the edge of its
+    // reentrant corner convex. The concave fillets of the floor at that corner part round it:
+    // the ball, outside the solid, rolls round the edge on the floor
+    Model<T> m;
+    auto square = [&](T x0, T y0, T x1, T y1, T z) {
+        std::vector<EdgeId> es;
+        const std::array<point<T, 3>, 4> q{{{x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}}};
+        for (std::size_t i = 0; i < 4; ++i)
+            es.push_back(unwrap(make_edge(m, q[i], q[(i + 1) % 4])));
+        return unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., z}, Z, X}}, std::array<T, 4>{-4., 4., -4., 4.}), unwrap(make_wire(m, es))));
+    };
+    const auto box = solid_of(m, make_prism(m, square(-2., -2., 2., 2., 0.), point<T, 3>{0., 0., 2.}));
+    // the pocket: the L of the square [-1, 1]^2 less its quadrant x, y > 0, from z = 1 up
+    std::vector<EdgeId> es;
+    const std::array<point<T, 3>, 6> P{{{-1., -1., 1.}, {1., -1., 1.}, {1., 0., 1.}, {0., 0., 1.}, {0., 1., 1.}, {-1., 1., 1.}}};
+    for (std::size_t i = 0; i < 6; ++i)
+        es.push_back(unwrap(make_edge(m, P[i], P[(i + 1) % 6])));
+    const auto lf = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 1.}, Z, X}}, std::array<T, 4>{-4., 4., -4., 4.}), unwrap(make_wire(m, es))));
+    const auto pocket = solid_of(m, make_prism(m, lf, point<T, 3>{0., 0., 2.}));
+    const auto c = unwrap(cut(m, ShapeId{box}, ShapeId{pocket}));
+    REQUIRE_EQ(c.solids.size(), 1u);
+    const auto s = c.solids.front();
+    name_all(m, s, "given");
+    // the two edges of the floor (z = 1) at the reentrant corner (0, 0, 1)
+    std::vector<EdgeId> at;
+    for (auto e : explore<EdgeId>(m, ShapeId{s}))
+    {
+        const auto &ed = m.edge(e);
+        const bool floor = std::abs(ed.curve->value((ed.u1 + ed.u2) / 2.)[2] - 1.) < 1e-9;
+        if (floor && (norm(m.vertex(ed.v1).pnt - point<T, 3>{0., 0., 1.}) < 1e-9 || norm(m.vertex(ed.v2).pnt - point<T, 3>{0., 0., 1.}) < 1e-9))
+            at.push_back(e);
+    }
+    REQUIRE_EQ(at.size(), 2u);
+    const T r = 0.2;
+    given_edges(m, s);
+    const auto res = fillet(m, s, at, r);
+    INFO((res ? std::string("built") : res.error().message));
+    REQUIRE(res.has_value());
+    expect_whole(m, *res, 1.);
+    CHECK_EQ(unnamed(m, *res), 3u);
+    CHECK_LE(contact_kink(m, *res), tangency);
+    CHECK_LE(arc_kink(m, *res), tangency);
+    // material added: the two straight fillets and the corner
+    const T exact = straight(r, 2.) + rolled(r, pi / 2.);
+    const T added = mesh_volume(m, *res, 1e-7) - mesh_volume(m, s, 1e-7);
+    MESSAGE("added " << added << " for " << exact);
+    CHECK_LT(std::abs(added / exact - 1.), 1e-3);
+}
+
+TEST(tests_brep_fillet_sharp_corner, blade_with_a_square_trailing_edge)
+{
+    // a blade of round leading edge (2 mm) and trailing edge cut square on the hub of a sector:
+    // its root filleted at 2, 1 and 0.1 mm at the scales 1e-3, 1 and 1e3. At its two corners of
+    // 90 degrees the fillets part round the sharp edges of the blade. Refused before ("two blends
+    // at a vertex that neither cut one another nor meet on the sharp edge")
+    auto profile = [](T k) {
+        return [k](auto &&seg, auto &&arc) {
+            const T rl = 0.002 * k, z1 = 0.02 * k, z2 = 0.04 * k;
+            return std::vector<EdgeId>{seg(z1, -rl, z2, -rl), seg(z2, -rl, z2, rl), seg(z2, rl, z1, rl), arc(z1, 0., rl, pi / 2., 3. * pi / 2.)};
+        };
+    };
+    for (const T k : {1e-3, 1., 1e3})
+        for (const T r : {0.002, 0.001, 0.0001})
+        {
+            INFO("scale " << k << ", r " << r);
+            auto P = sector(k, profile(k));
+            auto &m = P.m;
+            REQUIRE_EQ(P.root.size(), 4u);
+            given_edges(m, P.s);
+            const auto res = fillet(m, P.s, P.root, r * k, scaled(k));
+            INFO((res ? std::string("built") : res.error().message));
+            REQUIRE(res.has_value());
+            // (the hub curved: the balls touch the sharp edges at points up to 3e-4 r apart)
+            expect_whole(m, *res, k, false);
+            // four fillets, two corners
+            CHECK_EQ(unnamed(m, *res), 6u);
+            const T kink = std::max(contact_kink(m, *res), arc_kink(m, *res));
+            MESSAGE("scale " << k << ", r " << r << ": largest kink " << kink);
+            CHECK_LE(kink, tangency);
+        }
+}
+
+TEST(tests_brep_fillet_sharp_corner, blade_with_ends_of_segments)
+{
+    // a blade whose ends are made of segments turning by 15 degrees (24 corners of 15 degrees and
+    // 4 of 7.5 degrees), its segments 0.39 mm long, filleted at 2 and 0.1 mm: each corner rolled
+    // round its sharp edge, the fillets of the segments between them. Refused before ("two blends
+    // at a vertex do not meet along a curve across the narrower")
+    auto profile = [](auto &&seg, auto &&) {
+        const T rl = 0.0015, z1 = 0.02, z2 = 0.04;
+        const int n = 12;
+        std::vector<std::array<T, 2>> q;
+        for (int i = 0; i <= n; ++i)
+            q.push_back({z2 + rl * std::cos(-pi / 2. + pi * i / n), rl * std::sin(-pi / 2. + pi * i / n)});
+        for (int i = 0; i <= n; ++i)
+            q.push_back({z1 + rl * std::cos(pi / 2. + pi * i / n), rl * std::sin(pi / 2. + pi * i / n)});
+        std::vector<EdgeId> r;
+        for (std::size_t i = 0; i < q.size(); ++i)
+            r.push_back(seg(q[i][0], q[i][1], q[(i + 1) % q.size()][0], q[(i + 1) % q.size()][1]));
+        return r;
+    };
+    for (const T r : {0.002, 0.0001})
+    {
+        INFO("r " << r);
+        auto P = sector(1., profile);
+        auto &m = P.m;
+        REQUIRE_EQ(P.root.size(), 26u);
+        given_edges(m, P.s);
+        const auto res = fillet(m, P.s, P.root, r, scaled(1.));
+        INFO((res ? std::string("built") : res.error().message));
+        REQUIRE(res.has_value());
+        expect_whole(m, *res, 1., false);
+        CHECK_EQ(unnamed(m, *res), 26u + 26u);
+        const T kink = std::max(contact_kink(m, *res), arc_kink(m, *res));
+        MESSAGE("r " << r << ": largest kink " << kink);
+        CHECK_LE(kink, tangency);
+    }
+}
+
+TEST(tests_brep_fillet_sharp_corner, leading_edge_of_a_rotor)
+{
+    // the root of a rotor blade round its leading edge (a piece of the fluid, the faces of the
+    // blade sewn within 2.5e-6): the leading edge (0.57 mm along the hub) meets the sides at
+    // sharp edges of 9.4 and 12.3 degrees, leaning 14 degrees off the hub. Filleted at 0.2 and 0.1
+    // mm, under the radius of the leading edge times about 2: the fillets part round both
+    // edges. (At 0.5 mm and over, the contact of the fillet of the leading edge leaves the hub
+    // across the root of the other side: refused, the face of the leading edge swallowed)
+    Model<T> m = unwrap(io::read_brep_file<T>(std::string(GBS_TESTS_IN_DIR) + "/blade_root_leading_edge.json"));
+    const auto s = m.template ids<SolidId>().front();
+    REQUIRE(check(m, ShapeId{s}).ok());
+    const auto root = edges_between(m, s, "hub", "blade");
+    REQUIRE_EQ(root.size(), 3u);
+    name_all(m, s, "box");
+    std::multiset<std::string> given;
+    for (auto g : explore<FaceId>(m, ShapeId{s}))
+        given.insert(m.name(ShapeId{g}));
+    given_edges(m, s);
+    for (const T r : {0.0002, 0.0001})
+    {
+        INFO("r = " << r);
+        const auto res = fillet(m, s, root, r);
+        INFO((res ? std::string("built") : res.error().message));
+        REQUIRE(res.has_value());
+        expect_whole(m, *res, 1e-3);
+        std::multiset<std::string> named;
+        for (auto g : explore<FaceId>(m, ShapeId{*res}))
+            if (const auto n = m.name(ShapeId{g}); !n.empty())
+                named.insert(n);
+        CHECK_EQ(named, given);
+        CHECK_EQ(unnamed(m, *res), 5u);
+        const T contact = contact_kink(m, *res, "box"), arcs = arc_kink(m, *res);
+        MESSAGE("r = " << r << ": largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
+        CHECK_LE(contact, tangency);
+        // (the ball of the corner touches the sharp edge as the side of the first fillet has it,
+        // the ball of the second fillet as its own side has it: within the gap of the faces there,
+        // up to 2.5e-6, a kink of that gap over r at their arc)
+        CHECK_LE(arcs, 2.5e-6 / r + tangency);
+    }
+    const auto too_large = fillet(m, s, root, 0.0005);
+    REQUIRE_FALSE(too_large.has_value());
+    CHECK_EQ(too_large.error().reason, RefusalReason::TooLarge);
+}
+
+TEST(tests_brep_fillet_sharp_corner, a_mitre_where_the_edge_has_their_convexity)
+{
+    // the blade with its sides turned inward by 0.3 degrees at its round leading edge: those
+    // corners are concave for the blade, the sharp edges convex as the fillets. The fillets cut
+    // one another there (a mitre), not rolled round the edge; the mitre of so small a break is
+    // not solved: refused, the model left as it was (the corners of the trailing edge rolled)
+    auto profile = [](auto &&seg, auto &&arc) {
+        const T rl = 0.002, z1 = 0.02, z2 = 0.04, sp = (z2 - z1) * std::tan(0.3 * pi / 180.);
+        return std::vector<EdgeId>{seg(z1, -rl, z2, -rl - sp), seg(z2, -rl - sp, z2, rl + sp), seg(z2, rl + sp, z1, rl), arc(z1, 0., rl, pi / 2., 3. * pi / 2.)};
+    };
+    auto P = sector(1., profile);
+    auto &m = P.m;
+    REQUIRE_EQ(P.root.size(), 4u);
+    const auto count = [&] { return std::array{m.template ids<FaceId>().size(), m.template ids<EdgeId>().size(), m.template ids<VertexId>().size()}; };
+    const auto before = count();
+    const auto res = fillet(m, P.s, P.root, 0.002);
+    REQUIRE_FALSE(res.has_value());
+    CHECK_EQ(res.error().reason, RefusalReason::Vertex);
+    CHECK_EQ(count(), before);
+}

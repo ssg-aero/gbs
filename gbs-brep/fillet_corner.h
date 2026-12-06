@@ -115,28 +115,36 @@ namespace gbs::brep::fillet_detail
      */
     template <std::floating_point T>
     auto corner_piece(const EdgeBlend<T> &g1, T t1, std::size_t h1, const EdgeBlend<T> &g2, T t2, std::size_t h2, const Curve<T, 3> &c,
-                      std::shared_ptr<Curve<T, 2>> c_on, const Curve<T, 2> &c_on2, T lo, T hi, T tc0, T r, const FilletOptions<T> &o, const std::string &op) -> CornerPiece<T>
+                      std::shared_ptr<Curve<T, 2>> c_on, std::shared_ptr<Curve<T, 2>> c_on2, T lo, T hi, T tc0, T r, const FilletOptions<T> &o, const std::string &op) -> CornerPiece<T>
     {
         const T tol = o.tol;
         auto fail = [&](const char *what) { refuse<T>(BuildErrc::NonGeneric, RefusalReason::Vertex, op, what, {g1.edge, g2.edge}); };
         CornerPiece<T> cp;
         const std::size_t k1 = 1 - h1;
-        const auto b1 = end_ball(g1, k1, t1, *c_on, tc0, lo, hi), b2 = end_ball(g2, 1 - h2, t2, c_on2, tc0, lo, hi);
+        const auto b1 = end_ball(g1, k1, t1, *c_on, tc0, lo, hi), b2 = end_ball(g2, 1 - h2, t2, *c_on2, tc0, lo, hi);
         if (!b1 || !b2)
             fail("the ball of a fillet does not reach the sharp edge at a corner within the blend continued");
         cp.t = {b1->first, b2->first};
         cp.tc = {b1->second, b2->second};
         cp.centre = {g1.spine->value(cp.t[0]), g2.spine->value(cp.t[1])};
+        // c as the face of the first fillet has it (its pcurve there on the surface: a face sewn
+        // looser than tol puts it off c), the ball rolled round it; the second end ball touches c
+        // as its own face has it, within the gap of the faces there (a kink of that gap over r
+        // between the corner and the second fillet; a curve moving from one to the other would
+        // make the feet of the ball leave its characteristic circles: no envelope)
+        const auto &F = g1.contacts[k1];
+        const CurveOnSurface<T, 3> c1{c_on, F.support};
         // the frame round c: a(t) from the first end ball, b = tau x a
-        const auto ref = cp.centre[0] - c.value(cp.tc[0]);
-        auto frame = [&](T t) {
-            const auto tau = unit(c.value(t, 1));
+        const auto ref = cp.centre[0] - c1.value(cp.tc[0]);
+        auto frame = [&](const point<T, 3> &d1) {
+            const auto tau = unit(d1);
             const auto a = unit(ref - (ref * tau) * tau);
             return std::array{tau, a, cross(tau, a)};
         };
-        const auto [tau2, a2, bb2] = frame(cp.tc[1]);
-        const auto e2 = cp.centre[1] - c.value(cp.tc[1]);
+        const auto [tau2, a2, bb2] = frame(c.value(cp.tc[1], 1));
+        const auto e2 = cp.centre[1] - c1.value(cp.tc[1]);
         const T phi2 = std::atan2(e2 * bb2, e2 * a2);
+        const T span = std::abs(phi2);
         // H offset by r toward the ball (the side of the first end ball off H)
         const auto &H = g1.contacts[h1];
         const auto uvh = H.pcurve->value(cp.t[0]);
@@ -149,11 +157,11 @@ namespace gbs::brep::fillet_detail
         // the stations, each from the nearest solved (U, V on the offset, t on c)
         std::map<T, std::array<T, 3>> solved;
         solved[T(0)] = {uvh[0], uvh[1] + oh.dv, cp.tc[0]};
-        const auto uvh2 = g2.contacts[h2].pcurve->value(cp.t[1]);
-        // (the second end on H: from the parameters of g2 brought onto those of g1 where H is the same surface)
         const T sgn = phi2 < T(0) ? T(-1) : T(1);
-        const T span = std::abs(phi2);
-        (void)uvh2;
+        // where both balls touch c within tol of one point, its foot pinned there: the side of the
+        // corner on c exactly a point (a pole, as STEP readers find it), the arcs ending on it
+        // within the stray of the foot between them
+        const bool pinned = norm(c1.value(cp.tc[0]) - c1.value(cp.tc[1])) <= tol;
         auto ball = [&, sgn](T s) -> Station<T> {
             const T phi = sgn * s;
             auto it = solved.lower_bound(s);
@@ -165,8 +173,10 @@ namespace gbs::brep::fillet_detail
                 std::array<point<T, 3>, 4> D;
                 oh.surface->derivatives(y[0], y[1], 1, 1, D.data());
                 const T t = std::clamp(y[2], lo, hi);
-                const auto q = c.value(t), d1 = c.value(t, 1), d2 = c.value(t, 2);
-                const auto [tau, a, b] = frame(t);
+                // (the point on c as the face has it, its derivatives on c itself: those of a curve on a
+                // surface are numerical, too rough for Gauss-Newton to converge to its precision)
+                const auto q = c1.value(t), d1 = c.value(t, 1), d2 = c.value(t, 2);
+                const auto [tau, a, b] = frame(d1);
                 const auto w = (-std::sin(phi)) * a + std::cos(phi) * b;
                 const auto g = D[0] - q;
                 const auto dtau = (d2 - (d2 * tau) * tau) / norm(d1);
@@ -184,18 +194,42 @@ namespace gbs::brep::fillet_detail
             st.c = oh.surface->value(x[0], x[1]);
             st.uv1 = {x[0], x[1] - oh.dv};
             st.p1 = H.support->value(st.uv1[0], st.uv1[1]);
-            const T t = std::clamp(x[2], lo, hi);
+            const T t = pinned ? cp.tc[0] : std::clamp(x[2], lo, hi);
+            // (its foot on c itself, within the gap of the faces from c as the face has it)
             st.p2 = c.value(t);
             st.uv2 = c_on->value(t);
             return st;
         };
-        const auto &F = g1.contacts[k1];
         // (its foot on c within 10 approx_tol of one point: the side there nearly a point; the
-        // derivatives of the stations over 1e-4 of the span, not 1e-6: a narrow corner moves them
-        // by little more than the rounding of their coordinates over 1e-6 of it, `skinned`)
-        const bool still = norm(c.value(cp.tc[0]) - c.value(cp.tc[1])) <= T(10) * o.approx_tol;
-        const auto sk = skinned(ball, std::array<const Surface<T, 3> *, 2>{H.support.get(), F.support.get()}, T(0), span, o.approx_tol, o.angular_tol, {}, {},
-                                std::array<bool, 2>{false, still}, T(1e-4));
+        // derivatives of the stations over a step that moves them by 1e-9 of their coordinates at
+        // least, 1e-6 of the span or more, 1e-4 at most: a narrow corner moves them by little
+        // more than the rounding of their coordinates over 1e-6 of it, `skinned`)
+        const bool still = norm(c1.value(cp.tc[0]) - c1.value(cp.tc[1])) <= T(10) * o.approx_tol;
+        const T step = std::clamp(T(1e-9) * (norm(cp.centre[0]) + r) / (r * span), T(1e-6), T(1e-4));
+        // a station where a contact crosses a knot of its face below C3, as along a fillet
+        // (`knot_breaks`, on the pcurves of the contacts through 65 stations)
+        std::array<std::vector<point<T, 2>>, 2> rough;
+        std::vector<T> at;
+        for (int i = 0; i <= 64; ++i)
+        {
+            const T sp = span * T(i) / T(64);
+            const auto st = ball(sp);
+            rough[0].push_back(st.uv1), rough[1].push_back(st.uv2);
+            at.push_back(sp);
+        }
+        std::array<std::shared_ptr<Curve<T, 2>>, 2> rpc;
+        std::array<Support<T>, 2> sup;
+        for (std::size_t k = 0; k < 2; ++k)
+        {
+            std::vector<T> kn{at.front()};
+            kn.insert(kn.end(), at.begin(), at.end());
+            kn.push_back(at.back());
+            rpc[k] = std::make_shared<BSCurve<T, 2>>(rough[k], kn, std::size_t{1});
+            sup[k].surface = k == 0 ? H.support : F.support;
+        }
+        const auto breaks = knot_breaks<T>(ball, rpc, sup, T(0), span);
+        const auto sk = skinned(ball, std::array<const Surface<T, 3> *, 2>{H.support.get(), F.support.get()}, T(0), span, o.approx_tol, o.angular_tol, breaks, {},
+                                std::array<bool, 2>{false, still}, step);
         cp.surface = sk.surface;
         cp.deviation = sk.deviation;
         cp.spine = sk.spine;
