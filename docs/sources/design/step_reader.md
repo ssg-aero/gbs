@@ -583,15 +583,25 @@ face (`write_step`, option `pcurves`, vraie par défaut).
 
 - **Lecteur.** Chaque arête garde l'identifiant de la géométrie de son `edge_curve`, et une
   arête découpée au seam la transmet à sa seconde moitié. C'est fait seulement quand l'arête
-  suit le sens de sa courbe et ne passe pas par le point de fermeture d'une courbe fermée :
-  ailleurs, l'arête n'est pas paramétrée comme ses pcurves.
+  suit le sens de sa courbe convertie et ne passe pas par le point de fermeture d'une courbe
+  fermée : ailleurs, l'arête n'est pas paramétrée comme ses pcurves. (Une arête `.F.` sur une
+  courbe déjà inversée par sa définition est retenue : son paramètre est celui de la courbe
+  inversée, et la vérification refuse alors sa pcurve.)
+- **Où le recours sert.** Une pcurve du fichier ne passe la vérification que là où la surface
+  et la courbe de l'arête gardent le paramétrage du fichier : surfaces et courbes B-spline, ce
+  qui est le cas mesuré. Un plan a déjà sa pcurve exacte (`extract_pcurve`) avant le recours.
+  Pour une surface élémentaire ou un cercle, le paramétrage lu (primitive ou NURBS exacte,
+  § 4.1) diffère en général de celui du fichier : la pcurve est alors refusée, sans dommage. Ce
+  dernier point vient de la lecture du code, il n'est pas mesuré sur un fichier.
 - **Quand.** On essaie d'abord la face par les projections, avec l'échelle de précision
   inchangée. Si elle échoue, le lecteur lit les `pcurve` des `surface_curve` (ou
   `seam_curve`) dont la surface de base est celle de la face (`file_pcurves`). Il prend la
   première courbe de leur `definitional_representation`, sur la plage de l'arête, puis
   reconstruit la face avec ces pcurves et la même échelle de précision.
 - **Si cela échoue aussi**, le lecteur rapporte l'échec des projections. Le message ne
-  change pas.
+  change pas. Une exception de cette passe (une surface évaluée hors de ses bornes) est
+  rattrapée de même : échec des projections, fils retirés du modèle, candidat suivant essayé
+  comme avant.
 - **Exclus :**
   - une arête qui a deux pcurves sur la surface (un seam, dont le constructeur de face place
     les côtés) ;
@@ -599,8 +609,14 @@ face (`write_step`, option `pcurves`, vraie par défaut).
 - **Constructeur de face.** `make_face_use` reçoit les pcurves données (`GivenPCurves`, une
   table arête → courbe 2D, dernier argument avec une valeur par défaut). Pour une arête qui
   en a une, `given_pcurve` la vérifie :
-  - paramétrée comme l'arête ;
-  - dans le rectangle de la surface, à 10⁻⁹ de ses côtés près ;
+  - paramétrée comme l'arête : sa plage couvre celle de l'arête, à une **marge de 10⁻⁹ de la
+    plage** près ;
+  - dans le rectangle de la surface. Une B-spline dont un pôle dépasse un côté d'au plus une
+    **marge de 10⁻⁹ du côté** (relative) a ses pôles ramenés sur le rectangle (`clamp_poles`).
+    Elle y reste, par l'enveloppe convexe de ses pôles, et son écart est mesuré une fois
+    ramenée. C'est le cas d'un pôle écrit à quelques ulp au-delà d'un bord, courant dans les
+    fichiers d'autres systèmes. Un pôle plus loin refuse la pcurve. Une autre courbe doit être
+    dans le rectangle aux 129 paramètres ;
   - sur l'arête à `pcurve_tol` près, mesuré en 129 paramètres puis entre eux
     (`interpolation_gap`, la mesure des projections).
 - **Selon le résultat de la vérification :**
@@ -609,7 +625,10 @@ face (`write_step`, option `pcurves`, vraie par défaut).
   - sinon, l'arête est projetée comme aujourd'hui ;
   - une co-arête à remettre de l'autre côté d'un seam est projetée de nouveau, comme
     aujourd'hui.
-- Aucune tolérance nouvelle.
+- **Marges.** Deux marges relatives de 10⁻⁹ sont nouvelles, celle de la plage de paramètres
+  et celle du rectangle. Elles ne remplacent pas `pcurve_tol`, qui décide seul de l'écart à
+  l'arête. La seconde est celle à laquelle `project_pcurve` juge déjà qu'un point s'arrête sur
+  un bord de la boîte.
 
 ### 14.3 Ce qui ne change pas
 
@@ -632,6 +651,13 @@ Le test `pcurves_of_the_file` relit un coin de congé seul (`corner_nearly_pinch
 face, 30 ko), qui échoue sur `b3ae5e8`. Le même fichier échoue comme avant dans deux cas :
 - sans pcurves (la géométrie associée des `surface_curve` vidée) ;
 - avec des pcurves fausses (tous les points 2D déplacés de 0,25 en `u`).
+
+Il vérifie aussi que la face lue a `check` vrai et qu'une pcurve finit sur le pôle écrit
+`#258`, où une projection le long du côté presque ponctuel tombe n'importe où. Un pôle écrit à
+10⁻¹² au-delà du bord `u = 1` (`#309`) est ramené sur le bord, et la face se lit : elle échouait
+sur une erreur interne (surface évaluée hors de ses bornes) avant la revue. Le chemin « premier
+candidat en échec » (face sans boucle extérieure déclarée) n'a pas été atteint par un fichier de
+test.
 
 ### 14.4 Points à valider
 
@@ -662,4 +688,7 @@ face, 30 ko), qui échoue sur `b3ae5e8`. Le même fichier échoue comme avant da
    1 mm d'un bord de fuite coupé carré donne des cylindres de 1 µm. Le lecteur ne trouve pas le
    paramètre du seam sur leur boucle : « a loop does not reach the parameter of the seam ».
    La limite vient du découpage au seam (§ 5.4), pas des pcurves ; elle reste à étudier.
-
+6. **Les deux marges relatives de 10⁻⁹** (§ 14.2) : plage de paramètres de la pcurve, et
+   pôles d'une B-spline au-delà d'un côté du rectangle, ramenés dessus. *Recommandé* : les
+   garder. Sans la seconde, une pcurve écrite à 1 ulp au-delà d'un bord serait refusée, et la
+   face échouerait comme aujourd'hui.
