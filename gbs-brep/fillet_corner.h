@@ -22,8 +22,16 @@
  *    along c from Q1 to Q2; where c is normal to a plane H, it does not move: Q1 = Q2 and the side
  *    of the surface there is a point.
  *
+ * 4. **Where the edge leans.** Where c leans off the normal of H, the ball touching H and c
+ *    reaches past the neighbouring sections near c (by about 0.13 lambda^2 r, lambda the lean):
+ *    the envelope folds into itself. Only the envelope is built: refused (`Geometry`) where it
+ *    reaches into the balls by more than `approx_tol` (`fold_depth`), and wherever, however
+ *    shallow, the fold reaches its arcs, the normal of the surface reversed past its edge of
+ *    regression (`reversed_part`). Both say to fillet that edge first.
+ *
  * Refused (`Vertex`): an end ball not found on the centre line within the blend continued, a
- * station of the centre line not solved; the refusals of `skinned`.
+ * station of the centre line not solved; the refusals of `skinned` (`Approximation`, with the
+ * depth of the fold where there is one).
  */
 #include <gbs-brep/fillet.h>
 
@@ -191,37 +199,6 @@ namespace gbs::brep::fillet_detail
         return std::max(dip(corner_arcs, all), dip(fillet_arcs, corner));
     }
 
-    /**
-     * The surface of a corner whose side on c (u = 1) is the point p: its poles there moved onto p,
-     * their weights kept, so that the side is a pole exactly (as readers find it,
-     * `free_coordinate`), the surface moved by no more than they are (a convex combination). Only
-     * where they are all within tol of p (the side a point within the tolerance of its vertex);
-     * `moved`: the largest move. Otherwise, or a surface that is not a rational B-spline, it is
-     * returned as it is, `moved` 0.
-     */
-    template <std::floating_point T>
-    auto pinched(const std::shared_ptr<Surface<T, 3>> &S, const point<T, 3> &p, T tol, T &moved) -> std::shared_ptr<Surface<T, 3>>
-    {
-        moved = T(0);
-        const auto *bs = dynamic_cast<const BSSurfaceRational<T, 3> *>(S.get());
-        if (!bs)
-            return S;
-        auto poles = bs->poles();
-        const std::size_t nu = bs->nPolesU(), nv = bs->nPolesV();
-        T most{};
-        for (std::size_t i = 0; i < nv; ++i)
-        {
-            auto &h = poles[nu - 1 + i * nu];
-            const T w = h[3];
-            most = std::max(most, norm(point<T, 3>{h[0] / w, h[1] / w, h[2] / w} - p));
-            h = {p[0] * w, p[1] * w, p[2] * w, w};
-        }
-        if (!(most <= tol))
-            return S;
-        moved = most;
-        return std::make_shared<BSSurfaceRational<T, 3>>(poles, bs->knotsFlatsU(), bs->knotsFlatsV(), bs->degreeU(), bs->degreeV());
-    }
-
     /// x with 3 significant digits (a refusal message).
     template <std::floating_point T>
     std::string short_number(T x)
@@ -356,9 +333,9 @@ namespace gbs::brep::fillet_detail
             st.c = oh.surface->value(x[0], x[1]);
             st.uv1 = {x[0], x[1] - oh.dv};
             st.p1 = H.support->value(st.uv1[0], st.uv1[1]);
-            // (a station never pinned to one point where both end balls touch c within tol of one
-            // another: the foot between them may stray by as much, the arc then no circle of the
-            // ball. The side of the surface made is, once approximated: `pinched`, `round_corner`)
+            // (never pinned to one point where both end balls touch c within tol of one another:
+            // the foot between them may stray by as much, the arc then no circle of the ball; c
+            // normal to a plane H keeps it at one point, a pole as STEP readers find it)
             const T t = std::clamp(x[2], lo, hi);
             // (the foot of the ball on c as the face has it, where Gauss-Newton put it: the arc a
             // circle of the ball)

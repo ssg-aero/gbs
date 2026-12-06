@@ -1783,7 +1783,7 @@ namespace gbs::brep
             const auto c_on2 = sv.pcurve(gb.contacts[1 - kh[1]].face, c);
             if (!c_on2)
                 refuse<T>(RefusalReason::Geometry, op, "a sharp edge without pcurve on its face", involved);
-            auto cp = fillet_detail::corner_piece(ga, ta, kh[0], gb, tb, kh[1], *c_curve, c_on, c_on2, lo, hi, tc0, r, o, op);
+            const auto cp = fillet_detail::corner_piece(ga, ta, kh[0], gb, tb, kh[1], *c_curve, c_on, c_on2, lo, hi, tc0, r, o, op);
             const T limit = T(10) * tol + o.approx_tol;
             // Q1 and Q2 on c: c split there, from v
             const std::array<point<T, 3>, 2> q{bls[ib[0]].g.contacts[1 - kh[0]].curve->value(cp.t[0]), bls[ib[1]].g.contacts[1 - kh[1]].curve->value(cp.t[1])};
@@ -1818,15 +1818,6 @@ namespace gbs::brep
                 if (!between)
                     refuse<T>(RefusalReason::Geometry, op, "a sharp edge that cannot be split where the balls of a corner touch it", involved);
             }
-            // both balls touching c at one point (within tol): the side on c of the corner made that
-            // point exactly, a pole, where it is within tol of it (a side nearly a point is not one to
-            // a reader, which inserts a degenerate edge at an exact pole only). A side straying
-            // farther along c between the balls is left as it is, its edge as loose as it strays
-            // (the arcs projected on the surface as made, Gauss-Newton not converging at a pole;
-            // their edges as loose as the surface moved more)
-            T moved{};
-            const auto pin = one ? fillet_detail::pinched(cp.surface, m.vertex(vq[near]).pnt, tol, moved) : cp.surface;
-            cp.deviation += moved;
             // the ends of the fillets: on the arc of the ball that touches c, from contact 0 to contact 1
             MakeFaceOptions<T> mo;
             const auto closure = surface_closure(*cp.surface, tol);
@@ -1866,13 +1857,13 @@ namespace gbs::brep
                 if (!fit)
                     refuse<T>(RefusalReason::Approximation, op, "the arc of a fillet at a corner round a sharp edge is not on the corner within the tolerance", involved);
                 arc_on[s] = fit->pcurve;
-                end.edge = arc[s] = add_edge(m, ae.curve, T(0), T(1), end.v[0], end.v[1], std::max(tol, (fit->deviation + moved) * (T(1) + T(1e-6))),
-                                             {{g.surface.get(), end.on_blend}, {pin.get(), arc_on[s]}});
+                end.edge = arc[s] = add_edge(m, ae.curve, T(0), T(1), end.v[0], end.v[1], std::max(tol, fit->deviation * (T(1) + T(1e-6))),
+                                             {{g.surface.get(), end.on_blend}, {cp.surface.get(), arc_on[s]}});
             }
             // the arc on H, from the contact of the first to that of the second
             const auto &h = cp.contacts[0];
             const auto hub = add_edge(m, h.curve, cp.a, cp.b, va[0], va[1], std::max(tol, h.deviation * (T(1) + T(1e-6))),
-                                      {{m.face(H).surface.get(), h.pcurve}, {pin.get(), h.on_blend}});
+                                      {{m.face(H).surface.get(), h.pcurve}, {cp.surface.get(), h.on_blend}});
             face_cuts.emplace_back(H, Cut<T>{hub, h.pcurve, ga.edge});
             // the side on c: the part of c between Q1 and Q2 (u = 1 on the corner, at the parameter
             // of c), or a point (a degenerate edge)
@@ -1880,13 +1871,12 @@ namespace gbs::brep
             std::shared_ptr<Curve<T, 2>> side_on;
             if (one)
             {
-                // (as loose as the side strays from the point: the foot of the ball goes out and back
-                // along c; none once pinched)
+                // (as loose as the side strays from the point: the foot of the ball goes out and back along c)
                 T stray{};
                 for (int i = 0; i <= 64; ++i)
-                    stray = std::max(stray, norm(pin->value(T(1), cp.a + (cp.b - cp.a) * T(i) / T(64)) - m.vertex(vq[0]).pnt));
+                    stray = std::max(stray, norm(cp.surface->value(T(1), cp.a + (cp.b - cp.a) * T(i) / T(64)) - m.vertex(vq[0]).pnt));
                 side_on = fillet_detail::segment<T>({T(1), cp.b}, {T(1), cp.a}, cp.a, cp.b);
-                side = add_edge(m, std::shared_ptr<Curve<T, 3>>{}, cp.a, cp.b, vq[1], vq[0], std::max(tol, stray * (T(1) + T(1e-6))), {{pin.get(), side_on}});
+                side = add_edge(m, std::shared_ptr<Curve<T, 3>>{}, cp.a, cp.b, vq[1], vq[0], std::max(tol, stray * (T(1) + T(1e-6))), {{cp.surface.get(), side_on}});
                 cover(m, vq[0], m.vertex(vq[0]).pnt, m.edge(side).tol);
             }
             else
@@ -1933,7 +1923,7 @@ namespace gbs::brep
             wire.coedges = std::move(cs);
             wire.closed = true;
             const auto wid = m.add(std::move(wire));
-            const auto fid = m.add(Face<T>{pin, {wid}, tol, false});
+            const auto fid = m.add(Face<T>{cp.surface, {wid}, tol, false});
             // the solid inside the balls round a convex edge: the face forward where its normal points away from the centre line
             const T sm = (cp.a + cp.b) / T(2);
             const auto pm = cp.surface->value(T(0.5), sm);

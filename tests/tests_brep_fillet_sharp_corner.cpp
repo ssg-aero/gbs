@@ -190,40 +190,6 @@ namespace
     }
 
     /**
-     * The sides of the faces made (no name) that are a point (degenerate co-edges): how many, and
-     * the largest distance between the points of the surface along them (65 each), 0 where each
-     * is a pole of its surface exactly.
-     */
-    std::pair<std::size_t, T> pinched_sides(const Model<T> &m, SolidId s)
-    {
-        std::size_t n = 0;
-        T spread = 0;
-        for (auto g : explore<FaceId>(m, ShapeId{s}))
-        {
-            if (!m.name(ShapeId{g}).empty())
-                continue;
-            const auto &sf = *m.face(g).surface;
-            for (auto w : m.face(g).wires)
-                for (const auto &ce : m.wire(w).coedges)
-                {
-                    const auto &ed = m.edge(ce.edge);
-                    if (!ed.degenerate || !ce.pcurve)
-                        continue;
-                    ++n;
-                    const auto [t1, t2] = ce.pcurve->bounds();
-                    const auto uv0 = ce.pcurve->value(t1);
-                    const auto p0 = sf.value(uv0[0], uv0[1]);
-                    for (int i = 1; i <= 64; ++i)
-                    {
-                        const auto uv = ce.pcurve->value(t1 + (t2 - t1) * T(i) / 64.);
-                        spread = std::max(spread, norm(sf.value(uv[0], uv[1]) - p0));
-                    }
-                }
-        }
-        return {n, spread};
-    }
-
-    /**
      * A block: the square [-k, k]^2 less the wedge from the origin between the x axis and the
      * direction at `turn` degrees, swept along (lean k, 0, k). Its reentrant edge from the origin
      * is concave, sharp; the two edges of the top at its end are convex. The top is named "top",
@@ -386,12 +352,6 @@ TEST(tests_brep_fillet_sharp_corner, round_the_reentrant_edge_of_a_block)
         MESSAGE("scale " << k << ": largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
         CHECK_LE(contact, tangency);
         CHECK_LE(arcs, tangency);
-        // (both balls touch the edge at one point: the side of the corner there a pole of its
-        // surface exactly, as a reader of the solid written finds it: its points one but for the
-        // rounding of their evaluation)
-        const auto [sides, spread] = pinched_sides(m, *res);
-        CHECK_EQ(sides, 1u);
-        CHECK_LE(spread, 4. * std::numeric_limits<T>::epsilon() * k);
         const T exact = straight(r, 2. * k) + rolled(r, pi / 2.);
         const T by_mesh = mesh_volume(m, B.s, 1e-7 * k) - mesh_volume(m, *res, 1e-7 * k);
         const T by_integral = volume(m, B.s) - volume(m, *res);
