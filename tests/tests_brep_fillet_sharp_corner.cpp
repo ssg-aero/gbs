@@ -97,19 +97,26 @@ namespace
         return o;
     }
 
-    /// The curves of the edges of the solids given (set by `given_edges`): their parts left after a fillet are no contacts.
-    std::vector<const Curve<T, 3> *> &sharp_curves()
+    /// The edges of the solid given (set by `given_edges`): their parts left after a fillet are no contacts.
+    std::vector<Edge<T>> &sharp_edges()
     {
-        static std::vector<const Curve<T, 3> *> c;
-        return c;
+        static std::vector<Edge<T>> e;
+        return e;
     }
 
     void given_edges(const Model<T> &m, SolidId s)
     {
-        sharp_curves().clear();
+        sharp_edges().clear();
         for (auto e : explore<EdgeId>(m, ShapeId{s}))
             if (m.edge(e).curve)
-                sharp_curves().push_back(m.edge(e).curve.get());
+                sharp_edges().push_back(m.edge(e));
+    }
+
+    /// The edge lies along an edge of the solid given (its middle within the tolerance of both).
+    bool along_given(const Edge<T> &ed)
+    {
+        const auto p = ed.curve->value((ed.u1 + ed.u2) / 2.);
+        return std::ranges::any_of(sharp_edges(), [&](const Edge<T> &g) { return fillet_detail::edge_point(g, p)[1] <= std::max(g.tol, ed.tol); });
     }
 
     /**
@@ -129,7 +136,7 @@ namespace
             if (ed.degenerate || !ed.curve || us.size() != 2 || !of(m.name(ShapeId{us[0]}), m.name(ShapeId{us[1]})))
                 continue;
             // (a part of an edge of the solid given: the sharp edge between a corner and a side, not a contact)
-            if (std::ranges::any_of(sharp_curves(), [&](const Curve<T, 3> *c) { return c == ed.curve.get(); }))
+            if (along_given(ed))
                 continue;
             for (int i = ends ? 0 : 1; i <= (ends ? 20 : 19); ++i)
             {
@@ -471,9 +478,10 @@ TEST(tests_brep_fillet_sharp_corner, blade_with_a_square_trailing_edge)
             expect_whole(m, *res, k, false);
             // four fillets, two corners
             CHECK_EQ(unnamed(m, *res), 6u);
-            const T kink = std::max(contact_kink(m, *res), arc_kink(m, *res));
-            MESSAGE("scale " << k << ", r " << r << ": largest kink " << kink);
-            CHECK_LE(kink, tangency);
+            const T contact = contact_kink(m, *res), arcs = arc_kink(m, *res);
+            MESSAGE("scale " << k << ", r " << r << ": largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
+            CHECK_LE(contact, tangency);
+            CHECK_LE(arcs, tangency);
         }
 }
 
@@ -562,8 +570,9 @@ TEST(tests_brep_fillet_sharp_corner, a_mitre_where_the_edge_has_their_convexity)
 {
     // the blade with its sides turned inward by 0.3 degrees at its round leading edge: those
     // corners are concave for the blade, the sharp edges convex as the fillets. The fillets cut
-    // one another there (a mitre), not rolled round the edge; the mitre of so small a break is
-    // not solved: refused, the model left as it was (the corners of the trailing edge rolled)
+    // one another there (a mitre), not rolled round the edge; the curve of the mitre of so small
+    // a break is not approximated: refused, the model left as it was (the corners of the trailing
+    // edge, rolled, were refused before it, "the contacts of two blends at a vertex do not cross")
     auto profile = [](auto &&seg, auto &&arc) {
         const T rl = 0.002, z1 = 0.02, z2 = 0.04, sp = (z2 - z1) * std::tan(0.3 * pi / 180.);
         return std::vector<EdgeId>{seg(z1, -rl, z2, -rl - sp), seg(z2, -rl - sp, z2, rl + sp), seg(z2, rl + sp, z1, rl), arc(z1, 0., rl, pi / 2., 3. * pi / 2.)};
@@ -575,6 +584,7 @@ TEST(tests_brep_fillet_sharp_corner, a_mitre_where_the_edge_has_their_convexity)
     const auto before = count();
     const auto res = fillet(m, P.s, P.root, 0.002);
     REQUIRE_FALSE(res.has_value());
-    CHECK_EQ(res.error().reason, RefusalReason::Vertex);
+    CHECK_EQ(res.error().reason, RefusalReason::Approximation);
+    CHECK_NE(res.error().message.find("mitre curve"), std::string::npos);
     CHECK_EQ(count(), before);
 }

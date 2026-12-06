@@ -195,17 +195,18 @@ namespace gbs::brep::fillet_detail
             st.uv1 = {x[0], x[1] - oh.dv};
             st.p1 = H.support->value(st.uv1[0], st.uv1[1]);
             const T t = pinned ? cp.tc[0] : std::clamp(x[2], lo, hi);
-            // (its foot on c itself, within the gap of the faces from c as the face has it)
-            st.p2 = c.value(t);
+            // (the foot of the ball on c as the face has it, where Gauss-Newton put it: the arc a
+            // circle of the ball)
+            st.p2 = c1.value(t);
             st.uv2 = c_on->value(t);
             return st;
         };
-        // (its foot on c within 10 approx_tol of one point: the side there nearly a point; the
-        // derivatives of the stations over a step that moves them by 1e-9 of their coordinates at
-        // least, 1e-6 of the span or more, 1e-4 at most: a narrow corner moves them by little
-        // more than the rounding of their coordinates over 1e-6 of it, `skinned`)
-        const bool still = norm(c1.value(cp.tc[0]) - c1.value(cp.tc[1])) <= T(10) * o.approx_tol;
-        const T step = std::clamp(T(1e-9) * (norm(cp.centre[0]) + r) / (r * span), T(1e-6), T(1e-4));
+        // (its side on c may stop moving: where the foot of the ball turns along c, or stays at
+        // one point; its normal there not checked where it cannot be resolved, `skinned`. The
+        // derivatives of the stations over 1e-4 of the span, of the second order at its ends:
+        // near its side on c the stations move by little more than the rounding of their
+        // coordinates over 1e-6 of it, and the normal follows their derivatives there)
+        const T step = T(1e-4);
         // a station where a contact crosses a knot of its face below C3, as along a fillet
         // (`knot_breaks`, on the pcurves of the contacts through 65 stations)
         std::array<std::vector<point<T, 2>>, 2> rough;
@@ -229,7 +230,7 @@ namespace gbs::brep::fillet_detail
         }
         const auto breaks = knot_breaks<T>(ball, rpc, sup, T(0), span);
         const auto sk = skinned(ball, std::array<const Surface<T, 3> *, 2>{H.support.get(), F.support.get()}, T(0), span, o.approx_tol, o.angular_tol, breaks, {},
-                                std::array<bool, 2>{false, still}, step);
+                                std::array<bool, 2>{false, true}, step, true);
         cp.surface = sk.surface;
         cp.deviation = sk.deviation;
         cp.spine = sk.spine;

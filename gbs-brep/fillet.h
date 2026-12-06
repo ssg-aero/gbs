@@ -1311,16 +1311,22 @@ namespace gbs::brep
          * computed) creases where its contacts cross a knot of their face below C3 or the seam of
          * a face closing without being periodic (its curvature kinks there): stations there,
          * found on its own contacts, where the skin is C0 (the derivatives on either side).
-         * `still`: a contact that stays within 10 approx_tol of one point (the corner round a
-         * sharp edge, its foot on the edge, `fillet_corner.h`), the side of the skin there nearly
-         * a point: its normal not checked at that end of the arc, where it is undefined within
-         * the approximation (between, as elsewhere). `step`: that of the central differences,
+         * `still`: a contact whose side of the skin may stop moving (the corner round a sharp
+         * edge at its foot on the edge, `fillet_corner.h`: where the foot turns along the edge, or
+         * stays at one point): the normal there, across a side that does not move, is undefined.
+         * It is not checked at that end of the arc where the side moves too little for the
+         * rounding of the points (machine epsilon of their coordinates) over the step of the
+         * differences to leave the normal within angular_tol / 4; elsewhere, between, and in
+         * position, as everywhere. `step`: that of the differences, relative to b - a; `ends2`:
+         * the derivatives at a and b one-sided of the second order (not of the first), for a
+         * step large against the rounding of the stations (a narrow corner, `fillet_corner.h`). `step`: that of the central differences,
          * relative to b - a (a corner of a few degrees and less moves its stations by little more
          * than the rounding of their coordinates over 1e-6 of its span).
          */
         template <std::floating_point T, typename F>
         auto skinned(F &&ball, const std::array<const Surface<T, 3> *, 2> &supports, T a, T b, T approx_tol, T angular_tol,
-                     const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}, std::array<bool, 2> still = {}, T step = T(1e-6)) -> Skinned<T>
+                     const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}, std::array<bool, 2> still = {}, T step = T(1e-6),
+                     bool ends2 = false) -> Skinned<T>
         {
             // a G2 section: the station of the ball turned into that of the section (its own
             // contacts), each kept (the nodes, the checks and the creases ask for some again)
@@ -1471,7 +1477,7 @@ namespace gbs::brep
                 };
                 const T s0 = std::max(a, s - hs), s1 = std::min(b, s + hs);
                 std::vector<point<T, 4>> dh;
-                if (x.crease || (sec.g2 && (s == a || s == b)))
+                if (x.crease || ((sec.g2 || ends2) && (s == a || s == b)))
                 {
                     one_sided(s == a ? T(1) : T(-1), dh, x.dc, x.duv);
                     if (x.crease)
@@ -1607,7 +1613,15 @@ namespace gbs::brep
                                 d = std::max(d, norm(r.surface->value(u, s) - exact.value(u)));
                                 // the normal of the envelope, along the radius (undefined where the arc
                                 // is reduced to a point: a fillet vanishing where its faces become tangent)
-                                if (arc_length > T(10) * approx_tol && !(k == 0 && still[0]) && !(k == 8 && still[1]))
+                                // (at the end of a contact that may stop moving, only where its side moves
+                                // enough for the rounding of its points over the step of the differences
+                                // to leave its normal within angular_tol / 4)
+                                const auto unresolved = [&](std::size_t q) {
+                                    const T w = T(q);
+                                    return norm(r.surface->value(w, s, 0, 1)) * hs * angular_tol <=
+                                           T(4) * std::numeric_limits<T>::epsilon() * (T(1) + norm(r.surface->value(w, s)));
+                                };
+                                if (arc_length > T(10) * approx_tol && !(k == 0 && still[0] && unresolved(0)) && !(k == 8 && still[1] && unresolved(1)))
                                 {
                                     point<T, 3> nx;
                                     if (!circular)
