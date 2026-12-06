@@ -94,15 +94,9 @@ def chapter():
     # [sharp_corners]
     sharp = bladed(m, rounded=False)                     # the same blade, a rectangle
     sharp_root = [e for e in brep.explore_edges(m, hub_of(m, sharp)) if on_blade(m, e)]
-    try:
-        brep.fillet(m, sharp, sharp_root, 0.002)
-    except brep.BRepError as error:
-        print(error.reason, error)
-        # RefusalReason.vertex ... fillet: two blends at a vertex that neither cut one another
-        # nor meet on the sharp edge
-    small = brep.fillet(m, sharp, sharp_root, 0.0001)    # under the thickness: the corners cut it
-    print(brep.check(m, small).ok())
-    # True
+    cornered = brep.fillet(m, sharp, sharp_root, 0.002)  # the ball rolled round each sharp edge
+    print(brep.check(m, cornered).ok(), faces(m, cornered), brep.mesh(m, cornered).open_sides())
+    # True 18 0: a fillet along each edge of the root, a face round each sharp edge
     # [/sharp_corners]
 
     # [corners_first]
@@ -115,7 +109,7 @@ def chapter():
     # 4 8 True: the root now four lines and four quarter circles, joined tangentially
     # [/corners_first]
 
-    return dict(m=m, s=s, root=root, footed=footed, sharp=sharp, small=small, corners=corners, rooted=rooted)
+    return dict(m=m, s=s, root=root, footed=footed, sharp=sharp, cornered=cornered, corners=corners, rooted=rooted)
 
 
 def verify():
@@ -134,20 +128,15 @@ def verify():
     m.set_name(hub_of(m, s), "hub")
     named = brep.fillet(m, s, r["root"], 0.002)
     assert [f for f in brep.explore_faces(m, named) if m.name(f) == "hub"]
-    # sharp corners: refused at 1 and 2 mm (reason vertex), the model left as it was; built at 0.1 mm
-    count = lambda: [m.count(t) for t in brep.ShapeType.__members__.values()]
+    # sharp corners: at 2, 1 and 0.1 mm, four fillets and four faces round the sharp edges, valid,
+    # closed mesh, the hub named as before
     sharp = r["sharp"]
     sharp_root = [e for e in brep.explore_edges(m, hub_of(m, sharp)) if on_blade(m, e)]
-    for radius in (0.002, 0.001):
-        before = count()
-        try:
-            brep.fillet(m, sharp, sharp_root, radius)
-            raise AssertionError(f"built at {radius}")
-        except brep.BRepError as error:
-            assert error.reason == brep.RefusalReason.vertex, error
-            assert "neither cut one another nor meet on the sharp edge" in str(error), error
-        assert count() == before
-    assert brep.check(m, r["small"]).ok() and faces(m, r["small"]) == 14
+    assert faces(m, sharp) == 10
+    for radius in (0.002, 0.001, 0.0001):
+        built = brep.fillet(m, sharp, sharp_root, radius)
+        assert brep.check(m, built).ok() and faces(m, built) == 18, radius
+        assert brep.mesh(m, built).open_sides() == 0, radius
     # the corners rounded first: the root of eight edges, built at 1 and 2 mm, closed mesh
     assert brep.check(m, r["rooted"]).ok() and brep.mesh(m, r["rooted"]).open_sides() == 0
     assert faces(m, r["rooted"]) == faces(m, r["corners"]) + 8

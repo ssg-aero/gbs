@@ -420,10 +420,12 @@ root, within 10 % (the hub is curved and the fillet goes round the ends). The so
 closed, written to STEP and read back with the same faces and volume, and the faces keep their
 names (`set_name` on the hub before the fillet).
 
-**Sharp corners are refused**, at the radii of a blade root, to come: a sharp edge between two
-faces of the blade (a blade whose profile is a polygon, a trailing edge cut square) stops the
-fillets of the two edges of the root that meet there. Under the thickness of the blade the
-corners cut the fillets, and it is built:
+**Sharp corners.** A sharp edge between two faces of the blade (a blade whose profile is a
+polygon, a trailing edge cut square) parts the fillets of the two edges of the root that meet
+there. Each fillet ends where its ball touches the sharp edge, and the ball rolls round the edge
+on the hub from one to the other: a face closes the corner, tangent to both fillets and to the
+hub, narrowing to a point of the sharp edge at the height of the radius (to a short part of it
+where the edge leans off the hub). The sharp edge stays sharp above:
 
 ```{literalinclude} ../examples/blade_root.py
 :start-after: "# [sharp_corners]"
@@ -431,8 +433,8 @@ corners cut the fillets, and it is built:
 :dedent: 4
 ```
 
-Round the corners first: a fillet of the edges of the blade along its span, under half its
-thickness, makes the root a loop of edges joined tangentially, filleted at once:
+To round the corners of the blade itself, fillet its edges along its span first, under half its
+thickness: the root is then a loop of edges joined tangentially, filleted at once:
 
 ```{literalinclude} ../examples/blade_root.py
 :start-after: "# [corners_first]"
