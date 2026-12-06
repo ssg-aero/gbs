@@ -441,8 +441,10 @@ Where the sharp edge leans toward the corner, off the normal of the hub (a blade
 a polygon on a curved hub, an edge leaning off the axis), the face rolled round it turns back on
 itself near the edge, its normal reversed over a sliver of its arcs, however small the lean. Such
 a corner is refused, saying to fillet that edge first, the model left as it was: round the
-corners first, as below. An edge leaning the other way, away from the corner, is rolled round.
-The blade above, on its curved hub, is refused so at 2 and 1 mm.
+corners first, as below. An edge leaning the other way, away from the corner, by a degree is
+rolled round; leaning by 1e-4 to 5e-3 rad, either way, it is refused for now, the normal of the
+face round it not approximated within `angular_tol` near the edge. The blade above, on its curved
+hub, is refused at 2 and 1 mm, its edges leaning toward its corners.
 
 To round the corners of the blade itself, fillet its edges along its span first, under half its
 thickness: the root is then a loop of edges joined tangentially, filleted at once:

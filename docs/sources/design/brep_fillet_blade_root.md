@@ -394,6 +394,8 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 | Aube rectangulaire du guide, 2 et 1 mm | **refusée** : tranche retournée sur 2,6 % et 1,05 % d'un arc (repli de 1,5·10⁻⁸ à 2 mm) ; avant ce refus, ses arcs avaient des normales opposées |
 | Rotor 37 réduit, 0,2 et 0,1 mm | construit ; tangence aux contacts ≤ 4,8·10⁻⁶ ; aux arcs 3,4 et 6,9·10⁻³, l'écart de couture des faces d'aube (2,5·10⁻⁶) sur r |
 | Rotor 37 réduit, 0,5 mm | refusé, face de bord d'attaque avalée (décision 4) |
+| Rotor 37 réduit, 0,1 mm | construit ; refusé sur master (« do not meet along a curve »). `signed_volume` y donne un volume ôté négatif (−5·10⁻¹¹, contre +1,6·10⁻¹¹ par un maillage fin) : le défaut antérieur de § 8.7 à cette échelle |
+| Bloc en L, arête penchée de 10⁻⁷ à 2,5·10⁻⁶ rad (en x et en y), r 0,2 | construit ; volume ôté à 10⁻⁴ de la forme close, maillage par défaut fermé et non replié. Avant `30efcac`, `check` vrai mais volume faux de 15 à 25 % et maillage replié : l'arc d'un congé projeté sur la pièce de coin finissait n'importe où le long de son côté sur c, presque un point ; il est maintenant posé sur la section de bout de la pièce. **Reste faux** : `classify` de points profonds du solide (de 5·10⁻⁷ à 2·10⁻⁶), voir § 9.5, point 7 |
 | Coin concave de 0,3° (flancs ouverts au bord d'attaque) | refusé, courbe d'onglet (`Approximation`) |
 
 Le modèle reste inchangé après chaque refus (comptes des faces, arêtes et sommets vérifiés).
@@ -411,7 +413,11 @@ mesuré hors du dépôt, cette aube se relit à 2 et 0,1 mm (échelle 10⁻³), 
 
 1. **L'exemption du contrôle de normale là où le pied de la boule s'arrête sur l'arête vive**
    (§ 9.3). Sans elle, le coin de 179,7° (côté pincé) est refusé. Aucune tolérance nouvelle : ε est
-   la précision machine, et `angular_tol` existe. *Recommandé : la garder.*
+   la précision machine, et `angular_tol` existe. Mesuré (revue), normale de la face de coin contre
+   la normale exacte à 179,7°, selon la distance relative au côté sur c : 7,3·10⁻⁸ à 0,99 de
+   l'arc, 7,5·10⁻⁶ à 1 − 10⁻⁴, 7,5·10⁻⁴ à 1 − 10⁻⁶, 7,4·10⁻² sur le côté ; à 90°, 1,2·10⁻⁶ à
+   1 − 10⁻⁶. L'écart ne passe `angular_tol` que sur une bande d'environ 10⁻⁶ de l'arc contre le
+   côté, où la normale exacte tourne autour d'un point. *Recommandé : la garder.*
 2. **Le pas de 10⁻⁴ de l'intervalle à l'ordre 2 aux bouts, pour la pièce de coin seule.** Au pas
    de 10⁻⁶ des congés, l'arrondi des stations écarte la normale de 1,2·10⁻⁵ sur la section de bout.
    Le pas des congés ne change pas. *Recommandé : le garder.*
@@ -433,3 +439,28 @@ mesuré hors du dépôt, cette aube se relit à 2 et 0,1 mm (échelle 10⁻³), 
    selon l'auto-intersection la lèverait.
 6. **La tangence aux arcs de l'aube rectangulaire à 0,1 mm** est de 2,5·10⁻⁵, au-dessus de 10⁻⁵ :
    construite sans normale retournée, comme avant la décision 6. Non corrigé.
+7. **Côté sur c presque ponctuel, au-dessus de `tol`** (arête penchée de quelques 10⁻⁷ à quelques
+   10⁻⁶ rad). Volume et maillage justes depuis `30efcac`, mais `classify` voit dehors des points
+   profonds du solide. En faire un point (côté dégénéré) sous la limite d'une jonction répare
+   `classify` à 10 `tol`, mais refuse alors le rotor 37 à 0,2 mm (« the contacts do not bound a
+   band »). *À trancher* : le seuil (une tolérance), ou le refus de ce côté.
+8. **Arête penchée de 10⁻⁴ à 5·10⁻³ rad** : refusée dans les deux sens (`Approximation`, la
+   normale non approchée à `angular_tol`), construite à 10⁻⁶ et, en s'écartant, à 0,02. Cause : le
+   pied de la boule va et revient le long de c, et la normale est contrôlée sur le côté même, là
+   où elle suit une dérivée qui passe par 0. Ne plus la contrôler sur ce côté construit ces cas
+   (raccord aux arcs ≤ 2·10⁻⁶), mais laisse passer un coin de 179,7° tourné dont les arcs ont un
+   raccord de 3·10⁻⁵ à 2,2·10⁻⁴. *À trancher* ; refusé en attendant, avec le conseil de congéer
+   l'arête.
+9. **Un point retourné seul** (`reversed_part`), le dernier lu contre le côté presque ponctuel :
+   refuse le coin de 179,7° tourné et l'arête penchée de 3·10⁻⁶. Exiger deux points voisins le
+   construit, mais avec le raccord du point 8 (jusqu'à 2,2·10⁻⁴). *À trancher* ; refusé en
+   attendant.
+10. **Coins de 179,92 à 179,9995°** : refusés (`Vertex`, sans conseil). Leurs arêtes sont
+    tangentes pour une chaîne (cosinus à 10⁻⁶), elles vont donc à la jonction, et leurs boules sont
+    plus loin l'une de l'autre que sa limite. Le code joint en chaîne sous `tol`, la décision 3 sous
+    la limite d'une jonction. Les envoyer à la pièce de coin les construit, mais le raccord aux arcs
+    vaut alors 2·10⁻⁵ à 179,99° ; joindre sous la limite d'une jonction laisse un raccord égal à
+    la cassure (1,7·10⁻⁵ à 179,999°), au-dessus d'`angular_tol`. *À trancher.*
+11. **Constantes du solveur** (`fillet_corner.h`) : critères d'arrêt et de résidu de Gauss-Newton
+    et de Newton, sans effet sur un résultat accepté. Pas de Newton du pied sur c à 10⁻¹⁵ près
+    (relatif) ; résidu de ce pied à 10⁻⁹ de |c'| ; boule de fin à 10⁻¹² ; stations à 10⁻¹⁰ (r + tol).
