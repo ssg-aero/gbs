@@ -1311,10 +1311,16 @@ namespace gbs::brep
          * computed) creases where its contacts cross a knot of their face below C3 or the seam of
          * a face closing without being periodic (its curvature kinks there): stations there,
          * found on its own contacts, where the skin is C0 (the derivatives on either side).
+         * `still`: a contact that stays within 10 approx_tol of one point (the corner round a
+         * sharp edge, its foot on the edge, `fillet_corner.h`), the side of the skin there nearly
+         * a point: its normal not checked at that end of the arc, where it is undefined within
+         * the approximation (between, as elsewhere). `step`: that of the central differences,
+         * relative to b - a (a corner of a few degrees and less moves its stations by little more
+         * than the rounding of their coordinates over 1e-6 of its span).
          */
         template <std::floating_point T, typename F>
         auto skinned(F &&ball, const std::array<const Surface<T, 3> *, 2> &supports, T a, T b, T approx_tol, T angular_tol,
-                     const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}) -> Skinned<T>
+                     const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}, std::array<bool, 2> still = {}, T step = T(1e-6)) -> Skinned<T>
         {
             // a G2 section: the station of the ball turned into that of the section (its own
             // contacts), each kept (the nodes, the checks and the creases ask for some again)
@@ -1417,7 +1423,7 @@ namespace gbs::brep
                 point<T, 3> dcr{};
                 std::array<point<T, 2>, 2> duvr{};
             };
-            const T hs = T(1e-6) * (b - a);
+            const T hs = step * (b - a);
             auto node = [&](T s) {
                 Node x{station(s), std::vector<constrType<T, 4, 2>>(nu)};
                 x.crease = std::ranges::contains(creases, s);
@@ -1601,7 +1607,7 @@ namespace gbs::brep
                                 d = std::max(d, norm(r.surface->value(u, s) - exact.value(u)));
                                 // the normal of the envelope, along the radius (undefined where the arc
                                 // is reduced to a point: a fillet vanishing where its faces become tangent)
-                                if (arc_length > T(10) * approx_tol)
+                                if (arc_length > T(10) * approx_tol && !(k == 0 && still[0]) && !(k == 8 && still[1]))
                                 {
                                     point<T, 3> nx;
                                     if (!circular)
