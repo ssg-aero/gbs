@@ -28,8 +28,9 @@ couture sont sous `tol`. Trois causes, une par PR :
    sont jointes en tangence est congée sur l'ensemble de ces faces, depuis `fillet`. Le stator
    construit ensuite.
 3. **La pièce de coin** autour d'une arête vive non congée : l'enveloppe de la boule qui roule
-   autour de l'arête en restant sur le moyeu. Le rotor 37 et la troisième pièce construisent
-   ensuite.
+   autour de l'arête en restant sur le moyeu. Le rotor 37 construit ensuite, à 0,1 et 0,2 mm. La
+   troisième pièce, dont les arêtes vives penchent, attend la coupe de l'enveloppe selon son
+   auto-intersection (§ 9.2, décision 6).
 
 ## 3. Décisions validées (4 déc. 2026)
 
@@ -305,3 +306,130 @@ Relevées par la revue, identiques sur master ; les tests de la PR les contourne
 - **`classify`** met dans de rares cas un point du mauvais côté (un point sous la boîte du
   morceau de stator relu classé dedans, un point du fluide du secteur classé dehors) : des rayons
   mal tranchés, pas des solides faux.
+
+## 9. PR 3 : la pièce de coin autour d'une arête vive (as built)
+
+### 9.1 Ce qui refusait
+
+Au sommet de deux arêtes de pied congées et d'une arête vive de l'aube, de convexité opposée à
+celle des congés, les deux congés divergent : « two blends at a vertex that neither cut one another
+nor meet on the sharp edge ». C'est le cas de tout coin d'aube non arrondi (bord de fuite coupé,
+aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangulaire du guide, à
+0,1 mm, se construisaient en creux vif, par un onglet.
+
+### 9.2 Décisions validées (6 déc. 2026)
+
+1. **La pièce de coin remplace l'onglet** là où l'arête vive a la convexité opposée à celle des
+   congés, et seulement là. Aucun des 26 onglets de ctest n'est touché. Les quatre coins de l'aube
+   rectangulaire du guide changent de résultat (News, guide) : roulés à 0,1 mm, refusés à 2 et 1 mm
+   par la décision 6 amendée (§ 9.4).
+2. **Le cas de 0,3° est un coin convexe de l'aube** (flancs qui se referment vers le bord de
+   fuite). Le coin concave de 0,3° (flancs qui s'ouvrent au bord d'attaque) reste refusé par la
+   courbe de son onglet, avec un test du refus.
+3. **Un coin plus étroit que la limite de `joint`** (10 `tol` plus les `approx_tol`, existante) :
+   les deux congés se joignent sur un arc, comme une chaîne, sans face de coin.
+4. **Le rotor 37 à 0,1 et 0,2 mm seulement.** À 0,5 mm et au-delà, la face de bord d'attaque de
+   0,57 mm est avalée : refus gardé propre et testé.
+5. **La normale de l'intrados du rotor 37** : cause trouvée et corrigée (§ 9.3), sans relâcher
+   `angular_tol`.
+6. **Arête vive inclinée : l'enveloppe seule**, refusée quand elle se replie de plus
+   d'`approx_tol`. Amendée le même jour : refusée aussi **dès que le repli atteint un arc, quelle
+   que soit sa profondeur** (voie (b) : jamais un solide faux). La coupe selon l'auto-intersection
+   est une PR à part, non commencée.
+7. **Relecture STEP des coins presque pincés** : une PR du lecteur avant celle-ci
+   (`step_reader.md` § 14, branche `fix/step-read-pcurves`), variante courte. Le côté pincé devait
+   être rendu pôle exact ici (point 4 du § 14.4 de cette note-là) : essayé, retiré (§ 9.5, point 4).
+
+### 9.3 Construction (`gbs-brep/fillet_corner.h`, `blend_detail::round_corner`)
+
+- **Les boules de fin.** La boule de chaque congé qui touche l'arête vive c, là où son contact sur
+  la face qui porte c croise c, dans les paramètres de cette face (`end_ball`). Le congé s'arrête
+  sur son arc par cette boule (`EndKind::Round`).
+- **La ligne des centres** tourne autour de c d'une boule de fin à l'autre : les points à r de H
+  (H décalée de r) et à r de c, à l'angle φ autour de c. Gauss-Newton sur les paramètres du décalage
+  et de c, depuis la station résolue la plus proche. La boule touche c telle que la face du premier
+  congé l'a (faces cousues à plus de `tol` : rotor 37).
+- **La surface** est l'enveloppe de la boule entre son pied sur H et son pied sur c, par `skinned`
+  (`approx_tol`, `angular_tol` sur la normale), comme un congé approché. Deux réglages propres à la
+  pièce de coin :
+  - le pas des différences est de 10⁻⁴ de l'intervalle, avec des dérivées décentrées d'ordre 2 aux
+    bouts. Près du côté sur c, les stations bougent à peine plus que l'arrondi de leurs
+    coordonnées sur 10⁻⁶ de l'intervalle, et la normale suit leurs dérivées ;
+  - la normale n'est pas contrôlée là où le côté sur c ne bouge pas assez pour que l'arrondi de
+    ses points sur le pas la laisse à `angular_tol`/4 : |S_v| · pas · `angular_tol` > 4 ε (1 + |p|).
+    C'est là où le pied de la boule tourne le long de c ou reste en un point, et la normale y est
+    indéfinie. Ailleurs, et entre les points, le contrôle est le même que partout.
+- **Le repli** (décision 6). Où c penche sur la normale de H d'un angle λ, la boule qui touche H et
+  c dépasse les sections voisines près de c, d'environ 0,13 λ² r. Deux refus (`Geometry`), avec le
+  conseil de congéer d'abord l'arête vive :
+  - `fold_depth` : les arcs exacts de 33 sections, 130 points resserrés vers les bouts en u³,
+    contre les boules de 257 stations du coin et des parties gardées des congés voisins (2 r depuis
+    la boule de fin), et les arcs des congés contre les boules du coin. Refus au-delà
+    d'`approx_tol` ;
+  - `reversed_part` : la normale de la surface faite, S_u × S_v, comparée au sens de la ligne des
+    centres vers la surface, tel qu'il est au pied sur H. Le signe est lu en 33 sections et 129
+    points par arc, resserrés vers les deux bouts en u³, sans le bout u = 1 (un côté qui peut être
+    un point). Refus dès qu'un point est retourné : c'est un signe, sans seuil.
+
+  Un échec d'approximation de `skinned` (`Approximation`) est renvoyé avec la profondeur du repli.
+- **Topologie.** c est coupée en Q1 et Q2, les pieds des boules de fin. Sa partie de v au plus bas
+  des deux est ôtée. Sa partie Q1–Q2 borde la face de coin et le flanc dont le contact s'arrête le
+  plus bas. Si Q1 et Q2 sont à `tol` l'un de l'autre, le côté est une arête dégénérée, aussi lâche
+  que le côté de la surface s'écarte du sommet. H est coupée le long de l'arc de contact.
+
+### 9.4 Mesuré (`tests_brep_fillet_sharp_corner`, sondes)
+
+| Cas | Résultat |
+|---|---|
+| Bloc en L, arête rentrante normale au dessus, r = 0,2 k, échelles 10⁻³, 1, 10³ | construit ; `check` vrai, maillage fermé, STEP relu avec autant de faces ; tangence aux contacts 0, aux arcs ≤ 6·10⁻¹⁰ ; volume ôté égal à la forme close à 10⁻⁴ (`signed_volume`) et 10⁻³ (maillage) |
+| Coins de 30 à 179,7° | construits, STEP relu, tangence ≤ 10⁻⁵ |
+| Congés concaves autour d'une arête convexe (poche en L) | construits ; volume ajouté égal à la forme close |
+| Bloc incliné de 1,1° en s'écartant du coin, r 0,1 | construit ; tangence aux arcs 1,5·10⁻⁸ |
+| Bloc incliné de 1,1° vers le coin, r 0,1 et 0,2 | **refusé** : tranche retournée sur 2,6 % d'un arc (repli de 5·10⁻⁶ à r 0,1) |
+| Bloc incliné de 2,9°, r 0,01 | **refusé** : tranche retournée sur 6,7 % d'un arc |
+| Bloc incliné de 5,7°, r 0,2 / 0,002 | **refusé** : repli de 2,5·10⁻⁴ au-delà d'`approx_tol` / surface non approchée (`Approximation`, repli de 2,5·10⁻⁶ donné) |
+| Aube à bord de fuite coupé carré, 2, 1, 0,1 mm, échelles 10⁻³, 1, 10³ | construit ; tangence aux contacts 0, aux arcs ≤ 2,3·10⁻⁶ |
+| Aube à bouts en segments (26 coins de 7,5 et 15°), 2, 1, 0,1 mm | **refusé** : tranche retournée sur 2,2 %, 0,84 % et 0,13 % d'un arc (le moyeu courbe fait pencher les arêtes vives) |
+| Aube rectangulaire du guide (1,2 mm d'épaisseur), 0,1 mm | construite ; tangence aux arcs 2,5·10⁻⁵ |
+| Aube rectangulaire du guide, 2 et 1 mm | **refusée** : tranche retournée sur 2,6 % et 1,05 % d'un arc (repli de 1,5·10⁻⁸ à 2 mm) ; avant ce refus, ses arcs avaient des normales opposées |
+| Rotor 37 réduit, 0,2 et 0,1 mm | construit ; tangence aux contacts ≤ 4,8·10⁻⁶ ; aux arcs 3,4 et 6,9·10⁻³, l'écart de couture des faces d'aube (2,5·10⁻⁶) sur r |
+| Rotor 37 réduit, 0,5 mm | refusé, face de bord d'attaque avalée (décision 4) |
+| Coin concave de 0,3° (flancs ouverts au bord d'attaque) | refusé, courbe d'onglet (`Approximation`) |
+
+Le modèle reste inchangé après chaque refus (comptes des faces, arêtes et sommets vérifiés).
+
+**Relecture STEP.** Les tests relisent le bloc en L et les coins de 30 à 179,7°. Ils ne relisent
+pas le bloc incliné en s'écartant ni l'aube à bord de fuite coupé : leur côté sur c est presque un
+point, et le lecteur de master le projette n'importe où. Avec le lecteur de `fix/step-read-pcurves`,
+mesuré hors du dépôt, cette aube se relit à 2 et 0,1 mm (échelle 10⁻³), à 0,1 mm (échelle 1) et aux trois rayons (échelle
+10³). Restent en échec, pour des limites connues du lecteur (`step_reader.md` § 14.4, points 1 et
+5) : `check` faux à l'échelle 1 à 2 et 1 mm, et pour le bloc incliné (une pcourbe projetée à 1 ou
+2·10⁻⁵ de son arête) ; le seam d'un cylindre de 1 µm à l'échelle 10⁻³, 1 mm. Ces tests gardent donc
+`read_back = false` après la fusion du lecteur.
+
+### 9.5 Points à valider
+
+1. **L'exemption du contrôle de normale là où le pied de la boule s'arrête sur l'arête vive**
+   (§ 9.3). Sans elle, le coin de 179,7° (côté pincé) est refusé. Aucune tolérance nouvelle : ε est
+   la précision machine, et `angular_tol` existe. *Recommandé : la garder.*
+2. **Le pas de 10⁻⁴ de l'intervalle à l'ordre 2 aux bouts, pour la pièce de coin seule.** Au pas
+   de 10⁻⁶ des congés, l'arrondi des stations écarte la normale de 1,2·10⁻⁵ sur la section de bout.
+   Le pas des congés ne change pas. *Recommandé : le garder.*
+3. **`reversed_part` est un échantillon** : 33 sections, 129 points par arc. Une tranche plus
+   étroite que l'écart de deux points voisins près de c (3,8·10⁻⁶ de l'arc au dernier point), ou
+   entre deux sections, n'est pas vue. Les tranches mesurées vont de 0,13 % à 6,7 % de l'arc.
+   *Recommandé : garder cet échantillon.*
+4. **Le côté pincé n'est pas rendu pôle exact** (point 4 du § 14.4 de `step_reader.md`, validé).
+   Essayé : les pôles de ce côté posés sur le sommet quand ils en sont tous à `tol`, les arcs
+   projetés avant. Sur l'aube rectangulaire du guide à 0,1 mm (`tol` 10⁻⁶ pour r 10⁻⁴), ce
+   déplacement retourne la normale au bout d'un arc, ce que `reversed_part` ne voit pas (il lit la
+   surface avant). Retiré. Les coins de l'aube à bouts en segments, qui en avaient besoin à la
+   relecture, sont de toute façon refusés (décision 6). *À trancher* : abandonner ce point, ou le
+   reprendre par l'autre voie du § 14.4 (le lecteur insère l'arête dégénérée).
+5. **L'aube à bouts en segments refusée à tous les rayons, l'aube rectangulaire du guide à 2 et
+   1 mm** : toute aube dont les arêtes vives penchent vers le coin, sur un moyeu courbe, est
+   refusée, aussi mince que soit la tranche (0,13 % de l'arc à 0,1 mm). Conseil : congéer d'abord
+   les arêtes vives (le guide le montre). C'est la conséquence de la décision 6 amendée ; la coupe
+   selon l'auto-intersection la lèverait.
+6. **La tangence aux arcs de l'aube rectangulaire à 0,1 mm** est de 2,5·10⁻⁵, au-dessus de 10⁻⁵ :
+   construite sans normale retournée, comme avant la décision 6. Non corrigé.

@@ -433,6 +433,17 @@ where the edge leans off the hub). The sharp edge stays sharp above:
 :dedent: 4
 ```
 
+```{image} ../images/fi_blade_root_sharp.png
+:alt: A corner of the foot of a blade of rectangular section filleted at 0.1 mm, seen close from the fluid, its edges along its span left sharp: the fillets of the two sides end on the sharp edge and a face rolled round it closes the corner, narrowing to a point of it
+```
+
+Where the sharp edge leans toward the corner, off the normal of the hub (a blade whose profile is
+a polygon on a curved hub, an edge leaning off the axis), the face rolled round it turns back on
+itself near the edge, its normal reversed over a sliver of its arcs, however small the lean. Such
+a corner is refused, saying to fillet that edge first, the model left as it was: round the
+corners first, as below. An edge leaning the other way, away from the corner, is rolled round.
+The blade above, on its curved hub, is refused so at 2 and 1 mm.
+
 To round the corners of the blade itself, fillet its edges along its span first, under half its
 thickness: the root is then a loop of edges joined tangentially, filleted at once:
 

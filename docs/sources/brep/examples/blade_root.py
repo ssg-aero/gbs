@@ -94,9 +94,14 @@ def chapter():
     # [sharp_corners]
     sharp = bladed(m, rounded=False)                     # the same blade, a rectangle
     sharp_root = [e for e in brep.explore_edges(m, hub_of(m, sharp)) if on_blade(m, e)]
-    cornered = brep.fillet(m, sharp, sharp_root, 0.002)  # the ball rolled round each sharp edge
+    cornered = brep.fillet(m, sharp, sharp_root, 0.0001)  # the ball rolled round each sharp edge
     print(brep.check(m, cornered).ok(), faces(m, cornered), brep.mesh(m, cornered).open_sides())
     # True 18 0: a fillet along each edge of the root, a face round each sharp edge
+    try:
+        brep.fillet(m, sharp, sharp_root, 0.002)         # the sharp edges lean off the curved hub
+    except brep.BRepError as e:
+        print("turns back on itself" in str(e), "fillet that edge first" in str(e))
+    # True True: refused, the face round the edge would turn back on itself
     # [/sharp_corners]
 
     # [corners_first]
@@ -128,15 +133,22 @@ def verify():
     m.set_name(hub_of(m, s), "hub")
     named = brep.fillet(m, s, r["root"], 0.002)
     assert [f for f in brep.explore_faces(m, named) if m.name(f) == "hub"]
-    # sharp corners: at 2, 1 and 0.1 mm, four fillets and four faces round the sharp edges, valid,
-    # closed mesh, the hub named as before
+    # sharp corners: at 0.1 mm, four fillets and four faces round the sharp edges, valid, closed
+    # mesh; at 2 and 1 mm refused, the face round a sharp edge turning back on itself, the model
+    # unchanged
     sharp = r["sharp"]
     sharp_root = [e for e in brep.explore_edges(m, hub_of(m, sharp)) if on_blade(m, e)]
     assert faces(m, sharp) == 10
-    for radius in (0.002, 0.001, 0.0001):
-        built = brep.fillet(m, sharp, sharp_root, radius)
-        assert brep.check(m, built).ok() and faces(m, built) == 18, radius
-        assert brep.mesh(m, built).open_sides() == 0, radius
+    built = brep.fillet(m, sharp, sharp_root, 0.0001)
+    assert brep.check(m, built).ok() and faces(m, built) == 18
+    assert brep.mesh(m, built).open_sides() == 0
+    for radius in (0.002, 0.001):
+        try:
+            brep.fillet(m, sharp, sharp_root, radius)
+            raise AssertionError(radius)
+        except brep.BRepError as e:
+            assert "turns back on itself" in str(e) and "fillet that edge first" in str(e), str(e)
+        assert faces(m, sharp) == 10
     # the corners rounded first: the root of eight edges, built at 1 and 2 mm, closed mesh
     assert brep.check(m, r["rooted"]).ok() and brep.mesh(m, r["rooted"]).open_sides() == 0
     assert faces(m, r["rooted"]) == faces(m, r["corners"]) + 8
@@ -153,10 +165,14 @@ def render(out=None):
     m = r["m"]
     fine = brep.MeshOptions(deflection=2e-5)
     camera = [(0.118, -0.016, 0.006), (0.1, 0.0, 0.024), (1.0, 0.0, 0.0)]  # in the fluid, over the hub
-    for name, s in (("fi_blade_root_tangent.png", r["footed"]), ("fi_blade_root_corners.png", r["rooted"])):
+    # (the corners at 0.1 mm seen close: one corner of the trailing edge, from the fluid)
+    near = [(0.1009, 0.0016, 0.0409), (RH, T, Z2), (1.0, 0.0, 0.0)]
+    for name, s, cam, opts in (("fi_blade_root_tangent.png", r["footed"], camera, fine),
+                               ("fi_blade_root_sharp.png", r["cornered"], near, brep.MeshOptions(deflection=2e-7)),
+                               ("fi_blade_root_corners.png", r["rooted"], camera, fine)):
         p = rd.plotter()
-        rd.add_shape(p, m, s, options=fine)
-        p.camera_position = camera
+        rd.add_shape(p, m, s, options=opts)
+        p.camera_position = cam
         p.camera.zoom(1.0)
         rd.save(p, out / name)
 
