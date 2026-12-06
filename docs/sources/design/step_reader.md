@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Statut | **Réalisé** (PR 127 à 137, octobre 2026) ; bilan au § 13. Les écarts de réalisation sont dans les notes `step_pr01_p21.md` à `step_pr10_python.md` |
+| Statut | **Réalisé** (PR 127 à 137, octobre 2026) ; bilan au § 13. Les écarts de réalisation sont dans les notes `step_pr01_p21.md` à `step_pr10_python.md`. Pcurves du fichier en dernier recours : § 14 (décembre 2026, à valider) |
 | Périmètre | Lecture de fichiers STEP (ISO 10303-21) AP203, AP214 et la partie BREP d'AP242 vers le noyau BREP natif `gbs::brep` |
 | Dépend de | palier 1 du BREP natif ([brep_core.md](brep_core.md), notes PR 1 à 11) |
 | Hors périmètre | écriture STEP, PMI, couleurs et calques, maillages tessellés AP242, BREP facettés |
@@ -19,7 +19,7 @@ pour le palier 1. Les pseudo-déclarations C++ sont illustratives.
 | Analyse du fichier | **Analyseur Part 21 maison**, header-only, sans dépendance, en C++23 — **décidé** (question 1) | STEPcode (générateur de code, très lourd) ; OCCT (dépendance que l'on veut justement éviter) |
 | Emplacement | `gbs-io/step/`, namespace `gbs::step` | module `gbs-step/` séparé |
 | Surfaces élémentaires | converties en **NURBS rationnelles exactes** (décision du palier 1) ; domaine borné par les bords de la face — **décidé** (question 3) | classes analytiques |
-| Pcurves | **recalculées** depuis les courbes 3D (projection de la PR 5) ; les pcurves du fichier ne servent qu'à départager le côté d'un seam — **décidé** (question 3) | réutiliser les pcurves du fichier (paramétrage incompatible avec les NURBS converties, absentes de nombreux fichiers) |
+| Pcurves | **recalculées** depuis les courbes 3D (projection de la PR 5) ; les pcurves du fichier ne servent qu'à départager le côté d'un seam — **décidé** (question 3). **Révisé** (§ 14) : celles du fichier en dernier recours, là où les projections échouent | réutiliser les pcurves du fichier (paramétrage incompatible avec les NURBS converties, absentes de nombreux fichiers) |
 | Topologie | **reprise telle quelle** du fichier : sommets, arêtes, ordre et sens des co-arêtes ; aucun sewing | recoudre des faces indépendantes (perte de l'information exacte du fichier) |
 | Compléments au palier 1 | wire **ordonné** acceptant un seam ; **arêtes dégénérées** insérées aux pôles ; **découpe** d'une arête au seam — **décidé** (question 5) | rejeter ces faces |
 | Unités | converties vers une unité cible (défaut **millimètre**) ; unité d'origine conservée dans le modèle | garder l'unité du fichier |
@@ -167,7 +167,7 @@ L'unité d'**angle** compte autant que l'unité de longueur : elle s'applique à
 | `trimmed_curve` | courbe de base restreinte (paramètres ou points de coupe) |
 | `composite_curve`, `composite_curve_segment` | `CurveComposite` ou concaténation NURBS |
 | `polyline` | NURBS de degré 1 |
-| `surface_curve`, `seam_curve` | la `curve_3d` ; les `pcurve` associées sont lues pour le côté du seam |
+| `surface_curve`, `seam_curve` | la `curve_3d` ; les `pcurve` associées sont lues en dernier recours (§ 14) |
 | `pcurve`, `definitional_representation` | courbe 2D dans le paramétrage **STEP** de la surface (§ 4.3) |
 | `offset_curve_3d`, `hyperbola`, `parabola` | rapport « non supporté » au premier jet, puis approximation |
 
@@ -233,6 +233,7 @@ contiennent d'ailleurs pas.
    et aux pôles.
 4. Les pcurves du fichier servent uniquement à **départager le côté d'un seam**
    quand l'ambiguïté subsiste (arête entièrement sur le seam en début de boucle).
+   Révisé : elles servent en dernier recours, là où les projections échouent (§ 14).
 
 Alternative écartée : transformer exactement les pcurves STEP par la
 fonction angle → paramètre rationnel (`t = tan(θ/2)` par quart). Elle est exacte
@@ -537,7 +538,8 @@ Pour chaque question : **R** = recommandation, **A** = alternatives.
   (`sense_mismatches`), car certains écrivains, OCCT compris, l'écrivent à
   rebours.
 - Les **pcurves du fichier** ne servent à rien (§ 4.2, point 4). Le côté d'un
-  seam se déduit des co-arêtes voisines (PR 5).
+  seam se déduit des co-arêtes voisines (PR 5). Révisé en décembre 2026 : elles
+  servent en dernier recours (§ 14).
 - Les **surfaces élémentaires** sont construites dans gbs (`bselementary.h`),
   pas dans le lecteur (PR 3).
 
@@ -552,4 +554,112 @@ Pour chaque question : **R** = recommandation, **A** = alternatives.
 - écriture STEP (phase suivante, question 12).
 
 Chacune est rapportée dans `StepReadReport` (`unsupported`, `failed`).
+
+---
+
+## 14. Pcurves du fichier en dernier recours (décembre 2026)
+
+Correctif après la conception, branche `fix/step-read-pcurves`. Il est demandé par le congé
+au pied d'une aube, PR 3 ([brep_fillet_blade_root.md](brep_fillet_blade_root.md)), et passe
+avant elle.
+
+### 14.1 Ce qui échouait
+
+La pièce de coin d'un congé autour d'une arête vive a un côté sur cette arête. Les deux boules
+qui la bornent touchent l'arête en deux points proches : à 4·10⁻³ du rayon pour une arête
+inclinée de 1,1°, à quelques 10⁻⁴ du rayon sur un moyeu courbe. Le côté est donc presque un
+point, et la surface y change de paramètre sans presque bouger.
+
+Le lecteur projette chaque arête sur la surface. Le premier point est cherché globalement
+(`project_pcurve`), sans point de départ. L'extrémité d'un arc tombe alors n'importe où le long
+de ce côté, et deux pcurves consécutives ne se rejoignent pas en `(u, v)` : « consecutive
+pcurves do not meet ». L'échelle de précision n'y peut rien, puisque chaque point est bien sur
+la surface. La face manque, et le solide est rendu comme une coque.
+
+Les pcurves écrites dans le fichier lèvent l'ambiguïté : l'écrivain les a ajustées sur la
+face (`write_step`, option `pcurves`, vraie par défaut).
+
+### 14.2 Construction
+
+- **Lecteur.** Chaque arête garde l'identifiant de la géométrie de son `edge_curve`, et une
+  arête découpée au seam la transmet à sa seconde moitié. C'est fait seulement quand l'arête
+  suit le sens de sa courbe et ne passe pas par le point de fermeture d'une courbe fermée :
+  ailleurs, l'arête n'est pas paramétrée comme ses pcurves.
+- **Quand.** On essaie d'abord la face par les projections, avec l'échelle de précision
+  inchangée. Si elle échoue, le lecteur lit les `pcurve` des `surface_curve` (ou
+  `seam_curve`) dont la surface de base est celle de la face (`file_pcurves`). Il prend la
+  première courbe de leur `definitional_representation`, sur la plage de l'arête, puis
+  reconstruit la face avec ces pcurves et la même échelle de précision.
+- **Si cela échoue aussi**, le lecteur rapporte l'échec des projections. Le message ne
+  change pas.
+- **Exclus :**
+  - une arête qui a deux pcurves sur la surface (un seam, dont le constructeur de face place
+    les côtés) ;
+  - une pcurve illisible, laissée de côté.
+- **Constructeur de face.** `make_face_use` reçoit les pcurves données (`GivenPCurves`, une
+  table arête → courbe 2D, dernier argument avec une valeur par défaut). Pour une arête qui
+  en a une, `given_pcurve` la vérifie :
+  - paramétrée comme l'arête ;
+  - dans le rectangle de la surface, à 10⁻⁹ de ses côtés près ;
+  - sur l'arête à `pcurve_tol` près, mesuré en 129 paramètres puis entre eux
+    (`interpolation_gap`, la mesure des projections).
+- **Selon le résultat de la vérification :**
+  - si elle passe, la pcurve est prise et sa déviation relève la tolérance de l'arête, comme
+    une projection ;
+  - sinon, l'arête est projetée comme aujourd'hui ;
+  - une co-arête à remettre de l'autre côté d'un seam est projetée de nouveau, comme
+    aujourd'hui.
+- Aucune tolérance nouvelle.
+
+### 14.3 Ce qui ne change pas
+
+Une face construite aujourd'hui l'est de la même façon : le nouvel échelon ne joue qu'après
+un échec.
+
+Mesure : 114 fichiers lus avec `b3ae5e8` et avec le correctif. Il y a les fichiers des tests,
+des fichiers locaux d'autres provenances et les coins de congé écrits depuis la PR 3. Pour
+chaque fichier, on compare :
+- les comptes (solides, coques, faces, arêtes) ;
+- les échecs, la vérification et la plus grande tolérance ;
+- les volumes des coques ;
+- la somme des tolérances des arêtes ;
+- trois points de chaque pcurve.
+
+Tout est identique, sauf pour les cinq fichiers dont une face échouait, qui se lisent
+maintenant en entier. La lecture prend 74,4 s avant le correctif et 74,9 s après.
+
+Le test `pcurves_of_the_file` relit un coin de congé seul (`corner_nearly_pinched.stp`, une
+face, 30 ko), qui échoue sur `b3ae5e8`. Le même fichier échoue comme avant dans deux cas :
+- sans pcurves (la géométrie associée des `surface_curve` vidée) ;
+- avec des pcurves fausses (tous les points 2D déplacés de 0,25 en `u`).
+
+### 14.4 Points à valider
+
+1. **Dernier recours plutôt que premier choix.** Ce choix garde tout résultat d'aujourd'hui.
+   En contrepartie, une face que les projections construisent mal n'en profite pas. Cas
+   mesuré : le coin d'un bord de fuite coupé carré, à l'échelle 1, rayons 1 et 2 mm. Le côté
+   court sur l'arête vive mesure 2,5·10⁻⁵, et sa projection s'écarte de 3·10⁻⁶ de l'arête,
+   pour une tolérance de 2·10⁻⁶ : `check` est faux après la lecture, avant comme après ce
+   correctif.
+   - *Recommandé* : garder le dernier recours.
+   - Autre voie : prendre les pcurves du fichier d'abord. Elles sont vérifiées, mais le
+     résultat change alors pour tous les fichiers qui en ont.
+2. **`GivenPCurves` en dernier argument de `make_face_use`.** C'est un ajout à l'API, sans
+   rupture. *Recommandé* : le garder ; le lecteur IGES pourra s'en servir.
+3. **Les seams sont exclus**, puisque leur côté se déduit des co-arêtes voisines (PR 5).
+4. **Pôles presque exacts (hors de ce correctif).** Une pièce de coin dont les deux boules
+   touchent l'arête au même point, à `tol` près, a un côté dégénéré. STEP ne l'écrit pas, et
+   le constructeur ne le réinsère qu'en un pôle exact (`free_coordinate`, dérivée relative
+   sous 10⁻⁷). Le côté de la peau, qui bouge de l'écart des boules, n'est pas reconnu comme
+   pôle, et la face échoue encore : c'est le cas des coins de 7,5 et 15° d'une aube à bouts en
+   segments. Deux voies :
+   - la PR 3 fait de ce côté un pôle exact ;
+   - le lecteur insère une arête dégénérée où deux co-arêtes se rejoignent en 3D, à la
+     tolérance du sommet, le long d'une isoparamétrique.
+
+   *Recommandé* : la première, sans tolérance nouvelle.
+5. **Seam sur un cylindre de 1 µm (hors de ce correctif).** À l'échelle 10⁻³, le congé de
+   1 mm d'un bord de fuite coupé carré donne des cylindres de 1 µm. Le lecteur ne trouve pas le
+   paramètre du seam sur leur boucle : « a loop does not reach the parameter of the seam ».
+   La limite vient du découpage au seam (§ 5.4), pas des pcurves ; elle reste à étudier.
 
