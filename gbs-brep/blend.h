@@ -2337,15 +2337,27 @@ namespace gbs::brep
         auto lune_face(Model<T> &m, const SolidView<T> &sv, Blend<T> &b1, std::size_t j1, Blend<T> &b2, std::size_t j2,
                        const std::shared_ptr<SphericalSurface<T>> &sphere, T tol, const std::string &op) -> LuneFace;
 
+        /// The arcs of two blends at the ends where they would join (`joint`): which contact of the
+        /// second each contact of the first meets, how far, the arcs across both and how far apart.
         template <std::floating_point T>
-        void joint(Model<T> &m, const SolidView<T> &sv, Blend<T> &b1, std::size_t j1, Blend<T> &b2, std::size_t j2, T tol, T approx_tol, const std::string &op,
-                   std::vector<LuneFace> &lunes, std::size_t i1)
+        struct JointArcs
         {
-            auto &e1 = b1.ends[j1], &e2 = b2.ends[j2];
-            const auto &g1 = b1.g, &g2 = b2.g;
-            const T limit = T(10) * tol + (g1.exact ? T(0) : approx_tol) + (g2.exact ? T(0) : approx_tol);
+            T limit{};
             std::array<std::size_t, 2> k2{};
             std::array<T, 2> gap{};
+            std::shared_ptr<Curve<T, 2>> pc1, pc2;
+            T arc_gap{};
+
+            /// The contacts meet within the limit of a joint, each with another one.
+            [[nodiscard]] bool contacts_meet() const { return k2[0] != k2[1] && gap[0] <= limit && gap[1] <= limit; }
+        };
+
+        template <std::floating_point T>
+        auto joint_arcs(const EdgeBlend<T> &g1, const End<T> &e1, const EdgeBlend<T> &g2, const End<T> &e2, T tol, T approx_tol) -> JointArcs<T>
+        {
+            JointArcs<T> ja;
+            auto &[limit, k2, gap, pc1, pc2, arc_gap] = ja;
+            limit = T(10) * tol + (g1.exact ? T(0) : approx_tol) + (g2.exact ? T(0) : approx_tol);
             for (std::size_t k = 0; k < 2; ++k)
             {
                 const auto p = g1.contacts[k].curve->value(e1.t);
@@ -2353,9 +2365,9 @@ namespace gbs::brep
                 k2[k] = d0 <= d1 ? 0 : 1;
                 gap[k] = std::min(d0, d1);
             }
-            const auto pc1 = fillet_detail::segment(across(g1, e1.t, T(0)), across(g1, e1.t, T(1)), T(0), T(1));
-            std::shared_ptr<Curve<T, 2>> pc2 = fillet_detail::segment(across(g2, e2.t, T(k2[0])), across(g2, e2.t, T(k2[1])), T(0), T(1));
-            T arc_gap{};
+            pc1 = fillet_detail::segment(across(g1, e1.t, T(0)), across(g1, e1.t, T(1)), T(0), T(1));
+            pc2 = fillet_detail::segment(across(g2, e2.t, T(k2[0])), across(g2, e2.t, T(k2[1])), T(0), T(1));
+            arc_gap = T(0);
             for (int i = 1; i < 8; ++i)
             {
                 const T s = T(i) / T(8);
@@ -2396,6 +2408,24 @@ namespace gbs::brep
                     }
                 }
             }
+            return ja;
+        }
+
+        /// Two blends that `joint` joins at those ends: their contacts meet, and their arcs (or a law kinks there).
+        template <std::floating_point T>
+        bool joins(const EdgeBlend<T> &g1, const End<T> &e1, const EdgeBlend<T> &g2, const End<T> &e2, T tol, T approx_tol)
+        {
+            const auto ja = joint_arcs(g1, e1, g2, e2, tol, approx_tol);
+            return ja.contacts_meet() && (ja.arc_gap <= ja.limit || g1.variable || g2.variable);
+        }
+
+        template <std::floating_point T>
+        void joint(Model<T> &m, const SolidView<T> &sv, Blend<T> &b1, std::size_t j1, Blend<T> &b2, std::size_t j2, T tol, T approx_tol, const std::string &op,
+                   std::vector<LuneFace> &lunes, std::size_t i1)
+        {
+            auto &e1 = b1.ends[j1], &e2 = b2.ends[j2];
+            const auto &g1 = b1.g, &g2 = b2.g;
+            auto [limit, k2, gap, pc1, pc2, arc_gap] = joint_arcs(g1, e1, g2, e2, tol, approx_tol);
             if (k2[0] == k2[1] || gap[0] > limit || gap[1] > limit)
                 refuse<T>(RefusalReason::Vertex, op, "blended edges meeting at a vertex but not tangentially, or blends that do not join there (not handled)", {g1.edge, g2.edge, e1.vertex});
             std::optional<BlendCrease<T>> crease;
@@ -3688,42 +3718,49 @@ namespace gbs::brep
                     if (others.size() == 1)
                     {
                         const auto [i2, j2] = others.front();
+                        // the third edge at a vertex of three edges, where the fillets part round it (its convexity not theirs)
+                        std::optional<EdgeId> c;
+                        if (nv == 3)
+                            for (auto e : sv.edges_at(end.vertex))
+                                if (e != bls[i].g.edge && e != bls[i2].g.edge)
+                                    c = e;
+                        const auto parting = [&]() -> bool {
+                            if (!fillets || !c || bls[i].g.convex != bls[i2].g.convex)
+                                return false;
+                            try
+                            {
+                                return fillet_detail::setup(m, ns, *c, op).convex != bls[i].g.convex;
+                            }
+                            catch (const BuildFailure &)
+                            {
+                                return false;
+                            }
+                        };
+                        // edges tangent for a chain: joined where `joint` joins their blends (their
+                        // contacts and arcs within the limit of a joint, `joins`), the ball rolled round
+                        // the sharp edge where they part wider (a corner within 0.08 degree of flat,
+                        // refused before). Edges not tangent: joined only where their balls meet within
+                        // tol; a corner narrower than the limit of a joint is rolled round (a blade root
+                        // at 0.1 mm, its corner 1.6e-5 wide for a limit of 2.1e-5: joined, refused)
+                        const bool part = c && parting();
                         if (tangent(bls[i], bls[i2], end.vertex))
+                        {
+                            // (the ends where the contact crosses an edge between faces of a side, `crossing_joint`)
+                            crossing_joint(m, sv, blended, bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol);
+                            if (part && !joins(bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol, o.approx_tol))
+                                round_corner(m, sv, bls, {i, j}, others.front(), *c, tol, o, op, face_cuts, corners);
+                            else
+                                joint(m, sv, bls[i], j, bls[i2], j2, tol, o.approx_tol, op, lunes, i);
+                        }
+                        else if (part && norm(bls[i].g.spine->value(end.t) - bls[i2].g.spine->value(bls[i2].ends[j2].t)) <= tol)
                         {
                             crossing_joint(m, sv, blended, bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol);
                             joint(m, sv, bls[i], j, bls[i2], j2, tol, o.approx_tol, op, lunes, i);
                         }
+                        else if (part)
+                            round_corner(m, sv, bls, {i, j}, others.front(), *c, tol, o, op, face_cuts, corners);
                         else if (nv == 3)
-                        {
-                            // round the third edge where the fillets part there (its convexity not theirs), a mitre otherwise
-                            std::optional<EdgeId> c;
-                            for (auto e : sv.edges_at(end.vertex))
-                                if (e != bls[i].g.edge && e != bls[i2].g.edge)
-                                    c = e;
-                            const auto parting = [&]() -> bool {
-                                if (!fillets || !c || bls[i].g.convex != bls[i2].g.convex)
-                                    return false;
-                                try
-                                {
-                                    return fillet_detail::setup(m, ns, *c, op).convex != bls[i].g.convex;
-                                }
-                                catch (const BuildFailure &)
-                                {
-                                    return false;
-                                }
-                            };
-                            // (balls at the vertex within tol of one another: joined as a chain, no corner narrower than tol)
-                            const bool narrow = norm(bls[i].g.spine->value(end.t) - bls[i2].g.spine->value(bls[i2].ends[j2].t)) <= tol;
-                            if (parting() && narrow)
-                            {
-                                crossing_joint(m, sv, blended, bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol);
-                                joint(m, sv, bls[i], j, bls[i2], j2, tol, o.approx_tol, op, lunes, i);
-                            }
-                            else if (parting())
-                                round_corner(m, sv, bls, {i, j}, others.front(), *c, tol, o, op, face_cuts, corners);
-                            else
-                                mitre(m, sv, bls, {i, j}, others.front(), tol, o.approx_tol, op, face_cuts);
-                        }
+                            mitre(m, sv, bls, {i, j}, others.front(), tol, o.approx_tol, op, face_cuts);
                         else
                             refuse<T>(RefusalReason::Vertex, op, "two blended edges meeting at a vertex of more than three edges, not tangentially (not handled)", {end.vertex});
                         continue;

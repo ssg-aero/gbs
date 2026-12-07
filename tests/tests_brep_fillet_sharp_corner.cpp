@@ -40,6 +40,37 @@ namespace
         return gbs::brep::volume(*msh);
     }
 
+    /**
+     * The parity of the crossings of the ray from p along d with the triangles of a mesh (1
+     * inside): a classification that does not go through `classify`. `grazing` when the ray passes
+     * within 1e-9 (barycentric) of an edge of a triangle.
+     */
+    int mesh_parity(const Mesh<T> &msh, const point<T, 3> &p, const point<T, 3> &d, bool &grazing)
+    {
+        int n = 0;
+        for (const auto &tr : msh.triangles)
+        {
+            const auto a = msh.vertices[tr[0]], b = msh.vertices[tr[1]], c = msh.vertices[tr[2]];
+            const auto e1 = b - a, e2 = c - a, h = cross(d, e2);
+            const T det = e1 * h;
+            if (std::abs(det) < 1e-30)
+                continue;
+            const auto q0 = p - a;
+            const T u = (q0 * h) / det;
+            if (u < -1e-12 || u > 1. + 1e-12)
+                continue;
+            const auto q = cross(q0, e1);
+            const T v = (d * q) / det;
+            if (v < -1e-12 || u + v > 1. + 1e-12)
+                continue;
+            if (u < 1e-9 || v < 1e-9 || u + v > 1. - 1e-9)
+                grazing = true;
+            if ((e2 * q) / det > 0.)
+                ++n;
+        }
+        return n % 2;
+    }
+
     SolidId solid_of(Model<T> &m, const BuildResult<SweepResult<T>> &r)
     {
         return explore<SolidId>(m, unwrap(r).shape).front();
@@ -191,9 +222,9 @@ namespace
 
     /**
      * A block: the square [-k, k]^2 less the wedge from the origin between the x axis and the
-     * direction at `turn` degrees, swept along (lean k, 0, k). Its reentrant edge from the origin
-     * is concave, sharp; the two edges of the top at its end are convex. The top is named "top",
-     * the other faces "side".
+     * direction at `turn` degrees, swept along (lean k, lean_y k, k), the whole turned by R (`l_block`).
+     * Its reentrant edge from the origin is concave, sharp; the two edges of the top at its end are
+     * convex. The top is named "top", the other faces "side".
      */
     struct Block
     {
@@ -202,7 +233,25 @@ namespace
         std::array<EdgeId, 2> at; ///< the two top edges at the reentrant corner
     };
 
-    Block l_block(T k, T turn, T lean = 0., T lean_y = 0.)
+    /// A rotation (rows), and the identity.
+    using Rotation = std::array<point<T, 3>, 3>;
+    constexpr Rotation identity{{{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}};
+
+    /// The rotation by `angle` about the unit axis `a` (Rodrigues).
+    Rotation rotation(point<T, 3> a, T angle)
+    {
+        a = a / norm(a);
+        const T c = std::cos(angle), s = std::sin(angle), t = 1. - c;
+        return Rotation{{{t * a[0] * a[0] + c, t * a[0] * a[1] - s * a[2], t * a[0] * a[2] + s * a[1]},
+                         {t * a[0] * a[1] + s * a[2], t * a[1] * a[1] + c, t * a[1] * a[2] - s * a[0]},
+                         {t * a[0] * a[2] - s * a[1], t * a[1] * a[2] + s * a[0], t * a[2] * a[2] + c}}};
+    }
+
+    point<T, 3> turned(const Rotation &R, const point<T, 3> &p) { return {R[0] * p, R[1] * p, R[2] * p}; }
+
+    point<T, 3> back_of(const Rotation &R, const point<T, 3> &p) { return p[0] * R[0] + p[1] * R[1] + p[2] * R[2]; }
+
+    Block l_block(T k, T turn, T lean = 0., T lean_y = 0., const Rotation &R = identity)
     {
         Block B;
         auto &m = B.m;
@@ -210,6 +259,8 @@ namespace
         std::vector<point<T, 3>> P{{-k, -k, 0.}, {k, -k, 0.}, {k, 0., 0.}, {0., 0., 0.}, {k * std::cos(a), k * std::sin(a), 0.}};
         if (turn < 135.)
             P.push_back({-k, k, 0.});
+        for (auto &p : P)
+            p = turned(R, p);
         const T tol = 1e-9 * k;
         std::vector<EdgeId> es;
         for (std::size_t i = 0; i < P.size(); ++i)
@@ -218,23 +269,23 @@ namespace
         mo.tol = tol;
         SweepOptions<T> so;
         so.tol = tol;
-        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-2 * k, 2 * k, -2 * k, 2 * k}),
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{turned(R, {0., 0., 0.}), turned(R, Z), turned(R, X)}}, std::array<T, 4>{-2 * k, 2 * k, -2 * k, 2 * k}),
                                         unwrap(make_wire(m, es, tol)), std::vector<WireId>{}, mo));
-        B.s = solid_of(m, make_prism(m, f, point<T, 3>{lean * k, lean_y * k, k}, so));
+        B.s = solid_of(m, make_prism(m, f, turned(R, point<T, 3>{lean * k, lean_y * k, k}), so));
         const point<T, 3> corner{lean * k, lean_y * k, k};
         std::size_t n = 0;
         for (auto e : explore<EdgeId>(m, ShapeId{B.s}))
         {
             const auto &ed = m.edge(e);
-            const bool top = std::abs(ed.curve->value((ed.u1 + ed.u2) / 2.)[2] - k) < 1e-9 * k;
-            if (top && (norm(m.vertex(ed.v1).pnt - corner) < 1e-9 * k || norm(m.vertex(ed.v2).pnt - corner) < 1e-9 * k))
+            const bool top = std::abs(back_of(R, ed.curve->value((ed.u1 + ed.u2) / 2.))[2] - k) < 1e-9 * k;
+            if (top && (norm(back_of(R, m.vertex(ed.v1).pnt) - corner) < 1e-9 * k || norm(back_of(R, m.vertex(ed.v2).pnt) - corner) < 1e-9 * k))
                 B.at[std::min<std::size_t>(n++, 1)] = e;
         }
         REQUIRE_EQ(n, 2u);
         for (auto g : explore<FaceId>(m, ShapeId{B.s}))
         {
             const auto vs = explore<VertexId>(m, ShapeId{g});
-            m.setName(ShapeId{g}, std::ranges::all_of(vs, [&](VertexId v) { return std::abs(m.vertex(v).pnt[2] - k) < 1e-9 * k; }) ? "top" : "side");
+            m.setName(ShapeId{g}, std::ranges::all_of(vs, [&](VertexId v) { return std::abs(back_of(R, m.vertex(v).pnt)[2] - k) < 1e-9 * k; }) ? "top" : "side");
         }
         return B;
     }
@@ -364,7 +415,8 @@ TEST(tests_brep_fillet_sharp_corner, round_the_reentrant_edge_of_a_block)
 TEST(tests_brep_fillet_sharp_corner, round_corners_of_any_angle)
 {
     // the reentrant corner of 30 to 179.7 degrees: the ball rolls by 150 to 0.3 degrees round the
-    // edge. The corner narrower than tol (its two balls within tol) is a joint of a chain
+    // edge. A corner narrower than the limit of a joint (its two balls within it) is a joint of a
+    // chain (`nearly_flat_corners`)
     for (const T turn : {30., 120., 150., 170., 179., 179.7})
     {
         INFO("turn " << turn);
@@ -428,8 +480,10 @@ TEST(tests_brep_fillet_sharp_corner, a_nearly_upright_edge)
     // an edge upright in another system: the balls touch it at points up to a few 1e-7 apart, the
     // side of the corner on it nearly a point. The arcs of the fillets are put on the end sections
     // of the corner: projected on its surface, an end of an arc landed anywhere along that side
-    // (check true, but the volume 15 to 25 % off and the default mesh folded). The volume and the
-    // default mesh are checked (design note, section 9.4: the classification of points is not)
+    // (check true, but the volume 15 to 25 % off and the default mesh folded). The part of the
+    // sharp edge along the corner keeps the parameter of the edge, over a few 1e-7 near 0.8: an
+    // ulp of it moved its pcurve by 1e-9, and classify put points deep in the solid outside (from
+    // 5e-7 to 2e-6). Against the parity of rays through a fine mesh, at 300 points round the corner
     const T r = 0.2;
     const T exact = straight(r, 2.) + rolled(r, pi / 2.);
     for (const T lean : {1e-7, 5e-7, 1e-6, 2e-6, 2.5e-6})
@@ -450,6 +504,120 @@ TEST(tests_brep_fillet_sharp_corner, a_nearly_upright_edge)
             CHECK(msh->folded.empty());
             CHECK_LT(std::abs((gbs::brep::volume(*msh) - volume(m, *res)) / exact), 0.05);
             CHECK_LE(arc_kink(m, *res), tangency);
+            MeshOptions<T> mo;
+            mo.deflection = 1e-6;
+            const auto fine = mesh(m, ShapeId{*res}, mo);
+            REQUIRE(fine.has_value());
+            std::size_t compared = 0, differ = 0;
+            for (int i = 0; i < 300; ++i)
+            {
+                // (points spread by a fixed sequence over the box of 3 r round the corner)
+                const T a = std::fmod(0.618034 * i, 1.), b = std::fmod(0.7548777 * i, 1.), c = std::fmod(0.5698403 * i, 1.);
+                const point<T, 3> p{0.6 * (2. * a - 1.), 0.6 * (2. * b - 1.), 1. - 0.6 * c};
+                bool g1 = false, g2 = false;
+                const int x1 = mesh_parity(*fine, p, point<T, 3>{0.31, 0.53, 0.79}, g1), x2 = mesh_parity(*fine, p, point<T, 3>{-0.61, 0.23, 0.41}, g2);
+                if (g1 || g2 || x1 != x2)
+                    continue;
+                const auto l = classify(m, *res, p, 1e-12);
+                if (l == Location::On)
+                    continue;
+                ++compared;
+                differ += (l == Location::In) != (x1 == 1) ? 1 : 0;
+            }
+            CHECK_GT(compared, 250u);
+            CHECK_EQ(differ, 0u);
+        }
+    // leaning by 3e-6 to 1e-5: the normal of the corner reversed at its point nearest the sharp
+    // edge only, the rounding of a normal next to a side nearly a point; refused (design note,
+    // section 9.5), without the advice of a fold; at 1e-5 in x, its normal not approximated
+    for (const T lean : {3e-6, 5e-6, 1e-5})
+        for (const bool along_y : {false, true})
+        {
+            INFO("lean " << lean << (along_y ? " in y" : " in x"));
+            auto B = along_y ? l_block(1., 90., 0., lean) : l_block(1., 90., lean);
+            auto &m = B.m;
+            const auto count = [&] { return std::array{m.template ids<FaceId>().size(), m.template ids<EdgeId>().size(), m.template ids<VertexId>().size()}; };
+            const auto before = count();
+            const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, r, scaled(1.));
+            REQUIRE_FALSE(res.has_value());
+            INFO(res.error().message);
+            if (lean == 1e-5 && !along_y)
+                CHECK_EQ(res.error().reason, RefusalReason::Approximation);
+            else
+            {
+                CHECK_EQ(res.error().reason, RefusalReason::Geometry);
+                CHECK_NE(res.error().message.find("reversed at its point nearest that edge"), std::string::npos);
+                CHECK_EQ(res.error().message.find("fillet that edge first"), std::string::npos);
+            }
+            CHECK_EQ(count(), before);
+        }
+}
+
+TEST(tests_brep_fillet_sharp_corner, nearly_flat_corners)
+{
+    // corners of 179.9 to 179.99999 degrees, at three scales: tangent for a chain (their edges
+    // within 1e-6 on the cosine), they went to the joint of a chain, which refused balls farther
+    // apart than its limit (179.92 to 179.9995 degrees). Their balls apart beyond the limit of a
+    // joint (10 tol and the approx_tol), the ball rolls round the sharp edge: one face; within it
+    // (179.9999 degrees and flatter), the fillets join on an arc as a chain, their kink that of
+    // the corner. The derivatives of the corner over the cube root of epsilon in phi at least: over
+    // 1e-4 of a span of 1.7e-5 (179.999 degrees), the rounding of the stations turned its normal
+    // near the sharp edge by 2e-4
+    for (const T k : {1e-3, 1., 1e3})
+        for (const T turn : {179.9, 179.92, 179.95, 179.99, 179.995, 179.999, 179.9995, 179.9999, 179.99999})
+        {
+            INFO("scale " << k << " turn " << turn);
+            auto B = l_block(k, turn);
+            auto &m = B.m;
+            given_edges(m, B.s);
+            const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2 * k, scaled(k));
+            INFO((res ? std::string("built") : res.error().message));
+            REQUIRE(res.has_value());
+            // (at 179.9995 degrees the reader of the main branch projects the edges of the corner,
+            // 8.7e-6 rad wide, to a boundary enclosing no area: not read back, `expect_whole`)
+            expect_whole(m, *res, k, turn != 179.9995);
+            CHECK_EQ(unnamed(m, *res), turn < 179.9999 ? 3u : 2u);
+            CHECK_LE(contact_kink(m, *res), tangency);
+            CHECK_LE(arc_kink(m, *res), tangency);
+        }
+}
+
+TEST(tests_brep_fillet_sharp_corner, a_corner_turned_off_the_axes)
+{
+    // the block turned by 0.7 rad about (1, 2, 3): its coordinates rounded. At 90 degrees, and at
+    // 179.7 degrees at the scales 1e-3 and 1, built and tangent. At 179.7 degrees at the scale
+    // 1e3, and at 179.99 degrees, the normal of the corner is reversed at its point nearest the
+    // sharp edge alone: the rounding of the normal next to its side nearly a point, where its arcs
+    // measured meet the fillets by 1e-5 to 2.5e-4, over angular_tol. Refused, without saying to
+    // fillet an edge nearly flat (design note, section 9.5), the model left as it was
+    const auto R = rotation({1., 2., 3.}, 0.7);
+    for (const T k : {1e-3, 1., 1e3})
+        for (const T turn : {90., 179.7, 179.99})
+        {
+            INFO("scale " << k << " turn " << turn);
+            auto B = l_block(k, turn, 0., 0., R);
+            auto &m = B.m;
+            given_edges(m, B.s);
+            const auto count = [&] { return std::array{m.template ids<FaceId>().size(), m.template ids<EdgeId>().size(), m.template ids<VertexId>().size()}; };
+            const auto before = count();
+            const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2 * k, scaled(k));
+            if (turn == 90. || (turn == 179.7 && k < 1e3))
+            {
+                INFO((res ? std::string("built") : res.error().message));
+                REQUIRE(res.has_value());
+                expect_whole(m, *res, k);
+                CHECK_EQ(unnamed(m, *res), 3u);
+                CHECK_LE(contact_kink(m, *res), tangency);
+                CHECK_LE(arc_kink(m, *res), tangency);
+                continue;
+            }
+            REQUIRE_FALSE(res.has_value());
+            INFO(res.error().message);
+            CHECK_EQ(res.error().reason, RefusalReason::Geometry);
+            CHECK_NE(res.error().message.find("reversed at its point nearest that edge"), std::string::npos);
+            CHECK_NE(res.error().message.find("beyond angular_tol"), std::string::npos);
+            CHECK_EQ(res.error().message.find("fillet that edge first"), std::string::npos);
+            CHECK_EQ(count(), before);
         }
 }
 

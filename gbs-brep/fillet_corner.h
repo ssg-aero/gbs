@@ -27,7 +27,9 @@
  *    the envelope folds into itself. Only the envelope is built: refused (`Geometry`) where it
  *    reaches into the balls by more than `approx_tol` (`fold_depth`), and wherever, however
  *    shallow, the fold reaches its arcs, the normal of the surface reversed past its edge of
- *    regression (`reversed_part`). Both say to fillet that edge first.
+ *    regression (`reversed_part`). Both say to fillet that edge first. A point alone reversed,
+ *    the nearest c on every section, is the rounding of the normal next to a side nearly a
+ *    point (a corner nearly flat, turned off the axes): refused too, without that advice.
  *
  * Refused (`Vertex`): an end ball not found on the centre line within the blend continued, a
  * station of the centre line not solved; the refusals of `skinned` (`Approximation`, with the
@@ -208,16 +210,26 @@ namespace gbs::brep::fillet_detail
         return buf.data();
     }
 
+    /// The part of the arcs of a corner turned back (`reversed_part`).
+    template <std::floating_point T>
+    struct Reversed
+    {
+        T part{};     ///< the largest share of an arc, 0 where none is
+        bool alone{}; ///< only the point read nearest the foot on c, on every section
+    };
+
     /**
      * The part of the arcs of a corner surface (u across, v along on [0, span], the centre line
      * `spine`) where its normal S_u x S_v turns against the direction from the centre line, the
      * way it has at the foot on H (u = 0, middle of the span): the largest share of an arc, over
      * 33 sections, 129 points each crowded toward both ends as u^3 (the reversed part is a sliver
      * near the foot on c), u = 1 left out (a side that may be a point, its normal undefined). 0
-     * where none is: a sign, no threshold.
+     * where none is: a sign, no threshold. `alone`: on every section, only the point read nearest
+     * the foot on c (the rounding of a normal next to a side nearly a point, a corner nearly flat
+     * or turned off the axes; not a fold of the envelope).
      */
     template <std::floating_point T>
-    T reversed_part(const Surface<T, 3> &S, const Curve<T, 3> &spine, T span)
+    Reversed<T> reversed_part(const Surface<T, 3> &S, const Curve<T, 3> &spine, T span)
     {
         auto side = [&](T u, T v) -> T {
             const auto n = cross(S.value(u, v, 1, 0), S.value(u, v, 0, 1));
@@ -226,7 +238,7 @@ namespace gbs::brep::fillet_detail
         };
         const T ref = side(T(0), span / T(2));
         if (!(ref != T(0)))
-            return T(0);
+            return {};
         std::vector<T> us;
         for (int j = 0; j <= 64; ++j)
             us.push_back(std::pow(T(j) / T(64), T(3))), us.push_back(T(1) - std::pow(T(1) - T(j) / T(64), T(3)));
@@ -234,6 +246,7 @@ namespace gbs::brep::fillet_detail
         const auto [b, e] = std::ranges::unique(us);
         us.erase(b, e);
         us.pop_back(); // (u = 1)
+        const T last = T(1) - us.back();
         T worst{};
         for (int i = 0; i <= 32; ++i)
         {
@@ -246,7 +259,7 @@ namespace gbs::brep::fillet_detail
                     break;
                 }
         }
-        return worst;
+        return {worst, worst > T(0) && worst <= last};
     }
 
     /**
@@ -358,8 +371,12 @@ namespace gbs::brep::fillet_detail
         // one point; its normal there not checked where it cannot be resolved, `skinned`. The
         // derivatives of the stations over 1e-4 of the span, of the second order at its ends:
         // near its side on c the stations move by little more than the rounding of their
-        // coordinates over 1e-6 of it, and the normal follows their derivatives there)
-        const T step = T(1e-4);
+        // coordinates over 1e-6 of it, and the normal follows their derivatives there. Over a
+        // span of a few 1e-5 rad (a corner within 0.01 degree of flat) 1e-4 of it is so short that
+        // the rounding of the stations turned the normal near c by up to 2e-4: the step is at
+        // least the cube root of epsilon in phi (radians), the usual step of differences of the
+        // second order, and at most a quarter of the span, its one-sided stencil within it)
+        const T step = std::min(T(0.25), std::max(T(1e-4), std::cbrt(std::numeric_limits<T>::epsilon()) / span));
         // a station where a contact crosses a knot of its face below C3, as along a fillet
         // (`knot_breaks`, on the pcurves of the contacts through 65 stations)
         std::array<std::vector<point<T, 2>>, 2> rough;
@@ -406,10 +423,20 @@ namespace gbs::brep::fillet_detail
         // edge of regression of the fold the envelope turns back, and its normal (S_u x S_v)
         // points the other way round the centre line than at the foot on H: a sliver of the
         // face facing the wrong way (`reversed_part`)
-        if (const T part = reversed_part(*sk.surface, *sk.spine, span); part > T(0))
+        // A point alone, the nearest the foot on c on every section, is not a fold: the rounding
+        // of the normal next to a side nearly a point (a corner within a fraction of a degree of
+        // flat and turned off the axes), where the arcs measured meet the fillets beyond
+        // angular_tol (design note, section 9.5: refused, without the advice of a fold)
+        if (const auto rev = reversed_part(*sk.surface, *sk.spine, span); rev.alone)
+            refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
+                      "the envelope of the ball rolling round a sharp edge at a corner has its normal reversed at its point nearest that edge, where "
+                      "its side on the edge is nearly a point: the rounding of its points leaves its normal unresolved there, and its arcs may "
+                      "meet the fillets beyond angular_tol",
+                      {g1.edge, g2.edge});
+        else if (rev.part > T(0))
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
                       "the envelope of the ball rolling round a sharp edge at a corner turns back on itself near that edge, its normal reversed over " +
-                          short_number(part * T(100)) +
+                          short_number(rev.part * T(100)) +
                           " % of an arc (the sharp edge leans off the normal of the face between the fillets; the ball reaches into its own envelope by " +
                           short_number(dip) + "): fillet that edge first",
                       {g1.edge, g2.edge});
