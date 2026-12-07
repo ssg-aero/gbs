@@ -432,3 +432,51 @@ TEST(tests_surface_derivatives, d_dmu2_on_nurbs_circle_is_curvature_vector)
         EXPECT_NEAR(b[2], 0.0, tol);
     }
 }
+
+// The derivatives of a polynomial surface do not depend on where it is: the surface moved by a
+// translation exact in its coordinates (poles of a few bits, moved by powers of two) has the same
+// derivatives to the bit, every order and the mixed ones. The derivatives of the basis functions
+// sum to zero, and `derivatives` sums them on the differences of the poles, exact here, where the
+// poles themselves would carry the rounding of their coordinates far from the origin, amplified
+// by the derivatives of the basis functions (1e-10 to 1e-7 off at 1e3 with the sums on the poles)
+TEST(tests_surface_derivatives, derivatives_do_not_move_with_the_surface)
+{
+    using T = double;
+    // bidegree (3, 2), knots unequal, one double in u
+    const std::vector<T> ku{0., 0., 0., 0., 0.3, 0.45, 0.45, 1.1, 2., 2., 2., 2.};
+    const std::vector<T> kv{0., 0., 0., 0.25, 0.3125, 1.7, 3., 3., 3.};
+    const size_t p = 3, q = 2;
+    const size_t nu = ku.size() - p - 1, nv = kv.size() - q - 1;
+    // poles on a grid of 1/64 within [-1, 1]: their sums with the offsets below exact
+    gbs::points_vector<T, 3> near(nu * nv), far(nu * nv);
+    const std::array<T, 3> offset{1024., -512., 2048.};
+    for (size_t j = 0; j < nv; ++j)
+        for (size_t i = 0; i < nu; ++i)
+            for (size_t c = 0; c < 3; ++c)
+            {
+                const auto k = (37 * i + 101 * j + 53 * c) % 128;
+                near[j * nu + i][c] = (T(k) - 64.) / 64.;
+                far[j * nu + i][c] = near[j * nu + i][c] + offset[c];
+            }
+    const gbs::BSSurface<T, 3> s0(near, ku, kv, p, q), s1(far, ku, kv, p, q);
+    std::vector<T> us, vs;
+    for (int i = 0; i <= 16; ++i)
+        us.push_back(2. * T(i) / 16.), vs.push_back(3. * T(i) / 16.);
+    us.insert(us.end(), {0.45, 0.3 + 1e-9, 1.0999}), vs.insert(vs.end(), {0.25, 1.7 - 1e-9});
+    constexpr size_t Nu = 3, Nv = 2;
+    std::array<std::array<T, 3>, (Nu + 1) * (Nv + 1)> D0, D1;
+    for (T u : us)
+        for (T v : vs)
+        {
+            s0.derivatives(u, v, Nu, Nv, D0.data());
+            s1.derivatives(u, v, Nu, Nv, D1.data());
+            for (size_t k = 1; k < D0.size(); ++k)
+                for (size_t c = 0; c < 3; ++c)
+                {
+                    CAPTURE(u);
+                    CAPTURE(v);
+                    CAPTURE(k);
+                    CHECK_EQ(D1[k][c], D0[k][c]);
+                }
+        }
+}

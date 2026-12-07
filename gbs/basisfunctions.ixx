@@ -622,24 +622,38 @@ GBS_MODULE_EXPORT namespace gbs
                 for (size_t kv_ = 0; kv_ <= dv; ++kv_)
                 {
                     auto &dst = SKL[ku_ * (nv + 1) + kv_];
+                    const size_t first = n_polesU * j_min;
                     for (size_t rj = 0; rj <= q; ++rj)
                     {
                         const T nvw = dersV[kv_ * (q + 1) + rj];
                         const size_t row = n_polesU * (j_min + rj);
-                        for (size_t ri = 0; ri <= p; ++ri)
-                        {
-                            const T w = dersU[ku_ * (p + 1) + ri] * nvw;
-                            const auto &pole = poles[i_min + ri + row];
-                            if (kv_ > 0 || ku_ > 0)
+                        if (kv_ > 0)
+                            for (size_t ri = 0; ri <= p; ++ri)
                             {
-                                const auto &ref = kv_ > 0 ? poles[i_min + ri + n_polesU * j_min] : poles[i_min + row];
+                                const T w = dersU[ku_ * (p + 1) + ri] * nvw;
+                                const auto &pole = poles[i_min + ri + row], &ref = poles[i_min + ri + first];
                                 for (size_t c = 0; c < dim; ++c)
                                     dst[c] += w * (pole[c] - ref[c]);
                             }
-                            else
+                        else if (ku_ > 0)
+                        {
+                            const auto &ref = poles[i_min + row];
+                            for (size_t ri = 0; ri <= p; ++ri)
+                            {
+                                const T w = dersU[ku_ * (p + 1) + ri] * nvw;
+                                const auto &pole = poles[i_min + ri + row];
+                                for (size_t c = 0; c < dim; ++c)
+                                    dst[c] += w * (pole[c] - ref[c]);
+                            }
+                        }
+                        else
+                            for (size_t ri = 0; ri <= p; ++ri)
+                            {
+                                const T w = dersU[ku_ * (p + 1) + ri] * nvw;
+                                const auto &pole = poles[i_min + ri + row];
                                 for (size_t c = 0; c < dim; ++c)
                                     dst[c] += w * pole[c];
-                        }
+                            }
                     }
                 }
         }
