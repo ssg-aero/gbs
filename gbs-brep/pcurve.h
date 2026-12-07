@@ -418,6 +418,70 @@ namespace gbs::brep
     }
 
     /**
+     * @brief A pcurve given for an edge on `srf` (read from a file), checked: parametrized like the
+     * edge (its range covering that of the edge, to 1e-9 of it), inside the parametric rectangle
+     * and on the edge within `pcurve_tol`, the gap measured at 129 parameters spread over the edge,
+     * then between them (`detail::interpolation_gap`).
+     *
+     * A B-spline whose poles are within 1e-9 of the sides of the rectangle (relative to them) has
+     * them brought onto it (`clamp_poles`), which keeps it inside (the convex hull of its poles):
+     * a pcurve a few ulp past a side, as other systems write them, is then used, its gap measured
+     * once moved; a pole farther refuses it. Another curve must be inside at the 129 parameters.
+     *
+     * @return the pcurve (moved) and its deviation, or nullopt if it is not on the edge within
+     * `pcurve_tol`
+     */
+    template <std::floating_point T>
+    [[nodiscard]] auto given_pcurve(const Edge<T> &e, const Surface<T, 3> &srf, const std::shared_ptr<Curve<T, 2>> &pc,
+                                    const MakeFaceOptions<T> &opts) -> std::optional<PCurveFit<T>>
+    {
+        if (!pc || !e.curve)
+            return std::nullopt;
+        const auto [k1, k2] = pc->bounds();
+        const T et = T(1e-9) * (e.u2 - e.u1);
+        if (k1 > e.u1 + et || k2 < e.u2 - et)
+            return std::nullopt;
+        const auto box = srf.bounds();
+        const auto [bu1, bu2, bv1, bv2] = box;
+        // (the margin of the rectangle: 1e-9 of its sides, as `project_pcurve` stops on them)
+        const T eu = T(1e-9) * (bu2 - bu1), ev = T(1e-9) * (bv2 - bv1);
+        auto c = pc;
+        const auto *bs = dynamic_cast<const BSCurve<T, 2> *>(pc.get());
+        if (bs)
+        {
+            auto out = [&](const point<T, 2> &q, T mu, T mv) { return q[0] < bu1 - mu || q[0] > bu2 + mu || q[1] < bv1 - mv || q[1] > bv2 + mv; };
+            if (std::ranges::any_of(bs->poles(), [&](const point<T, 2> &q) { return out(q, eu, ev); }))
+                return std::nullopt;
+            if (std::ranges::any_of(bs->poles(), [&](const point<T, 2> &q) { return out(q, T(0), T(0)); }))
+                c = std::make_shared<BSCurve<T, 2>>(clamp_poles(*bs, box));
+        }
+        bool inside = true;
+        auto gap = [&](T s) {
+            auto w = c->value(std::clamp(s, k1, k2));
+            // (a B-spline whose poles are inside stays inside but for the rounding of its points)
+            if (!bs && !(w[0] >= bu1 && w[0] <= bu2 && w[1] >= bv1 && w[1] <= bv2))
+            {
+                inside = false;
+                return std::numeric_limits<T>::infinity();
+            }
+            w = {std::clamp(w[0], bu1, bu2), std::clamp(w[1], bv1, bv2)};
+            return distance(srf.value(w[0], w[1]), e.curve->value(s));
+        };
+        std::array<T, 129> t;
+        T dev{};
+        for (std::size_t i = 0; i < t.size(); ++i)
+        {
+            t[i] = e.u1 + (e.u2 - e.u1) * T(i) / T(t.size() - 1);
+            dev = std::max(dev, gap(t[i]));
+        }
+        if (inside && dev <= opts.pcurve_tol)
+            dev = detail::interpolation_gap(std::span<const T>{t}, gap, dev, opts.pcurve_tol);
+        if (!inside || !(dev <= opts.pcurve_tol))
+            return std::nullopt;
+        return PCurveFit<T>{std::move(c), dev, false};
+    }
+
+    /**
      * @brief Pcurve of an edge on `srf` by projection (exact for a B-spline on a plane,
      * `plane_pcurve`): the edge is sampled at
      * n parameters t_i, each C(t_i) is projected on the surface (global search

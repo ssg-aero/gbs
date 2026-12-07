@@ -731,6 +731,14 @@ namespace gbs::brep
         }
     } // namespace detail
 
+    /**
+     * Pcurves given for some edges of the wires of a face (read from a file whose edges carry them),
+     * parametrized like their edge; a face builder uses each one that is on its edge within
+     * `pcurve_tol` (`given_pcurve`) instead of projecting the edge.
+     */
+    template <std::floating_point T>
+    using GivenPCurves = std::unordered_map<EdgeId, std::shared_ptr<Curve<T, 2>>>;
+
     namespace detail
     {
         template <std::floating_point T>
@@ -876,7 +884,7 @@ namespace gbs::brep
         /// Core of the face-from-wires builders; see `make_face` and `make_face_use`.
         template <std::floating_point T>
         auto make_face_from_wires(Model<T> &m, std::shared_ptr<Surface<T, 3>> srf, std::span<const WireId> wires,
-                                  const MakeFaceOptions<T> &opts) -> BuildResult<BuiltFace<T>>
+                                  const MakeFaceOptions<T> &opts, const GivenPCurves<T> &given = {}) -> BuildResult<BuiltFace<T>>
         {
             if (!srf)
                 return fail(BuildErrc::NullSurface, "make_face needs a surface");
@@ -939,6 +947,16 @@ namespace gbs::brep
                     is_exact = 1;
                     return std::nullopt;
                 }
+                // a pcurve given for the edge, on it within pcurve_tol (not when a side of the seam is sought)
+                if (auto it = given.find(ce.edge); !hint && it != given.end())
+                    if (auto g = given_pcurve(e, *srf, it->second, opts))
+                    {
+                        ce.pcurve = g->pcurve;
+                        auto &d = deviation[ce.edge];
+                        d = std::max(d, g->deviation);
+                        is_exact = 0;
+                        return std::nullopt;
+                    }
                 auto r = project_pcurve(e, *srf, cl, hint, opts);
                 if (!r)
                 {
@@ -1213,14 +1231,20 @@ namespace gbs::brep
      * is Forward if the wire already was, Reversed otherwise: composed with the
      * use, every co-edge keeps the sense it was given, so the edges of
      * neighbouring faces keep opposite senses in a shell.
+     *
+     * `given`: pcurves of some edges (a STEP reader passes those of its file);
+     * each one on its edge within `opts.pcurve_tol` is used instead of the
+     * projection, which stays for the others (and for a co-edge put on the
+     * other side of a seam).
      */
     template <std::floating_point T>
     [[nodiscard]] auto make_face_use(Model<T> &m, std::type_identity_t<std::shared_ptr<Surface<T, 3>>> srf, WireId outer,
-                                     std::span<const WireId> holes, std::type_identity_t<MakeFaceOptions<T>> opts = {}) -> BuildResult<FaceUse>
+                                     std::span<const WireId> holes, std::type_identity_t<MakeFaceOptions<T>> opts = {},
+                                     const std::type_identity_t<GivenPCurves<T>> &given = {}) -> BuildResult<FaceUse>
     {
         std::vector<WireId> wires{outer};
         wires.append_range(holes);
-        auto r = detail::make_face_from_wires(m, std::move(srf), std::span<const WireId>{wires}, opts);
+        auto r = detail::make_face_from_wires(m, std::move(srf), std::span<const WireId>{wires}, opts, given);
         if (!r)
             return std::unexpected(r.error());
         return FaceUse{r->face, r->outer_reversed ? Orientation::Reversed : Orientation::Forward};
