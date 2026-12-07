@@ -443,10 +443,13 @@ stands along the normal of the hub. Where it leans toward the corner (a blade wh
 polygon on a curved hub: the edges of the blade above are parallel, the normal of the hub is
 radial), the face folds into itself near the edge, by about 0.13 lambda² r for a lean lambda: the
 fold grows with the radius. The blade above is built up to 0.8 mm and refused from 0.9 mm, its
-edges leaning 6e-3 rad toward its corners. The refusal (reason `geometry`) says *turns back on
-itself*, gives the fold, and ends with *fillet that edge first*; the model is left as it was.
-*That edge* is the sharp edge, which `shapes` does not hold: `shapes` holds the two edges of the
-root that meet at the corner, and the sharp edge is the third edge at their common vertex:
+edges leaning 6e-3 rad toward its corners. The refusal says *turns back on itself*, gives the
+fold, and ends with *fillet that edge first*; the model is left as it was. Its reason is
+`approximation` where the normal of the face, turning fast next to the edge, cannot be
+approximated (this blade), `geometry` where a sliver of the face is built facing the wrong way.
+*That edge* is the sharp edge: `shapes` holds the two edges of the root that meet at the corner,
+then the sharp edge, the third edge at their common vertex. Every refusal of a corner rolled round
+a sharp edge names its shapes in that order:
 
 ```{literalinclude} ../examples/blade_root.py
 :start-after: "# [which_edge]"
@@ -457,8 +460,8 @@ root that meet at the corner, and the sharp edge is the third edge at their comm
 The refusal names the first corner refused only: round all the sharp edges of the root at once,
 as below, rather than one per refusal. The other refusals of a corner, all saying what failed,
 are rarer: a sharp edge leaning by a few millionths of a radian (*its normal reversed at its
-point nearest that edge*), or leaning away from the corner by 1e-5 to 5e-3 rad (*cannot be
-approximated*); [the limits](../limits.md) give their ranges. A corner within 0.08 degree of flat
+point nearest that edge*), or leaning away from the corner by 1e-5 to 5e-3 rad in some directions
+(*cannot be approximated*); [the limits](../limits.md) give their ranges. A corner within 0.08 degree of flat
 is rolled round as any other, or its fillets join as a chain, their kink that of the corner.
 
 **Rounding the corners first.** To fillet the root at a radius where its corners are refused,

@@ -102,16 +102,13 @@ def chapter():
     except brep.BRepError as e:
         error = e
         print(e.reason, "turns back on itself" in str(e), "fillet that edge first" in str(e))
-    # RefusalReason.geometry True True: refused, the face round the edge would turn back on itself
+    # RefusalReason.approximation True True: refused, the face round the edge would turn back on itself
     # [/sharp_corners]
 
     # [which_edge]
-    a, b = error.shapes                                  # the two edges of the root at the corner
-    corner = set(brep.explore_vertices(m, a)) & set(brep.explore_vertices(m, b))
-    edge = [x for x in brep.explore_edges(m, sharp)
-            if x not in (a, b) and corner & set(brep.explore_vertices(m, x))]
-    print(a in sharp_root, b in sharp_root, len(edge))
-    # True True 1: the sharp edge to fillet first, along the span of the blade
+    a, b, edge = error.shapes                            # the edges of the root at the corner, then its sharp edge
+    print(a in sharp_root, b in sharp_root, edge in sharp_root)
+    # True True False: the sharp edge to fillet first, along the span of the blade
     # [/which_edge]
 
     # [corners_first]
@@ -124,7 +121,7 @@ def chapter():
     # 4 8 True: the root now four lines and four quarter circles, joined tangentially
     # [/corners_first]
 
-    return dict(m=m, s=s, root=root, footed=footed, sharp=sharp, cornered=cornered, edge=edge[0], corners=corners,
+    return dict(m=m, s=s, root=root, footed=footed, sharp=sharp, cornered=cornered, edge=edge, corners=corners,
                 rooted=rooted)
 
 
@@ -166,7 +163,8 @@ def verify():
         brep.fillet(m, sharp, sharp_root, 0.0009)
         raise AssertionError(0.0009)
     except brep.BRepError as e:
-        assert e.reason == brep.RefusalReason.geometry and "turns back on itself" in str(e), str(e)
+        assert e.reason in (brep.RefusalReason.approximation, brep.RefusalReason.geometry), str(e)
+        assert "turns back on itself" in str(e), str(e)
     # the edge found from the refusal: along the span (x), at a corner of the root
     radial = [e for e in brep.explore_edges(m, sharp) if on_blade(m, e) and not on_radius(m, e, RH)
               and not on_radius(m, e, RS)]
