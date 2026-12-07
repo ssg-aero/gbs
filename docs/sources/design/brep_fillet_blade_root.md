@@ -402,6 +402,7 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 | Bloc en L, arête penchée vers le coin, 3·10⁻⁶ rad et plus, r 0,1 et 0,2 | **refusé** : jusqu'à environ 2·10⁻⁵ en y (10⁻⁵ en x à r 0,1, 5·10⁻⁶ à r 0,2), normale retournée au seul point le plus proche de c (§ 9.6, point c) ; au-delà, normale non approchée (`Approximation`, repli donné) ou tranche retournée (repli donné). Stable à ±4 ulps (revue). Mesuré sans le refus du point seul : raccord aux arcs ≤ 3,2·10⁻⁶ |
 | Bloc en L, arête penchée en s'écartant du coin, r 0,1 et 0,2 | construit à 3·10⁻⁶ ; en x, refusé de 10⁻⁵ (r 0,2) ou 5·10⁻⁵ (r 0,1) à 5·10⁻³ ; en y, refusé à 10⁻⁴ à r 0,1 seulement (construit à r 0,2 et à 5·10⁻³ depuis le § 9.6, point f) : `Approximation`, le message disant que la boule n'atteint pas sa propre enveloppe (§ 9.6, point e) ; construit à 10⁻² et 2·10⁻² |
 | Coin concave de 0,3° (flancs ouverts au bord d'attaque) | refusé, courbe d'onglet (`Approximation`) |
+| Aube à nez B-spline entre flancs plans (arêtes vives de 9 et 12°), 0,5, 1 et 2 mm, échelles 1 et 10³ | construite ; tangence aux contacts ≤ 10⁻⁵ ; aux arcs, au droit des pcourbes, ≤ 4,1·10⁻⁶ jusqu'au bout ; là où l'arc se projette, au-dessus de 10⁻⁵ dans les derniers 0,047 r, 0,017 r et 0,0099 r de l'arc (environ 20 µm), près du côté du coin réduit à un point (§ 9.8) |
 
 Le modèle reste inchangé après chaque refus (comptes des faces, arêtes et sommets vérifiés).
 
@@ -709,3 +710,58 @@ normale reste de 10⁻⁵ à 2⁻¹⁰ de l'arc.
 3. `hermite_c1` à la place d'`interpolate` dans `skinned`.
 4. Le refus du point seul retourné (§ 9.6, point c) reste, pour l'arête penchée vers le coin de
    3·10⁻⁶ à 2·10⁻⁵ rad ; il ne joue plus sur le bloc tourné.
+
+### 9.8 Arcs du substitut : nez B-spline (7 déc. 2026, as built)
+
+Sur le substitut d'un bord d'attaque (un nez B-spline entre deux flancs plans, arêtes vives de 9
+et 12° normales au moyeu, congé de pied de 0,5, 1 et 2 mm), les deux arcs entre le congé du nez
+et les pièces de coin semblaient casser près de leur bout sur l'arête vive : écart de normale de
+6,3·10⁻⁴ à 0,995 de l'arc, 1,6·10⁻² à 0,999, 7·10⁻² à 0,9995 (0,5 mm), mesuré là où le point de
+l'arête se projette sur chaque face. Inchangé par les correctifs du § 9.7 (mêmes chiffres).
+
+**Cause.** Pas un pli entre les faces, mais la mesure par projection près du côté du coin réduit à
+un point :
+
+- l'arête de l'arc est l'iso de bout du congé (`round_corner`), sur la surface du congé au bit ;
+  sa pcourbe sur le coin est posée sur la section de bout du coin (v = a ou b), u le pied de chaque
+  point sur elle (§ 9.4, `30efcac`). Le congé du nez est une surface B-spline, approchée des boules
+  dans `approx_tol` ; la section de bout du coin est la boule exacte résolue (§ 9.3). Les deux
+  diffèrent de l'approximation du congé : l'arête est à 1,6·10⁻¹¹ de la surface du coin ;
+- près de ce côté, le coin ne bouge le long de v que comme r (1 − u)² (§ 9.7). Projeté sur le coin,
+  le point de l'arête atterrit à Δv ≈ d / (r (1 − u)²) de sa section de bout (d l'écart, 1,6·10⁻¹¹),
+  6,3·10⁻⁴ à 0,995 de l'arc et 1,6·10⁻² à 0,999, et la normale y tourne avec v ;
+- **au droit des pcourbes** (sans projection), le raccord reste ≤ 4·10⁻⁶ jusqu'au bout (3,7·10⁻⁶ au
+  point même) : l'écart propre de la normale du congé du nez à celle de sa boule, sous
+  `angular_tol`.
+
+Côté flanc, le congé est un cylindre exact : l'arête est sur le coin à 10⁻¹⁵ près, et Δv reste
+négligeable jusqu'au dernier point. Le contrôle de la peau du coin à 2⁻ʲ de l'arc (§ 9.6, point f)
+ne le voit pas : il compare le coin à sa propre boule exacte, à ses propres paramètres, et ils
+s'accordent (≤ 4·10⁻⁷ jusqu'à 2⁻¹⁴, sonde).
+
+**Décision proposée : pas de correctif de géométrie, pas de refus.** Les faces sont tangentes le
+long de l'arête au sens du BREP (les normales aux pcourbes, sous `angular_tol` jusqu'au bout) ;
+l'arête est sur les deux surfaces dans sa tolérance. Le point du bout est un point singulier du coin
+(sa normale y est indéfinie, toutes les sections tangentes à c) : un lecteur qui projette
+l'arête sur le coin y voit la normale tourner sur quelques dizaines de µm. Faire coïncider la
+section de bout du coin avec l'iso du congé (le coin bâti sur l'arc du congé, non sur la boule
+exacte) ramènerait d à l'arrondi et la portée à environ √(10⁻¹⁶/10⁻¹¹) ≈ 3·10⁻³ fois la longueur
+actuelle (Δv ≤ `angular_tol` pour 1 − u ≥ √(d / (r `angular_tol`))) : une PR à part, si la mesure
+par projection doit tenir plus près du bout.
+
+**Mesuré** (test `arcs_round_a_nose_of_b_spline`, 3 999 points intérieurs par arc, quatre arcs
+congé–coin par cas, avec FMA comme sans) :
+
+| r | raccord aux pcourbes | tangence par projection tenue jusqu'à |
+|---|---|---|
+| 0,5 mm | ≤ 4,1·10⁻⁶ | 0,047 r du bout (24 µm) |
+| 1 mm | ≤ 1,0·10⁻⁶ | 0,017 r (17 µm) |
+| 2 mm | ≤ 1,3·10⁻⁶ | 0,0099 r (20 µm) |
+
+Mêmes valeurs à l'échelle 10³ (en r). Le test exige le raccord aux pcourbes sous `angular_tol` et
+la tangence par projection au-delà de 0,1 r du bout ; il construit le substitut sur cette branche
+seule (sans le correctif de la face étroite).
+
+**Point à valider.** La définition de la tangence d'un arc au bout ponctuel d'un coin : au droit
+des pcourbes (tenue jusqu'au bout), la projection seulement hors de quelques dizaines de µm du
+point.

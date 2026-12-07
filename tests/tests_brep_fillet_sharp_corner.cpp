@@ -393,6 +393,79 @@ namespace
         P.root = edges_between(m, P.s, "hub", "blade");
         return P;
     }
+
+    /**
+     * A plate [-4, 8] x [-4, 4] x [0, 3] mm (times k) less a blade through it whose nose is a
+     * B-spline: an arc of the ellipse of semi-axes 0.368 and 0.25 mm about the end of its major
+     * axis, interpolated, 0.42 mm across, turning by 132 degrees; its sides break from it by 9 and
+     * 12 degrees (sharp edges, normal to the plate) and go to a round trailing edge of 1 mm
+     * tangent to both, about 4 mm behind the nose. The face z = 0 is named "hub", the faces of the
+     * blade "blade", the others "box".
+     */
+    Sector nosed_plate(T k)
+    {
+        Sector P;
+        auto &m = P.m;
+        const T mm = 1e-3 * k, tol = 1e-9 * k;
+        MakeFaceOptions<T> mo;
+        mo.tol = tol;
+        SweepOptions<T> so;
+        so.tol = tol;
+        auto line = [&](const point<T, 3> &a, const point<T, 3> &b) { return unwrap(make_edge(m, a, b, tol)); };
+        auto curve = [&](std::shared_ptr<Curve<T, 3>> c) { return unwrap(make_edge(m, std::move(c), tol)); };
+        using P2 = std::array<T, 2>;
+        auto pt = [](const P2 &q) { return point<T, 3>{q[0], q[1], 0.}; };
+        // the nose: (zc - ea cos t, eb sin t), |t| <= 57 degrees
+        const T ea = 0.368 * mm, eb = 0.25 * mm, t0 = 57. * pi / 180., zc = ea;
+        std::vector<constrType<T, 3, 1>> q;
+        std::vector<T> ts;
+        for (int i = 0; i <= 16; ++i)
+        {
+            const T t = -t0 + 2. * t0 * T(i) / 16.;
+            ts.push_back(T(i) / 16.);
+            q.push_back({pt({zc - ea * std::cos(t), eb * std::sin(t)})});
+        }
+        const P2 A{zc - ea * std::cos(t0), -eb * std::sin(t0)}, B{zc - ea * std::cos(t0), eb * std::sin(t0)};
+        const T angA = std::atan2(eb * std::cos(t0), -ea * std::sin(t0)), angB = std::atan2(eb * std::cos(t0), ea * std::sin(t0));
+        // the sides, from A and from B toward the trailing edge, turned by 9 and 12 degrees from the nose
+        const T dA = angA + 9. * pi / 180. - pi, dB = angB - 12. * pi / 180.;
+        const P2 uA{std::cos(dA), std::sin(dA)}, uB{std::cos(dB), std::sin(dB)};
+        // (where the sides meet, behind the nose; the trailing edge on the bisector)
+        const T det = uA[0] * (-uB[1]) - uA[1] * (-uB[0]);
+        const T sa = ((B[0] - A[0]) * (-uB[1]) - (B[1] - A[1]) * (-uB[0])) / det;
+        const P2 X0{A[0] + sa * uA[0], A[1] + sa * uA[1]};
+        const T half = std::acos(uA[0] * uB[0] + uA[1] * uB[1]) / 2., R = 1. * mm;
+        const P2 bis{uA[0] + uB[0], uA[1] + uB[1]};
+        const T lb = std::hypot(bis[0], bis[1]), dc = R / std::sin(half);
+        const P2 C{X0[0] + dc * bis[0] / lb, X0[1] + dc * bis[1] / lb};
+        auto foot = [&](const P2 &o, const P2 &u) {
+            const T l = (C[0] - o[0]) * u[0] + (C[1] - o[1]) * u[1];
+            return P2{o[0] + l * u[0], o[1] + l * u[1]};
+        };
+        const P2 TA = foot(A, uA), TB = foot(B, uB);
+        const T phA = std::atan2(TA[1] - C[1], TA[0] - C[0]), phB = std::atan2(TB[1] - C[1], TB[0] - C[0]);
+        const auto nose = curve(std::make_shared<BSCurve<T, 3>>(interpolate<T, 3>(q, ts, std::size_t{3})));
+        const auto te = curve(std::make_shared<EllipseCurve<T>>(R, R, ax2<T, 3>{{pt(C), Z, X}}, phA, phB < phA ? phB + 2. * pi : phB));
+        const T x0 = -4. * mm, x1 = 8. * mm, y = 4. * mm, h = 3. * mm;
+        const auto outer = unwrap(make_wire(m, std::vector<EdgeId>{line({x0, -y, 0.}, {x1, -y, 0.}), line({x1, -y, 0.}, {x1, y, 0.}), line({x1, y, 0.}, {x0, y, 0.}), line({x0, y, 0.}, {x0, -y, 0.})}, tol));
+        const auto hole = unwrap(make_wire(m, std::vector<EdgeId>{nose, line(pt(B), pt(TB)), te, line(pt(TA), pt(A))}, tol));
+        const auto f = unwrap(make_face(m, std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, Z, X}}, std::array<T, 4>{-100 * mm, 100 * mm, -100 * mm, 100 * mm}), outer,
+                                        std::vector<WireId>{hole}, mo));
+        P.s = solid_of(m, make_prism(m, f, point<T, 3>{0., 0., h}, so));
+        for (auto g : explore<FaceId>(m, ShapeId{P.s}))
+        {
+            const auto vs = explore<VertexId>(m, ShapeId{g});
+            auto all = [&](auto &&f) { return std::ranges::all_of(vs, [&](VertexId v) { return f(m.vertex(v).pnt); }); };
+            if (all([&](const point<T, 3> &p) { return std::abs(p[2]) < 1e-6 * mm; }))
+                m.setName(ShapeId{g}, "hub");
+            else if (all([&](const point<T, 3> &p) { return std::abs(p[1]) < y - mm && p[0] > x0 + mm && p[0] < x1 - mm; }))
+                m.setName(ShapeId{g}, "blade");
+            else
+                m.setName(ShapeId{g}, "box");
+        }
+        P.root = edges_between(m, P.s, "hub", "blade");
+        return P;
+    }
 }
 
 TEST(tests_brep_fillet_sharp_corner, round_the_reentrant_edge_of_a_block)
@@ -963,4 +1036,80 @@ TEST(tests_brep_fillet_sharp_corner, a_mitre_where_the_edge_has_their_convexity)
     CHECK_EQ(res.error().reason, RefusalReason::Approximation);
     CHECK_NE(res.error().message.find("mitre curve"), std::string::npos);
     CHECK_EQ(count(), before);
+}
+
+TEST(tests_brep_fillet_sharp_corner, arcs_round_a_nose_of_b_spline)
+{
+    // a blade whose nose is a B-spline between flat sides, at sharp edges normal to the hub: the
+    // fillet round the nose is a B-spline surface, its end arc within its approximation of the
+    // balls (about 1e-11 here) off the end section of the corner, made of the exact ball. The
+    // corner has its side on the sharp edge at one point, its stations all tangent to the edge
+    // there: within (1 - u) r of that point it moves along v by (1 - u)^2 r, so that the arc,
+    // projected on it, lands off its end section by that gap over (1 - u)^2 r, and the normal
+    // there turns with v (by 1.6e-2 at 0.999 of the arc of 0.5 mm). The faces are tangent along
+    // the arc where their pcurves put it, to the end; the normal where the arc projects, out to
+    // a few 1e-2 of r from that end (design note, section 9.8)
+    for (const T k : {1., 1e3})
+        for (const T r : {0.0005, 0.001, 0.002})
+        {
+            INFO("k = " << k << ", r = " << r);
+            auto P = nosed_plate(k);
+            auto &m = P.m;
+            REQUIRE_EQ(P.root.size(), 4u);
+            given_edges(m, P.s);
+            const auto res = fillet(m, P.s, P.root, r * k, scaled(k));
+            INFO((res ? std::string("built") : res.error().message));
+            REQUIRE(res.has_value());
+            expect_whole(m, *res, k, k == 1.);
+            CHECK_LE(contact_kink(m, *res), tangency);
+            const blend_detail::SolidView<T> sv{m, *res};
+            std::size_t arcs = 0;
+            T at_pcurves = 0, reach = 0;
+            for (auto e : explore<EdgeId>(m, ShapeId{*res}))
+            {
+                const auto &ed = m.edge(e);
+                const auto us = sv.users(e);
+                if (ed.degenerate || !ed.curve || us.size() != 2 || !m.name(ShapeId{us[0]}).empty() || !m.name(ShapeId{us[1]}).empty() || along_given(ed))
+                    continue;
+                // (an arc between a fillet and a corner, its side on the sharp edge a point: not one
+                // between the fillets of tangent edges)
+                auto pointed = [&](FaceId g) {
+                    return std::ranges::any_of(explore<EdgeId>(m, ShapeId{g}), [&](EdgeId x) { return m.edge(x).degenerate; });
+                };
+                if (!pointed(us[0]) && !pointed(us[1]))
+                    continue;
+                // the end of the arc on the sharp edge: where the corner has its side
+                auto on_sharp = [&](const point<T, 3> &p) {
+                    return std::ranges::any_of(sharp_edges(), [&](const Edge<T> &g) { return fillet_detail::edge_point(g, p)[1] <= 1e-7 * k; });
+                };
+                const auto p1 = ed.curve->value(ed.u1), p2 = ed.curve->value(ed.u2);
+                REQUIRE_NE(on_sharp(p1), on_sharp(p2));
+                ++arcs;
+                const auto tip = on_sharp(p1) ? p1 : p2;
+                const int n = 4000;
+                for (int i = 1; i < n; ++i)
+                {
+                    const T t = ed.u1 + (ed.u2 - ed.u1) * T(i) / T(n);
+                    const auto p = ed.curve->value(t);
+                    std::array<point<T, 3>, 2> np, nx;
+                    for (std::size_t q = 0; q < 2; ++q)
+                    {
+                        const auto &sf = *m.face(us[q]).surface;
+                        const auto uv = sv.pcurve(us[q], e)->value(t);
+                        const auto x = extrema_surf_pnt(sf, p, uv[0], uv[1], 1e-14);
+                        np[q] = sv.outward(us[q], sf, uv);
+                        nx[q] = sv.outward(us[q], sf, {x[0], x[1]});
+                        np[q] = np[q] / norm(np[q]), nx[q] = nx[q] / norm(nx[q]);
+                    }
+                    at_pcurves = std::max(at_pcurves, np[0] * np[1] > 0. ? norm(cross(np[0], np[1])) : 1.);
+                    if (!(nx[0] * nx[1] > 0. && norm(cross(nx[0], nx[1])) <= tangency))
+                        reach = std::max(reach, norm(p - tip));
+                }
+            }
+            CHECK_EQ(arcs, 4u);
+            MESSAGE("k = " << k << ", r = " << r << ": largest kink across the arcs at their pcurves " << at_pcurves << ", where they project within "
+                           << reach / (r * k) << " r of their end on the sharp edge");
+            CHECK_LE(at_pcurves, tangency);
+            CHECK_LE(reach, 0.1 * r * k);
+        }
 }
