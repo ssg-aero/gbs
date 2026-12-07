@@ -479,9 +479,10 @@ TEST(tests_brep_fillet_narrow_face, narrow_bspline_nose)
     // (the nose is not narrower than the ball here as the reach over the speed sees it); valid,
     // meshed closed, tangent along its contacts, read back from STEP (not at the scale 1e-3, a
     // limit of the reader). Not checked, limits of the corner pieces (design note, section 10.5):
-    // the arcs between the fillet of the nose and the corner pieces kink toward the sharp edge,
-    // as 1 / (1 - u) (1.6e-2 at 0.5 mm, 1.4e-3 at 1 mm, 5.7e-4 at 2 mm, at the three scales),
-    // and the mesh of the corner pieces has folded triangles
+    // on the arcs where they meet the fillet of the nose, the corner pieces turn their normal off
+    // that of the ball next to the sharp edge (over the last 3.3, 1.2 and 0.7 % of the arc at 0.5,
+    // 1 and 2 mm, 1.6e-2, 1.4e-3, 5.7e-4 at 0.999 of it, at the three scales; not a gap of the
+    // faces sewn), and the mesh of the corner pieces has folded triangles
     for (const T k : {1e-3, 1., 1e3})
         for (const T r : {0.0005, 0.001, 0.002})
         {

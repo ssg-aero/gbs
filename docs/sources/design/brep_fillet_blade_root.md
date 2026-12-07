@@ -686,8 +686,9 @@ retournait dans la première moitié).
   point de l'arête, comme au premier essai. Le rayon variable résout déjà ses boules dans le plan
   normal : seul (ii) change pour lui.
 
-Refusé encore (ou une exception), le second essai rend le refus du premier ; un arrêt demandé
-(`Cancelled`) pendant le second essai reste l'arrêt. Le congé du second essai passe par les mêmes
+Refusé encore (`BuildFailure`), le second essai rend le refus du premier ; un arrêt demandé
+(`Cancelled`) pendant le second essai reste l'arrêt, et toute autre exception (erreur interne,
+mémoire) remonte telle quelle (revue de `feb1ba7`, R-1). Le congé du second essai passe par les mêmes
 contrôles (`check_on_face`, `skinned`, la topologie ensuite).
 
 **Pas de tolérance nouvelle.** Les nombres ci-dessus sont des pas et des bornes de recherche,
@@ -737,6 +738,9 @@ sur la base (*cannot be followed*, *cannot be approximated within angular_tol*).
 La selle à `angular_tol` 10⁻⁶ : pire sinus de la normale aux contacts 3,2·10⁻⁷ (cercle) et
 4,4·10⁻⁷ (conique) à r 0,005, 3,5·10⁻⁷ et 4,3·10⁻⁷ à r 0,15 ; en travers de l'arc, contre le rayon
 de la boule exacte, 3,0·10⁻⁷ (20 001 stations, sonde indépendante de `skinned`).
+La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,005 à 0,3, aux échelles 10⁻³,
+1 et 10³ (sinus ≤ 1,8·10⁻⁷ et 4,8·10⁻⁸, contrôle indépendant) ; le test la tient à r 0,005 pour
+10⁻⁶, 3·10⁻⁷ et 10⁻⁷ (6,9 s).
 
 ### 10.5 Limites relevées, non corrigées ici
 
@@ -746,6 +750,23 @@ de la boule exacte, 3,0·10⁻⁷ (20 001 stations, sonde indépendante de `skin
   identique sur la base `10d23f3` (mesuré avec ses en-têtes) : la pièce de coin de la PR 3, au bout
   d'un nez en B-spline. Le test le mesure sans le contrôler. *Un solide valide (`check`) mais hors
   `angular_tol` aux arcs.*
+
+  **Diagnostic (revue de `feb1ba7`, sonde hors dépôt, sans correctif).** Ce n'est pas un écart de
+  couture : l'écart des faces données du substitut vaut 1,15·10⁻⁶ à l'échelle 1 et 3,2·10⁻⁶ à
+  l'échelle 10³ (il ne suit pas l'échelle), alors que la cassure est la même aux trois échelles. Sur
+  chacun des deux arcs entre le congé du nez et une pièce de coin, la normale du congé du nez reste à
+  4·10⁻⁶ au plus de celle de la boule exacte (le centre du cercle de l'arc, juste à 2·10⁻¹²) ; c'est
+  la normale de la pièce de coin qui s'en écarte, seulement près du bout de l'arc sur l'arête vive
+  (z = r, où le côté de la pièce de coin sur l'arête est un point). La cassure y dépasse
+  `angular_tol` sur les derniers 3,3 %, 1,2 % et 0,7 % de l'arc à 0,5, 1 et 2 mm (environ 20 µm
+  d'arc à chaque rayon, aux trois échelles en proportion de la pièce), et croît plus vite que
+  1 / (1 − u) vers ce bout (6,3·10⁻⁴ à u = 0,995, 1,6·10⁻² à 0,999, 7·10⁻² à 0,9995 à 0,5 mm) ;
+  les valeurs 1,6·10⁻², 1,4·10⁻³, 5,7·10⁻⁴ sont celles du 999ᵉ point sur 1000, non une loi en r.
+  Les arcs entre les pièces de coin et les congés exacts des flancs plans sont tangents jusqu'au
+  bout (la normale n'y devient indéfinie qu'au point même). Cause : la pièce de coin, du côté où
+  elle rejoint un congé approché (une peau B-spline) ; le mécanisme n'est pas identifié (le contrôle
+  de sa peau, resserré près de l'arête à 2⁻ʲ de l'arc, aurait dû voir ces points : à examiner avec
+  la pièce de coin, PR 3).
 - **Le maillage du morceau de rotor** a des triangles repliés contre les faces qui le découpent dans
   le secteur (3 à 13, comme à 0,2 mm) ; son volume n'est pas connu à mieux que 5·10⁻¹¹ (maillage et
   `signed_volume` du morceau donné écartés d'autant), plus que le volume ôté à 0,1 mm : le volume

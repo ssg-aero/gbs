@@ -1770,7 +1770,8 @@ namespace gbs::brep
                                                  {}, RefusalReason::Approximation});
             if (second)
                 throw missed;
-            // (made again with the ends of the second order; refused as at the first try, where it is refused again)
+            // (made again with the ends of the second order; refused as at the first try, where it is refused
+            // again for the tolerances; any other refusal or exception of the second try goes on as it is)
             try
             {
                 return skinned(ball, supports, a, b, approx_tol, angular_tol, breaks, sec, still, step, ends2, true);
@@ -1779,9 +1780,6 @@ namespace gbs::brep
             {
                 if (e.error().reason != RefusalReason::Approximation)
                     throw;
-            }
-            catch (const std::exception &)
-            {
             }
             throw missed;
         }
@@ -1956,8 +1954,8 @@ namespace gbs::brep
 
         /**
          * f(false), and f(true) where it is refused for a contact running off its face: refused
-         * again (or failing), the refusal of f(false) as it was; a stop asked of the second try
-         * is the stop.
+         * again, the refusal of f(false) as it was; a stop asked of the second try is the stop,
+         * and any other exception of it (an internal error, out of memory) goes on as it is.
          */
         template <typename F>
         auto reached_again(F &&f) -> decltype(f(false))
@@ -1978,9 +1976,6 @@ namespace gbs::brep
                 {
                     if (y.error().code == BuildErrc::Cancelled)
                         throw;
-                }
-                catch (const std::exception &)
-                {
                 }
                 throw;
             }
