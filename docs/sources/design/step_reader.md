@@ -687,8 +687,9 @@ test.
    - le lecteur insère une arête dégénérée où deux co-arêtes se rejoignent en 3D, à la
      tolérance du sommet, le long d'une isoparamétrique.
 
-   *Recommandé* : la première, sans tolérance nouvelle. *Validé le 6 décembre 2026 : la PR 3
-   fait du côté pincé un pôle exact.*
+   *Recommandé* : la première, sans tolérance nouvelle. *Validé le 6 décembre 2026 comme
+   renvoi à la PR 3.* Non fait dans la PR 3 : le côté rendu pôle exact y retournait la normale
+   d'un arc. Le point reste ouvert, pour l'une ou l'autre voie.
 5. **Seam sur un cylindre de 1 µm (hors de ce correctif).** À l'échelle 10⁻³, le congé de
    1 mm d'un bord de fuite coupé carré donne des cylindres de 1 µm. Le lecteur ne trouve pas le
    paramètre du seam sur leur boucle : « a loop does not reach the parameter of the seam ».
