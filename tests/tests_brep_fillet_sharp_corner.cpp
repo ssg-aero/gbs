@@ -627,46 +627,40 @@ TEST(tests_brep_fillet_sharp_corner, nearly_flat_corners)
 
 TEST(tests_brep_fillet_sharp_corner, a_corner_turned_off_the_axes)
 {
-    // the block turned by 0.7 rad about (1, 2, 3): its coordinates rounded. At 90 degrees, built
-    // and tangent. At 179.7 to 179.99 degrees, the normal of the corner may be reversed at its point
-    // nearest the sharp edge alone, the rounding of the normal next to its side nearly a point,
-    // where its arcs measured meet the fillets by 1e-5 to 2.5e-4, over angular_tol: refused, then,
-    // without saying to fillet an edge nearly flat (design note, section 9.6). Which, the rounding
-    // decides at 179.99 degrees (a few ulps of the angle of the turn: built in 0 to 3 draws of 17,
-    // depending on the scale; 17 of 17 at 179.7 and 179.9): either built, valid and tangent, or refused so,
-    // the model left as it was
-    const auto R = rotation({1., 2., 3.}, 0.7);
-    std::size_t built = 0, refused = 0;
-    for (const T k : {1e-3, 1., 1e3})
-        for (const T turn : {90., 179.7, 179.9, 179.99})
-        {
-            INFO("scale " << k << " turn " << turn);
-            auto B = l_block(k, turn, 0., 0., R);
-            auto &m = B.m;
-            given_edges(m, B.s);
-            const auto count = [&] { return std::array{m.template ids<FaceId>().size(), m.template ids<EdgeId>().size(), m.template ids<VertexId>().size()}; };
-            const auto before = count();
-            const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2 * k, scaled(k));
-            INFO((res ? std::string("built") : res.error().message));
-            if (turn == 90.)
-                REQUIRE(res.has_value());
-            if (res)
+    // the block turned by 0.7 rad about (1, 2, 3): its coordinates rounded. At 90 to 179.99
+    // degrees, built and tangent, whatever the rounding: the angle of the turn also a few ulps
+    // off 0.7 (the cosine and sine of another libm, or other contractions of the arithmetic, round
+    // the block otherwise). The side of the corner on the sharp edge is a point, the corner moving
+    // there as the square of the distance to it: the feet of the stations there pinned to the bit,
+    // its poles equal, its derivatives taken on their differences. Without, the rounding of the
+    // coordinates turned its normal next to that side by up to 2.5e-5 at 179.99 degrees, built or
+    // refused depending on the draw
+    std::size_t draws = 0;
+    for (const int ulps : {0, -17, -6, -2, 5, 17})
+    {
+        T angle = 0.7;
+        for (int i = 0; i < std::abs(ulps); ++i)
+            angle = std::nextafter(angle, ulps < 0 ? 0. : 1.);
+        const auto R = rotation({1., 2., 3.}, angle);
+        for (const T k : {1e-3, 1., 1e3})
+            for (const T turn : {90., 179.7, 179.9, 179.99})
             {
-                ++built;
-                expect_whole(m, *res, k);
+                INFO("ulps " << ulps << " scale " << k << " turn " << turn);
+                auto B = l_block(k, turn, 0., 0., R);
+                auto &m = B.m;
+                given_edges(m, B.s);
+                const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2 * k, scaled(k));
+                INFO((res ? std::string("built") : res.error().message));
+                REQUIRE(res.has_value());
+                ++draws;
+                // (the corners read back from STEP once, at the angle of 0.7 rad)
+                expect_whole(m, *res, k, ulps == 0);
                 CHECK_EQ(unnamed(m, *res), 3u);
                 CHECK_LE(contact_kink(m, *res), tangency);
                 CHECK_LE(arc_kink(m, *res), tangency);
-                continue;
             }
-            ++refused;
-            CHECK_EQ(res.error().reason, RefusalReason::Geometry);
-            CHECK_NE(res.error().message.find("reversed at its point nearest that edge"), std::string::npos);
-            CHECK_NE(res.error().message.find("beyond angular_tol"), std::string::npos);
-            CHECK_EQ(res.error().message.find("fillet that edge first"), std::string::npos);
-            CHECK_EQ(count(), before);
-        }
-    MESSAGE("turned off the axes: " << built << " built, " << refused << " refused");
+    }
+    CHECK_EQ(draws, 72u);
 }
 
 TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)
@@ -687,13 +681,21 @@ TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)
     CHECK_NE(res.error().message.find("fillet that edge first"), std::string::npos);
     names_the_sharp_edge(m, B.s, res.error(), {B.at[0], B.at[1]});
     CHECK_EQ(count(), before);
-    // at a smaller radius the fold is within approx_tol, but the surface of the corner is not
-    // approximated within angular_tol: refused as such, saying how deep the fold is
+    // at a smaller radius the fold is within approx_tol, but reaches the arcs: refused as
+    // reversed over 12.5 % of an arc, or as a surface not approximated within angular_tol where
+    // the skinning meets the fold first (the rounding decides: without contracted multiply-adds,
+    // as before the derivatives of a surface were taken on the differences of its poles); either
+    // way saying how deep the fold is
     const auto small = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.002);
     REQUIRE_FALSE(small.has_value());
     MESSAGE(small.error().message);
-    CHECK_EQ(small.error().reason, RefusalReason::Approximation);
-    CHECK_NE(small.error().message.find("reaches into its own envelope"), std::string::npos);
+    if (small.error().reason == RefusalReason::Approximation)
+        CHECK_NE(small.error().message.find("reaches into its own envelope"), std::string::npos);
+    else
+    {
+        CHECK_EQ(small.error().reason, RefusalReason::Geometry);
+        CHECK_NE(small.error().message.find("turns back on itself"), std::string::npos);
+    }
     CHECK_NE(small.error().message.find("fillet that edge first"), std::string::npos);
     names_the_sharp_edge(m, B.s, small.error(), {B.at[0], B.at[1]});
     CHECK_EQ(count(), before);

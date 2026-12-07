@@ -29,7 +29,9 @@
  *    shallow, the fold reaches its arcs, the normal of the surface reversed past its edge of
  *    regression (`reversed_part`). Both say to fillet that edge first. A point alone reversed,
  *    the nearest c on every section, is the rounding of the normal next to a side nearly a
- *    point (a corner nearly flat, turned off the axes): refused too, without that advice.
+ *    point (an edge leaning toward the corner by a few 1e-6 rad): refused too, without that
+ *    advice. Where the foot on c stays at one point (c normal to a plane H), it is pinned there
+ *    to the bit, the side of the surface a point to the bit (`pinned`).
  *
  * Refused (`Vertex`): an end ball not found on the centre line within the blend continued, a
  * station of the centre line not solved; the refusals of `skinned` (`Approximation`, with the
@@ -225,8 +227,8 @@ namespace gbs::brep::fillet_detail
      * 33 sections, 129 points each crowded toward both ends as u^3 (the reversed part is a sliver
      * near the foot on c), u = 1 left out (a side that may be a point, its normal undefined). 0
      * where none is: a sign, no threshold. `alone`: on every section, only the point read nearest
-     * the foot on c (the rounding of a normal next to a side nearly a point, a corner nearly flat
-     * or turned off the axes; not a fold of the envelope).
+     * the foot on c (the rounding of a normal next to a side nearly a point, an edge leaning
+     * toward the corner by a few 1e-6 rad; not a fold of the envelope).
      */
     template <std::floating_point T>
     Reversed<T> reversed_part(const Surface<T, 3> &S, const Curve<T, 3> &spine, T span)
@@ -315,6 +317,7 @@ namespace gbs::brep::fillet_detail
         std::map<T, std::array<T, 3>> solved;
         solved[T(0)] = {uvh[0], uvh[1] + oh.dv, cp.tc[0]};
         const T sgn = phi2 < T(0) ? T(-1) : T(1);
+        std::optional<std::pair<point<T, 3>, point<T, 2>>> pinned;
         auto ball = [&, sgn](T s) -> Station<T> {
             const T phi = sgn * s;
             auto it = solved.lower_bound(s);
@@ -349,7 +352,14 @@ namespace gbs::brep::fillet_detail
             st.p1 = H.support->value(st.uv1[0], st.uv1[1]);
             // (never pinned to one point where both end balls touch c within tol of one another:
             // the foot between them may stray by as much, the arc then no circle of the ball; c
-            // normal to a plane H keeps it at one point, a pole as STEP readers find it)
+            // normal to a plane H keeps it at one point, a pole as STEP readers find it, pinned
+            // there to the bit where the stations do not part by more than the rounding of the
+            // parameter of c, `pinned` below)
+            if (pinned)
+            {
+                st.p2 = pinned->first, st.uv2 = pinned->second;
+                return st;
+            }
             const T t = std::clamp(x[2], lo, hi);
             // (the foot of the ball on c as the face has it, where Gauss-Newton put it: the arc a
             // circle of the ball)
@@ -404,6 +414,26 @@ namespace gbs::brep::fillet_detail
             rough[0].push_back(st.uv1), rough[1].push_back(st.uv2);
             at.push_back(sp);
         }
+        // `pinned`: the foot of the ball on c, where the stations solved (those of `fold_depth`
+        // and the 65 above) part by no more than the rounding of the parameter of c (4 epsilon
+        // of it and of the bounds of c), is that of the first, to the bit: c normal to a plane H.
+        // The side of the surface on c is then a point to the bit, its poles equal (`hermite_c1`),
+        // not apart by the rounding of their coordinates: the sections all tangent to c there,
+        // the surface moves as the square of the distance to that side, and that rounding, over
+        // the knot interval along it, turned the normal next to it by up to 2.5e-5 in a corner
+        // within 0.01 degree of flat turned off the axes (design note, section 9.7; the
+        // derivatives taken on the differences of the poles, `ders_span`, for the same reason)
+        {
+            const T t0 = solved.begin()->second[2];
+            T spread{};
+            for (const auto &[sp, x] : solved)
+                spread = std::max(spread, std::abs(x[2] - t0));
+            if (spread <= T(4) * std::numeric_limits<T>::epsilon() * (std::abs(t0) + (hi - lo)))
+            {
+                const auto st0 = ball(T(0));
+                pinned = std::pair{st0.p2, st0.uv2};
+            }
+        }
         std::array<std::shared_ptr<Curve<T, 2>>, 2> rpc;
         std::array<Support<T>, 2> sup;
         for (std::size_t k = 0; k < 2; ++k)
@@ -441,9 +471,10 @@ namespace gbs::brep::fillet_detail
         // points the other way round the centre line than at the foot on H: a sliver of the
         // face facing the wrong way (`reversed_part`)
         // A point alone, the nearest the foot on c on every section, is not a fold: the rounding
-        // of the normal next to a side nearly a point (a corner within a fraction of a degree of
-        // flat and turned off the axes), where the arcs measured meet the fillets beyond
-        // angular_tol (design note, section 9.5: refused, without the advice of a fold)
+        // of the normal next to a side nearly a point (an edge leaning toward the corner by a few
+        // 1e-6 rad), where the arcs measured meet the fillets beyond angular_tol (design note,
+        // section 9.5: refused, without the advice of a fold; a corner nearly flat turned off the
+        // axes, refused so as the rounding fell, is built since its side on c is pinned, 9.7)
         if (const auto rev = reversed_part(*sk.surface, *sk.spine, span); rev.alone)
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
                       "the envelope of the ball rolling round a sharp edge at a corner has its normal reversed at its point nearest that edge, where "

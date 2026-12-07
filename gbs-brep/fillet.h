@@ -1295,6 +1295,33 @@ namespace gbs::brep
         auto joined(const std::vector<BSCurve<T, d>> &cs) -> BSCurve<T, d>;
 
         /**
+         * The cubic Hermite through the values and first derivatives of `row` at the parameters
+         * `v` (C1, double knots inside), its poles written down span by span (P_i + h_i / 3 D_i,
+         * P_(i+1) - h_i / 3 D_(i+1)), not solved for: values equal with derivatives zero give poles
+         * equal to the bit, where a linear system leaves them apart by the rounding of the
+         * coordinates (a side of a skin that does not move, `skinned`: that rounding over a
+         * short span turned its normal next to that side).
+         */
+        template <std::floating_point T, std::size_t dim>
+        auto hermite_c1(const std::vector<constrType<T, dim, 2>> &row, const std::vector<T> &v) -> BSCurve<T, dim>
+        {
+            const std::size_t n = v.size() - 1;
+            std::vector<T> k{v.front(), v.front(), v.front(), v.front()};
+            for (std::size_t i = 1; i < n; ++i)
+                k.push_back(v[i]), k.push_back(v[i]);
+            k.insert(k.end(), {v.back(), v.back(), v.back(), v.back()});
+            points_vector<T, dim> poles{row[0][0]};
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const T h = (v[i + 1] - v[i]) / T(3);
+                poles.push_back(row[i][0] + h * row[i][1]);
+                poles.push_back(row[i + 1][0] - h * row[i + 1][1]);
+            }
+            poles.push_back(row[n][0]);
+            return BSCurve<T, dim>(poles, k, std::size_t{3});
+        }
+
+        /**
          * The rational B-spline of the arcs of circle around the centres between the contacts of
          * the stations of `station` on [a, b] (u across, from p1 at 0 to p2 at 1; v along): the
          * homogeneous poles of the arcs at the stations and their derivatives along the centre
@@ -1552,7 +1579,7 @@ namespace gbs::brep
                 const bool creased = std::ranges::any_of(N, [](const Node &x) { return x.crease; });
                 auto hermite = [&]<std::size_t dim>(const std::vector<constrType<T, dim, 2>> &row, auto &&after) -> BSCurve<T, dim> {
                     if (!creased)
-                        return interpolate<T, dim, 2>(row, v);
+                        return hermite_c1<T, dim>(row, v);
                     std::vector<BSCurve<T, dim>> parts;
                     std::size_t i0 = 0;
                     for (std::size_t i = 1; i <= n; ++i)
@@ -1561,7 +1588,7 @@ namespace gbs::brep
                             std::vector<constrType<T, dim, 2>> piece(row.begin() + std::ptrdiff_t(i0), row.begin() + std::ptrdiff_t(i + 1));
                             if (N[i0].crease)
                                 piece.front()[1] = after(i0);
-                            parts.push_back(interpolate<T, dim, 2>(piece, std::vector<T>(v.begin() + std::ptrdiff_t(i0), v.begin() + std::ptrdiff_t(i + 1))));
+                            parts.push_back(hermite_c1<T, dim>(piece, std::vector<T>(v.begin() + std::ptrdiff_t(i0), v.begin() + std::ptrdiff_t(i + 1))));
                             i0 = i;
                         }
                     return joined(parts);
