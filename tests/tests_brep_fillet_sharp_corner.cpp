@@ -883,8 +883,8 @@ TEST(tests_brep_fillet_sharp_corner, leading_edge_of_a_rotor)
     // blade sewn within 2.5e-6): the leading edge (0.57 mm along the hub) meets the sides at
     // sharp edges of 9.4 and 12.3 degrees, leaning 14 degrees off the hub. Filleted at 0.2 and 0.1
     // mm, under the radius of the leading edge times about 2: the fillets part round both
-    // edges. (At 0.5 mm and over, the contact of the fillet of the leading edge leaves the hub
-    // across the root of the other side: refused, the face of the leading edge swallowed)
+    // edges. (At 0.5 and 1 mm, built at the second try of the fillet of the leading edge,
+    // tests_brep_fillet_narrow_face; at 2 mm, refused: a contact runs off its face)
     Model<T> m = unwrap(io::read_brep_file<T>(std::string(GBS_TESTS_IN_DIR) + "/blade_root_leading_edge.json"));
     const auto s = m.template ids<SolidId>().front();
     REQUIRE(check(m, ShapeId{s}).ok());
@@ -916,7 +916,7 @@ TEST(tests_brep_fillet_sharp_corner, leading_edge_of_a_rotor)
         // up to 2.5e-6, a kink of that gap over r at their arc)
         CHECK_LE(arcs, 2.5e-6 / r + tangency);
     }
-    const auto too_large = fillet(m, s, root, 0.0005);
+    const auto too_large = fillet(m, s, root, 0.002);
     REQUIRE_FALSE(too_large.has_value());
     CHECK_EQ(too_large.error().reason, RefusalReason::TooLarge);
 }
