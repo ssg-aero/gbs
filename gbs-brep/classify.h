@@ -121,6 +121,42 @@ namespace gbs::brep
             return {std::max(sb[0], b.min[0] - mu), std::min(sb[1], b.max[0] + mu), std::max(sb[2], b.min[1] - mv), std::min(sb[3], b.max[1] + mv)};
         }
 
+        /**
+         * How far in (u, v) a few ulps of its parameter move the pcurve `pc` on [a, c]: four
+         * epsilon of the largest of 1, |a| and |c|, times a bound of its speed (the poles of its
+         * derivative for a B-spline, convex hull; the largest of 17 samples otherwise). No crossing
+         * with it can be placed closer than that: a pcurve over a short range far from 0 (a part of
+         * an edge keeping the parameter of the edge) moves by 1e-9 per ulp where it runs a long way.
+         */
+        template <std::floating_point T>
+        auto pcurve_resolution(const Curve<T, 2> &pc, T a, T c) -> T
+        {
+            T speed{};
+            if (const auto *bs = dynamic_cast<const BSCurve<T, 2> *>(&pc))
+            {
+                // the poles of the derivative, p (P[i+1] - P[i]) / (k[i+p+1] - k[i+1]), on [k[i+1], k[i+p+1]]
+                const auto &k = bs->knotsFlats();
+                const auto &poles = bs->poles();
+                const auto p = bs->degree();
+                for (std::size_t i = 0; i + 1 < poles.size() && i + p + 1 < k.size(); ++i)
+                    if (k[i + p + 1] > k[i + 1] && k[i + p + 1] > a && k[i + 1] < c)
+                        speed = std::max(speed, T(p) * norm(poles[i + 1] - poles[i]) / (k[i + p + 1] - k[i + 1]));
+            }
+            else
+                for (int i = 0; i <= 16; ++i)
+                    speed = std::max(speed, norm(pc.value(a + (c - a) * T(i) / T(16), 1)));
+            return T(4) * std::numeric_limits<T>::epsilon() * std::max({T(1), std::abs(a), std::abs(c)}) * speed;
+        }
+
+        /// The options of the intersection of a ray with the pcurve of `e`: the tolerance of `o`,
+        /// at least the resolution of the pcurve (`pcurve_resolution`).
+        template <std::floating_point T>
+        auto pcurve_options(IntersectOptions<T> o, const Curve<T, 2> &pc, const Edge<T> &e) -> IntersectOptions<T>
+        {
+            o.tol = std::max(o.tol, pcurve_resolution(pc, e.u1, e.u2));
+            return o;
+        }
+
         /// Directions of the rays: fixed, irregular angles.
         template <std::floating_point T>
         auto angle(int k) -> T
@@ -280,14 +316,16 @@ namespace gbs::brep
                 for (auto w : face.wires)
                     for (const auto &ce : m.wire(w).coedges)
                     {
-                        if (!ce.pcurve || (boxes && !segment_meets(boxes->pcurves[j], uv, end, o.tol)))
+                        if (!ce.pcurve)
                         {
                             ++j;
                             continue;
                         }
-                        ++j;
                         const auto &e = m.edge(ce.edge);
-                        const auto r = intersect(*ce.pcurve, e.u1, e.u2, ray, T(0), T(1), o);
+                        const auto oc = pcurve_options(o, *ce.pcurve, e);
+                        if (boxes && !segment_meets(boxes->pcurves[j++], uv, end, oc.tol))
+                            continue;
+                        const auto r = intersect(*ce.pcurve, e.u1, e.u2, ray, T(0), T(1), oc);
                         if (!r.complete)
                             return {Ray::Capped, crossings};
                         bool ambiguous = !r.overlaps.empty();
@@ -483,7 +521,7 @@ namespace gbs::brep
                     if (ce.pcurve)
                     {
                         const auto &e = m.edge(ce.edge);
-                        const auto r = intersect(*ce.pcurve, e.u1, e.u2, line, T(0), T(1), o);
+                        const auto r = intersect(*ce.pcurve, e.u1, e.u2, line, T(0), T(1), classify_detail::pcurve_options(o, *ce.pcurve, e));
                         complete = complete && r.complete;
                         for (const auto &h : r.hits)
                             us.push_back(h.p[0]);
