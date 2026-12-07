@@ -425,7 +425,8 @@ polygon, a trailing edge cut square) parts the fillets of the two edges of the r
 there. Each fillet ends where its ball touches the sharp edge, and the ball rolls round the edge
 on the hub from one to the other: a face closes the corner, tangent to both fillets and to the
 hub, narrowing to a point of the sharp edge at the height of the radius (to a short part of it
-where the edge leans off the hub). The sharp edge stays sharp above:
+where the edge leans off the hub). The sharp edge stays sharp above. Below, the fillets are blue
+and the faces rolled round the sharp edges orange:
 
 ```{literalinclude} ../examples/blade_root.py
 :start-after: "# [sharp_corners]"
@@ -434,30 +435,39 @@ where the edge leans off the hub). The sharp edge stays sharp above:
 ```
 
 ```{image} ../images/fi_blade_root_sharp.png
-:alt: A corner of the foot of a blade of rectangular section filleted at 0.1 mm, seen close from the fluid, its edges along its span left sharp: the fillets of the two sides end on the sharp edge and a face rolled round it closes the corner, narrowing to a point of it
+:alt: A corner of the foot of a blade of rectangular section filleted at 0.1 mm, seen close from the fluid, the hub and the blade grey: the fillets of the two sides (blue) end on the sharp edge of the blade, and the face rolled round it (orange) closes the corner, narrowing to a point of that edge
 ```
 
-Where the sharp edge leans toward the corner, off the normal of the hub (a blade whose profile is
-a polygon on a curved hub, an edge leaning off the axis), the face rolled round it turns back on
-itself near the edge, its normal reversed over a sliver of its arcs, however small the lean. Such
-a corner is refused, saying to fillet that edge first, the model left as it was: round the
-corners first, as below. An edge leaning the other way, away from the corner, by a degree is
-rolled round. An edge upright within 2.5e-6 rad is rolled round. Leaning toward the corner by
-3e-6 rad and more, it is refused: *turns back on itself* (the fold given), *cannot be
-approximated* (the fold given), or, up to about 2e-5 rad, *its normal reversed at its point
-nearest that edge* (the side of the face on the edge nearly a point, its normal left unresolved
-by the rounding; its arcs may meet the fillets beyond `angular_tol`). Leaning away, it is often
-refused from 1e-5 to 5e-3 rad, depending on the direction: *cannot be approximated*, the ball not
-reaching into its own envelope (the foot of the ball goes out and back along the edge). A corner
-within a fraction of a degree of flat whose coordinates are rounded (turned off the axes) may be
-refused with the same *normal reversed at its point nearest that edge*, as the rounding falls. A
-corner within 0.08 degree of flat is rolled round as any other or, when the arcs of its fillets
-are within the limit of a joint of each other (its angle under about 10 `tol` / r), its fillets
-join as a chain, their kink that of the corner. The blade above, on its curved
-hub, is refused at 2 and 1 mm, its edges leaning toward its corners.
+**When a corner is refused.** The face rolled round a sharp edge is only exact where that edge
+stands along the normal of the hub. Where it leans toward the corner (a blade whose profile is a
+polygon on a curved hub: the edges of the blade above are parallel, the normal of the hub is
+radial), the face folds into itself near the edge, by about 0.13 lambda² r for a lean lambda: the
+fold grows with the radius. The blade above is built up to 0.8 mm and refused from 0.9 mm, its
+edges leaning 6e-3 rad toward its corners. The refusal (reason `geometry`) says *turns back on
+itself*, gives the fold, and ends with *fillet that edge first*; the model is left as it was.
+*That edge* is the sharp edge, which `shapes` does not hold: `shapes` holds the two edges of the
+root that meet at the corner, and the sharp edge is the third edge at their common vertex:
 
-To round the corners of the blade itself, fillet its edges along its span first, under half its
-thickness: the root is then a loop of edges joined tangentially, filleted at once:
+```{literalinclude} ../examples/blade_root.py
+:start-after: "# [which_edge]"
+:end-before: "# [/which_edge]"
+:dedent: 4
+```
+
+The refusal names the first corner refused only: round all the sharp edges of the root at once,
+as below, rather than one per refusal. The other refusals of a corner, all saying what failed,
+are rarer: a sharp edge leaning by a few millionths of a radian (*its normal reversed at its
+point nearest that edge*), or leaning away from the corner by 1e-5 to 5e-3 rad (*cannot be
+approximated*); [the limits](../limits.md) give their ranges. A corner within 0.08 degree of flat
+is rolled round as any other, or its fillets join as a chain, their kink that of the corner.
+
+**Rounding the corners first.** To fillet the root at a radius where its corners are refused,
+fillet the edges of the blade along its span first, under half its thickness: the root is then a
+loop of edges joined tangentially, filleted at once. Here, rounded from 0.03 mm to 0.55 mm, the root
+is built at 2 mm. Rounded at 0.02 mm, the root is refused (*blended edges meeting at a vertex but
+not tangentially*); rounded at 0.59 mm, for a half thickness of 0.6 mm, the flat left between the
+roundings is 0.02 mm wide and the root is refused (*the contacts do not bound a band of a face
+along its blended edges*):
 
 ```{literalinclude} ../examples/blade_root.py
 :start-after: "# [corners_first]"
