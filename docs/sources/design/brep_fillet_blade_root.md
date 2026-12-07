@@ -383,6 +383,9 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 |---|---|
 | Bloc en L, arête rentrante normale au dessus, r = 0,2 k, échelles 10⁻³, 1, 10³ | construit ; `check` vrai, maillage fermé, STEP relu avec autant de faces ; tangence aux contacts 0, aux arcs ≤ 6·10⁻¹⁰ ; volume ôté égal à la forme close à 10⁻⁴ (`signed_volume`) et 10⁻³ (maillage) |
 | Coins de 30 à 179,7° | construits, STEP relu, tangence ≤ 10⁻⁵ |
+| Coins de 179,9 à 179,99999°, échelles 10⁻³, 1, 10³ | construits (§ 9.6, point d) : pièce de coin jusqu'à 179,9995°, joint de chaîne au-delà ; `check` vrai, maillage fermé, tangence aux arcs ≤ 3,7·10⁻⁶. STEP relu, sauf à 179,9995° : le lecteur de master projette les arêtes d'une face de 8,7·10⁻⁶ rad de large sur un bord d'aire nulle. Refusés avant de 179,92 à 179,9995° |
+| Bloc tourné (axe (1, 2, 3), 0,7 rad), 90° et 179,7°, échelles 10⁻³ et 1 | construit, tangence aux arcs ≤ 2,7·10⁻⁶ (179,7° refusé avant le pas du § 9.6) |
+| Bloc tourné, 179,7° à l'échelle 10³, 179,99° aux trois échelles | **refusé** : normale retournée au seul point le plus proche de c (§ 9.6, point c) ; mesuré sans ce refus, raccord aux arcs de 10⁻⁵ à 2,5·10⁻⁴ |
 | Congés concaves autour d'une arête convexe (poche en L) | construits ; volume ajouté égal à la forme close |
 | Bloc incliné de 1,1° en s'écartant du coin, r 0,1 | construit ; tangence aux arcs 1,5·10⁻⁸ |
 | Bloc incliné de 1,1° vers le coin, r 0,1 et 0,2 | **refusé** : tranche retournée sur 2,6 % d'un arc (repli de 5·10⁻⁶ à r 0,1) |
@@ -395,7 +398,8 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 | Rotor 37 réduit, 0,2 et 0,1 mm | construit ; tangence aux contacts ≤ 4,8·10⁻⁶ ; aux arcs 3,4 et 6,9·10⁻³, l'écart de couture des faces d'aube (2,5·10⁻⁶) sur r |
 | Rotor 37 réduit, 0,5 mm | refusé, face de bord d'attaque avalée (décision 4) |
 | Rotor 37 réduit, 0,1 mm | construit ; refusé sur master (« do not meet along a curve »). `signed_volume` y donne un volume ôté négatif (−5·10⁻¹¹, contre +1,6·10⁻¹¹ par un maillage fin) : le défaut antérieur de § 8.7 à cette échelle |
-| Bloc en L, arête penchée de 10⁻⁷ à 2,5·10⁻⁶ rad (en x et en y), r 0,2 | construit ; volume ôté à 10⁻⁴ de la forme close, maillage par défaut fermé et non replié. Avant `30efcac`, `check` vrai mais volume faux de 15 à 25 % et maillage replié : l'arc d'un congé projeté sur la pièce de coin finissait n'importe où le long de son côté sur c, presque un point ; il est maintenant posé sur la section de bout de la pièce. **Reste faux** : `classify` de points profonds du solide (de 5·10⁻⁷ à 2·10⁻⁶), voir § 9.5, point 7 |
+| Bloc en L, arête penchée de 10⁻⁷ à 2,5·10⁻⁶ rad (en x et en y), r 0,2 | construit ; volume ôté à 10⁻⁴ de la forme close, maillage par défaut fermé et non replié. Avant `30efcac`, `check` vrai mais volume faux de 15 à 25 % et maillage replié : l'arc d'un congé projeté sur la pièce de coin finissait n'importe où le long de son côté sur c, presque un point ; il est maintenant posé sur la section de bout de la pièce. `classify` de points profonds du solide, faux de 5·10⁻⁷ à 2·10⁻⁶, est juste depuis le correctif de `classify` (§ 9.6, point a) : 300 points par cas contre la parité de deux rayons sur un maillage fin, aucune différence |
+| Bloc en L, arête penchée de 3·10⁻⁶ à 10⁻⁵ rad, r 0,2 | **refusé** : normale retournée au seul point le plus proche de c (§ 9.6, point c) ; à 10⁻⁵ en x, normale non approchée (`Approximation`). Mesuré sans le refus du point seul : raccord aux arcs ≤ 3,2·10⁻⁶ |
 | Coin concave de 0,3° (flancs ouverts au bord d'attaque) | refusé, courbe d'onglet (`Approximation`) |
 
 Le modèle reste inchangé après chaque refus (comptes des faces, arêtes et sommets vérifiés).
@@ -443,24 +447,80 @@ mesuré hors du dépôt, cette aube se relit à 2 et 0,1 mm (échelle 10⁻³), 
    10⁻⁶ rad). Volume et maillage justes depuis `30efcac`, mais `classify` voit dehors des points
    profonds du solide. En faire un point (côté dégénéré) sous la limite d'une jonction répare
    `classify` à 10 `tol`, mais refuse alors le rotor 37 à 0,2 mm (« the contacts do not bound a
-   band »). *À trancher* : le seuil (une tolérance), ou le refus de ce côté.
+   band »). *Tranché le 7 décembre 2026 : corriger `classify`, ni seuil ni refus* (§ 9.6, point a).
 8. **Arête penchée de 10⁻⁴ à 5·10⁻³ rad** : refusée dans les deux sens (`Approximation`, la
    normale non approchée à `angular_tol`), construite à 10⁻⁶ et, en s'écartant, à 0,02. Cause : le
    pied de la boule va et revient le long de c, et la normale est contrôlée sur le côté même, là
    où elle suit une dérivée qui passe par 0. Ne plus la contrôler sur ce côté construit ces cas
    (raccord aux arcs ≤ 2·10⁻⁶), mais laisse passer un coin de 179,7° tourné dont les arcs ont un
-   raccord de 3·10⁻⁵ à 2,2·10⁻⁴. *À trancher* ; refusé en attendant, avec le conseil de congéer
-   l'arête.
+   raccord de 3·10⁻⁵ à 2,2·10⁻⁴. *Tranché le 7 décembre 2026 : le refus reste, dit comme limite*
+   (§ 9.6, point b).
 9. **Un point retourné seul** (`reversed_part`), le dernier lu contre le côté presque ponctuel :
    refuse le coin de 179,7° tourné et l'arête penchée de 3·10⁻⁶. Exiger deux points voisins le
-   construit, mais avec le raccord du point 8 (jusqu'à 2,2·10⁻⁴). *À trancher* ; refusé en
-   attendant.
+   construit, mais avec le raccord du point 8 (jusqu'à 2,2·10⁻⁴). *Tranché le 7 décembre 2026 :
+   le refus reste, son message dit pourquoi, sans conseiller de congéer l'arête* (§ 9.6, point c).
 10. **Coins de 179,92 à 179,9995°** : refusés (`Vertex`, sans conseil). Leurs arêtes sont
     tangentes pour une chaîne (cosinus à 10⁻⁶), elles vont donc à la jonction, et leurs boules sont
     plus loin l'une de l'autre que sa limite. Le code joint en chaîne sous `tol`, la décision 3 sous
     la limite d'une jonction. Les envoyer à la pièce de coin les construit, mais le raccord aux arcs
     vaut alors 2·10⁻⁵ à 179,99° ; joindre sous la limite d'une jonction laisse un raccord égal à
-    la cassure (1,7·10⁻⁵ à 179,999°), au-dessus d'`angular_tol`. *À trancher.*
+    la cassure (1,7·10⁻⁵ à 179,999°), au-dessus d'`angular_tol`. *Tranché le 7 décembre 2026 :
+    joints en chaîne sous la limite de jonction (décision 3), pièce de coin au-delà* (§ 9.6,
+    point d).
 11. **Constantes du solveur** (`fillet_corner.h`) : critères d'arrêt et de résidu de Gauss-Newton
     et de Newton, sans effet sur un résultat accepté. Pas de Newton du pied sur c à 10⁻¹⁵ près
     (relatif) ; résidu de ce pied à 10⁻⁹ de |c'| ; boule de fin à 10⁻¹² ; stations à 10⁻¹⁰ (r + tol).
+
+### 9.6 Décisions du 7 décembre 2026 (as built)
+
+La PR est livrée avec ses refus, sans la bande du § 9.5 (voie (c) de la décision 6).
+
+**a. Correctif de `classify`, visible hors des congés.** Le test point-dans-face
+(`classify_detail::in_face`) et la recherche de points intérieurs (`interior_points`) coupent des
+rayons 2D avec les pcourbes, à la tolérance 10⁻¹⁰ (1 + diagonale de la face). Une pcourbe sur un
+intervalle court loin de 0 (la partie d'une arête qui garde le paramètre de l'arête : le côté de la
+pièce de coin sur c, de 0,7999998 à 0,8 pour une course de 1,57) bouge de 10⁻⁹ par ulp de son
+paramètre : `intersect` ne pose pas le croisement à la tolérance et le perd, la parité s'inverse.
+Sur une face plane faite à la main, 122 points intérieurs sur 361 étaient mis dehors ; dans le
+solide, des points profonds.
+
+- La tolérance d'un rayon contre une pcourbe est maintenant au moins sa résolution
+  (`pcurve_resolution`) : 4 ε max(1, |u1|, |u2|) fois une borne de sa vitesse (les pôles de sa
+  dérivée pour une B-spline, enveloppe convexe ; le plus grand de 17 échantillons sinon). C'est la
+  précision machine, pas une tolérance nouvelle ; elle ne dépasse la tolérance des rayons que là où
+  le croisement était perdu, et rien ne change ailleurs.
+- Tests : la face faite à la main (côté sur [c − s ; c], c = 0,8 et 100, s de 1 à 10⁻⁹ ;
+  `classify`, `FaceClassifier`, `interior_points`), qui échoue avec l'ancien `classify.h` ; le
+  bloc penché de 10⁻⁷ à 2,5·10⁻⁶ rad, `classify` contre la parité de deux rayons sur un maillage
+  de déflexion 10⁻⁶, aucune différence sur 300 points par cas. Les booléens passent par `classify` :
+  ctest entier.
+- Ni seuil sur Q1–Q2 ni refus : le côté court reste une arête.
+
+**b. Arête penchée de 10⁻⁴ à 5·10⁻³ rad** : le refus reste (`Approximation`), dit comme limite
+(guide, `limits.md`).
+
+**c. Un point retourné seul.** Le refus reste. Quand, sur chaque section, seul le point lu le plus
+près de c est retourné (`Reversed::alone`), le message le dit : la normale y est laissée
+indéterminée par l'arrondi, le côté sur c étant presque un point, et les arcs peuvent rejoindre les
+congés au-delà d'`angular_tol` ; il ne conseille pas de congéer l'arête, presque droite ou presque
+plate. Mesuré sans ce refus : le bloc tourné, de 10⁻⁵ à 2,5·10⁻⁴ (179,7° à l'échelle 10³, 179,99°
+aux trois échelles), d'où le refus ; mais l'arête penchée de 3·10⁻⁶ à 10⁻⁵ rad n'aurait que
+3,2·10⁻⁶ : elle est refusée aussi, une limite.
+
+**d. Coins presque plats.** Deux arêtes tangentes pour une chaîne (cosinus à 10⁻⁶ près, coins à
+moins de 0,08° du plat) dont la troisième arête sépare les congés : jointes en chaîne là où `joint`
+les joint (`joins` : contacts et arcs sous la limite de jonction, 10 `tol` plus les `approx_tol`),
+pièce de coin au-delà. Les coins de 179,92 à 179,9995° étaient refusés ; ils sont construits, à trois
+échelles (§ 9.4).
+
+- **Écart à la décision 3, à valider.** Pour deux arêtes *non* tangentes, le code joint toujours
+  sous `tol` seulement, pas sous la limite de jonction : le rotor 37 à 0,1 mm a un coin non tangent
+  de 1,6·10⁻⁵ (boules), sous la limite de 2,1·10⁻⁵ ; joint en chaîne, il est refusé (« the
+  contacts do not bound a band »), alors que la pièce de coin le construit.
+- **Le pas des dérivées de la pièce de coin** (point 2 du § 9.5) : 10⁻⁴ de l'intervalle, mais au
+  moins ε^(1/3) en φ (radians), le pas usuel des différences d'ordre 2, et au plus le quart de
+  l'intervalle (le gabarit décentré y reste). Sur un intervalle de 1,7·10⁻⁵ rad (179,999°),
+  10⁻⁴ de l'intervalle laissait l'arrondi des stations tourner la normale près de c de 2·10⁻⁴
+  (profil en 1/(1 − u)). Ce plancher et ce plafond sont nommés ici : ce sont des pas de
+  différences, pas des tolérances. Effet de bord : le bloc tourné à 179,7°, refusé sur un point
+  seul aux échelles 10⁻³ et 1, est construit (raccord ≤ 2,7·10⁻⁶).
