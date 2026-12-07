@@ -2,7 +2,10 @@
 #include <gbs-io/step/reader.h>
 
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <numbers>
+#include <regex>
 #include <sstream>
 #include <string>
 
@@ -406,6 +409,94 @@ TEST(tests_step_read, files_written_by_occt)
         ASSERT_EQ(r.report.solids, 1u);
         ASSERT_EQ(r.report.faces, 7u);
     }
+}
+
+TEST(tests_step_read, pcurves_of_the_file)
+{
+    // the corner of a fillet round a sharp edge, alone in an open shell (B-spline surface): its side on
+    // that edge is nearly a point (its ends 4e-3 of the radius apart), so an edge projected on the surface
+    // without a start lands anywhere along it and the projections do not meet. The pcurves written in the
+    // file are used where the projections fail
+    std::ifstream in(file("corner_nearly_pinched.stp"));
+    const std::string content{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    REQUIRE_FALSE(content.empty());
+    // the face read whole, its pcurves those of the file: one ends on the pole #258 written, (1,
+    // 1.23e-10), where a projection along the side nearly a point lands anywhere
+    auto reads = [](const std::string &text) {
+        Model<double> m;
+        auto rr = read_step(m, text);
+        REQUIRE(rr.has_value());
+        INFO(dump(rr->report));
+        REQUIRE(rr->report.failed.empty());
+        REQUIRE(rr->report.check.ok());
+        ASSERT_EQ(rr->report.faces, 1u);
+        const auto f = explore<FaceId>(m, rr->root).front();
+        ASSERT_TRUE(check(m, ShapeId{f}).ok());
+        bool pole = false;
+        for (const auto &ce : m.wire(m.face(f).wires.front()).coedges)
+            for (const double t : {m.edge(ce.edge).u1, m.edge(ce.edge).u2})
+                pole = pole || norm(ce.pcurve->value(t) - point<double, 2>{1., 1.230106684040837e-10}) < 1e-15;
+        ASSERT_TRUE(pole);
+    };
+    reads(content);
+    {
+        Model<double> m;
+        auto r = read_ok(m, "corner_nearly_pinched.stp");
+        ASSERT_EQ(r.report.faces, 1u);
+        ASSERT_EQ(r.report.edges, 4u);
+        const auto f = explore<FaceId>(m, r.root).front();
+        // each co-edge on its edge within the file uncertainty, consecutive ones meeting (on the side
+        // nearly a point, at parameters 7e-5 apart)
+        const auto &co = m.wire(m.face(f).wires.front()).coedges;
+        ASSERT_EQ(co.size(), 4u);
+        for (std::size_t i = 0; i < co.size(); ++i)
+        {
+            const auto &e = m.edge(co[i].edge);
+            for (int j = 0; j <= 16; ++j)
+            {
+                const double t = e.u1 + (e.u2 - e.u1) * j / 16.;
+                const auto w = co[i].pcurve->value(t);
+                ASSERT_LE(distance(m.face(f).surface->value(w[0], w[1]), e.curve->value(t)), *r.report.file_tolerance);
+            }
+            const auto &n = co[(i + 1) % co.size()];
+            const auto &en = m.edge(n.edge);
+            const auto a = co[i].pcurve->value(co[i].orient == Orientation::Forward ? e.u2 : e.u1);
+            const auto b = n.pcurve->value(n.orient == Orientation::Forward ? en.u1 : en.u2);
+            const auto &S = *m.face(f).surface;
+            ASSERT_LE(distance(S.value(a[0], a[1]), S.value(b[0], b[1])), *r.report.file_tolerance);
+        }
+    }
+    // without pcurves (the associated geometry of each surface_curve emptied), or with pcurves off their
+    // edges (every 2D point moved by 0.25 in u), the reading is that of the projections: the face fails
+    auto fails_as_projected = [](const std::string &text) {
+        Model<double> m;
+        auto r = read_step(m, text);
+        REQUIRE(r.has_value());
+        ASSERT_EQ(r->report.faces, 0u);
+        ASSERT_EQ(r->report.failed.size(), 1u);
+        ASSERT_NE(r->report.failed.front().message.find("consecutive pcurves do not meet"), std::string::npos);
+    };
+    const auto without = std::regex_replace(content, std::regex(R"((SURFACE_CURVE\('[^']*',#[0-9]+,)\([^)]*\))"), "$1()");
+    ASSERT_NE(without, content);
+    fails_as_projected(without);
+    std::string moved;
+    const std::regex p2(R"(CARTESIAN_POINT\('',\(([-+.0-9Ee]+),([-+.0-9Ee]+)\)\))");
+    auto last = content.cbegin();
+    for (std::sregex_iterator it(content.begin(), content.end(), p2), end; it != end; ++it)
+    {
+        moved.append(last, (*it)[0].first);
+        moved += "CARTESIAN_POINT('',(" + std::to_string(std::stod((*it)[1].str()) + 0.25) + "," + (*it)[2].str() + "))";
+        last = (*it)[0].second;
+    }
+    moved.append(last, content.cend());
+    ASSERT_NE(moved, content);
+    fails_as_projected(moved);
+    // a pole 1e-12 past the side u = 1 of the surface (#309), as other systems write them: the
+    // B-spline brought onto the rectangle, read whole (it failed on an internal error, the
+    // surface evaluated out of its bounds)
+    const std::string past = std::regex_replace(content, std::regex(R"(#309=CARTESIAN_POINT\('',\(1\.,)"), "#309=CARTESIAN_POINT('',(1.000000000001,");
+    ASSERT_NE(past, content);
+    reads(past);
 }
 
 TEST(tests_step_read, assemblies)
