@@ -87,3 +87,48 @@ def test_blade_root_scenario(tmp_path):
     ends = 2 * math.pi * (W + rr * (10 - 3 * math.pi) / (12 - 3 * math.pi)) * (1 - math.pi / 4) * rr ** 2
     taken = volume(m, s) - volume(m, r)
     assert taken == pytest.approx(2 * corner_area(RH, W, rr) * (Z2 - Z1) + ends, rel=0.1)
+
+
+def rectangle_face(m):
+    """The blade of rectangular section, 2 W thick, in the plane x = X0: its edges along x sharp."""
+    N, U = [1., 0., 0.], [0., 0., 1.]
+    c = [[X0, W, Z1], [X0, W, Z2], [X0, -W, Z2], [X0, -W, Z1]]
+    e = [brep.make_edge(m, c[i], c[(i + 1) % 4]) for i in range(4)]
+    return brep.make_face(m, gbs.Plane([[X0, 0, 0], N, U], [-1, 1, -1, 1]), brep.make_wire(m, e))
+
+
+def test_follow_the_advice_of_a_refused_corner():
+    # the root of a blade of rectangular section filleted at 2 mm: refused at a corner, its sharp
+    # edge leaning off the curved hub, "fillet that edge first". The refusal names the two edges
+    # of the root meeting there, then that sharp edge: followed from the error alone, one corner
+    # at a time, the root is built once its four sharp edges are rounded
+    m = brep.Model()
+    blade = brep.explore_solids(m, brep.make_prism(m, rectangle_face(m), [0.1, 0, 0]).shape)[0]
+    s = brep.explore_solids(m, brep.cut(m, sector(m), blade).shape)[0]
+
+    def root(s):
+        hub = next(f for f in brep.explore_faces(m, s) if on_radius(m, f, RH))
+        return [e for e in brep.explore_edges(m, hub) if on_blade(m, e)]
+
+    rounded = 0
+    while True:
+        edges = root(s)
+        try:
+            footed = brep.fillet(m, s, edges, 0.002)
+            break
+        except brep.BRepError as e:
+            # (refused as not approximated next to the edge, or for a sliver reversed: the fold given)
+            assert e.reason in (brep.RefusalReason.approximation, brep.RefusalReason.geometry), str(e)
+            assert "fillet that edge first" in str(e), str(e)
+            assert len(e.shapes) == 3
+            a, b, sharp = e.shapes
+            assert a in edges and b in edges and sharp not in edges
+            assert sharp in brep.explore_edges(m, s)
+            # (the sharp edge at the common vertex of the two edges of the root)
+            corner = set(brep.explore_vertices(m, a)) & set(brep.explore_vertices(m, b))
+            assert corner & set(brep.explore_vertices(m, sharp))
+            s = brep.fillet(m, s, [sharp], 0.0005)
+            rounded += 1
+            assert rounded <= 4
+    assert rounded == 4
+    assert brep.check(m, footed).ok() and brep.mesh(m, footed).open_sides() == 0

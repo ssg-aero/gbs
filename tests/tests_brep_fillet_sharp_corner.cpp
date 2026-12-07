@@ -204,6 +204,27 @@ namespace
     /// The tangency asked across the contacts and the arcs (as for the blends of a chain, PR 2).
     constexpr T tangency = 1e-5;
 
+    /// The refusal of a corner names the two edges filleted that meet there, then the sharp edge
+    /// its advice speaks of: the third edge of the solid at their common vertex.
+    void names_the_sharp_edge(const Model<T> &m, SolidId s, const BuildError &e, const std::vector<EdgeId> &given)
+    {
+        REQUIRE_EQ(e.shapes.size(), 3u);
+        const auto *a = std::get_if<EdgeId>(&e.shapes[0]), *b = std::get_if<EdgeId>(&e.shapes[1]), *c = std::get_if<EdgeId>(&e.shapes[2]);
+        REQUIRE((a && b && c));
+        CHECK(std::ranges::contains(given, *a));
+        CHECK(std::ranges::contains(given, *b));
+        CHECK_FALSE(std::ranges::contains(given, *c));
+        const auto ends = [&](EdgeId x) { return std::array{m.edge(x).v1, m.edge(x).v2}; };
+        const auto ea = ends(*a), eb = ends(*b), ec = ends(*c);
+        std::optional<VertexId> v;
+        for (auto x : ea)
+            if (std::ranges::contains(eb, x))
+                v = x;
+        REQUIRE(v.has_value());
+        CHECK(std::ranges::contains(ec, *v));
+        CHECK(std::ranges::contains(explore<EdgeId>(m, ShapeId{s}), *c));
+    }
+
     void name_all(Model<T> &m, SolidId s, const std::string &name)
     {
         for (auto g : explore<FaceId>(m, ShapeId{s}))
@@ -661,6 +682,7 @@ TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)
     CHECK_EQ(res.error().reason, RefusalReason::Geometry);
     CHECK_NE(res.error().message.find("reaches into its own envelope"), std::string::npos);
     CHECK_NE(res.error().message.find("fillet that edge first"), std::string::npos);
+    names_the_sharp_edge(m, B.s, res.error(), {B.at[0], B.at[1]});
     CHECK_EQ(count(), before);
     // at a smaller radius the fold is within approx_tol, but the surface of the corner is not
     // approximated within angular_tol: refused as such, saying how deep the fold is
@@ -670,6 +692,7 @@ TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)
     CHECK_EQ(small.error().reason, RefusalReason::Approximation);
     CHECK_NE(small.error().message.find("reaches into its own envelope"), std::string::npos);
     CHECK_NE(small.error().message.find("fillet that edge first"), std::string::npos);
+    names_the_sharp_edge(m, B.s, small.error(), {B.at[0], B.at[1]});
     CHECK_EQ(count(), before);
     // leaning by 2.9 degrees, at r = 0.01: the fold within approx_tol, but reaching the arc
     // between the corner and the second fillet over its last 6.7 %: refused as reversed
@@ -802,11 +825,52 @@ TEST(tests_brep_fillet_sharp_corner, blade_with_ends_of_segments)
         const auto res = fillet(m, P.s, P.root, r, scaled(1.));
         REQUIRE_FALSE(res.has_value());
         MESSAGE("r " << r << ": " << res.error().message);
-        CHECK_EQ(res.error().reason, RefusalReason::Geometry);
+        // (the normal turning fast next to the edge where the fold reaches the arcs: refused as
+        // the corner cannot be approximated, or for the sliver reversed, the fold given either way)
+        CHECK((res.error().reason == RefusalReason::Geometry || res.error().reason == RefusalReason::Approximation));
         CHECK_NE(res.error().message.find("turns back on itself"), std::string::npos);
         CHECK_NE(res.error().message.find("fillet that edge first"), std::string::npos);
+        names_the_sharp_edge(m, P.s, res.error(), P.root);
         CHECK_EQ(count(), before);
     }
+}
+
+TEST(tests_brep_fillet_sharp_corner, blade_of_rectangular_section)
+{
+    // the blade of the guide, 1.2 mm thick, on the curved hub: its sharp edges lean 6e-3 rad off
+    // the normal of the hub toward its corners. Built up to 0.8 mm, its arcs tangent within
+    // angular_tol: the foot of the ball moves along the sharp edge, the arc meeting the edge at
+    // that small angle, and the normal of the corner next to the edge follows the part of S_v
+    // across it, a few 1e-9 of the span (its derivatives taken along the edge, `skinned`; the
+    // rounding of the foot across it gave 2.5e-5 at 0.1 mm, 2.1e-5 at 0.8 mm before). Refused at
+    // 2 mm, the fold given; the refusal names the sharp edge after the two edges of the root
+    auto profile = [](auto &&seg, auto &&) {
+        const T t = 0.0006, z1 = 0.02, z2 = 0.04;
+        return std::vector<EdgeId>{seg(z1, -t, z2, -t), seg(z2, -t, z2, t), seg(z2, t, z1, t), seg(z1, t, z1, -t)};
+    };
+    for (const T r : {0.0001, 0.0004, 0.0008})
+    {
+        INFO("r " << r);
+        auto P = sector(1., profile);
+        given_edges(P.m, P.s);
+        const auto res = fillet(P.m, P.s, P.root, r);
+        INFO((res ? std::string("built") : res.error().message));
+        REQUIRE(res.has_value());
+        CHECK(check(P.m, ShapeId{*res}).ok());
+        CHECK_EQ(unnamed(P.m, *res), 8u);
+        const T contact = contact_kink(P.m, *res), arcs = arc_kink(P.m, *res);
+        MESSAGE("r " << r << ": largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
+        CHECK_LE(contact, tangency);
+        CHECK_LE(arcs, tangency);
+    }
+    auto P = sector(1., profile);
+    const auto res = fillet(P.m, P.s, P.root, 0.002);
+    REQUIRE_FALSE(res.has_value());
+    MESSAGE("r 0.002: " << res.error().message);
+    CHECK((res.error().reason == RefusalReason::Geometry || res.error().reason == RefusalReason::Approximation));
+    CHECK_NE(res.error().message.find("turns back on itself"), std::string::npos);
+    CHECK_NE(res.error().message.find("fillet that edge first"), std::string::npos);
+    names_the_sharp_edge(P.m, P.s, res.error(), P.root);
 }
 
 TEST(tests_brep_fillet_sharp_corner, leading_edge_of_a_rotor)

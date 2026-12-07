@@ -1021,6 +1021,11 @@ namespace gbs::brep
             /// a point the arc between the contacts passes by (the contact of the ball with the
             /// middle face of a full round fillet): the arc is `arc_through`, a half turn and more
             std::optional<point<T, 3>> via;
+            /// the unit tangent of the curve p2 moves along as the station moves (a sharp edge the
+            /// ball rolls round, `fillet_corner.h`): the derivative of the station taken along it
+            /// only (the rounding of p2 across it, over the step of the differences, would turn
+            /// the normal next to p2 where the arc meets that curve at a small angle)
+            std::optional<point<T, 3>> along2;
             auto centre() const -> point<T, 3> { return m ? *m : c; }
         };
 
@@ -1313,11 +1318,14 @@ namespace gbs::brep
          * found on its own contacts, where the skin is C0 (the derivatives on either side).
          * `still`: a contact whose side of the skin may stop moving (the corner round a sharp
          * edge at its foot on the edge, `fillet_corner.h`: where the foot turns along the edge, or
-         * stays at one point): the normal there, across a side that does not move, is undefined.
-         * It is not checked at that end of the arc where the side moves too little for the
-         * rounding of the points (machine epsilon of their coordinates) over the step of the
-         * differences to leave the normal within angular_tol / 4; elsewhere, between, and in
-         * position, as everywhere. `step`: that of the differences, relative to b - a; `ends2`:
+         * stays at one point): the normal there, across a side that does not move, is undefined,
+         * and turns fast across the arc next to it. It is checked also at 2^-j of the arc from
+         * that side (j from 4 to 12), and not checked, at that end of the arc and at those points,
+         * where the surface moves too little for the rounding of the points (machine epsilon of
+         * their coordinates) over the step of the differences to leave the normal within
+         * angular_tol / 4; elsewhere, between, and in position, as everywhere. A station whose
+         * p2 moves along a curve (`Station::along2`, the sharp edge) has the derivative of its
+         * pole there taken along that curve only. `step`: that of the differences, relative to b - a; `ends2`:
          * the derivatives at a and b one-sided of the second order (not of the first), for a
          * step large against the rounding of the stations (a narrow corner, `fillet_corner.h`). `step`: that of the central differences,
          * relative to b - a (a corner of a few degrees and less moves its stations by little more
@@ -1485,6 +1493,17 @@ namespace gbs::brep
                 }
                 else
                     slopes(s0, s1, dh, x.dc, x.duv);
+                // (p2 moving along a curve: the derivative of its pole, weight 1, along that curve)
+                if (const auto &t = x.st.along2)
+                {
+                    auto along = [&](point<T, 4> &d) {
+                        const T l = d[0] * (*t)[0] + d[1] * (*t)[1] + d[2] * (*t)[2];
+                        d[0] = l * (*t)[0], d[1] = l * (*t)[1], d[2] = l * (*t)[2];
+                    };
+                    along(dh[nu - 1]);
+                    if (x.crease)
+                        along(x.hr[nu - 1]);
+                }
                 for (std::size_t j = 0; j < nu; ++j)
                     x.h[j] = {ax.poles()[j], dh[j]};
                 return x;
@@ -1607,21 +1626,31 @@ namespace gbs::brep
                             }
                             const auto o = st.centre();
                             const T arc_length = norm(st.p1 - o) * std::atan2(norm(cross(st.p1 - o, st.p2 - o)), (st.p1 - o) * (st.p2 - o));
+                            // (next to a side that may stop moving, where the normal turns fast
+                            // across the arc, also at 2^-j of it from that side, j from 4 to 12)
+                            std::vector<T> us;
                             for (int k = 0; k <= 8; ++k)
+                                us.push_back(T(k) / T(8));
+                            for (int j = 4; j <= 12; ++j)
+                                for (std::size_t q = 0; q < 2; ++q)
+                                    if (still[q])
+                                        us.push_back(q == 0 ? std::ldexp(T(1), -j) : T(1) - std::ldexp(T(1), -j));
+                            for (const T u : us)
                             {
-                                const T u = T(k) / T(8);
                                 d = std::max(d, norm(r.surface->value(u, s) - exact.value(u)));
                                 // the normal of the envelope, along the radius (undefined where the arc
                                 // is reduced to a point: a fillet vanishing where its faces become tangent)
-                                // (at the end of a contact that may stop moving, only where its side moves
-                                // enough for the rounding of its points over the step of the differences
-                                // to leave its normal within angular_tol / 4)
-                                const auto unresolved = [&](std::size_t q) {
-                                    const T w = T(q);
-                                    return norm(r.surface->value(w, s, 0, 1)) * hs * angular_tol <=
-                                           T(4) * std::numeric_limits<T>::epsilon() * (T(1) + norm(r.surface->value(w, s)));
+                                // (at and next to the end of a contact that may stop moving, only where the
+                                // surface moves enough for the rounding of its points over the step of the
+                                // differences to leave its normal within angular_tol / 4)
+                                const auto unresolved = [&] {
+                                    return norm(r.surface->value(u, s, 0, 1)) * hs * angular_tol <=
+                                           T(4) * std::numeric_limits<T>::epsilon() * (T(1) + norm(r.surface->value(u, s)));
                                 };
-                                if (arc_length > T(10) * approx_tol && !(k == 0 && still[0] && unresolved(0)) && !(k == 8 && still[1] && unresolved(1)))
+                                // (at the end itself and at the points added next to it only)
+                                const T near = std::ldexp(T(1), -4);
+                                const bool near_still = (still[0] && u <= near) || (still[1] && u >= T(1) - near);
+                                if (arc_length > T(10) * approx_tol && !(near_still && unresolved()))
                                 {
                                     point<T, 3> nx;
                                     if (!circular)

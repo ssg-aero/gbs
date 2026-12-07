@@ -267,14 +267,15 @@ namespace gbs::brep::fillet_detail
      * (at t1 on g1, t2 on g2), r their radius: h1 and h2 the indices of their contacts on the face
      * H between them (the other contact of g1 on a face carrying c, `c_on` the pcurve of c on its
      * support; `c_on2` that of c on the face of the other contact of g2), [lo, hi] the bounds of
-     * c and tc0 its parameter at the vertex.
+     * c and tc0 its parameter at the vertex, `ce` the edge of c. Its refusals name the edges of
+     * g1 and g2, then c (the sharp edge their advice speaks of, "fillet that edge first").
      */
     template <std::floating_point T>
-    auto corner_piece(const EdgeBlend<T> &g1, T t1, std::size_t h1, const EdgeBlend<T> &g2, T t2, std::size_t h2, const Curve<T, 3> &c,
+    auto corner_piece(const EdgeBlend<T> &g1, T t1, std::size_t h1, const EdgeBlend<T> &g2, T t2, std::size_t h2, const Curve<T, 3> &c, EdgeId ce,
                       std::shared_ptr<Curve<T, 2>> c_on, std::shared_ptr<Curve<T, 2>> c_on2, T lo, T hi, T tc0, T r, const FilletOptions<T> &o, const std::string &op) -> CornerPiece<T>
     {
         const T tol = o.tol;
-        auto fail = [&](const char *what) { refuse<T>(BuildErrc::NonGeneric, RefusalReason::Vertex, op, what, {g1.edge, g2.edge}); };
+        auto fail = [&](const char *what) { refuse<T>(BuildErrc::NonGeneric, RefusalReason::Vertex, op, what, {g1.edge, g2.edge, ce}); };
         CornerPiece<T> cp;
         const std::size_t k1 = 1 - h1;
         const auto b1 = end_ball(g1, k1, t1, *c_on, tc0, lo, hi), b2 = end_ball(g2, 1 - h2, t2, *c_on2, tc0, lo, hi);
@@ -354,6 +355,17 @@ namespace gbs::brep::fillet_detail
             // circle of the ball)
             st.p2 = c1.value(t);
             st.uv2 = c_on->value(t);
+            // (the foot moves along c as the face has it: the derivatives of the stations taken
+            // along it, `skinned`. Where the arc meets c at a small angle, the lean of c off the
+            // normal of H, the normal next to c follows the part of S_v across c, a few 1e-9 of
+            // the span: the rounding of the foot across c, over the step of the differences,
+            // turned it by up to 2.5e-5 on the blade of the guide)
+            {
+                const auto duv = c_on->value(t, 1);
+                const auto tg = F.support->value(st.uv2[0], st.uv2[1], 1, 0) * duv[0] + F.support->value(st.uv2[0], st.uv2[1], 0, 1) * duv[1];
+                if (const T l = norm(tg); l > T(0) && std::isfinite(l))
+                    st.along2 = tg / l;
+            }
             return st;
         };
         // decision 6: the envelope only, refused where it folds into itself by more than approx_tol
@@ -370,7 +382,7 @@ namespace gbs::brep::fillet_detail
                       "the ball rolling round a sharp edge at a corner reaches into its own envelope by " + short_number(dip) +
                           ", over approx_tol (the sharp edge leans too far off the normal of the face between the fillets): fillet that edge "
                           "first, take a smaller radius, or a looser approx_tol",
-                      {g1.edge, g2.edge});
+                      {g1.edge, g2.edge, ce});
         // (its side on c may stop moving: where the foot of the ball turns along c, or stays at
         // one point; its normal there not checked where it cannot be resolved, `skinned`. The
         // derivatives of the stations over 1e-4 of the span, of the second order at its ends:
@@ -421,7 +433,7 @@ namespace gbs::brep::fillet_detail
                                            " (where the sharp edge leans off the normal of the face between the fillets, the envelope turns back on "
                                            "itself near it): fillet that edge first"
                                      : std::string("); the ball does not reach into its own envelope there (to the rounding)")),
-                          {g1.edge, g2.edge});
+                          {g1.edge, g2.edge, ce});
             }
         }();
         // decision 6 (b): refused wherever the fold reaches the arcs, however shallow. Past the
@@ -437,19 +449,19 @@ namespace gbs::brep::fillet_detail
                       "the envelope of the ball rolling round a sharp edge at a corner has its normal reversed at its point nearest that edge, where "
                       "its side on the edge is nearly a point: the rounding of its points leaves its normal unresolved there, and its arcs may "
                       "meet the fillets beyond angular_tol",
-                      {g1.edge, g2.edge});
+                      {g1.edge, g2.edge, ce});
         else if (rev.part > T(0) && folds)
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
                       "the envelope of the ball rolling round a sharp edge at a corner turns back on itself near that edge, its normal reversed over " +
                           short_number(rev.part * T(100)) +
                           " % of an arc (the sharp edge leans off the normal of the face between the fillets; the ball reaches into its own envelope by " +
                           short_number(dip) + "): fillet that edge first",
-                      {g1.edge, g2.edge});
+                      {g1.edge, g2.edge, ce});
         else if (rev.part > T(0))
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
                       "the envelope of the ball rolling round a sharp edge at a corner has its normal reversed over " + short_number(rev.part * T(100)) +
                           " % of an arc near that edge, the ball not reaching into its own envelope there (to the rounding)",
-                      {g1.edge, g2.edge});
+                      {g1.edge, g2.edge, ce});
         cp.surface = sk.surface;
         cp.deviation = sk.deviation;
         cp.spine = sk.spine;

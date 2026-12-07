@@ -1783,7 +1783,7 @@ namespace gbs::brep
             const auto c_on2 = sv.pcurve(gb.contacts[1 - kh[1]].face, c);
             if (!c_on2)
                 refuse<T>(RefusalReason::Geometry, op, "a sharp edge without pcurve on its face", involved);
-            const auto cp = fillet_detail::corner_piece(ga, ta, kh[0], gb, tb, kh[1], *c_curve, c_on, c_on2, lo, hi, tc0, r, o, op);
+            const auto cp = fillet_detail::corner_piece(ga, ta, kh[0], gb, tb, kh[1], *c_curve, c, c_on, c_on2, lo, hi, tc0, r, o, op);
             const T limit = T(10) * tol + o.approx_tol;
             // Q1 and Q2 on c: c split there, from v
             const std::array<point<T, 3>, 2> q{bls[ib[0]].g.contacts[1 - kh[0]].curve->value(cp.t[0]), bls[ib[1]].g.contacts[1 - kh[1]].curve->value(cp.t[1])};
