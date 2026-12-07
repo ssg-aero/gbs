@@ -31,6 +31,8 @@ couture sont sous `tol`. Trois causes, une par PR :
    autour de l'arête en restant sur le moyeu. Le rotor 37 construit ensuite, à 0,1 et 0,2 mm. La
    troisième pièce, dont les arêtes vives penchent, attend la coupe de l'enveloppe selon son
    auto-intersection (§ 9.2, décision 6).
+4. **La face plus étroite que la boule** (§ 10) : le bord d'attaque du rotor autour duquel la boule
+   roule, où le contact quittait sa face. Repris en second essai, après le refus seulement.
 
 ## 3. Décisions validées (4 déc. 2026)
 
@@ -618,3 +620,168 @@ limite le 7 décembre 2026) **:**
 - **`pcurve_resolution`** est recalculée à chaque rayon pour chaque co-arête, avant le filtre des
   boîtes. Le surcoût n'est pas mesurable sur les tests ; la garder dans `CoEdgeBoxes` l'éviterait
   sur des faces à B-splines de beaucoup de pôles.
+
+## 10. PR 4 : la face plus étroite que la boule (as built)
+
+### 10.1 Ce qui refusait
+
+Le morceau de rotor `tests/in/blade_root_leading_edge.json` (bord d'attaque de 0,57 mm le long du
+moyeu et de 0,09 mm de rayon, entre deux arêtes vives de 9,4 et 12,3°) était construit à 0,1 et
+0,2 mm (PR 3), refusé dès 0,5 mm : *a contact runs off its face*. Deux causes, mesurées sur
+sonde :
+
+1. **Le support trop court.** `support` prolonge la face de `reach` divisé par la plus petite
+   vitesse le long de la pcourbe. Sur le bord d'attaque, cette vitesse est celle du sens long de la
+   B-spline : le prolongement en travers ne couvre qu'une petite part de `reach` mesuré sur la
+   surface, et le contact de la boule qui roule autour du nez sort de la boîte.
+2. **La mauvaise branche de la ligne des centres.** La branche, et ses bouts, étaient choisis au
+   plus près de l'arête (milieu, sommets). Autour d'un nez plus étroit que la boule, l'arête est
+   près du centre de courbure de la ligne des centres : la projection y est mal posée et prend une
+   autre branche.
+
+Une troisième cause, indépendante, refusait le flanc d'un congé dont la ligne des centres est
+parcourue inégalement près de son bout (`Approximation`, la normale) : les dérivées des stations
+aux bouts, différences du premier ordre, s'y trompent du pas fois la dérivée seconde, quels que
+soient les tronçons voisins.
+
+### 10.2 Décisions (7 décembre 2026)
+
+1. Le correctif du flanc en second essai seulement : l'ordre 2 partout amplifiait l'arrondi des
+   stations (8 tests ctest et un pytest changeaient). Le refus de la selle des cylindres croisés à
+   `angular_tol` 10⁻⁶ devient une construction juste ; ses deux tests contrôlent la normale
+   mesurée.
+2. La voie A en second essai, sur le seul refus *a contact runs off its face* : appliquée partout,
+   elle cassait trois exemples Python et deux tests (`full_round`).
+3. Pas de substitut sur moyeu courbe dans cette PR ; noté en limite.
+
+### 10.3 Construction (`gbs-brep/fillet.h`)
+
+**Second essai de la peau** (`fillet_detail::skinned`, paramètre `second`). Une peau hors des
+tolérances au plafond des tronçons (2048) est refaite une fois, les dérivées aux nœuds à moins d'un
+pas des bouts prises décentrées d'ordre 2, vers l'intérieur (les gabarits d'avant restent : bout
+d'une section G2, `ends2`, plis). Le contrôle est le même code aux deux essais : la surface finale
+contre les sections exactes des stations, normale à `angular_tol` / 2 et position à `approx_tol` /
+2 près, 3 points par tronçon et 9 au moins en travers. Refusée encore, la peau rend le refus du
+premier essai, à l'identique (messages et raisons inchangés). La direction des gabarits aux plis
+est corrigée au passage (en arrière avant un pli, comme avant ; le correctif d'origine la
+retournait dans la première moitié).
+
+**Second essai du congé** (`fillet_detail::reached_again`, `fillet_once`, `fillet_law_once`).
+`fillet` et `fillet_law` gardent leur signature ; leur corps devient `fillet_once` /
+`fillet_law_once` avec `reached`. Le premier essai est celui d'avant (`reached` faux). S'il refuse
+`TooLarge` avec *a contact runs off its face* (`ran_off`), le congé est refait une fois avec
+`reached` vrai :
+
+- **(ii) le support atteint** (`support`, `reached`) : de chaque côté de la bande de la pcourbe,
+  dans chaque direction, on marche sur la surface prolongée le long de 5 lignes en travers de la
+  bande, par pas de `reach` / 64 divisés par la vitesse locale, jusqu'à 4096 pas ; on s'arrête où la
+  longueur parcourue atteint `reach`, ou avant que la normale ne se retourne (n · n₀ < 0, plus d'un
+  angle droit depuis la bande : le prolongement polynomial d'un nez très courbé s'enroule). On
+  garde la plus lointaine des 5 lignes ; `reach` / vitesse là où aucune normale ne se mesure ;
+- **(i) la branche au plus près des boules** (`centre_at`, rayon constant) : au milieu et aux
+  bouts de l'arête, le centre de la boule dans le plan normal à l'arête, résolu par Gauss-Newton
+  sur les deux décalages (4 inconnues, les paramètres des contacts), depuis les pcourbes de
+  l'arête, le rayon grandi en 8 pas comme pour les stations d'un rayon variable. Accepté si le
+  résidu est sous 10⁻¹² (1 + |e(u₁)| + r) et le centre à moins de `reach` de l'arête ; sinon le
+  point de l'arête, comme au premier essai. Le rayon variable résout déjà ses boules dans le plan
+  normal : seul (ii) change pour lui.
+
+Refusé encore (ou une exception), le second essai rend le refus du premier ; un arrêt demandé
+(`Cancelled`) pendant le second essai reste l'arrêt. Le congé du second essai passe par les mêmes
+contrôles (`check_on_face`, `skinned`, la topologie ensuite).
+
+**Pas de tolérance nouvelle.** Les nombres ci-dessus sont des pas et des bornes de recherche,
+nommés ici : 5 lignes, `reach` / 64, 4096 pas, le demi-tour de la normale (n · n₀ < 0), 8 pas de
+rayon, le résidu 10⁻¹² (1 + |e| + r) (le seuil de convergence de `gauss_newton` ailleurs dans
+`fillet.h`).
+
+### 10.4 Mesuré
+
+ctest 1230/1230, pytest 249/249 (§ 10.7). Ce qui change contre la base (`10d23f3`), dans les tests :
+
+- **Construits, refusés avant :** le morceau de rotor à 0,5 et 1 mm (`fillet` des trois arêtes du
+  pied) ; la géométrie de l'arête moyeu / bord d'attaque seule à 1 et 2 mm
+  (`leading_edge_continued_below_its_root`, dont le congé seul reste refusé : *a blend wider than
+  a face at an end of its edge*) ; la selle à `angular_tol` 10⁻⁶ (cercle et conique, r 0,005 en
+  C++, 0,15 dans `fillets.py`).
+- **Rien d'autre ne change.** Aucun refus ne change de message ni de raison ; aucune construction
+  n'est refusée.
+
+Le morceau de rotor (`tests_brep_fillet_narrow_face`, `leading_edge_of_a_rotor`) :
+
+| r | faces faites | cassure aux contacts | cassure aux arcs | relu STEP |
+|---|---|---|---|---|
+| 0,5 mm | 5 | 3,8·10⁻⁶ | 1,3·10⁻³ | oui |
+| 1 mm | 5 | 3,4·10⁻⁶ | 5,9·10⁻⁴ | oui |
+| 2 mm | refusé *a contact runs off its face* (`TooLarge`), modèle inchangé | | | |
+
+La cassure aux arcs reste sous l'écart de couture des faces (2,5·10⁻⁶) sur r, le critère de la PR 3
+(2,5·10⁻⁶ / r : 5·10⁻³ à 0,5 mm). À 2 mm, c'est le contact sur le moyeu du congé d'un flanc qui
+sort du moyeu : le morceau fait 6 mm de côté.
+
+Le secteur complet du rotor 37 (sonde hors dépôt, 0,1 / 0,2 / 0,5 / 1 / 2 mm) : refusé à tous les
+rayons au coin flanc 1 / bord de fuite (*turns back on itself*, 16 à 18 % d'un arc, l'arête vive
+penchée), plus jamais *runs off*. Avant : le même refus à 0,1 et 0,2 mm, *runs off* de 0,5 à 2 mm.
+
+Le nez rond sur un plan (`round_nosed_blade_on_a_plane`, ρ 0,2 mm, r 0,5 / 1 / 2 mm, échelles
+10⁻³, 1, 10³) : construit (déjà sur la base, au premier essai), volume ôté contre Pappus à
+1,2·10⁻¹³ près, relu STEP aux échelles 1 et 10³.
+
+Le substitut B-spline (`narrow_bspline_nose`, nez d'ellipse de 0,42 mm, cassures de 9 et 12°) :
+construit aux trois échelles (déjà sur la base), contacts tangents ; voir § 10.5.
+
+Rayon variable sur le morceau de rotor : une loi constante (0,5 mm aux deux bouts) passe de *runs
+off* à construite ; les lois réellement variables (0,5 → 0,8, 0,8 → 0,5 mm) restent refusées comme
+sur la base (*cannot be followed*, *cannot be approximated within angular_tol*).
+
+La selle à `angular_tol` 10⁻⁶ : pire sinus de la normale aux contacts 3,2·10⁻⁷ (cercle) et
+4,4·10⁻⁷ (conique) à r 0,005, 3,5·10⁻⁷ et 4,3·10⁻⁷ à r 0,15 ; en travers de l'arc, contre le rayon
+de la boule exacte, 3,0·10⁻⁷ (20 001 stations, sonde indépendante de `skinned`).
+
+### 10.5 Limites relevées, non corrigées ici
+
+- **Les arcs entre le congé du nez et les pièces de coin du substitut** cassent vers l'arête vive,
+  en 1 / (1 − u) : 1,6·10⁻² à 0,5 mm, 1,4·10⁻³ à 1 mm, 5,7·10⁻⁴ à 2 mm, aux trois échelles, et le
+  maillage des pièces de coin y a des triangles repliés (40 à 1,4·10⁵ selon la déflexion). C'est
+  identique sur la base `10d23f3` (mesuré avec ses en-têtes) : la pièce de coin de la PR 3, au bout
+  d'un nez en B-spline. Le test le mesure sans le contrôler. *Un solide valide (`check`) mais hors
+  `angular_tol` aux arcs.*
+- **Le maillage du morceau de rotor** a des triangles repliés contre les faces qui le découpent dans
+  le secteur (3 à 13, comme à 0,2 mm) ; son volume n'est pas connu à mieux que 5·10⁻¹¹ (maillage et
+  `signed_volume` du morceau donné écartés d'autant), plus que le volume ôté à 0,1 mm : le volume
+  n'y est pas contrôlé, seulement son signe.
+- **Relecture STEP à l'échelle 10⁻³** des pièces construites à la main : limite du lecteur (déjà
+  notée), non relue dans les tests à cette échelle.
+- **Pas de substitut sur moyeu courbe** (décision 3) : un nez étroit en B-spline sur moyeu de
+  révolution n'est pas mesuré ; seul le morceau de rotor l'est.
+- **Rayon variable** : (ii) seul ; une loi réellement variable sur le morceau de rotor reste
+  refusée pour d'autres motifs.
+
+### 10.6 Points à valider
+
+1. **La garantie du second essai de la peau** : le contrôle de `skinned` est le même ; un congé
+   accepté à l'ordre 2 respecte les tolérances aux points contrôlés, pas entre eux (comme au premier
+   essai). D'accord ?
+2. **Les nombres nommés au § 10.3** (5 lignes, `reach` / 64, 4096 pas, demi-tour de la normale, 8
+   pas de rayon, résidu 10⁻¹² (1 + |e| + r)) : pas des tolérances, mais des bornes de recherche. À
+   valider comme tels.
+3. **La cassure aux arcs du morceau de rotor** (1,3·10⁻³ à 0,5 mm) : acceptée par le critère de la
+   PR 3 (écart de couture sur r). Le garder ici aussi ?
+4. **Les arcs du substitut (§ 10.5, premier point)** : antérieurs à cette PR, à corriger avec la
+   pièce de coin (branche de la PR 3) ou dans un lot à part ?
+5. **Le volume du morceau de rotor** non contrôlé (signe seulement) : suffisant, le cas exact (nez
+   rond, Pappus à 10⁻¹³) portant la mesure du volume ?
+
+### 10.7 Tests
+
+- `tests/tests_brep_fillet_narrow_face.cpp` (nouveau) : `skin_of_a_centre_line_run_unevenly_near_its_end`
+  (le flanc : plan et cylindre, stations en 3 (e^(l s) − 1) / (e^l − 1), l 15 et 20, r 10⁻³ et
+  10⁻⁴ ; échoue sans le second essai) ; `leading_edge_of_a_rotor` ; `round_nosed_blade_on_a_plane` ;
+  `narrow_bspline_nose`.
+- `tests_brep_fillet.normal_of_a_small_fillet_checked` : la selle à 10⁻⁶ construite, normale
+  mesurée le long des contacts (2001 points) et en travers de l'arc.
+- `tests_brep_fillet_support.leading_edge_continued_below_its_root` : la géométrie construite, le
+  congé de l'arête seule refusé *a blend wider than a face at an end of its edge*.
+- `tests_brep_fillet_sharp_corner.leading_edge_of_a_rotor` : le refus essayé à 2 mm (et non plus 0,5).
+- Python : `fillets.py` (la selle à 10⁻⁶, normale mesurée), `blade_root.py` (`[narrow_nose]`, rendu
+  `fi_blade_root_narrow.png`).

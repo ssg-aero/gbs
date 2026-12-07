@@ -482,8 +482,28 @@ along its blended edges*):
 :alt: The foot of a blade of rectangular section whose four edges along its span are rounded first, then its root filleted at 2 mm, the fillet in eight faces
 ```
 
-A blade whose leading or trailing edge is narrower than the ball in another way, where the contact
-of the fillet would leave the face of that edge, is refused with *a contact runs off its face*.
+**A leading edge narrower than the ball.** The root of a rotor blade round its leading edge, read
+from the test suite, has its leading edge 0.57 mm along the hub and 0.09 mm in radius, between
+sharp edges of 9.4 and 12.3 degrees to the sides. At 0.5 mm and over, the ball is wider than that
+face and rolls round it: the fillet of the leading edge is built at 0.5 and 1 mm, a face round
+each sharp edge joining it to the fillets of the sides. It is refused at 2 mm, the piece being 6
+mm across: the contact on the hub of the fillet of a side runs off the hub (*a contact runs off
+its face*, `too_large`), the model unchanged:
+
+```{literalinclude} ../examples/blade_root.py
+:start-after: "# [narrow_nose]"
+:end-before: "# [/narrow_nose]"
+:dedent: 4
+```
+
+```{image} ../images/fi_blade_root_narrow.png
+:alt: The root of a rotor blade round its narrow leading edge, filleted at 1 mm and seen from the fluid ahead of it: the hub and the blade grey, the fillet blue rolling round the leading edge, thin faces round the two sharp edges joining it to the fillets of the sides
+```
+
+Where the contact of a fillet runs off its face, `fillet` tries the edge once more, with the
+surfaces of its faces continued as far as the reach of the ball measured on them, short of where
+their normal turns back, and the centre line chosen nearest the balls solved across the edge. A
+fillet built that way is checked as any other; refused again, the refusal is the first one.
 
 ## Pockets swallowed by a fillet
 
