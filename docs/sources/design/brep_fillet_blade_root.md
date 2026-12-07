@@ -385,7 +385,7 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 | Coins de 30 à 179,7° | construits, STEP relu, tangence ≤ 10⁻⁵ |
 | Coins de 179,9 à 179,99999°, échelles 10⁻³, 1, 10³ | construits (§ 9.6, point d) : pièce de coin jusqu'à 179,9995°, joint de chaîne au-delà ; `check` vrai, maillage fermé, tangence aux arcs ≤ 3,7·10⁻⁶. STEP relu, 179,9995° compris depuis le lecteur qui garde les pcourbes écrites (master `c39e222`, fusionné dans la branche ; l'ancien lecteur projetait les arêtes de cette face de 8,7·10⁻⁶ rad de large sur un bord d'aire nulle). Refusés avant de 179,92 à 179,9995° |
 | Bloc tourné (axe (1, 2, 3), 0,7 rad), 90° | construit aux trois échelles, quel que soit l'arrondi |
-| Bloc tourné, 179,7° à 179,99° | construit (raccord aux arcs ≤ 4,6·10⁻⁸) **ou refusé**, selon l'arrondi (au test, 9 construits sur 12 depuis le § 9.6, point f, 8 avant) : normale retournée au seul point le plus proche de c (§ 9.6, point c). Revue de `231ce0f`, ±8 ulps sur l'angle de la rotation, 17 tirages : 17 construits à 179,7° et 179,9° aux trois échelles (11 à 14 avant le point f) ; à 179,99°, 1, 3 et 0 selon l'échelle. Le test n'exige que l'un ou l'autre, sain ou refusé ainsi, le modèle inchangé. Mesuré sans ce refus, raccord aux arcs de 10⁻⁵ à 2,5·10⁻⁴ |
+| Bloc tourné, 179,7° à 179,99° | construit et tangent (raccord aux arcs ≤ 5,8·10⁻⁷), quel que soit l'arrondi : ±20 ulps sur l'angle de la rotation, aux trois échelles, avec et sans FMA (§ 9.7). Avant, construit **ou refusé** selon l'arrondi (normale retournée au seul point le plus proche de c), et construit sous Linux et Windows avec un raccord de 1,3 à 2,5·10⁻⁵ |
 | Congés concaves autour d'une arête convexe (poche en L) | construits ; volume ajouté égal à la forme close |
 | Bloc incliné de 1,1° en s'écartant du coin, r 0,1 | construit ; tangence aux arcs 1,5·10⁻⁸ |
 | Bloc incliné de 1,1° vers le coin, r 0,1 et 0,2 | **refusé** : tranche retournée sur 2,6 % d'un arc (repli de 5·10⁻⁶ à r 0,1) |
@@ -507,7 +507,7 @@ solide, des points profonds.
 **b. Arête penchée de 10⁻⁴ à 5·10⁻³ rad** : le refus reste (`Approximation`), dit comme limite
 (guide, `limits.md`).
 
-**c. Un point retourné seul.** Le refus reste. Pour le bloc tourné presque plat, l'arrondi décide s'il joue (§ 9.4) : le test n'exige que l'invariant, construit et sain ou refusé ainsi. Quand, sur chaque section, seul le point lu le plus
+**c. Un point retourné seul.** Le refus reste. Pour le bloc tourné presque plat, l'arrondi décidait s'il jouait ; il ne joue plus depuis le § 9.7, le coin construit et tangent. Quand, sur chaque section, seul le point lu le plus
 près de c est retourné (`Reversed::alone`), le message le dit : la normale y est laissée
 indéterminée par l'arrondi, le côté sur c étant presque un point, et les arcs peuvent rejoindre les
 congés au-delà d'`angular_tol` ; il ne conseille pas de congéer l'arête, presque droite ou presque
@@ -618,3 +618,81 @@ limite le 7 décembre 2026) **:**
 - **`pcurve_resolution`** est recalculée à chaque rayon pour chaque co-arête, avant le filtre des
   boîtes. Le surcoût n'est pas mesurable sur les tests ; la garder dans `CoEdgeBoxes` l'éviterait
   sur des faces à B-splines de beaucoup de pôles.
+
+### 9.7 CI de la PR 286 : coin presque plat tourné (7 déc. 2026, as built)
+
+Sur Linux et Windows, le bloc tourné à 179,99° était construit avec un raccord aux arcs de 1,3 à
+2,5·10⁻⁵, au-dessus d'`angular_tol` ; sur macOS, refusé (point seul retourné, § 9.6, point c).
+Reproduit sans FMA (`-ffp-contract=off`) et en décalant l'angle de la rotation de ±20 ulps :
+à 179,99°, 2 à 4 coins construits sur 41 selon l'échelle, les autres refusés ; un tirage, pas la
+géométrie.
+
+**Cause.** Le côté du coin sur c est un point (c normale au plan H) et toutes les sections y sont
+tangentes à c : les deux derniers pôles de chaque arc (le pied p2 et le coin des tangentes, sur la
+droite de c) sont fixes, et la surface ne bouge, près de ce côté, que comme le carré de la distance
+à lui (|S_v| ≈ r (1 − u)², 1,9·10⁻⁷ à 2⁻¹⁰ de l'arc, r 0,2). La normale y suit donc la moindre
+erreur de S_v en travers de c, et trois arrondis en donnaient une de l'ordre de ε |x| / Δv
+(|x| la taille des coordonnées, Δv l'intervalle de nœuds le long du coin, 2·10⁻⁵ rad à 179,99°) :
+
+1. **L'évaluation des dérivées** (`ders_span`, A4.4) : Σ N'_i P_i sur les pôles mêmes, dont
+   l'arrondi des coordonnées est multiplié par les dérivées des fonctions de base, de l'ordre du
+   degré sur l'intervalle. Mesuré : la même surface translatée pour que le sommet soit à l'origine
+   donne un écart de normale de 4·10⁻⁸ à 2⁻¹⁰ de l'arc, contre 1,7·10⁻⁵ ;
+2. **le pied des stations** : résolu à 1 à 3 ulps près du paramètre de c d'une station à l'autre ;
+3. **l'interpolation de Hermite** (`interpolate`) résout un système linéaire : une rangée de pôles
+   égaux en sort écartée de l'arrondi des coordonnées.
+
+Sur le bloc aligné, les coordonnées en travers de c sont des zéros exacts et l'arrondi ne porte que
+le long de c (selon S_u), sans effet sur la normale : d'où la différence entre les deux blocs. Le
+contrôle de tangence ne le voyait pas : `skinned` ne contrôle ni les sections de bout (les arcs
+mesurés par le test) ni les points non résolus près du côté immobile (§ 9.3), et `reversed_part`
+lit un échantillon (§ 9.5, point 3), d'où le tirage selon la plate-forme.
+
+**Correctifs** (aucune tolérance nouvelle) :
+
+1. **Les dérivées d'une surface B-spline prises sur les différences de ses pôles**
+   (`gbs/basisfunctions.ixx`, `ders_span`, donc `derivatives` et `value(u, v, du, dv)` des surfaces
+   rationnelles et `derivatives` des autres). Une dérivée en v est sommée sur les pôles moins le
+   premier pôle de leur colonne dans l'intervalle ; une dérivée en u seule, moins le premier de leur
+   rangée. Même valeur mathématique (les dérivées des fonctions de base somment à zéro), mais les
+   différences de pôles voisins sont exactes. Les valeurs (ordre 0) ne changent pas, au bit près.
+   **Visible hors des congés** : toute dérivée de surface B-spline change à l'arrondi près.
+2. **Le pied sur c épinglé** (`fillet_corner.h`, `pinned`) : quand les stations résolues (celles
+   de `fold_depth` et les 65 de `knot_breaks`) ne s'écartent pas de plus que l'arrondi du paramètre
+   de c, 4 ε (|t₀| + longueur de l'intervalle de c), le pied de toutes les stations est celui de la
+   première, au bit près. La même forme que le seuil du § 9.6, point e. Ce n'est pas le pôle exact
+   essayé au § 9.5, point 4 (pôles posés sur le sommet à `tol` près, après coup) : ici, seulement à
+   l'arrondi, et avant le skinning.
+3. **L'interpolation de Hermite écrite pôle par pôle** (`fillet.h`, `hermite_c1`) : Pᵢ + hᵢ/3 Dᵢ,
+   Pᵢ₊₁ − hᵢ/3 Dᵢ₊₁, nœuds doubles, au lieu du système linéaire. Mathématiquement la même courbe ;
+   des valeurs égales et des dérivées nulles donnent des pôles égaux au bit. Tous les congés
+   approchés (`skinned`) passent par là.
+
+Les trois sont nécessaires (balayage ci-dessous, à 179,99°) : sans l'épinglage, 6 à 12 coins sur 41
+refusés selon l'échelle ; sans `hermite_c1`, 14 à 16 ; sans les différences de pôles, l'écart de
+normale reste de 10⁻⁵ à 2⁻¹⁰ de l'arc.
+
+**Mesuré.**
+
+- Bloc tourné, 90°, 179,7°, 179,9° et 179,99°, échelles 10⁻³, 1 et 10³, angle de la rotation
+  décalé de −20 à +20 ulps (41 tirages) : **492 construits sur 492**, avec FMA comme sans
+  (`-ffp-contract=off`) ; raccord aux arcs et aux contacts ≤ 5,8·10⁻⁷ (1,7·10⁻⁸ à 90°).
+- Profil, 179,99°, échelle 1 : écart de la normale de la face de coin à la normale exacte, à 2⁻¹⁰
+  de l'arc, de 1,7·10⁻⁵ à 5·10⁻⁸ sur la première section de bout, de 1,25·10⁻⁵ à 5·10⁻⁷ sur la
+  seconde ; il croît comme 1/(1 − u) (l'arrondi du pôle du coin des tangentes), 1,4·10⁻¹ à 2⁻²⁸,
+  sans retournement.
+- Le test (`a_corner_turned_off_the_axes`) exige maintenant le coin construit et tangent à
+  chaque angle, sur six tirages (0, −17, −6, −2, +5 et +17 ulps), 72 cas.
+- **Refus changé de raison** : l'arête penchée de 5,7° à r 0,002 (`refuse_a_folding_corner`),
+  refusée comme surface non approchée (`Approximation`), l'est avec FMA comme tranche retournée sur
+  12,5 % d'un arc (`Geometry`) ; sans FMA, toujours `Approximation`. Le même repli vu par l'un ou
+  l'autre contrôle, le même conseil et l'arête vive nommée : le test accepte les deux, comme pour
+  l'arête de 2,9°.
+
+**Points à valider.**
+
+1. Le changement de `ders_span`, dans `gbs` même, hors du noyau BREP.
+2. Le seuil de l'épinglage, 4 ε (|t₀| + longueur de c) : l'arrondi du paramètre, pas une tolérance.
+3. `hermite_c1` à la place d'`interpolate` dans `skinned`.
+4. Le refus du point seul retourné (§ 9.6, point c) reste, pour l'arête penchée vers le coin de
+   3·10⁻⁶ à 2·10⁻⁵ rad ; il ne joue plus sur le bloc tourné.
