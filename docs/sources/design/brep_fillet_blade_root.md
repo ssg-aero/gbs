@@ -385,7 +385,7 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 | Coins de 30 à 179,7° | construits, STEP relu, tangence ≤ 10⁻⁵ |
 | Coins de 179,9 à 179,99999°, échelles 10⁻³, 1, 10³ | construits (§ 9.6, point d) : pièce de coin jusqu'à 179,9995°, joint de chaîne au-delà ; `check` vrai, maillage fermé, tangence aux arcs ≤ 3,7·10⁻⁶. STEP relu, 179,9995° compris depuis le lecteur qui garde les pcourbes écrites (master `c39e222`, fusionné dans la branche ; l'ancien lecteur projetait les arêtes de cette face de 8,7·10⁻⁶ rad de large sur un bord d'aire nulle). Refusés avant de 179,92 à 179,9995° |
 | Bloc tourné (axe (1, 2, 3), 0,7 rad), 90° | construit aux trois échelles, quel que soit l'arrondi |
-| Bloc tourné, 179,7° à 179,99° | construit (raccord aux arcs ≤ 4,6·10⁻⁸) **ou refusé**, selon l'arrondi (au test, 9 construits sur 12 depuis le § 9.6, point f, 8 avant) : normale retournée au seul point le plus proche de c (§ 9.6, point c). Revue, ±8 ulps sur l'angle de la rotation, 17 tirages : 11 à 13 construits à 179,7°, 0 à 3 à 179,99°. Le test n'exige que l'un ou l'autre, sain ou refusé ainsi, le modèle inchangé. Mesuré sans ce refus, raccord aux arcs de 10⁻⁵ à 2,5·10⁻⁴ |
+| Bloc tourné, 179,7° à 179,99° | construit (raccord aux arcs ≤ 4,6·10⁻⁸) **ou refusé**, selon l'arrondi (au test, 9 construits sur 12 depuis le § 9.6, point f, 8 avant) : normale retournée au seul point le plus proche de c (§ 9.6, point c). Revue de `231ce0f`, ±8 ulps sur l'angle de la rotation, 17 tirages : 17 construits à 179,7° et 179,9° aux trois échelles (11 à 14 avant le point f) ; à 179,99°, 1, 3 et 0 selon l'échelle. Le test n'exige que l'un ou l'autre, sain ou refusé ainsi, le modèle inchangé. Mesuré sans ce refus, raccord aux arcs de 10⁻⁵ à 2,5·10⁻⁴ |
 | Congés concaves autour d'une arête convexe (poche en L) | construits ; volume ajouté égal à la forme close |
 | Bloc incliné de 1,1° en s'écartant du coin, r 0,1 | construit ; tangence aux arcs 1,5·10⁻⁸ |
 | Bloc incliné de 1,1° vers le coin, r 0,1 et 0,2 | **refusé** : tranche retournée sur 2,6 % d'un arc (repli de 5·10⁻⁶ à r 0,1) |
@@ -589,18 +589,21 @@ x et en y, de 3·10⁻⁶ à 2·10⁻² rad) :
   près de l'arête où le repli atteint les arcs est vue avant la tranche ;
 - le contrôle de plus ne porte que sur la pièce de coin (`still`) ; les congés ne changent pas.
 
-**g. Les formes d'un refus de coin.** Tout refus de la pièce de coin (`corner_piece`) nomme dans
+**g. Les formes d'un refus de coin.** Tout refus de la surface du coin (`corner_piece`, ceux qui conseillent de congéer l'arête et les autres) nomme dans
 `shapes` les deux arêtes congéées qui s'y rejoignent, puis l'arête vive : celle dont parle le
 conseil « fillet that edge first ». Les deux premières formes ne changent pas. Le conseil se suit
 depuis l'erreur seule, un coin à la fois (test Python : l'aube du guide à 2 mm, ses quatre arêtes
 vives arrondies une à une depuis les refus, puis son pied construit) ; l'exemple du guide ne cherche
-plus le sommet commun.
+plus le sommet commun. Les refus antérieurs de `blend.h` à un tel sommet (pas de face entre les
+congés, une arête vive sans pcourbe, `round_corner`) gardent leurs formes : le sommet, les deux
+arêtes, l'arête vive.
 
 **Limites relevées par la revue de `9269ea8`, non corrigées ici** (la première validée comme
 limite le 7 décembre 2026) **:**
 
 - **Maillage : un triangle dressé contre la face de coin** (drapeau `folded`), pour une arête qui
-  s'écarte du coin de 10⁻³ à 2·10⁻² rad, à certaines déflexions (déjà sur `77f6b1c`). Mesuré : 1 à
+  s'écarte du coin de 10⁻³ à 2·10⁻² rad, à certaines déflexions (déjà sur `77f6b1c`), et sur l'aube
+  rectangulaire du guide de 0,2 à 0,8 mm (3 ou 4 triangles, revue de `231ce0f`, cause non cherchée). Mesuré : 1 à
   3 sommets, sur le côté u = 1 (sur c) ou tout près (u ≈ 0,995), à 90,6 à 94,6° de la normale de
   la surface, des triangles de 4·10⁻⁹ à 1,3·10⁻⁷ d'aire. La normale de la surface y est juste
   (perpendiculaire à c à 10⁻¹¹ près). Ce sont de vrais éclats, pas un drapeau trop sensible : deux

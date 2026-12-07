@@ -448,8 +448,8 @@ fold, and ends with *fillet that edge first*; the model is left as it was. Its r
 `approximation` where the normal of the face, turning fast next to the edge, cannot be
 approximated (this blade), `geometry` where a sliver of the face is built facing the wrong way.
 *That edge* is the sharp edge: `shapes` holds the two edges of the root that meet at the corner,
-then the sharp edge, the third edge at their common vertex. Every refusal of a corner rolled round
-a sharp edge names its shapes in that order:
+then the sharp edge, the third edge at their common vertex. Every refusal that advises to fillet
+that edge first names its shapes in that order:
 
 ```{literalinclude} ../examples/blade_root.py
 :start-after: "# [which_edge]"

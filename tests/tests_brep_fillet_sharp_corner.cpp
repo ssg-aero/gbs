@@ -627,8 +627,9 @@ TEST(tests_brep_fillet_sharp_corner, a_corner_turned_off_the_axes)
     // nearest the sharp edge alone, the rounding of the normal next to its side nearly a point,
     // where its arcs measured meet the fillets by 1e-5 to 2.5e-4, over angular_tol: refused, then,
     // without saying to fillet an edge nearly flat (design note, section 9.6). Which, the rounding
-    // decides (a few ulps of the angle of the turn: built in 13 draws of 17 at 179.7 degrees, in 1
-    // of 17 at 179.99): either built, valid and tangent, or refused so, the model left as it was
+    // decides at 179.99 degrees (a few ulps of the angle of the turn: built in 0 to 3 draws of 17,
+    // depending on the scale; 17 of 17 at 179.7 and 179.9): either built, valid and tangent, or refused so,
+    // the model left as it was
     const auto R = rotation({1., 2., 3.}, 0.7);
     std::size_t built = 0, refused = 0;
     for (const T k : {1e-3, 1., 1e3})
