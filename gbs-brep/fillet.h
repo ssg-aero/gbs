@@ -1329,12 +1329,18 @@ namespace gbs::brep
          * the derivatives at a and b one-sided of the second order (not of the first), for a
          * step large against the rounding of the stations (a narrow corner, `fillet_corner.h`). `step`: that of the central differences,
          * relative to b - a (a corner of a few degrees and less moves its stations by little more
-         * than the rounding of their coordinates over 1e-6 of its span).
+         * than the rounding of their coordinates over 1e-6 of its span). A skin out of the
+         * tolerances at the cap of spans is made again once (`second`) with the derivatives at
+         * and within the step of a and b one-sided of the second order, inward: those of the
+         * first order there err by the step times the second derivative of the stations,
+         * whatever the spans next to the end (a centre line run unevenly near its end); the
+         * second order, from stations 2 steps apart, carries their rounding three times over,
+         * hence not the first try.
          */
         template <std::floating_point T, typename F>
         auto skinned(F &&ball, const std::array<const Surface<T, 3> *, 2> &supports, T a, T b, T approx_tol, T angular_tol,
                      const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}, std::array<bool, 2> still = {}, T step = T(1e-6),
-                     bool ends2 = false) -> Skinned<T>
+                     bool ends2 = false, bool second = false) -> Skinned<T>
         {
             // a G2 section: the station of the ball turned into that of the section (its own
             // contacts), each kept (the nodes, the checks and the creases ask for some again)
@@ -1459,8 +1465,9 @@ namespace gbs::brep
                         duv[k] = d / (s1 - s0);
                     }
                 };
-                // (a G2 section at an end or a crease: one-sided of the second order, from s and the
-                // stations hs and 2 hs away on the side dir)
+                // (a G2 section at an end, a crease, or at the second try a node within hs of an end:
+                // one-sided of the second order, from s and the stations hs and 2 hs away on the side
+                // dir, inward at an end, backward before a crease)
                 auto one_sided = [&](T dir, std::vector<point<T, 4>> &dh, point<T, 3> &dc, std::array<point<T, 2>, 2> &duv) {
                     const T t1 = s + dir * hs, t2 = s + T(2) * dir * hs;
                     const auto st1 = station(t1), st2 = station(t2);
@@ -1485,9 +1492,9 @@ namespace gbs::brep
                 };
                 const T s0 = std::max(a, s - hs), s1 = std::min(b, s + hs);
                 std::vector<point<T, 4>> dh;
-                if (x.crease || ((sec.g2 || ends2) && (s == a || s == b)))
+                if (x.crease || ((sec.g2 || ends2) && (s == a || s == b)) || (second && (s - hs < a || s + hs > b)))
                 {
-                    one_sided(s == a ? T(1) : T(-1), dh, x.dc, x.duv);
+                    one_sided(!x.crease && s - a < b - s ? T(1) : T(-1), dh, x.dc, x.duv);
                     if (x.crease)
                         one_sided(T(1), x.hr, x.dcr, x.duvr);
                 }
@@ -1709,10 +1716,26 @@ namespace gbs::brep
                 v = std::move(v2), N = std::move(N2);
             }
             // the tolerance actually missed (relative to it, the worse one if both)
-            throw BuildFailure(BuildError{BuildErrc::NonGeneric,
-                                          worst_ang > worst_d ? "fillet_geometry: the normal of the surface cannot be approximated within angular_tol"
-                                                              : "fillet_geometry: the surface cannot be approximated within approx_tol",
-                                          {}, RefusalReason::Approximation});
+            const BuildFailure missed(BuildError{BuildErrc::NonGeneric,
+                                                 worst_ang > worst_d ? "fillet_geometry: the normal of the surface cannot be approximated within angular_tol"
+                                                                     : "fillet_geometry: the surface cannot be approximated within approx_tol",
+                                                 {}, RefusalReason::Approximation});
+            if (second)
+                throw missed;
+            // (made again with the ends of the second order; refused as at the first try, where it is refused again)
+            try
+            {
+                return skinned(ball, supports, a, b, approx_tol, angular_tol, breaks, sec, still, step, ends2, true);
+            }
+            catch (const BuildFailure &e)
+            {
+                if (e.error().reason != RefusalReason::Approximation)
+                    throw;
+            }
+            catch (const std::exception &)
+            {
+            }
+            throw missed;
         }
 
         /**
