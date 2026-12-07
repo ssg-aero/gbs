@@ -384,8 +384,8 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 | Bloc en L, arête rentrante normale au dessus, r = 0,2 k, échelles 10⁻³, 1, 10³ | construit ; `check` vrai, maillage fermé, STEP relu avec autant de faces ; tangence aux contacts 0, aux arcs ≤ 6·10⁻¹⁰ ; volume ôté égal à la forme close à 10⁻⁴ (`signed_volume`) et 10⁻³ (maillage) |
 | Coins de 30 à 179,7° | construits, STEP relu, tangence ≤ 10⁻⁵ |
 | Coins de 179,9 à 179,99999°, échelles 10⁻³, 1, 10³ | construits (§ 9.6, point d) : pièce de coin jusqu'à 179,9995°, joint de chaîne au-delà ; `check` vrai, maillage fermé, tangence aux arcs ≤ 3,7·10⁻⁶. STEP relu, sauf à 179,9995° : le lecteur de master projette les arêtes d'une face de 8,7·10⁻⁶ rad de large sur un bord d'aire nulle. Refusés avant de 179,92 à 179,9995° |
-| Bloc tourné (axe (1, 2, 3), 0,7 rad), 90° et 179,7°, échelles 10⁻³ et 1 | construit, tangence aux arcs ≤ 2,7·10⁻⁶ (179,7° refusé avant le pas du § 9.6) |
-| Bloc tourné, 179,7° à l'échelle 10³, 179,99° aux trois échelles | **refusé** : normale retournée au seul point le plus proche de c (§ 9.6, point c) ; mesuré sans ce refus, raccord aux arcs de 10⁻⁵ à 2,5·10⁻⁴ |
+| Bloc tourné (axe (1, 2, 3), 0,7 rad), 90° | construit aux trois échelles, quel que soit l'arrondi |
+| Bloc tourné, 179,7° à 179,99° | construit (raccord aux arcs ≤ 4,6·10⁻⁸) **ou refusé**, selon l'arrondi : normale retournée au seul point le plus proche de c (§ 9.6, point c). Revue, ±8 ulps sur l'angle de la rotation, 17 tirages : 11 à 13 construits à 179,7°, 0 à 3 à 179,99°. Le test n'exige que l'un ou l'autre, sain ou refusé ainsi, le modèle inchangé. Mesuré sans ce refus, raccord aux arcs de 10⁻⁵ à 2,5·10⁻⁴ |
 | Congés concaves autour d'une arête convexe (poche en L) | construits ; volume ajouté égal à la forme close |
 | Bloc incliné de 1,1° en s'écartant du coin, r 0,1 | construit ; tangence aux arcs 1,5·10⁻⁸ |
 | Bloc incliné de 1,1° vers le coin, r 0,1 et 0,2 | **refusé** : tranche retournée sur 2,6 % d'un arc (repli de 5·10⁻⁶ à r 0,1) |
@@ -399,7 +399,8 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 | Rotor 37 réduit, 0,5 mm | refusé, face de bord d'attaque avalée (décision 4) |
 | Rotor 37 réduit, 0,1 mm | construit ; refusé sur master (« do not meet along a curve »). `signed_volume` y donne un volume ôté négatif (−5·10⁻¹¹, contre +1,6·10⁻¹¹ par un maillage fin) : le défaut antérieur de § 8.7 à cette échelle |
 | Bloc en L, arête penchée de 10⁻⁷ à 2,5·10⁻⁶ rad (en x et en y), r 0,2 | construit ; volume ôté à 10⁻⁴ de la forme close, maillage par défaut fermé et non replié. Avant `30efcac`, `check` vrai mais volume faux de 15 à 25 % et maillage replié : l'arc d'un congé projeté sur la pièce de coin finissait n'importe où le long de son côté sur c, presque un point ; il est maintenant posé sur la section de bout de la pièce. `classify` de points profonds du solide, faux de 5·10⁻⁷ à 2·10⁻⁶, est juste depuis le correctif de `classify` (§ 9.6, point a) : 300 points par cas contre la parité de deux rayons sur un maillage fin, aucune différence |
-| Bloc en L, arête penchée de 3·10⁻⁶ à 10⁻⁵ rad, r 0,2 | **refusé** : normale retournée au seul point le plus proche de c (§ 9.6, point c) ; à 10⁻⁵ en x, normale non approchée (`Approximation`). Mesuré sans le refus du point seul : raccord aux arcs ≤ 3,2·10⁻⁶ |
+| Bloc en L, arête penchée vers le coin, 3·10⁻⁶ rad et plus, r 0,1 et 0,2 | **refusé** : jusqu'à environ 2·10⁻⁵ en y (10⁻⁵ en x à r 0,1, 5·10⁻⁶ à r 0,2), normale retournée au seul point le plus proche de c (§ 9.6, point c) ; au-delà, normale non approchée (`Approximation`, repli donné) ou tranche retournée (repli donné). Stable à ±4 ulps (revue). Mesuré sans le refus du point seul : raccord aux arcs ≤ 3,2·10⁻⁶ |
+| Bloc en L, arête penchée en s'écartant du coin, r 0,1 et 0,2 | construit à 3·10⁻⁶ ; souvent refusé de 10⁻⁵ à 5·10⁻³ selon la direction (en x de 10⁻⁵ ou 5·10⁻⁵ à 5·10⁻³ ; en y à 10⁻⁴ et 5·10⁻³ seulement, construit à 10⁻⁵, 5·10⁻⁵ et 10⁻³) : `Approximation`, le message disant que la boule n'atteint pas sa propre enveloppe (§ 9.6, point e) ; construit à 10⁻² et 2·10⁻² |
 | Coin concave de 0,3° (flancs ouverts au bord d'attaque) | refusé, courbe d'onglet (`Approximation`) |
 
 Le modèle reste inchangé après chaque refus (comptes des faces, arêtes et sommets vérifiés).
@@ -499,7 +500,7 @@ solide, des points profonds.
 **b. Arête penchée de 10⁻⁴ à 5·10⁻³ rad** : le refus reste (`Approximation`), dit comme limite
 (guide, `limits.md`).
 
-**c. Un point retourné seul.** Le refus reste. Quand, sur chaque section, seul le point lu le plus
+**c. Un point retourné seul.** Le refus reste. Pour le bloc tourné presque plat, l'arrondi décide s'il joue (§ 9.4) : le test n'exige que l'invariant, construit et sain ou refusé ainsi. Quand, sur chaque section, seul le point lu le plus
 près de c est retourné (`Reversed::alone`), le message le dit : la normale y est laissée
 indéterminée par l'arrondi, le côté sur c étant presque un point, et les arcs peuvent rejoindre les
 congés au-delà d'`angular_tol` ; il ne conseille pas de congéer l'arête, presque droite ou presque
@@ -511,7 +512,11 @@ aux trois échelles), d'où le refus ; mais l'arête penchée de 3·10⁻⁶ à 
 moins de 0,08° du plat) dont la troisième arête sépare les congés : jointes en chaîne là où `joint`
 les joint (`joins` : contacts et arcs sous la limite de jonction, 10 `tol` plus les `approx_tol`),
 pièce de coin au-delà. Les coins de 179,92 à 179,9995° étaient refusés ; ils sont construits, à trois
-échelles (§ 9.4).
+échelles (§ 9.4). L'écart des arcs vaut environ r θ (θ la cassure du coin) : « plus plat », c'est
+θ sous environ 10 `tol` / r, et le joint garde la cassure θ. À r = 10⁻³ et `tol` 10⁻⁷, un coin de
+179,95° est joint avec une cassure de 8,7·10⁻⁴ rad (87 fois `angular_tol`) ; master joignait même
+179,9° à ce rayon, que la PR passe à la pièce de coin. `joins` n'exige pas de cassure sous
+`angular_tol` (revue, F-1) : laissé tel quel.
 
 - **Écart à la décision 3, à valider.** Pour deux arêtes *non* tangentes, le code joint toujours
   sous `tol` seulement, pas sous la limite de jonction : le rotor 37 à 0,1 mm a un coin non tangent
@@ -524,3 +529,30 @@ pièce de coin au-delà. Les coins de 179,92 à 179,9995° étaient refusés ; i
   (profil en 1/(1 − u)). Ce plancher et ce plafond sont nommés ici : ce sont des pas de
   différences, pas des tolérances. Effet de bord : le bloc tourné à 179,7°, refusé sur un point
   seul aux échelles 10⁻³ et 1, est construit (raccord ≤ 2,7·10⁻⁶).
+
+**e. Le message d'un refus sans repli** (revue de `9269ea8`, A-2). Une arête qui s'écarte du coin
+n'a pas de repli : la profondeur mesurée par `fold_depth` y est un arrondi, de 1,7·10⁻¹⁶ à
+5·10⁻¹⁶. Le message d'un refus ne parle du repli, et ne conseille de congéer l'arête, que si la
+profondeur dépasse l'arrondi des distances mesurées : 4 ε (r + |centre de la boule de fin|), la
+même forme que le critère de `skinned`. Sinon il dit que la boule n'atteint pas sa propre
+enveloppe (à l'arrondi). Reste un cas : penchée de 5·10⁻³ en s'écartant (y), la profondeur mesurée
+vaut 1,9·10⁻¹³, au-dessus de cet arrondi, et le message donne le repli et le conseil ; non relevé,
+ce serait une marge nouvelle.
+
+**Limites relevées par la revue de `9269ea8`, non corrigées ici :**
+
+- **Maillage : un triangle dressé contre la face de coin** (drapeau `folded`), pour une arête qui
+  s'écarte du coin de 10⁻³ à 2·10⁻² rad, à certaines déflexions (déjà sur `77f6b1c`). Mesuré : 1 à
+  3 sommets, sur le côté u = 1 (sur c) ou tout près (u ≈ 0,995), à 90,6 à 94,6° de la normale de
+  la surface, des triangles de 4·10⁻⁹ à 1,3·10⁻⁷ d'aire. La normale de la surface y est juste
+  (perpendiculaire à c à 10⁻¹¹ près). Ce sont de vrais éclats, pas un drapeau trop sensible : deux
+  sommets sur le côté court sur c (5·10⁻⁴ à r 0,2 et 2·10⁻²), le troisième loin dans l'éventail des
+  arcs qui partent de c. Une limite du mailleur près d'un côté presque ponctuel ; les volumes sont
+  justes.
+- **Relecture STEP des arêtes écartées de 1,1°** : `check` faux après lecture
+  (*same_parameter_violated*, 1,6·10⁻⁵ pour un `approx_tol` d'écriture de 10⁻⁵), déjà avec les
+  fichiers de `77f6b1c` ; l'écart de 10⁻³ (y, r 0,2) lève *Surface V eval … out of bounds* avec les
+  deux lecteurs. À reprendre avec le lecteur STEP.
+- **`pcurve_resolution`** est recalculée à chaque rayon pour chaque co-arête, avant le filtre des
+  boîtes. Le surcoût n'est pas mesurable sur les tests ; la garder dans `CoEdgeBoxes` l'éviterait
+  sur des faces à B-splines de beaucoup de pôles.

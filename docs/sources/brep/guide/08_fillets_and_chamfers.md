@@ -442,13 +442,18 @@ a polygon on a curved hub, an edge leaning off the axis), the face rolled round 
 itself near the edge, its normal reversed over a sliver of its arcs, however small the lean. Such
 a corner is refused, saying to fillet that edge first, the model left as it was: round the
 corners first, as below. An edge leaning the other way, away from the corner, by a degree is
-rolled round; leaning by 1e-4 to 5e-3 rad, either way, it is refused, the normal of the
-face round it not approximated within `angular_tol` near the edge. An edge upright within a few
-1e-6 rad is rolled round; leaning by 3e-6 to 1e-5 rad, the normal of the face is reversed at its
-point nearest the edge only, where its side on the edge is nearly a point, and it is refused,
-saying that its arcs may meet the fillets beyond `angular_tol`. So is a corner within a fraction
-of a degree of flat whose coordinates are rounded (turned off the axes). A corner within 0.08
-degree of flat is rolled round as any other, or, flatter still, its fillets join as a chain. The blade above, on its curved
+rolled round. An edge upright within 2.5e-6 rad is rolled round. Leaning toward the corner by
+3e-6 rad and more, it is refused: *turns back on itself* (the fold given), *cannot be
+approximated* (the fold given), or, up to about 2e-5 rad, *its normal reversed at its point
+nearest that edge* (the side of the face on the edge nearly a point, its normal left unresolved
+by the rounding; its arcs may meet the fillets beyond `angular_tol`). Leaning away, it is often
+refused from 1e-5 to 5e-3 rad, depending on the direction: *cannot be approximated*, the ball not
+reaching into its own envelope (the foot of the ball goes out and back along the edge). A corner
+within a fraction of a degree of flat whose coordinates are rounded (turned off the axes) may be
+refused with the same *normal reversed at its point nearest that edge*, as the rounding falls. A
+corner within 0.08 degree of flat is rolled round as any other or, when the arcs of its fillets
+are within the limit of a joint of each other (its angle under about 10 `tol` / r), its fillets
+join as a chain, their kink that of the corner. The blade above, on its curved
 hub, is refused at 2 and 1 mm, its edges leaning toward its corners.
 
 To round the corners of the blade itself, fillet its edges along its span first, under half its
