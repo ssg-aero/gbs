@@ -636,6 +636,7 @@ TEST(tests_brep_fillet_sharp_corner, a_corner_turned_off_the_axes)
     // coordinates turned its normal next to that side by up to 2.5e-5 at 179.99 degrees, built or
     // refused depending on the draw
     std::size_t draws = 0;
+    T worst = 0;
     for (const int ulps : {0, -17, -6, -2, 5, 17})
     {
         T angle = 0.7;
@@ -656,11 +657,14 @@ TEST(tests_brep_fillet_sharp_corner, a_corner_turned_off_the_axes)
                 // (the corners read back from STEP once, at the angle of 0.7 rad)
                 expect_whole(m, *res, k, ulps == 0);
                 CHECK_EQ(unnamed(m, *res), 3u);
-                CHECK_LE(contact_kink(m, *res), tangency);
-                CHECK_LE(arc_kink(m, *res), tangency);
+                const T contact = contact_kink(m, *res), arcs = arc_kink(m, *res);
+                CHECK_LE(contact, tangency);
+                CHECK_LE(arcs, tangency);
+                worst = std::max({worst, contact, arcs});
             }
     }
     CHECK_EQ(draws, 72u);
+    MESSAGE("turned off the axes, 72 draws: largest kink " << worst << " across the contacts and the arcs");
 }
 
 TEST(tests_brep_fillet_sharp_corner, refuse_a_folding_corner)

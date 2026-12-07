@@ -1301,10 +1301,15 @@ namespace gbs::brep
          * equal to the bit, where a linear system leaves them apart by the rounding of the
          * coordinates (a side of a skin that does not move, `skinned`: that rounding over a
          * short span turned its normal next to that side).
+         * @throw std::invalid_argument as `interpolate`: fewer than two values, parameters not
+         * strictly increasing or not as many as the values
          */
         template <std::floating_point T, std::size_t dim>
         auto hermite_c1(const std::vector<constrType<T, dim, 2>> &row, const std::vector<T> &v) -> BSCurve<T, dim>
         {
+            if (row.size() < 2)
+                throw std::invalid_argument("hermite_c1: at least two points");
+            check_parameters(row.size(), v);
             const std::size_t n = v.size() - 1;
             std::vector<T> k{v.front(), v.front(), v.front(), v.front()};
             for (std::size_t i = 1; i < n; ++i)
