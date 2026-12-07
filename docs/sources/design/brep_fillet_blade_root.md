@@ -383,7 +383,7 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 |---|---|
 | Bloc en L, arête rentrante normale au dessus, r = 0,2 k, échelles 10⁻³, 1, 10³ | construit ; `check` vrai, maillage fermé, STEP relu avec autant de faces ; tangence aux contacts 0, aux arcs ≤ 6·10⁻¹⁰ ; volume ôté égal à la forme close à 10⁻⁴ (`signed_volume`) et 10⁻³ (maillage) |
 | Coins de 30 à 179,7° | construits, STEP relu, tangence ≤ 10⁻⁵ |
-| Coins de 179,9 à 179,99999°, échelles 10⁻³, 1, 10³ | construits (§ 9.6, point d) : pièce de coin jusqu'à 179,9995°, joint de chaîne au-delà ; `check` vrai, maillage fermé, tangence aux arcs ≤ 3,7·10⁻⁶. STEP relu, sauf à 179,9995° : le lecteur de master projette les arêtes d'une face de 8,7·10⁻⁶ rad de large sur un bord d'aire nulle. Refusés avant de 179,92 à 179,9995° |
+| Coins de 179,9 à 179,99999°, échelles 10⁻³, 1, 10³ | construits (§ 9.6, point d) : pièce de coin jusqu'à 179,9995°, joint de chaîne au-delà ; `check` vrai, maillage fermé, tangence aux arcs ≤ 3,7·10⁻⁶. STEP relu, 179,9995° compris depuis le lecteur qui garde les pcourbes écrites (master `c39e222`, fusionné dans la branche ; l'ancien lecteur projetait les arêtes de cette face de 8,7·10⁻⁶ rad de large sur un bord d'aire nulle). Refusés avant de 179,92 à 179,9995° |
 | Bloc tourné (axe (1, 2, 3), 0,7 rad), 90° | construit aux trois échelles, quel que soit l'arrondi |
 | Bloc tourné, 179,7° à 179,99° | construit (raccord aux arcs ≤ 4,6·10⁻⁸) **ou refusé**, selon l'arrondi (au test, 9 construits sur 12 depuis le § 9.6, point f, 8 avant) : normale retournée au seul point le plus proche de c (§ 9.6, point c). Revue, ±8 ulps sur l'angle de la rotation, 17 tirages : 11 à 13 construits à 179,7°, 0 à 3 à 179,99°. Le test n'exige que l'un ou l'autre, sain ou refusé ainsi, le modèle inchangé. Mesuré sans ce refus, raccord aux arcs de 10⁻⁵ à 2,5·10⁻⁴ |
 | Congés concaves autour d'une arête convexe (poche en L) | construits ; volume ajouté égal à la forme close |
@@ -405,14 +405,18 @@ aube à bouts en segments), de 0,1 à 90°. Les quatre coins de l'aube rectangul
 
 Le modèle reste inchangé après chaque refus (comptes des faces, arêtes et sommets vérifiés).
 
-**Relecture STEP.** Les tests relisent le bloc en L et les coins de 30 à 179,7°. Ils ne relisent
-pas le bloc incliné en s'écartant ni l'aube à bord de fuite coupé : leur côté sur c est presque un
-point, et le lecteur de master le projette n'importe où. Avec le lecteur de `fix/step-read-pcurves`,
-mesuré hors du dépôt, cette aube se relit à 2 et 0,1 mm (échelle 10⁻³), à 0,1 mm (échelle 1) et aux trois rayons (échelle
-10³). Restent en échec, pour des limites connues du lecteur (`step_reader.md` § 14.4, points 1 et
-5) : `check` faux à l'échelle 1 à 2 et 1 mm, et pour le bloc incliné (une pcourbe projetée à 1 ou
-2·10⁻⁵ de son arête) ; le seam d'un cylindre de 1 µm à l'échelle 10⁻³, 1 mm. Ces tests gardent donc
-`read_back = false` après la fusion du lecteur.
+**Relecture STEP** (sur la branche après la fusion de master `c39e222`, qui porte le lecteur de
+`fix/step-read-pcurves`). Les tests relisent le bloc en L, les coins de 30 à 179,99999° (179,9995°
+compris), le bloc incliné de 1,1° en s'écartant (r 0,1) et l'aube à bord de fuite coupé, aux trois
+échelles et trois rayons, sauf deux cas laissés sans relecture, des limites connues du lecteur
+(`step_reader.md` § 14.4, points 1 et 5) :
+
+- échelle 10⁻³, 1 mm : une boucle du moyeu lue en deçà du paramètre de sa couture (*a loop does not
+  reach the parameter of the seam*), le lecteur rend la coque et non le solide ;
+- échelle 1, 2 mm : `check` faux, deux arêtes relues à 7·10⁻⁶ et 10⁻⁵ de leur surface (l'`approx_tol`
+  de l'écrivain, 10⁻⁵).
+
+À 1 mm à l'échelle 1, en échec avec la branche du lecteur seule, la relecture passe maintenant.
 
 ### 9.5 Points à valider (tranchés le 7 décembre 2026)
 
@@ -603,10 +607,11 @@ limite le 7 décembre 2026) **:**
   sommets sur le côté court sur c (5·10⁻⁴ à r 0,2 et 2·10⁻²), le troisième loin dans l'éventail des
   arcs qui partent de c. Une limite du mailleur près d'un côté presque ponctuel ; les volumes sont
   justes.
-- **Relecture STEP des arêtes écartées de 1,1°** : `check` faux après lecture
+- **Relecture STEP des arêtes écartées** : mesuré par la revue, `check` faux après lecture
   (*same_parameter_violated*, 1,6·10⁻⁵ pour un `approx_tol` d'écriture de 10⁻⁵), déjà avec les
   fichiers de `77f6b1c` ; l'écart de 10⁻³ (y, r 0,2) lève *Surface V eval … out of bounds* avec les
-  deux lecteurs. À reprendre avec le lecteur STEP.
+  deux lecteurs. À reprendre avec le lecteur STEP. Le cas du test (1,1°, r 0,1) se relit valide
+  après la fusion de master `c39e222` ; les cas de la revue n'ont pas été remesurés.
 - **`pcurve_resolution`** est recalculée à chaque rayon pour chaque co-arête, avant le filtre des
   boîtes. Le surcoût n'est pas mesurable sur les tests ; la garder dans `CoEdgeBoxes` l'éviterait
   sur des faces à B-splines de beaucoup de pôles.

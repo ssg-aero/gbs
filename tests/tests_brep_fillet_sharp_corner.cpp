@@ -100,10 +100,7 @@ namespace
 
     /**
      * Valid, meshed closed, written to STEP and read back valid with as many faces (`read_back`:
-     * not where a corner touches the sharp edge along a part of it much shorter than its radius,
-     * the side of its surface there nearly a point: the reader projects the edges on the surface
-     * without the pcurves written, and the part of the sharp edge lands anywhere along that side,
-     * design note, section 9).
+     * not where a limit of the reader is met, design note, section 9.4).
      */
     void expect_whole(const Model<T> &m, SolidId r, T k, bool read_back = true)
     {
@@ -485,7 +482,7 @@ TEST(tests_brep_fillet_sharp_corner, round_a_leaning_edge)
     const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.1);
     INFO((res ? std::string("built") : res.error().message));
     REQUIRE(res.has_value());
-    expect_whole(m, *res, 1., false);
+    expect_whole(m, *res, 1.);
     CHECK_EQ(unnamed(m, *res), 3u);
     const T contact = contact_kink(m, *res), arcs = arc_kink(m, *res);
     MESSAGE("leaning away by 1.1 degrees: largest kink " << contact << " across the contacts, " << arcs << " across the arcs");
@@ -614,9 +611,9 @@ TEST(tests_brep_fillet_sharp_corner, nearly_flat_corners)
             const auto res = fillet(m, B.s, std::vector<EdgeId>{B.at[0], B.at[1]}, 0.2 * k, scaled(k));
             INFO((res ? std::string("built") : res.error().message));
             REQUIRE(res.has_value());
-            // (at 179.9995 degrees the reader of the main branch projects the edges of the corner,
-            // 8.7e-6 rad wide, to a boundary enclosing no area: not read back, `expect_whole`)
-            expect_whole(m, *res, k, turn != 179.9995);
+            // (at 179.9995 degrees the corner is 8.7e-6 rad wide: read back since the reader keeps
+            // the pcurves written)
+            expect_whole(m, *res, k);
             CHECK_EQ(unnamed(m, *res), turn < 179.9999 ? 3u : 2u);
             CHECK_LE(contact_kink(m, *res), tangency);
             CHECK_LE(arc_kink(m, *res), tangency);
@@ -780,8 +777,14 @@ TEST(tests_brep_fillet_sharp_corner, blade_with_a_square_trailing_edge)
             const auto res = fillet(m, P.s, P.root, r * k, scaled(k));
             INFO((res ? std::string("built") : res.error().message));
             REQUIRE(res.has_value());
-            // (the hub curved: the balls touch the sharp edges at points up to 3e-4 r apart)
-            expect_whole(m, *res, k, false);
+            // (the hub curved: the balls touch the sharp edges at points up to 3e-4 r apart, a
+            // side of the corner on the sharp edge nearly a point. Read back but at 1 mm at the
+            // scale 1e-3 (a loop of the hub read short of its seam by the reader: the shell
+            // returned, not the solid) and at 2 mm at the scale 1 (an edge read 1e-5 off its
+            // surface, approx_tol of the writer: `check` false), limits of the reader,
+            // `step_reader.md` section 14.4)
+            const bool reader_limit = (k == 1e-3 && r == 0.001) || (k == 1. && r == 0.002);
+            expect_whole(m, *res, k, !reader_limit);
             // four fillets, two corners
             CHECK_EQ(unnamed(m, *res), 6u);
             const T contact = contact_kink(m, *res), arcs = arc_kink(m, *res);
