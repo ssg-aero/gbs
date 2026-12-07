@@ -361,6 +361,10 @@ namespace gbs::brep::fillet_detail
         // neighbouring sections near c, by about 0.13 lambda^2 r; the exact fillet there is the
         // envelope cut along its self-intersection, not built)
         const T dip = fold_depth(ball, span, g1, t1, cp.t[0], g2, t2, cp.t[1], r);
+        // (a fold deeper than the rounding of the distances measured, four epsilon of the radius
+        // and of the coordinates of the end ball: a depth of a few 1e-16 where the edge leans away
+        // from the corner is no fold, and neither said nor followed by the advice of a fold)
+        const bool folds = dip > T(4) * std::numeric_limits<T>::epsilon() * (r + norm(cp.centre[0]));
         if (dip > o.approx_tol)
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
                       "the ball rolling round a sharp edge at a corner reaches into its own envelope by " + short_number(dip) +
@@ -413,9 +417,10 @@ namespace gbs::brep::fillet_detail
                     throw;
                 refuse<T>(e.error().code, RefusalReason::Approximation, op,
                           "the surface of a corner rolled round a sharp edge cannot be approximated (" + e.error().message +
-                              "); the ball reaches into its own envelope there by " + short_number(dip) +
-                              " (where the sharp edge leans off the normal of the face between the fillets, the envelope turns back on itself near "
-                              "it): fillet that edge first",
+                              (folds ? "); the ball reaches into its own envelope there by " + short_number(dip) +
+                                           " (where the sharp edge leans off the normal of the face between the fillets, the envelope turns back on "
+                                           "itself near it): fillet that edge first"
+                                     : std::string("); the ball does not reach into its own envelope there (to the rounding)")),
                           {g1.edge, g2.edge});
             }
         }();
@@ -433,12 +438,17 @@ namespace gbs::brep::fillet_detail
                       "its side on the edge is nearly a point: the rounding of its points leaves its normal unresolved there, and its arcs may "
                       "meet the fillets beyond angular_tol",
                       {g1.edge, g2.edge});
-        else if (rev.part > T(0))
+        else if (rev.part > T(0) && folds)
             refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
                       "the envelope of the ball rolling round a sharp edge at a corner turns back on itself near that edge, its normal reversed over " +
                           short_number(rev.part * T(100)) +
                           " % of an arc (the sharp edge leans off the normal of the face between the fillets; the ball reaches into its own envelope by " +
                           short_number(dip) + "): fillet that edge first",
+                      {g1.edge, g2.edge});
+        else if (rev.part > T(0))
+            refuse<T>(BuildErrc::NonGeneric, RefusalReason::Geometry, op,
+                      "the envelope of the ball rolling round a sharp edge at a corner has its normal reversed over " + short_number(rev.part * T(100)) +
+                          " % of an arc near that edge, the ball not reaching into its own envelope there (to the rounding)",
                       {g1.edge, g2.edge});
         cp.surface = sk.surface;
         cp.deviation = sk.deviation;
