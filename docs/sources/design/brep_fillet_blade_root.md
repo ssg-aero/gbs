@@ -651,12 +651,20 @@ lit un échantillon (§ 9.5, point 3), d'où le tirage selon la plate-forme.
 **Correctifs** (aucune tolérance nouvelle) :
 
 1. **Les dérivées d'une surface B-spline prises sur les différences de ses pôles**
-   (`gbs/basisfunctions.ixx`, `ders_span`, donc `derivatives` et `value(u, v, du, dv)` des surfaces
-   rationnelles et `derivatives` des autres). Une dérivée en v est sommée sur les pôles moins le
+   (`gbs/basisfunctions.ixx`, `ders_span`). Une dérivée en v est sommée sur les pôles moins le
    premier pôle de leur colonne dans l'intervalle ; une dérivée en u seule, moins le premier de leur
    rangée. Même valeur mathématique (les dérivées des fonctions de base somment à zéro), mais les
-   différences de pôles voisins sont exactes. Les valeurs (ordre 0) ne changent pas, au bit près.
-   **Visible hors des congés** : toute dérivée de surface B-spline change à l'arrondi près.
+   différences de pôles voisins sont exactes quand ils sont proches. Les valeurs (ordre 0) ne
+   changent pas, au bit près. **Visible hors des congés**, mais seulement sur `derivatives()` (de
+   toute surface B-spline) et sur `value(u, v, du, dv)` d'une surface rationnelle ; pas sur
+   `value(u, v, du, dv)` d'une surface polynomiale (`eval_value`), ni sur les courbes (une PR à
+   part, plus tard). Le gain est exact pour une surface polynomiale : ses dérivées ne dépendent plus
+   de sa place (test `derivatives_do_not_move_with_the_surface`, égalité au bit d'une surface et de
+   sa translatée exacte de 10³, tous ordres et dérivées mixtes ; 12 479 écarts sur 12 540 avant).
+   Pour une surface rationnelle, il n'y en a que là où ses pôles pondérés se répètent, comme le côté
+   ponctuel du coin : la règle du quotient garde l'arrondi du point, et loin de l'origine l'erreur
+   ne baisse pas (revue de `2869bec`). Coût mesuré (sonde de la revue, 20 000 points, degrés 3 et
+   5) : de −3 à +7 % sur les dérivées.
 2. **Le pied sur c épinglé** (`fillet_corner.h`, `pinned`) : quand les stations résolues (celles
    de `fold_depth` et les 65 de `knot_breaks`) ne s'écartent pas de plus que l'arrondi du paramètre
    de c, 4 ε (|t₀| + longueur de l'intervalle de c), le pied de toutes les stations est celui de la
@@ -677,12 +685,16 @@ normale reste de 10⁻⁵ à 2⁻¹⁰ de l'arc.
 - Bloc tourné, 90°, 179,7°, 179,9° et 179,99°, échelles 10⁻³, 1 et 10³, angle de la rotation
   décalé de −20 à +20 ulps (41 tirages) : **492 construits sur 492**, avec FMA comme sans
   (`-ffp-contract=off`) ; raccord aux arcs et aux contacts ≤ 5,8·10⁻⁷ (1,7·10⁻⁸ à 90°).
-- Profil, 179,99°, échelle 1 : écart de la normale de la face de coin à la normale exacte, à 2⁻¹⁰
-  de l'arc, de 1,7·10⁻⁵ à 5·10⁻⁸ sur la première section de bout, de 1,25·10⁻⁵ à 5·10⁻⁷ sur la
-  seconde ; il croît comme 1/(1 − u) (l'arrondi du pôle du coin des tangentes), 1,4·10⁻¹ à 2⁻²⁸,
-  sans retournement.
+- Profil, 179,99°, échelle 1, un tirage (−6 ulps) : écart de la normale de la face de coin à la
+  normale exacte de la boule ((p − centre) / r), à u = 1 − 2⁻¹⁰ sur les deux sections de bout, de
+  1,7·10⁻⁵ et 1,25·10⁻⁵ à 5·10⁻⁸ et 5·10⁻⁷ (une sonde, pas le test). Il croît comme 1/(1 − u)
+  (l'arrondi du pôle du coin des tangentes), 1,4·10⁻¹ à 2⁻²⁸, sans retournement. La revue mesure
+  de bout en bout un raccord ≤ 1,4·10⁻⁶ jusqu'à 2⁻¹⁰ de l'arc, et au-dessus de 10⁻⁵ de 2⁻¹³ à 2⁻¹⁶
+  du côté sur c, où la normale n'est pas contrôlée.
 - Le test (`a_corner_turned_off_the_axes`) exige maintenant le coin construit et tangent à
-  chaque angle, sur six tirages (0, −17, −6, −2, +5 et +17 ulps), 72 cas.
+  chaque angle, sur six tirages (0, −17, −6, −2, +5 et +17 ulps), 72 cas ; il donne le plus
+  grand raccord aux contacts et aux arcs (999 points intérieurs par arc) : 5,3·10⁻⁷ avec FMA,
+  4,3·10⁻⁷ sans.
 - **Refus changé de raison** : l'arête penchée de 5,7° à r 0,002 (`refuse_a_folding_corner`),
   refusée comme surface non approchée (`Approximation`), l'est avec FMA comme tranche retournée sur
   12,5 % d'un arc (`Geometry`) ; sans FMA, toujours `Approximation`. Le même repli vu par l'un ou
@@ -691,7 +703,8 @@ normale reste de 10⁻⁵ à 2⁻¹⁰ de l'arc.
 
 **Points à valider.**
 
-1. Le changement de `ders_span`, dans `gbs` même, hors du noyau BREP.
+1. Le changement de `ders_span`, dans `gbs` même, hors du noyau BREP (revue : à mettre dans une
+   PR à part, fusionnée avant ; laissé ici avec son test, en attendant la décision).
 2. Le seuil de l'épinglage, 4 ε (|t₀| + longueur de c) : l'arrondi du paramètre, pas une tolérance.
 3. `hermite_c1` à la place d'`interpolate` dans `skinned`.
 4. Le refus du point seul retourné (§ 9.6, point c) reste, pour l'arête penchée vers le coin de
