@@ -761,9 +761,9 @@ congé–coin par cas, avec FMA comme sans) :
 | 1 mm | ≤ 1,0·10⁻⁶ | 0,017 r (17 µm) |
 | 2 mm | ≤ 1,3·10⁻⁶ | 0,0099 r (20 µm) |
 
-Mêmes valeurs à l'échelle 10³ (en r). Le test exige le raccord aux pcourbes sous `angular_tol` et
-la tangence par projection au-delà de 0,1 r du bout ; il construit le substitut sur cette branche
-seule (sans le correctif de la face étroite).
+Mêmes valeurs (en r) aux échelles 10⁻³ et 10³. Le test exige le raccord aux pcourbes sous
+`angular_tol` et la tangence par projection au-delà de 0,1 r du bout. Le substitut est construit au
+premier essai : le second essai de la face étroite (§ 10) ne le touche pas.
 
 **Point validé (7 et 8 décembre 2026).** La définition de la tangence d'un arc au bout ponctuel
 d'un coin : au droit des pcourbes (tenue jusqu'au bout), la projection seulement hors de quelques
@@ -918,8 +918,10 @@ La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,00
   écart de couture (celui des faces données vaut 1,15·10⁻⁶ à l'échelle 1, 3,2·10⁻⁶ à 10³, sans
   suivre la cassure). Les triangles repliés du maillage des pièces de coin viennent de la même
   lanière : tous sur les pièces de coin, à moins de 0,043 r du point à 0,5 mm (130 685 à 136 864
-  sur 8·10⁵ triangles : le maillage s'y raffine, contre environ 930 à 1 mm) et à moins d'une maille (0,06 r) à 1 et
-  2 mm (40). Antérieur à cette PR, identique sur la base `10d23f3`. Le test
+  sur 8·10⁵ triangles, dont 799 894 sur les coins à l'échelle 10³ : le maillage s'y raffine, contre environ 930
+  à 1 mm) et à moins d'une maille (0,06 r) à 1 et 2 mm, où 40 des 86 et des 102 triangles des
+  pièces de coin sont repliés, près de la moitié. Un pli du maillage, pas de la surface (§ 9.8 : la
+  normale aux pcourbes tient jusqu'au bout). Antérieur à cette PR, identique sur la base `10d23f3`. Le test
   `arcs_round_a_nose_of_b_spline` tient le raccord aux pcourbes sous `angular_tol`, la projection
   au-delà de 0,1 r du bout et les plis du maillage sur les coins à moins de 0,1 r de leur point,
   aux trois échelles. Décision du § 9.8 : la tangence lue aux pcourbes, pas de correctif ni de
@@ -930,7 +932,9 @@ La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,00
   `signed_volume` du morceau donné écartés d'autant), plus que le volume ôté à 0,1 mm : le volume
   n'y est pas contrôlé, seulement son signe.
 - **Relecture STEP à l'échelle 10⁻³** des pièces construites à la main : limite du lecteur (déjà
-  notée), non relue dans les tests à cette échelle.
+  notée), non relue dans les tests à cette échelle. Mesuré par la revue de `2775acc` sur le nez
+  B-spline : relu à 0,5 mm, refusé à 1 mm (*a loop does not reach the parameter of the seam*, la
+  coque rendue, non le solide) ; à 10³, 16 faces relues sur 16 aux trois rayons.
 - **Pas de substitut sur moyeu courbe** (décision 3) : un nez étroit en B-spline sur moyeu de
   révolution n'est pas mesuré ; seul le morceau de rotor l'est.
 - **Rayon variable** : (ii) seul ; une loi réellement variable sur le morceau de rotor reste
@@ -949,12 +953,17 @@ Les points 1, 2 et 5 restent à valider ; les points 3 et 4 sont tranchés.
 3. **La cassure aux arcs du morceau de rotor** (1,3·10⁻³ à 0,5 mm) : acceptée par le critère de la
    PR 3 (écart de couture sur r). *Validé (7 et 8 décembre 2026) : gardée.* Ce cas diffère du refus
    du § 9.5, point 6 (l'aube rectangulaire à 0,1 mm, 2,5·10⁻⁵ aux arcs, corrigée) : là, le modèle
-   donné était exact et la cassure venait du congé, livré hors de la tolérance annoncée. Ici, les
-   faces de l'aube données sont cousues à 2,5·10⁻⁶ près (au-dessus de `tol`) : le congé de chaque
-   face la suit, et deux boules qui roulent sur des faces écartées de g se rejoignent sur l'arc avec
-   un angle de l'ordre de g / r. La cassure est celle du modèle donné, transmise au congé ; elle est
-   la même lue aux pcourbes et par projection (§ 10.4) et tient sous 2,5·10⁻⁶ / r. Le congé ne peut
-   pas faire mieux sans recoudre les faces données.
+   donné était exact et la cassure venait du congé, livré hors de la tolérance annoncée. Ici, elle
+   vient du modèle donné. Mesuré (revue de `2775acc`, sonde de 4 000 points par arc) : sur l'arête
+   vive bord d'attaque / flanc 1, les pcourbes des deux faces de l'aube données sont écartées de
+   7,1·10⁻⁷ (tolérance de l'arête 1,9·10⁻⁶) ; la cassure de l'arc de ce coin vaut l'écart des points
+   des pcourbes sur r (6,55·10⁻⁷ / 5·10⁻⁴ = 1,31·10⁻³ à 0,5 mm ; 5,96·10⁻⁷ / 10⁻³ à 1 mm), et court
+   sur tout l'arc (8,4·10⁻⁴ à mi-arc, 1,25·10⁻³ à 0,9, 1,31·10⁻³ au bout, à 0,5 mm), la même aux
+   pcourbes et par projection (§ 10.4). Sur l'autre arête vive, écartée de 1,5·10⁻⁹, l'arc est à
+   3,9·10⁻⁶. Le congé tel qu'il est bâti (chaque boule tangente à sa face) ne fait pas mieux ;
+   reporter l'écart en position plutôt qu'en angle (une face tangente à l'autre, écartée de g sous la
+   tolérance de l'arête, l'idée de la section de bout bâtie sur l'iso du congé du § 9.8) serait une
+   autre construction, non essayée.
 4. **Les arcs du substitut (§ 10.5, premier point)** : *tranché par le § 9.8 (7 et 8 décembre
    2026)* : pas un pli, la lecture par projection près du point du coin ; la tangence est lue aux
    pcourbes, tenue jusqu'au bout. Rien à corriger dans cette PR ; la section de bout du coin bâtie
@@ -971,7 +980,7 @@ Les points 1, 2 et 5 restent à valider ; les points 3 et 4 sont tranchés.
   projection et aux pcourbes) ; `round_nosed_blade_on_a_plane`.
 - `tests_brep_fillet_sharp_corner.arcs_round_a_nose_of_b_spline` (PR 3) : le substitut B-spline,
   dont cette PR avait un double (`narrow_bspline_nose`, même montage que `nosed_plate`, retiré),
-  essayé aussi à l'échelle 10⁻³ ; les plis du maillage comptés et placés (tous sur les coins, à
+  essayé aussi à l'échelle 10⁻³, relu STEP aux échelles 1 et 10³ ; les plis du maillage comptés et placés (tous sur les coins, à
   moins de 0,1 r de leur point).
 - `tests_brep_fillet.normal_of_a_small_fillet_checked` : la selle à 10⁻⁶, 3·10⁻⁷ et 10⁻⁷ construite,
   normale mesurée le long des contacts (2001 points) et en travers de l'arc, et donnée.

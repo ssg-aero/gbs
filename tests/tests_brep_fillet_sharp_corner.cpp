@@ -1108,7 +1108,8 @@ TEST(tests_brep_fillet_sharp_corner, arcs_round_a_nose_of_b_spline)
     // a few 1e-2 of r from that end (design note, section 9.8). The mesh of the corners folds in
     // that same strip, within a triangle of that point (design note, section 10.5): its folds are
     // counted and placed, all on the corners and within 0.1 r of the point. Read back from STEP at
-    // the scale 1 only (at 1e-3, a limit of the reader)
+    // the scales 1 and 1e3 (at 1e-3, a limit of the reader: at 1 mm a loop read short of the
+    // parameter of its seam, the shell returned, not the solid)
     for (const T k : {1e-3, 1., 1e3})
         for (const T r : {0.0005, 0.001, 0.002})
         {
@@ -1120,7 +1121,7 @@ TEST(tests_brep_fillet_sharp_corner, arcs_round_a_nose_of_b_spline)
             const auto res = fillet(m, P.s, P.root, r * k, scaled(k));
             INFO((res ? std::string("built") : res.error().message));
             REQUIRE(res.has_value());
-            expect_whole(m, *res, k, k == 1.);
+            expect_whole(m, *res, k, k > 1e-3);
             CHECK_LE(contact_kink(m, *res), tangency);
             const blend_detail::SolidView<T> sv{m, *res};
             std::size_t arcs = 0;
