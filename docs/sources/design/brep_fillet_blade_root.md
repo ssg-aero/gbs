@@ -704,14 +704,15 @@ normale reste de 10⁻⁵ à 2⁻¹⁰ de l'arc.
   l'autre contrôle, le même conseil et l'arête vive nommée : le test accepte les deux, comme pour
   l'arête de 2,9°.
 
-**Points à valider.**
+**Points validés (7 et 8 décembre 2026).**
 
-1. Le changement de `ders_span`, dans `gbs` même, hors du noyau BREP (revue : à mettre dans une
-   PR à part, fusionnée avant ; laissé ici avec son test, en attendant la décision).
+1. Le changement de `ders_span`, dans `gbs` même, hors du noyau BREP (la revue proposait une PR à
+   part, fusionnée avant). *Validé : gardé dans la PR 286, avec son test.*
 2. Le seuil de l'épinglage, 4 ε (|t₀| + longueur de c) : l'arrondi du paramètre, pas une tolérance.
-3. `hermite_c1` à la place d'`interpolate` dans `skinned`.
+   *Validé.*
+3. `hermite_c1` à la place d'`interpolate` dans `skinned`. *Validé.*
 4. Le refus du point seul retourné (§ 9.6, point c) reste, pour l'arête penchée vers le coin de
-   3·10⁻⁶ à 2·10⁻⁵ rad ; il ne joue plus sur le bloc tourné.
+   3·10⁻⁶ à 2·10⁻⁵ rad ; il ne joue plus sur le bloc tourné. *Validé.*
 
 ### 9.8 Arcs du substitut : nez B-spline (7 déc. 2026, as built)
 
@@ -764,9 +765,11 @@ Mêmes valeurs à l'échelle 10³ (en r). Le test exige le raccord aux pcourbes 
 la tangence par projection au-delà de 0,1 r du bout ; il construit le substitut sur cette branche
 seule (sans le correctif de la face étroite).
 
-**Point à valider.** La définition de la tangence d'un arc au bout ponctuel d'un coin : au droit
-des pcourbes (tenue jusqu'au bout), la projection seulement hors de quelques dizaines de µm du
-point.
+**Point validé (7 et 8 décembre 2026).** La définition de la tangence d'un arc au bout ponctuel
+d'un coin : au droit des pcourbes (tenue jusqu'au bout), la projection seulement hors de quelques
+dizaines de µm du point. *Validé : la tangence est lue aux pcourbes ; pas de correctif de géométrie
+ni de refus.* Suite possible, dans une PR à part : la section de bout du coin bâtie sur l'iso du
+congé plutôt que sur la boule exacte.
 
 ## 10. PR 4 : la face plus étroite que la boule (as built)
 
@@ -845,7 +848,8 @@ rayon, le résidu 10⁻¹² (1 + |e| + r) (le seuil de convergence de `gauss_new
 
 ### 10.4 Mesuré
 
-ctest 1230/1230, pytest 249/249 (§ 10.7). Ce qui change contre la base (`10d23f3`), dans les tests :
+ctest 1231/1231 avec FMA et sans (`-ffp-contract=off`), pytest 249/249 (§ 10.7), après la fusion de
+la PR 286 (`8545457`). Ce qui change contre la base (`10d23f3`), dans les tests :
 
 - **Construits, refusés avant :** le morceau de rotor à 0,5 et 1 mm (`fillet` des trois arêtes du
   pied) ; la géométrie de l'arête moyeu / bord d'attaque seule à 1 et 2 mm
@@ -857,15 +861,24 @@ ctest 1230/1230, pytest 249/249 (§ 10.7). Ce qui change contre la base (`10d23f
 
 Le morceau de rotor (`tests_brep_fillet_narrow_face`, `leading_edge_of_a_rotor`) :
 
-| r | faces faites | cassure aux contacts | cassure aux arcs | relu STEP |
+| r | faces faites | cassure aux contacts | cassure aux arcs (projection / pcourbes) | relu STEP |
 |---|---|---|---|---|
-| 0,5 mm | 5 | 3,8·10⁻⁶ | 1,3·10⁻³ | oui |
-| 1 mm | 5 | 3,4·10⁻⁶ | 5,9·10⁻⁴ | oui |
+| 0,5 mm | 5 | 3,8·10⁻⁶ | 1,30·10⁻³ / 1,30·10⁻³ | oui |
+| 1 mm | 5 | 3,4·10⁻⁶ | 5,9·10⁻⁴ / 5,9·10⁻⁴ | oui |
 | 2 mm | refusé *a contact runs off its face* (`TooLarge`), modèle inchangé | | | |
 
 La cassure aux arcs reste sous l'écart de couture des faces (2,5·10⁻⁶) sur r, le critère de la PR 3
-(2,5·10⁻⁶ / r : 5·10⁻³ à 0,5 mm). À 2 mm, c'est le contact sur le moyeu du congé d'un flanc qui
-sort du moyeu : le morceau fait 6 mm de côté.
+(2,5·10⁻⁶ / r : 5·10⁻³ à 0,5 mm). Elle est la même lue aux pcourbes et par projection : une cassure
+des faces données, non l'effet de la lecture par projection près du point d'un coin (§ 9.8). À
+2 mm, c'est le contact sur le moyeu du congé d'un flanc qui sort du moyeu : le morceau fait 6 mm de
+côté.
+
+**Rejoué après la fusion de la PR 286** (`ders_span`, épinglage, `hermite_c1`) : les mesures de
+cette section ne changent pas, avec FMA comme sans. Morceau de rotor : contacts 3,8·10⁻⁶ et
+3,4·10⁻⁶, arcs 1,30·10⁻³ et 5,9·10⁻⁴ (aux pcourbes de même), refus à 2 mm inchangé, volume ôté
+au bit près ; selle : 3,2·10⁻⁷ et 4,4·10⁻⁷ à 10⁻⁶, 1,5·10⁻⁷ et 1,4·10⁻⁷ à 3·10⁻⁷, 3,9·10⁻⁸ et
+4,6·10⁻⁸ à 10⁻⁷ (cercle, conique ; en travers de l'arc 3,2·10⁻⁷, 1,8·10⁻⁷ et 3,9·10⁻⁸) ; secteur :
+les mêmes refus, mot pour mot.
 
 Le secteur complet du rotor 37 (sonde hors dépôt, 0,1 / 0,2 / 0,5 / 1 / 2 mm) : refusé à tous les
 rayons au coin flanc 1 / bord de fuite (*turns back on itself*, 16 à 18 % d'un arc, l'arête vive
@@ -875,8 +888,10 @@ Le nez rond sur un plan (`round_nosed_blade_on_a_plane`, ρ 0,2 mm, r 0,5 / 1 / 
 10⁻³, 1, 10³) : construit (déjà sur la base, au premier essai), volume ôté contre Pappus à
 1,2·10⁻¹³ près, relu STEP aux échelles 1 et 10³.
 
-Le substitut B-spline (`narrow_bspline_nose`, nez d'ellipse de 0,42 mm, cassures de 9 et 12°) :
-construit aux trois échelles (déjà sur la base), contacts tangents ; voir § 10.5.
+Le substitut B-spline (nez d'ellipse de 0,42 mm, cassures de 9 et 12°, `nosed_plate`) : construit
+au premier essai aux trois échelles (déjà sur la base), contacts tangents. Il ne passe pas par le
+second essai : sa mesure est celle du § 9.8, dans `arcs_round_a_nose_of_b_spline` (§ 10.5,
+§ 10.7).
 
 Rayon variable sur le morceau de rotor : une loi constante (0,5 mm aux deux bouts) passe de *runs
 off* à construite ; les lois réellement variables (0,5 → 0,8, 0,8 → 0,5 mm) restent refusées comme
@@ -891,29 +906,25 @@ La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,00
 
 ### 10.5 Limites relevées, non corrigées ici
 
-- **Les arcs entre le congé du nez et les pièces de coin du substitut** cassent vers l'arête vive,
-  en 1 / (1 − u) : 1,6·10⁻² à 0,5 mm, 1,4·10⁻³ à 1 mm, 5,7·10⁻⁴ à 2 mm, aux trois échelles, et le
-  maillage des pièces de coin y a des triangles repliés (40 à 1,4·10⁵ selon la déflexion). C'est
-  identique sur la base `10d23f3` (mesuré avec ses en-têtes) : la pièce de coin de la PR 3, au bout
-  d'un nez en B-spline. Le test le mesure sans le contrôler. *Un solide valide (`check`) mais hors
-  `angular_tol` aux arcs.*
-
-  **Diagnostic (revue de `feb1ba7`, sonde hors dépôt, sans correctif).** Ce n'est pas un écart de
-  couture : l'écart des faces données du substitut vaut 1,15·10⁻⁶ à l'échelle 1 et 3,2·10⁻⁶ à
-  l'échelle 10³ (il ne suit pas l'échelle), alors que la cassure est la même aux trois échelles. Sur
-  chacun des deux arcs entre le congé du nez et une pièce de coin, la normale du congé du nez reste à
-  4·10⁻⁶ au plus de celle de la boule exacte (le centre du cercle de l'arc, juste à 2·10⁻¹²) ; c'est
-  la normale de la pièce de coin qui s'en écarte, seulement près du bout de l'arc sur l'arête vive
-  (z = r, où le côté de la pièce de coin sur l'arête est un point). La cassure y dépasse
-  `angular_tol` sur les derniers 3,3 %, 1,2 % et 0,7 % de l'arc à 0,5, 1 et 2 mm (environ 20 µm
-  d'arc à chaque rayon, aux trois échelles en proportion de la pièce), et croît plus vite que
-  1 / (1 − u) vers ce bout (6,3·10⁻⁴ à u = 0,995, 1,6·10⁻² à 0,999, 7·10⁻² à 0,9995 à 0,5 mm) ;
-  les valeurs 1,6·10⁻², 1,4·10⁻³, 5,7·10⁻⁴ sont celles du 999ᵉ point sur 1000, non une loi en r.
-  Les arcs entre les pièces de coin et les congés exacts des flancs plans sont tangents jusqu'au
-  bout (la normale n'y devient indéfinie qu'au point même). Cause : la pièce de coin, du côté où
-  elle rejoint un congé approché (une peau B-spline) ; le mécanisme n'est pas identifié (le contrôle
-  de sa peau, resserré près de l'arête à 2⁻ʲ de l'arc, aurait dû voir ces points : à examiner avec
-  la pièce de coin, PR 3).
+- **Les arcs entre le congé du nez et les pièces de coin du substitut** : pas un pli, la lecture
+  par projection près du point du coin (§ 9.8, mécanisme identifié). L'arête de l'arc est l'iso de
+  bout du congé du nez, une B-spline à 1,6·10⁻¹¹ de la boule exacte ; près du côté du coin réduit à
+  un point, le coin ne bouge le long de v que comme r (1 − u)², et un point de l'arête projeté sur
+  lui atterrit à Δv ≈ d / (r (1 − u)²) de sa section de bout : la normale lue là s'écarte comme
+  1 / (1 − u)² (6,3·10⁻⁴ à 0,995 de l'arc, 1,6·10⁻² à 0,999, 7·10⁻² à 0,9995, à 0,5 mm). Aux
+  pcourbes, les faces sont tangentes jusqu'au bout : ≤ 4,1·10⁻⁶ à 0,5 mm, 1,0·10⁻⁶ à 1 mm,
+  1,3·10⁻⁶ à 2 mm, aux échelles 10⁻³, 1 et 10³, avec FMA comme sans. La projection ne passe `angular_tol` qu'à moins de
+  0,047 r, 0,017 r et 0,0099 r du bout (24, 17 et 20 µm), aux trois échelles. Ce n'est pas un
+  écart de couture (celui des faces données vaut 1,15·10⁻⁶ à l'échelle 1, 3,2·10⁻⁶ à 10³, sans
+  suivre la cassure). Les triangles repliés du maillage des pièces de coin viennent de la même
+  lanière : tous sur les pièces de coin, à moins de 0,043 r du point à 0,5 mm (130 685 à 136 864
+  sur 8·10⁵ triangles : le maillage s'y raffine, contre environ 930 à 1 mm) et à moins d'une maille (0,06 r) à 1 et
+  2 mm (40). Antérieur à cette PR, identique sur la base `10d23f3`. Le test
+  `arcs_round_a_nose_of_b_spline` tient le raccord aux pcourbes sous `angular_tol`, la projection
+  au-delà de 0,1 r du bout et les plis du maillage sur les coins à moins de 0,1 r de leur point,
+  aux trois échelles. Décision du § 9.8 : la tangence lue aux pcourbes, pas de correctif ni de
+  refus ici ; la section de bout du coin bâtie sur l'iso du congé, dans une PR à part, ramènerait
+  la portée à environ 3·10⁻³ fois la longueur actuelle.
 - **Le maillage du morceau de rotor** a des triangles repliés contre les faces qui le découpent dans
   le secteur (3 à 13, comme à 0,2 mm) ; son volume n'est pas connu à mieux que 5·10⁻¹¹ (maillage et
   `signed_volume` du morceau donné écartés d'autant), plus que le volume ôté à 0,1 mm : le volume
@@ -925,7 +936,9 @@ La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,00
 - **Rayon variable** : (ii) seul ; une loi réellement variable sur le morceau de rotor reste
   refusée pour d'autres motifs.
 
-### 10.6 Points à valider
+### 10.6 Points à valider, et décisions des 7 et 8 décembre 2026
+
+Les points 1, 2 et 5 restent à valider ; les points 3 et 4 sont tranchés.
 
 1. **La garantie du second essai de la peau** : le contrôle de `skinned` est le même ; un congé
    accepté à l'ordre 2 respecte les tolérances aux points contrôlés, pas entre eux (comme au premier
@@ -934,9 +947,19 @@ La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,00
    pas de rayon, résidu 10⁻¹² (1 + |e| + r)) : pas des tolérances, mais des bornes de recherche. À
    valider comme tels.
 3. **La cassure aux arcs du morceau de rotor** (1,3·10⁻³ à 0,5 mm) : acceptée par le critère de la
-   PR 3 (écart de couture sur r). Le garder ici aussi ?
-4. **Les arcs du substitut (§ 10.5, premier point)** : antérieurs à cette PR, à corriger avec la
-   pièce de coin (branche de la PR 3) ou dans un lot à part ?
+   PR 3 (écart de couture sur r). *Validé (7 et 8 décembre 2026) : gardée.* Ce cas diffère du refus
+   du § 9.5, point 6 (l'aube rectangulaire à 0,1 mm, 2,5·10⁻⁵ aux arcs, corrigée) : là, le modèle
+   donné était exact et la cassure venait du congé, livré hors de la tolérance annoncée. Ici, les
+   faces de l'aube données sont cousues à 2,5·10⁻⁶ près (au-dessus de `tol`) : le congé de chaque
+   face la suit, et deux boules qui roulent sur des faces écartées de g se rejoignent sur l'arc avec
+   un angle de l'ordre de g / r. La cassure est celle du modèle donné, transmise au congé ; elle est
+   la même lue aux pcourbes et par projection (§ 10.4) et tient sous 2,5·10⁻⁶ / r. Le congé ne peut
+   pas faire mieux sans recoudre les faces données.
+4. **Les arcs du substitut (§ 10.5, premier point)** : *tranché par le § 9.8 (7 et 8 décembre
+   2026)* : pas un pli, la lecture par projection près du point du coin ; la tangence est lue aux
+   pcourbes, tenue jusqu'au bout. Rien à corriger dans cette PR ; la section de bout du coin bâtie
+   sur l'iso du congé, si la lecture par projection doit tenir plus près du bout, dans une PR à
+   part.
 5. **Le volume du morceau de rotor** non contrôlé (signe seulement) : suffisant, le cas exact (nez
    rond, Pappus à 10⁻¹³) portant la mesure du volume ?
 
@@ -944,10 +967,14 @@ La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,00
 
 - `tests/tests_brep_fillet_narrow_face.cpp` (nouveau) : `skin_of_a_centre_line_run_unevenly_near_its_end`
   (le flanc : plan et cylindre, stations en 3 (e^(l s) − 1) / (e^l − 1), l 15 et 20, r 10⁻³ et
-  10⁻⁴ ; échoue sans le second essai) ; `leading_edge_of_a_rotor` ; `round_nosed_blade_on_a_plane` ;
-  `narrow_bspline_nose`.
-- `tests_brep_fillet.normal_of_a_small_fillet_checked` : la selle à 10⁻⁶ construite, normale
-  mesurée le long des contacts (2001 points) et en travers de l'arc.
+  10⁻⁴ ; échoue sans le second essai) ; `leading_edge_of_a_rotor` (cassure aux arcs lue par
+  projection et aux pcourbes) ; `round_nosed_blade_on_a_plane`.
+- `tests_brep_fillet_sharp_corner.arcs_round_a_nose_of_b_spline` (PR 3) : le substitut B-spline,
+  dont cette PR avait un double (`narrow_bspline_nose`, même montage que `nosed_plate`, retiré),
+  essayé aussi à l'échelle 10⁻³ ; les plis du maillage comptés et placés (tous sur les coins, à
+  moins de 0,1 r de leur point).
+- `tests_brep_fillet.normal_of_a_small_fillet_checked` : la selle à 10⁻⁶, 3·10⁻⁷ et 10⁻⁷ construite,
+  normale mesurée le long des contacts (2001 points) et en travers de l'arc, et donnée.
 - `tests_brep_fillet_support.leading_edge_continued_below_its_root` : la géométrie construite, le
   congé de l'arête seule refusé *a blend wider than a face at an end of its edge*.
 - `tests_brep_fillet_sharp_corner.leading_edge_of_a_rotor` : le refus essayé à 2 mm (et non plus 0,5).
