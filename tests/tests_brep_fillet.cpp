@@ -460,12 +460,14 @@ TEST(tests_brep_fillet, normal_of_a_small_fillet_checked)
             const auto b = unwrap(fillet_geometry(m, s, e, r, tight));
             ASSERT_LE(b.deviation, tight.approx_tol);
             expect_blend(m, s, b, arc ? std::optional<T>{r} : std::nullopt, tight.approx_tol, tight.angular_tol);
+            T at_contacts = 0, across = 0;
             for (const auto &ct : b.contacts)
                 for (int i = 0; i <= 2000; ++i)
                 {
                     const T t = b.a + (b.b - b.a) * T(i) / 2000.;
                     const auto q = ct.on_blend->value(t), uv = ct.pcurve->value(t);
-                    ASSERT_LE(norm(cross(normal_direction(*b.surface, q[0], q[1]), normal_direction(*ct.support, uv[0], uv[1]))), tight.angular_tol);
+                    at_contacts = std::max(at_contacts, norm(cross(normal_direction(*b.surface, q[0], q[1]), normal_direction(*ct.support, uv[0], uv[1]))));
+                    ASSERT_LE(at_contacts, tight.angular_tol);
                 }
             if (arc)
                 for (int i = 0; i <= 2000; ++i)
@@ -478,9 +480,11 @@ TEST(tests_brep_fillet, normal_of_a_small_fillet_checked)
                         const auto q = q1 + (T(j) / 8.) * (q2 - q1);
                         auto d = b.surface->value(q[0], q[1]) - c;
                         d = d / norm(d);
-                        ASSERT_LE(norm(cross(normal_direction(*b.surface, q[0], q[1]), d)), tight.angular_tol);
+                        across = std::max(across, norm(cross(normal_direction(*b.surface, q[0], q[1]), d)));
+                        ASSERT_LE(across, tight.angular_tol);
                     }
                 }
+            MESSAGE("angular_tol " << angular << ", arc " << arc << ": sine of the normals at the contacts " << at_contacts << ", against the ball across the arc " << across);
             const auto res = unwrap(fillet(m, s, std::vector<EdgeId>{e}, r, tight));
             ASSERT_TRUE(check(m, ShapeId{res}).ok());
         }

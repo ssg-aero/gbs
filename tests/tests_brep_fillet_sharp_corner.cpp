@@ -10,6 +10,8 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <numbers>
 #include <set>
 #include <string>
@@ -1038,6 +1040,61 @@ TEST(tests_brep_fillet_sharp_corner, a_mitre_where_the_edge_has_their_convexity)
     CHECK_EQ(count(), before);
 }
 
+namespace
+{
+    /**
+     * The triangles of the mesh of s folded back on a neighbour (their normals opposite across a
+     * side) where one of the two is on a face made (no name): their number, how many touch a face
+     * of `corners`, and the largest distance from the middle of their common side to the nearest
+     * of `points`.
+     */
+    struct Folds
+    {
+        std::size_t count = 0, on_corners = 0;
+        T farthest = 0;
+    };
+
+    Folds folds_of_the_mesh(const Model<T> &m, SolidId s, const std::vector<FaceId> &corners, const std::vector<point<T, 3>> &points)
+    {
+        const auto msh = mesh(m, ShapeId{s});
+        REQUIRE(msh.has_value());
+        std::vector<FaceId> face(msh->triangles.size());
+        for (const auto &fr : msh->faces)
+            for (std::uint32_t i = 0; i < fr.count; ++i)
+                face[fr.first + i] = fr.face;
+        std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<point<T, 3>, std::size_t>> across;
+        Folds f;
+        for (std::size_t t = 0; t < msh->triangles.size(); ++t)
+        {
+            const auto &tr = msh->triangles[t];
+            const auto a = msh->vertices[tr[0]], b = msh->vertices[tr[1]], c = msh->vertices[tr[2]];
+            const auto n = cross(b - a, c - a);
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto key = std::minmax(std::uint32_t(tr[i]), std::uint32_t(tr[(i + 1) % 3]));
+                const auto it = across.find(key);
+                if (it == across.end())
+                {
+                    across[key] = {n, t};
+                    continue;
+                }
+                const auto &[o, t2] = it->second;
+                if (!(m.name(ShapeId{face[t]}).empty() || m.name(ShapeId{face[t2]}).empty()) || !(n * o < -0.5 * norm(n) * norm(o)))
+                    continue;
+                ++f.count;
+                if (std::ranges::contains(corners, face[t]) || std::ranges::contains(corners, face[t2]))
+                    ++f.on_corners;
+                const auto mid = (msh->vertices[key.first] + msh->vertices[key.second]) / 2.;
+                T d = std::numeric_limits<T>::max();
+                for (const auto &q : points)
+                    d = std::min(d, norm(mid - q));
+                f.farthest = std::max(f.farthest, d);
+            }
+        }
+        return f;
+    }
+}
+
 TEST(tests_brep_fillet_sharp_corner, arcs_round_a_nose_of_b_spline)
 {
     // a blade whose nose is a B-spline between flat sides, at sharp edges normal to the hub: the
@@ -1048,8 +1105,11 @@ TEST(tests_brep_fillet_sharp_corner, arcs_round_a_nose_of_b_spline)
     // projected on it, lands off its end section by that gap over (1 - u)^2 r, and the normal
     // there turns with v (by 1.6e-2 at 0.999 of the arc of 0.5 mm). The faces are tangent along
     // the arc where their pcurves put it, to the end; the normal where the arc projects, out to
-    // a few 1e-2 of r from that end (design note, section 9.8)
-    for (const T k : {1., 1e3})
+    // a few 1e-2 of r from that end (design note, section 9.8). The mesh of the corners folds in
+    // that same strip, within a triangle of that point (design note, section 10.5): its folds are
+    // counted and placed, all on the corners and within 0.1 r of the point. Read back from STEP at
+    // the scale 1 only (at 1e-3, a limit of the reader)
+    for (const T k : {1e-3, 1., 1e3})
         for (const T r : {0.0005, 0.001, 0.002})
         {
             INFO("k = " << k << ", r = " << r);
@@ -1111,5 +1171,21 @@ TEST(tests_brep_fillet_sharp_corner, arcs_round_a_nose_of_b_spline)
                            << reach / (r * k) << " r of their end on the sharp edge");
             CHECK_LE(at_pcurves, tangency);
             CHECK_LE(reach, 0.1 * r * k);
+            // (the corners and the points of their sides on the sharp edges)
+            std::vector<FaceId> corners;
+            std::vector<point<T, 3>> points;
+            for (auto g : explore<FaceId>(m, ShapeId{*res}))
+                for (auto x : explore<EdgeId>(m, ShapeId{g}))
+                    if (m.edge(x).degenerate)
+                    {
+                        corners.push_back(g);
+                        points.push_back(m.vertex(m.edge(x).v1).pnt);
+                    }
+            REQUIRE_EQ(points.size(), 2u);
+            const auto folds = folds_of_the_mesh(m, *res, corners, points);
+            MESSAGE("k = " << k << ", r = " << r << ": " << folds.count << " folded triangles, " << folds.on_corners << " on the corners, within "
+                           << folds.farthest / (r * k) << " r of their points");
+            CHECK_EQ(folds.on_corners, folds.count);
+            CHECK_LE(folds.farthest, 0.1 * r * k);
         }
 }
