@@ -434,8 +434,11 @@ TEST(tests_brep_fillet, normal_of_a_small_fillet_checked)
     // the saddle of crossed_cylinders at r = 0.005: an arc of 7.8e-3, shorter than 1e3 approx_tol,
     // had its normal unchecked and was given whatever angular_tol. It is checked on arcs longer
     // than 10 approx_tol: within an angular_tol of 1e-6, which the circular and conic sections
-    // do not reach in 2048 spans, refused for its normal (Approximation, the message naming
-    // angular_tol); the G2 section, its curvature continuous across the contacts, reaches it
+    // did not reach in 2048 spans with the derivatives of the first order at the ends (refused for
+    // its normal), they are built at the second try, those of the second order there, down to an
+    // angular_tol of 1e-7: the normal measured along the contacts and, for the arc, across it
+    // (radial from the centre line), within angular_tol. The G2 section, its curvature continuous
+    // across the contacts, reaches 1e-6 at once
     Model<T> m;
     const auto s = fused(m, cylinder_along(m, 1., 4., {-2., 0., 0.}, Y, Z, X), cylinder(m, 0.4, 1.5, {0., 0., 0.}));
     const auto e = edge_near(m, s, {0.4 * std::cos(1.), 0.4 * std::sin(1.), std::sqrt(1. - 0.16 * std::sin(1.) * std::sin(1.))});
@@ -448,17 +451,44 @@ TEST(tests_brep_fillet, normal_of_a_small_fillet_checked)
         expect_blend(m, s, b, r, o.approx_tol, o.angular_tol);
     }
     FilletOptions<T> tight;
+    for (const T angular : {1e-6, 3e-7, 1e-7})
+        for (const bool arc : {true, false})
+        {
+            tight.angular_tol = angular;
+            INFO("angular_tol " << angular << ", arc " << arc);
+            tight.section = arc ? BlendSection<T>{} : BlendSection<T>::conic(0.3);
+            const auto b = unwrap(fillet_geometry(m, s, e, r, tight));
+            ASSERT_LE(b.deviation, tight.approx_tol);
+            expect_blend(m, s, b, arc ? std::optional<T>{r} : std::nullopt, tight.approx_tol, tight.angular_tol);
+            T at_contacts = 0, across = 0;
+            for (const auto &ct : b.contacts)
+                for (int i = 0; i <= 2000; ++i)
+                {
+                    const T t = b.a + (b.b - b.a) * T(i) / 2000.;
+                    const auto q = ct.on_blend->value(t), uv = ct.pcurve->value(t);
+                    at_contacts = std::max(at_contacts, norm(cross(normal_direction(*b.surface, q[0], q[1]), normal_direction(*ct.support, uv[0], uv[1]))));
+                    ASSERT_LE(at_contacts, tight.angular_tol);
+                }
+            if (arc)
+                for (int i = 0; i <= 2000; ++i)
+                {
+                    const T t = b.a + (b.b - b.a) * T(i) / 2000.;
+                    const auto c = b.spine->value(t);
+                    const auto q1 = b.contacts[0].on_blend->value(t), q2 = b.contacts[1].on_blend->value(t);
+                    for (int j = 0; j <= 8; ++j)
+                    {
+                        const auto q = q1 + (T(j) / 8.) * (q2 - q1);
+                        auto d = b.surface->value(q[0], q[1]) - c;
+                        d = d / norm(d);
+                        across = std::max(across, norm(cross(normal_direction(*b.surface, q[0], q[1]), d)));
+                        ASSERT_LE(across, tight.angular_tol);
+                    }
+                }
+            MESSAGE("angular_tol " << angular << ", arc " << arc << ": sine of the normals at the contacts " << at_contacts << ", against the ball across the arc " << across);
+            const auto res = unwrap(fillet(m, s, std::vector<EdgeId>{e}, r, tight));
+            ASSERT_TRUE(check(m, ShapeId{res}).ok());
+        }
     tight.angular_tol = 1e-6;
-    for (const auto &section : {BlendSection<T>{}, BlendSection<T>::conic(0.3)})
-    {
-        tight.section = section;
-        const auto refused = fillet_geometry(m, s, e, r, tight);
-        ASSERT_FALSE(refused.has_value());
-        INFO(refused.error().message);
-        ASSERT_EQ(refused.error().reason, RefusalReason::Approximation);
-        ASSERT_NE(refused.error().message.find("angular_tol"), std::string::npos);
-        ASSERT_FALSE(fillet(m, s, std::vector<EdgeId>{e}, r, tight).has_value());
-    }
     tight.section = BlendSection<T>::g2();
     const auto b = unwrap(fillet_geometry(m, s, e, r, tight));
     ASSERT_LE(b.deviation, tight.approx_tol);

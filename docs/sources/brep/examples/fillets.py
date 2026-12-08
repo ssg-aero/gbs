@@ -422,10 +422,14 @@ def verify():
     assert type(x.surface).__name__ == "BSSurfaceRational3d" and not x.exact and x.closed and x.deviation < 1e-5
     assert all(ct.deviation < 1e-5 for ct in x.contacts)
     assert x.deviation < 1e-7 and 1e-6 < r["y"].deviation < 1e-4
-    # a tangency tighter than the normals of the stations can be: refused, the message names angular_tol
-    msg = refused(brep.BuildErrc.non_generic_configuration, brep.fillet_geometry, m, r["tee"], r["saddle"], 0.15,
-                  brep.FilletOptions(angular_tol=1e-6))
-    assert "angular_tol" in msg
+    # a tangency of 1e-6: the normal of the fillet measured against those of the faces along both contacts
+    t6 = brep.fillet_geometry(m, r["tee"], r["saddle"], 0.15, brep.FilletOptions(angular_tol=1e-6))
+    for ct in t6.contacts:
+        for i in range(201):
+            t = t6.a + (t6.b - t6.a) * i / 200
+            q, uv = ct.on_blend.value(t), ct.pcurve.value(t)
+            nb, nf = gbs.normal_direction(t6.surface, q[0], q[1]), gbs.normal_direction(ct.support, uv[0], uv[1])
+            assert math.hypot(nb[1] * nf[2] - nb[2] * nf[1], nb[2] * nf[0] - nb[0] * nf[2], nb[0] * nf[1] - nb[1] * nf[0]) < 1e-6
     assert (r["ch"].a, r["ch"].b) == (r["ch"].t1, r["ch"].t2)
 
     # radius laws

@@ -450,10 +450,16 @@ namespace gbs::brep
 
         /**
          * The surface of the side continued by `reach` past the face (`extended_surface`), on the
-         * band of its parameters within `reach` of the edge.
+         * band of its parameters within `reach` of the edge: `reach` over the slowest speed along
+         * the pcurve on each side of the band. `reached` (the second try of a fillet whose contact
+         * ran off its face): past each side of the band, as far as `reach` measured on the surface
+         * continued, or short of where its normal turns by more than a right angle from that of
+         * the face at the band (a narrow face much curved, its polynomial continuation winding
+         * round: the nose of a blade), the farthest of 5 lines across the band; `reach / speed`
+         * where no normal is measured.
          */
         template <std::floating_point T>
-        auto support(const Model<T> &m, const Side<T> &sd, const Edge<T> &ed, T reach, T tol) -> Support<T>
+        auto support(const Model<T> &m, const Side<T> &sd, const Edge<T> &ed, T reach, T tol, bool reached = false) -> Support<T>
         {
             const auto fbox = classify_detail::face_uv_box(m, sd.face);
             const auto ex = thick_detail::extended_surface(sd.surface, fbox, reach, tol);
@@ -479,12 +485,54 @@ namespace gbs::brep
                     speed[1] = std::min(speed[1], b);
             }
             std::array<T, 4> box = ex.box;
+            auto normal = [&](T u, T v) -> point<T, 3> {
+                const auto n = cross(ex.surface->value(u, v, 1, 0), ex.surface->value(u, v, 0, 1));
+                const T l = norm(n);
+                return l > T(0) ? n / l : n;
+            };
+            // (from the side e of the band along the direction k: the parameter step measured)
+            auto marched = [&](int k, int e, T wide) {
+                const T dir = e == 0 ? T(-1) : T(1);
+                const T from = band[2 * k + e], limit = ex.box[2 * k + e];
+                T w{};
+                bool measured = false;
+                for (int i = 0; i <= 4; ++i)
+                {
+                    const T o = band[2 * (1 - k)] + (band[2 * (1 - k) + 1] - band[2 * (1 - k)]) * T(i) / T(4);
+                    auto at = [&](T x) { return k == 0 ? std::array<T, 2>{x, o} : std::array<T, 2>{o, x}; };
+                    const auto a0 = at(from);
+                    const auto n0 = normal(a0[0], a0[1]);
+                    if (!(norm(n0) > T(0)))
+                        continue;
+                    measured = true;
+                    // (steps of a 64th of reach, each from the speed where it starts; up to 4096)
+                    T x = from, len{};
+                    auto p = ex.surface->value(a0[0], a0[1]);
+                    for (int j = 0; j < 4096 && len < reach && dir * (limit - x) > T(0); ++j)
+                    {
+                        const auto ax = at(x);
+                        const T sp = norm(ex.surface->value(ax[0], ax[1], k == 0 ? 1 : 0, k == 0 ? 0 : 1));
+                        T dx = sp > T(0) ? reach / T(64) / sp : wide / T(64);
+                        dx = std::min(dx, dir * (limit - x));
+                        const T y = x + dir * dx;
+                        const auto ay = at(y);
+                        if (const auto n = normal(ay[0], ay[1]); norm(n) > T(0) && n * n0 < T(0))
+                            break;
+                        const auto q = ex.surface->value(ay[0], ay[1]);
+                        len += norm(q - p);
+                        p = q, x = y;
+                    }
+                    w = std::max(w, dir * (x - from));
+                }
+                return measured ? w : wide;
+            };
             for (int k = 0; k < 2; ++k)
                 if (std::isfinite(speed[std::size_t(k)]))
                 {
                     const T w = reach / speed[std::size_t(k)];
-                    box[2 * k] = std::max(box[2 * k], band[2 * k] - w);
-                    box[2 * k + 1] = std::min(box[2 * k + 1], band[2 * k + 1] + w);
+                    const T w0 = reached ? marched(k, 0, w) : w, w1 = reached ? marched(k, 1, w) : w;
+                    box[2 * k] = std::max(box[2 * k], band[2 * k] - w0);
+                    box[2 * k + 1] = std::min(box[2 * k + 1], band[2 * k + 1] + w1);
                 }
             if (!(box[1] > box[0]) || !(box[3] > box[2]))
                 box = ex.box;
@@ -1361,12 +1409,18 @@ namespace gbs::brep
          * the derivatives at a and b one-sided of the second order (not of the first), for a
          * step large against the rounding of the stations (a narrow corner, `fillet_corner.h`). `step`: that of the central differences,
          * relative to b - a (a corner of a few degrees and less moves its stations by little more
-         * than the rounding of their coordinates over 1e-6 of its span).
+         * than the rounding of their coordinates over 1e-6 of its span). A skin out of the
+         * tolerances at the cap of spans is made again once (`second`) with the derivatives at
+         * and within the step of a and b one-sided of the second order, inward: those of the
+         * first order there err by the step times the second derivative of the stations,
+         * whatever the spans next to the end (a centre line run unevenly near its end); the
+         * second order, from stations 2 steps apart, carries their rounding three times over,
+         * hence not the first try.
          */
         template <std::floating_point T, typename F>
         auto skinned(F &&ball, const std::array<const Surface<T, 3> *, 2> &supports, T a, T b, T approx_tol, T angular_tol,
                      const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}, std::array<bool, 2> still = {}, T step = T(1e-6),
-                     bool ends2 = false) -> Skinned<T>
+                     bool ends2 = false, bool second = false) -> Skinned<T>
         {
             // a G2 section: the station of the ball turned into that of the section (its own
             // contacts), each kept (the nodes, the checks and the creases ask for some again)
@@ -1491,8 +1545,9 @@ namespace gbs::brep
                         duv[k] = d / (s1 - s0);
                     }
                 };
-                // (a G2 section at an end or a crease: one-sided of the second order, from s and the
-                // stations hs and 2 hs away on the side dir)
+                // (a G2 section at an end, a crease, or at the second try a node within hs of an end:
+                // one-sided of the second order, from s and the stations hs and 2 hs away on the side
+                // dir, inward at an end, backward before a crease)
                 auto one_sided = [&](T dir, std::vector<point<T, 4>> &dh, point<T, 3> &dc, std::array<point<T, 2>, 2> &duv) {
                     const T t1 = s + dir * hs, t2 = s + T(2) * dir * hs;
                     const auto st1 = station(t1), st2 = station(t2);
@@ -1517,9 +1572,9 @@ namespace gbs::brep
                 };
                 const T s0 = std::max(a, s - hs), s1 = std::min(b, s + hs);
                 std::vector<point<T, 4>> dh;
-                if (x.crease || ((sec.g2 || ends2) && (s == a || s == b)))
+                if (x.crease || ((sec.g2 || ends2) && (s == a || s == b)) || (second && (s - hs < a || s + hs > b)))
                 {
-                    one_sided(s == a ? T(1) : T(-1), dh, x.dc, x.duv);
+                    one_sided(!x.crease && s - a < b - s ? T(1) : T(-1), dh, x.dc, x.duv);
                     if (x.crease)
                         one_sided(T(1), x.hr, x.dcr, x.duvr);
                 }
@@ -1741,10 +1796,24 @@ namespace gbs::brep
                 v = std::move(v2), N = std::move(N2);
             }
             // the tolerance actually missed (relative to it, the worse one if both)
-            throw BuildFailure(BuildError{BuildErrc::NonGeneric,
-                                          worst_ang > worst_d ? "fillet_geometry: the normal of the surface cannot be approximated within angular_tol"
-                                                              : "fillet_geometry: the surface cannot be approximated within approx_tol",
-                                          {}, RefusalReason::Approximation});
+            const BuildFailure missed(BuildError{BuildErrc::NonGeneric,
+                                                 worst_ang > worst_d ? "fillet_geometry: the normal of the surface cannot be approximated within angular_tol"
+                                                                     : "fillet_geometry: the surface cannot be approximated within approx_tol",
+                                                 {}, RefusalReason::Approximation});
+            if (second)
+                throw missed;
+            // (made again with the ends of the second order; refused as at the first try, where it is refused
+            // again for the tolerances; any other refusal or exception of the second try goes on as it is)
+            try
+            {
+                return skinned(ball, supports, a, b, approx_tol, angular_tol, breaks, sec, still, step, ends2, true);
+            }
+            catch (const BuildFailure &e)
+            {
+                if (e.error().reason != RefusalReason::Approximation)
+                    throw;
+            }
+            throw missed;
         }
 
         /**
@@ -1909,8 +1978,59 @@ namespace gbs::brep
             }
         }
 
+        /// Is x the refusal of a contact running off its face (`check_on_face`)?
+        inline auto ran_off(const BuildFailure &x) -> bool
+        {
+            return x.error().reason == RefusalReason::TooLarge && x.error().message.find("a contact runs off its face") != std::string::npos;
+        }
+
+        /**
+         * f(false), and f(true) where it is refused for a contact running off its face: refused
+         * again, the refusal of f(false) as it was; a stop asked of the second try is the stop,
+         * and any other exception of it (an internal error, out of memory) goes on as it is.
+         */
+        template <typename F>
+        auto reached_again(F &&f) -> decltype(f(false))
+        {
+            try
+            {
+                return f(false);
+            }
+            catch (const BuildFailure &x)
+            {
+                if (!ran_off(x))
+                    throw;
+                try
+                {
+                    return f(true);
+                }
+                catch (const BuildFailure &y)
+                {
+                    if (y.error().code == BuildErrc::Cancelled)
+                        throw;
+                }
+                throw;
+            }
+        }
+
+        template <std::floating_point T>
+        auto fillet_once(const Model<T> &m, SolidId sid, EdgeId eid, T r, const FilletOptions<T> &o, const SectionOf<T> &sec, bool reached) -> EdgeBlend<T>;
+
+        /**
+         * The fillet of constant radius r along the edge. Its contact running off its face, it is
+         * made again once with `reached`: the supports as far as `reach` measured on them
+         * (`support`), and the branch of the centre line and its ends chosen nearest the centres
+         * of the balls at the middle and the ends of the edge, solved in the planes normal to it,
+         * rather than nearest the edge (`centre_at`).
+         */
         template <std::floating_point T>
         auto fillet(const Model<T> &m, SolidId sid, EdgeId eid, T r, const FilletOptions<T> &o, const SectionOf<T> &sec = {}) -> EdgeBlend<T>
+        {
+            return reached_again([&](bool again) { return fillet_once(m, sid, eid, r, o, sec, again); });
+        }
+
+        template <std::floating_point T>
+        auto fillet_once(const Model<T> &m, SolidId sid, EdgeId eid, T r, const FilletOptions<T> &o, const SectionOf<T> &sec, bool reached) -> EdgeBlend<T>
         {
             const std::string op = "fillet_geometry";
             check_options(o, op, eid);
@@ -1932,7 +2052,7 @@ namespace gbs::brep
             for (std::size_t k = 0; k < 2; ++k)
             {
                 const auto &sd = st.sides[k];
-                sup[k] = support(m, sd, ed, reach, tol);
+                sup[k] = support(m, sd, ed, reach, tol, reached);
                 // a face closing across a seam that cannot be evaluated past it: seen past its seam
                 if (!dynamic_cast<const ElementarySurface<T> *>(sup[k].surface.get()))
                     if (const auto per = unrepeated(*sup[k].surface, periods_of(*sup[k].surface, tol), tol); per[0] > T(0) || per[1] > T(0))
@@ -1952,9 +2072,48 @@ namespace gbs::brep
             const auto res = intersect(*off[0].surface, obox[0], *off[1].surface, obox[1], io);
 
             // ---- the branch of the centre line nearest the edge
+            // (`reached`: the centre of the ball at u of the edge, in the plane normal to it: the two
+            // offsets meet there, solved from the edge, the ball of radius 0, its radius grown in 8
+            // steps, as the stations of a variable radius; the point of the edge where no ball is
+            // found. Its projection on the centre line is well posed where that of the edge is not:
+            // past a face narrower than the ball and convex toward it (the nose of a blade), the edge
+            // is near the centre of curvature of the centre line)
+            const T scale = T(1) + norm(ed.curve->value(ed.u1)) + r;
+            auto centre_at = [&](T u) -> point<T, 3> {
+                const auto e = ed.curve->value(u);
+                const auto de = ed.curve->value(u, 1);
+                if (!reached || !(norm(de) > T(0)))
+                    return e;
+                const auto te = de / norm(de);
+                const auto w1 = st.sides[0].pcurve->value(u), w2 = st.sides[1].pcurve->value(u);
+                thick_detail::Vec<T> x(4);
+                x << w1[0], w1[1], w2[0], w2[1];
+                for (int k = 1; k <= 8; ++k)
+                {
+                    const T f = T(k) / T(8);
+                    const OffsetSurface<T> o1{sup[0].surface, f * dist[0]}, o2{sup[1].surface, f * dist[1]};
+                    const T res = thick_detail::gauss_newton<T>(x, [&](const thick_detail::Vec<T> &y, thick_detail::Vec<T> &g, thick_detail::Mat<T> &J) {
+                        std::array<point<T, 3>, 4> D1, D2;
+                        o1.derivatives(y[0], y[1], 1, 1, D1.data());
+                        o2.derivatives(y[2], y[3], 1, 1, D2.data());
+                        // (derivatives: [0] value, [1] d/dv, [2] d/du)
+                        const auto d = D1[0] - D2[0];
+                        g.resize(4);
+                        J.resize(4, 4);
+                        g << d[0], d[1], d[2], (D1[0] - e) * te;
+                        for (int i = 0; i < 3; ++i)
+                            J.row(i) << D1[2][i], D1[1][i], -D2[2][i], -D2[1][i];
+                        J.row(3) << D1[2] * te, D1[1] * te, T(0), T(0);
+                    });
+                    // (another root: a ball touching the faces far from the edge)
+                    if (!(res <= T(1e-12) * scale) || !x.allFinite() || !(norm(o1.value(x[0], x[1]) - e) <= reach))
+                        return e;
+                }
+                return OffsetSurface<T>{sup[0].surface, dist[0]}.value(x[0], x[1]);
+            };
             const T um = (ed.u1 + ed.u2) / T(2);
-            const auto pm = ed.curve->value(um);
-            const auto q1 = m.vertex(ed.v1).pnt, q2 = m.vertex(ed.v2).pnt;
+            const auto pm = centre_at(um);
+            const auto q1 = reached ? centre_at(ed.u1) : m.vertex(ed.v1).pnt, q2 = reached ? centre_at(ed.u2) : m.vertex(ed.v2).pnt;
             const IntersectionCurve<T> *best = nullptr;
             T best_gap = std::numeric_limits<T>::infinity();
             for (const auto &c : res.curves)
@@ -2589,6 +2748,10 @@ namespace gbs::brep
             return {on, gap};
         }
 
+        template <std::floating_point T>
+        auto fillet_law_once(const Model<T> &m, SolidId sid, EdgeId eid, const EdgeRadius<T> &R, const FilletOptions<T> &o, T rmax_floor,
+                             const SectionOf<T> &sec, bool reached) -> EdgeBlend<T>;
+
         /**
          * The fillet of a radius varying along the edge (stage 5, § 3): at the parameter t of the
          * edge, the ball of radius r(t) in the plane normal to the edge at e(t), touching both
@@ -2604,11 +2767,19 @@ namespace gbs::brep
          * the crease with the next blend). The supports reach, and the offsets are checked
          * against folding, for the largest radius of the blend: its ends and the pieces continued
          * past a peak included (the fillet done again at their radius where it is larger,
-         * `rmax_floor`).
+         * `rmax_floor`). Its contact running off its face, it is made again once with the supports
+         * `reached` (`support`), as `fillet`.
          */
         template <std::floating_point T>
         auto fillet_law(const Model<T> &m, SolidId sid, EdgeId eid, const EdgeRadius<T> &R, const FilletOptions<T> &o, T rmax_floor = T(0),
                         const SectionOf<T> &sec = {}) -> EdgeBlend<T>
+        {
+            return reached_again([&](bool again) { return fillet_law_once(m, sid, eid, R, o, rmax_floor, sec, again); });
+        }
+
+        template <std::floating_point T>
+        auto fillet_law_once(const Model<T> &m, SolidId sid, EdgeId eid, const EdgeRadius<T> &R, const FilletOptions<T> &o, T rmax_floor,
+                             const SectionOf<T> &sec, bool reached) -> EdgeBlend<T>
         {
             const std::string op = "fillet_geometry";
             check_options(o, op, eid);
@@ -2641,7 +2812,7 @@ namespace gbs::brep
                 for (std::size_t k = 0; k < 2; ++k)
                 {
                     const auto &sd = st.sides[k];
-                    sup[k] = support(m, sd, ed, reach, tol);
+                    sup[k] = support(m, sd, ed, reach, tol, reached);
                     if (!dynamic_cast<const ElementarySurface<T> *>(sup[k].surface.get()))
                         if (const auto per = unrepeated(*sup[k].surface, periods_of(*sup[k].surface, tol), tol); per[0] > T(0) || per[1] > T(0))
                             sup[k].surface = std::make_shared<SeamlessSurface<T>>(sup[k].surface, per);
@@ -3054,7 +3225,7 @@ namespace gbs::brep
                         rx = std::max(rx, laws[i](hi_x[i]));
                 }
                 if (rx > rmax * (T(1) + T(1e-9)))
-                    return fillet_law(m, sid, eid, R, o, T(1.05) * rx, sec);
+                    return fillet_law_once(m, sid, eid, R, o, T(1.05) * rx, sec, reached);
             }
             std::vector<Skinned<T>> sks;
             for (std::size_t i = 0; i < np; ++i)

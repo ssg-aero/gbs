@@ -69,8 +69,11 @@ TEST(tests_brep_fillet_support, leading_edge_continued_below_its_root)
     // and 0.09 mm in radius, lies on a surface that goes on below the hub; continued there, its
     // offset at 1 or 2 mm folds. That fold, off the face, refused the fillet of the root edge as a
     // radius beyond a radius of curvature, its limit NaN (the face is convex toward the ball). The
-    // continuation is cut back where it folds: the refusal now is that of a ball wider than the
-    // face of the leading edge, its contact running off it (stage of the corner pieces, PR 3)
+    // continuation is cut back where it folds: the refusal was then that of a ball wider than the
+    // face of the leading edge, its contact running off it. At the second try of the fillet
+    // (brep_fillet_blade_root.md, section 10), the supports reach as far as measured on them and
+    // the centre line is chosen nearest the balls: the geometry is built, its contacts on the
+    // faces
     Model<T> m = unwrap(io::read_brep_file<T>(std::string(GBS_TESTS_IN_DIR) + "/blade_root_leading_edge.json"));
     const auto s = m.template ids<SolidId>().front();
     REQUIRE(check(m, ShapeId{s}).ok());
@@ -90,14 +93,18 @@ TEST(tests_brep_fillet_support, leading_edge_continued_below_its_root)
     {
         INFO("r " << r);
         const auto g = fillet_geometry(m, s, root, r);
-        REQUIRE_FALSE(g.has_value());
-        INFO(g.error().message);
-        CHECK_NE(g.error().reason, RefusalReason::Curvature);
-        CHECK_EQ(g.error().reason, RefusalReason::TooLarge);
-        CHECK_NE(g.error().message.find("a contact runs off its face"), std::string::npos);
+        INFO((g ? std::string("built") : g.error().message));
+        REQUIRE(g.has_value());
+        FilletOptions<T> o;
+        CHECK_LE(g->deviation, o.approx_tol);
+        for (const auto &ct : g->contacts)
+            CHECK_LE(ct.deviation, o.approx_tol);
+        // (that edge alone: its blend is wider than the sides at its ends, refused so; the three
+        // edges of the root are built at 1 mm, tests_brep_fillet_narrow_face)
         const auto f = fillet(m, s, std::vector<EdgeId>{root}, r);
         REQUIRE_FALSE(f.has_value());
         CHECK_NE(f.error().reason, RefusalReason::Curvature);
+        CHECK_NE(f.error().message.find("a blend wider than a face at an end of its edge"), std::string::npos);
     }
 }
 
