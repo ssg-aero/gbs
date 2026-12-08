@@ -611,21 +611,49 @@ GBS_MODULE_EXPORT namespace gbs
             Scratch<T, (bspline_stack_max_degree + 1) * (bspline_stack_max_degree + 1)> dersV((dv + 1) * (q + 1));
             ders_basis_funs<Scratch>(i, p, du, u, ku, dersU.data());
             ders_basis_funs<Scratch>(j, q, dv, v, kv, dersV.data());
+            // (a derivative along v from the poles less the first pole of their column in the
+            // span, one along u only from the poles less the first of their row: the derivatives
+            // of the basis functions sum to zero, and the differences of poles close to one
+            // another are exact, where the poles themselves carry the rounding of their
+            // coordinates, which the derivatives of the basis functions, of the order of the
+            // degree over the knot interval, would amplify; next to a side of a surface that does
+            // not move, its poles equal, that rounding is all the derivative across it)
             for (size_t ku_ = 0; ku_ <= du; ++ku_)
                 for (size_t kv_ = 0; kv_ <= dv; ++kv_)
                 {
                     auto &dst = SKL[ku_ * (nv + 1) + kv_];
+                    const size_t first = n_polesU * j_min;
                     for (size_t rj = 0; rj <= q; ++rj)
                     {
                         const T nvw = dersV[kv_ * (q + 1) + rj];
                         const size_t row = n_polesU * (j_min + rj);
-                        for (size_t ri = 0; ri <= p; ++ri)
+                        if (kv_ > 0)
+                            for (size_t ri = 0; ri <= p; ++ri)
+                            {
+                                const T w = dersU[ku_ * (p + 1) + ri] * nvw;
+                                const auto &pole = poles[i_min + ri + row], &ref = poles[i_min + ri + first];
+                                for (size_t c = 0; c < dim; ++c)
+                                    dst[c] += w * (pole[c] - ref[c]);
+                            }
+                        else if (ku_ > 0)
                         {
-                            const T w = dersU[ku_ * (p + 1) + ri] * nvw;
-                            const auto &pole = poles[i_min + ri + row];
-                            for (size_t c = 0; c < dim; ++c)
-                                dst[c] += w * pole[c];
+                            const auto &ref = poles[i_min + row];
+                            for (size_t ri = 0; ri <= p; ++ri)
+                            {
+                                const T w = dersU[ku_ * (p + 1) + ri] * nvw;
+                                const auto &pole = poles[i_min + ri + row];
+                                for (size_t c = 0; c < dim; ++c)
+                                    dst[c] += w * (pole[c] - ref[c]);
+                            }
                         }
+                        else
+                            for (size_t ri = 0; ri <= p; ++ri)
+                            {
+                                const T w = dersU[ku_ * (p + 1) + ri] * nvw;
+                                const auto &pole = poles[i_min + ri + row];
+                                for (size_t c = 0; c < dim; ++c)
+                                    dst[c] += w * pole[c];
+                            }
                     }
                 }
         }

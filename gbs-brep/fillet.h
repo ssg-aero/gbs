@@ -1021,6 +1021,11 @@ namespace gbs::brep
             /// a point the arc between the contacts passes by (the contact of the ball with the
             /// middle face of a full round fillet): the arc is `arc_through`, a half turn and more
             std::optional<point<T, 3>> via;
+            /// the unit tangent of the curve p2 moves along as the station moves (a sharp edge the
+            /// ball rolls round, `fillet_corner.h`): the derivative of the station taken along it
+            /// only (the rounding of p2 across it, over the step of the differences, would turn
+            /// the normal next to p2 where the arc meets that curve at a small angle)
+            std::optional<point<T, 3>> along2;
             auto centre() const -> point<T, 3> { return m ? *m : c; }
         };
 
@@ -1290,6 +1295,38 @@ namespace gbs::brep
         auto joined(const std::vector<BSCurve<T, d>> &cs) -> BSCurve<T, d>;
 
         /**
+         * The cubic Hermite through the values and first derivatives of `row` at the parameters
+         * `v` (C1, double knots inside), its poles written down span by span (P_i + h_i / 3 D_i,
+         * P_(i+1) - h_i / 3 D_(i+1)), not solved for: values equal with derivatives zero give poles
+         * equal to the bit, where a linear system leaves them apart by the rounding of the
+         * coordinates (a side of a skin that does not move, `skinned`: that rounding over a
+         * short span turned its normal next to that side).
+         * @throw std::invalid_argument as `interpolate`: fewer than two values, parameters not
+         * strictly increasing or not as many as the values
+         */
+        template <std::floating_point T, std::size_t dim>
+        auto hermite_c1(const std::vector<constrType<T, dim, 2>> &row, const std::vector<T> &v) -> BSCurve<T, dim>
+        {
+            if (row.size() < 2)
+                throw std::invalid_argument("hermite_c1: at least two points");
+            check_parameters(row.size(), v);
+            const std::size_t n = v.size() - 1;
+            std::vector<T> k{v.front(), v.front(), v.front(), v.front()};
+            for (std::size_t i = 1; i < n; ++i)
+                k.push_back(v[i]), k.push_back(v[i]);
+            k.insert(k.end(), {v.back(), v.back(), v.back(), v.back()});
+            points_vector<T, dim> poles{row[0][0]};
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const T h = (v[i + 1] - v[i]) / T(3);
+                poles.push_back(row[i][0] + h * row[i][1]);
+                poles.push_back(row[i + 1][0] - h * row[i + 1][1]);
+            }
+            poles.push_back(row[n][0]);
+            return BSCurve<T, dim>(poles, k, std::size_t{3});
+        }
+
+        /**
          * The rational B-spline of the arcs of circle around the centres between the contacts of
          * the stations of `station` on [a, b] (u across, from p1 at 0 to p2 at 1; v along): the
          * homogeneous poles of the arcs at the stations and their derivatives along the centre
@@ -1311,10 +1348,25 @@ namespace gbs::brep
          * computed) creases where its contacts cross a knot of their face below C3 or the seam of
          * a face closing without being periodic (its curvature kinks there): stations there,
          * found on its own contacts, where the skin is C0 (the derivatives on either side).
+         * `still`: a contact whose side of the skin may stop moving (the corner round a sharp
+         * edge at its foot on the edge, `fillet_corner.h`: where the foot turns along the edge, or
+         * stays at one point): the normal there, across a side that does not move, is undefined,
+         * and turns fast across the arc next to it. It is checked also at 2^-j of the arc from
+         * that side (j from 4 to 12), and not checked, at that end of the arc and at those points,
+         * where the surface moves too little for the rounding of the points (machine epsilon of
+         * their coordinates) over the step of the differences to leave the normal within
+         * angular_tol / 4; elsewhere, between, and in position, as everywhere. A station whose
+         * p2 moves along a curve (`Station::along2`, the sharp edge) has the derivative of its
+         * pole there taken along that curve only. `step`: that of the differences, relative to b - a; `ends2`:
+         * the derivatives at a and b one-sided of the second order (not of the first), for a
+         * step large against the rounding of the stations (a narrow corner, `fillet_corner.h`). `step`: that of the central differences,
+         * relative to b - a (a corner of a few degrees and less moves its stations by little more
+         * than the rounding of their coordinates over 1e-6 of its span).
          */
         template <std::floating_point T, typename F>
         auto skinned(F &&ball, const std::array<const Surface<T, 3> *, 2> &supports, T a, T b, T approx_tol, T angular_tol,
-                     const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}) -> Skinned<T>
+                     const std::vector<T> &breaks = {}, const SectionOf<T> &sec = {}, std::array<bool, 2> still = {}, T step = T(1e-6),
+                     bool ends2 = false) -> Skinned<T>
         {
             // a G2 section: the station of the ball turned into that of the section (its own
             // contacts), each kept (the nodes, the checks and the creases ask for some again)
@@ -1417,7 +1469,7 @@ namespace gbs::brep
                 point<T, 3> dcr{};
                 std::array<point<T, 2>, 2> duvr{};
             };
-            const T hs = T(1e-6) * (b - a);
+            const T hs = step * (b - a);
             auto node = [&](T s) {
                 Node x{station(s), std::vector<constrType<T, 4, 2>>(nu)};
                 x.crease = std::ranges::contains(creases, s);
@@ -1465,7 +1517,7 @@ namespace gbs::brep
                 };
                 const T s0 = std::max(a, s - hs), s1 = std::min(b, s + hs);
                 std::vector<point<T, 4>> dh;
-                if (x.crease || (sec.g2 && (s == a || s == b)))
+                if (x.crease || ((sec.g2 || ends2) && (s == a || s == b)))
                 {
                     one_sided(s == a ? T(1) : T(-1), dh, x.dc, x.duv);
                     if (x.crease)
@@ -1473,6 +1525,17 @@ namespace gbs::brep
                 }
                 else
                     slopes(s0, s1, dh, x.dc, x.duv);
+                // (p2 moving along a curve: the derivative of its pole, weight 1, along that curve)
+                if (const auto &t = x.st.along2)
+                {
+                    auto along = [&](point<T, 4> &d) {
+                        const T l = d[0] * (*t)[0] + d[1] * (*t)[1] + d[2] * (*t)[2];
+                        d[0] = l * (*t)[0], d[1] = l * (*t)[1], d[2] = l * (*t)[2];
+                    };
+                    along(dh[nu - 1]);
+                    if (x.crease)
+                        along(x.hr[nu - 1]);
+                }
                 for (std::size_t j = 0; j < nu; ++j)
                     x.h[j] = {ax.poles()[j], dh[j]};
                 return x;
@@ -1521,7 +1584,7 @@ namespace gbs::brep
                 const bool creased = std::ranges::any_of(N, [](const Node &x) { return x.crease; });
                 auto hermite = [&]<std::size_t dim>(const std::vector<constrType<T, dim, 2>> &row, auto &&after) -> BSCurve<T, dim> {
                     if (!creased)
-                        return interpolate<T, dim, 2>(row, v);
+                        return hermite_c1<T, dim>(row, v);
                     std::vector<BSCurve<T, dim>> parts;
                     std::size_t i0 = 0;
                     for (std::size_t i = 1; i <= n; ++i)
@@ -1530,7 +1593,7 @@ namespace gbs::brep
                             std::vector<constrType<T, dim, 2>> piece(row.begin() + std::ptrdiff_t(i0), row.begin() + std::ptrdiff_t(i + 1));
                             if (N[i0].crease)
                                 piece.front()[1] = after(i0);
-                            parts.push_back(interpolate<T, dim, 2>(piece, std::vector<T>(v.begin() + std::ptrdiff_t(i0), v.begin() + std::ptrdiff_t(i + 1))));
+                            parts.push_back(hermite_c1<T, dim>(piece, std::vector<T>(v.begin() + std::ptrdiff_t(i0), v.begin() + std::ptrdiff_t(i + 1))));
                             i0 = i;
                         }
                     return joined(parts);
@@ -1595,13 +1658,31 @@ namespace gbs::brep
                             }
                             const auto o = st.centre();
                             const T arc_length = norm(st.p1 - o) * std::atan2(norm(cross(st.p1 - o, st.p2 - o)), (st.p1 - o) * (st.p2 - o));
+                            // (next to a side that may stop moving, where the normal turns fast
+                            // across the arc, also at 2^-j of it from that side, j from 4 to 12)
+                            std::vector<T> us;
                             for (int k = 0; k <= 8; ++k)
+                                us.push_back(T(k) / T(8));
+                            for (int j = 4; j <= 12; ++j)
+                                for (std::size_t q = 0; q < 2; ++q)
+                                    if (still[q])
+                                        us.push_back(q == 0 ? std::ldexp(T(1), -j) : T(1) - std::ldexp(T(1), -j));
+                            for (const T u : us)
                             {
-                                const T u = T(k) / T(8);
                                 d = std::max(d, norm(r.surface->value(u, s) - exact.value(u)));
                                 // the normal of the envelope, along the radius (undefined where the arc
                                 // is reduced to a point: a fillet vanishing where its faces become tangent)
-                                if (arc_length > T(10) * approx_tol)
+                                // (at and next to the end of a contact that may stop moving, only where the
+                                // surface moves enough for the rounding of its points over the step of the
+                                // differences to leave its normal within angular_tol / 4)
+                                const auto unresolved = [&] {
+                                    return norm(r.surface->value(u, s, 0, 1)) * hs * angular_tol <=
+                                           T(4) * std::numeric_limits<T>::epsilon() * (T(1) + norm(r.surface->value(u, s)));
+                                };
+                                // (at the end itself and at the points added next to it only)
+                                const T near = std::ldexp(T(1), -4);
+                                const bool near_still = (still[0] && u <= near) || (still[1] && u >= T(1) - near);
+                                if (arc_length > T(10) * approx_tol && !(near_still && unresolved()))
                                 {
                                     point<T, 3> nx;
                                     if (!circular)

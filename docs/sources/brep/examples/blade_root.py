@@ -94,16 +94,22 @@ def chapter():
     # [sharp_corners]
     sharp = bladed(m, rounded=False)                     # the same blade, a rectangle
     sharp_root = [e for e in brep.explore_edges(m, hub_of(m, sharp)) if on_blade(m, e)]
+    cornered = brep.fillet(m, sharp, sharp_root, 0.0001)  # the ball rolled round each sharp edge
+    print(brep.check(m, cornered).ok(), faces(m, cornered), brep.mesh(m, cornered).open_sides())
+    # True 18 0: a fillet along each edge of the root, a face round each sharp edge
     try:
-        brep.fillet(m, sharp, sharp_root, 0.002)
-    except brep.BRepError as error:
-        print(error.reason, error)
-        # RefusalReason.vertex ... fillet: two blends at a vertex that neither cut one another
-        # nor meet on the sharp edge
-    small = brep.fillet(m, sharp, sharp_root, 0.0001)    # under the thickness: the corners cut it
-    print(brep.check(m, small).ok())
-    # True
+        brep.fillet(m, sharp, sharp_root, 0.002)         # the sharp edges lean off the curved hub
+    except brep.BRepError as e:
+        error = e
+        print(e.reason, "turns back on itself" in str(e), "fillet that edge first" in str(e))
+    # RefusalReason.approximation True True: refused, the face round the edge would turn back on itself
     # [/sharp_corners]
+
+    # [which_edge]
+    a, b, edge = error.shapes                            # the edges of the root at the corner, then its sharp edge
+    print(a in sharp_root, b in sharp_root, edge in sharp_root)
+    # True True False: the sharp edge to fillet first, along the span of the blade
+    # [/which_edge]
 
     # [corners_first]
     radial = [e for e in brep.explore_edges(m, sharp) if on_blade(m, e) and not on_radius(m, e, RH)
@@ -115,7 +121,8 @@ def chapter():
     # 4 8 True: the root now four lines and four quarter circles, joined tangentially
     # [/corners_first]
 
-    return dict(m=m, s=s, root=root, footed=footed, sharp=sharp, small=small, corners=corners, rooted=rooted)
+    return dict(m=m, s=s, root=root, footed=footed, sharp=sharp, cornered=cornered, edge=edge, corners=corners,
+                rooted=rooted)
 
 
 def verify():
@@ -134,20 +141,50 @@ def verify():
     m.set_name(hub_of(m, s), "hub")
     named = brep.fillet(m, s, r["root"], 0.002)
     assert [f for f in brep.explore_faces(m, named) if m.name(f) == "hub"]
-    # sharp corners: refused at 1 and 2 mm (reason vertex), the model left as it was; built at 0.1 mm
-    count = lambda: [m.count(t) for t in brep.ShapeType.__members__.values()]
+    # sharp corners: at 0.1 mm, four fillets and four faces round the sharp edges, valid, closed
+    # mesh; at 2 and 1 mm refused, the face round a sharp edge turning back on itself, the model
+    # unchanged
     sharp = r["sharp"]
     sharp_root = [e for e in brep.explore_edges(m, hub_of(m, sharp)) if on_blade(m, e)]
+    assert faces(m, sharp) == 10
+    built = brep.fillet(m, sharp, sharp_root, 0.0001)
+    assert brep.check(m, built).ok() and faces(m, built) == 18
+    assert brep.mesh(m, built).open_sides() == 0
     for radius in (0.002, 0.001):
-        before = count()
         try:
             brep.fillet(m, sharp, sharp_root, radius)
-            raise AssertionError(f"built at {radius}")
-        except brep.BRepError as error:
-            assert error.reason == brep.RefusalReason.vertex, error
-            assert "neither cut one another nor meet on the sharp edge" in str(error), error
-        assert count() == before
-    assert brep.check(m, r["small"]).ok() and faces(m, r["small"]) == 14
+            raise AssertionError(radius)
+        except brep.BRepError as e:
+            assert "turns back on itself" in str(e) and "fillet that edge first" in str(e), str(e)
+        assert faces(m, sharp) == 10
+    # built up to 0.8 mm, refused from 0.9 mm (the fold grows with the radius)
+    assert brep.check(m, brep.fillet(m, sharp, sharp_root, 0.0008)).ok()
+    try:
+        brep.fillet(m, sharp, sharp_root, 0.0009)
+        raise AssertionError(0.0009)
+    except brep.BRepError as e:
+        assert e.reason in (brep.RefusalReason.approximation, brep.RefusalReason.geometry), str(e)
+        assert "turns back on itself" in str(e), str(e)
+    # the edge found from the refusal: along the span (x), at a corner of the root
+    radial = [e for e in brep.explore_edges(m, sharp) if on_blade(m, e) and not on_radius(m, e, RH)
+              and not on_radius(m, e, RS)]
+    assert r["edge"] in radial
+    # rounded alone, the refusal goes on to the next corner
+    one = brep.fillet(m, sharp, [r["edge"]], 0.0005)
+    one_root = [e for e in brep.explore_edges(m, hub_of(m, one)) if on_blade(m, e)]
+    try:
+        brep.fillet(m, one, one_root, 0.002)
+        raise AssertionError("one corner rounded")
+    except brep.BRepError as e:
+        assert "turns back on itself" in str(e), str(e)
+    # rounded first from 0.03 to 0.55 mm, the root built at 2 mm; at 0.02 and 0.59 mm the root refused
+    for rr, ok in ((0.00003, True), (0.00055, True), (0.00002, False), (0.00059, False)):
+        c = brep.fillet(m, sharp, radial, rr)
+        root8 = [e for e in brep.explore_edges(m, hub_of(m, c)) if on_blade(m, e)]
+        try:
+            assert brep.check(m, brep.fillet(m, c, root8, 0.002)).ok() and ok, rr
+        except brep.BRepError as e:
+            assert not ok and e.reason in (brep.RefusalReason.vertex, brep.RefusalReason.geometry), str(e)
     # the corners rounded first: the root of eight edges, built at 1 and 2 mm, closed mesh
     assert brep.check(m, r["rooted"]).ok() and brep.mesh(m, r["rooted"]).open_sides() == 0
     assert faces(m, r["rooted"]) == faces(m, r["corners"]) + 8
@@ -170,6 +207,21 @@ def render(out=None):
         p.camera_position = camera
         p.camera.zoom(1.0)
         rd.save(p, out / name)
+    # the corners at 0.1 mm seen close, one corner of the trailing edge from the fluid: the hub and
+    # the blade grey, the fillets blue, the faces rolled round the sharp edges orange
+    s, radius, close = r["cornered"], 0.0001, brep.MeshOptions(deflection=2e-7)
+    near = lambda f, c: all(math.dist(m.vertex(v).pnt, c) < 3 * radius for v in brep.explore_vertices(m, f))
+    at_root = lambda f: all(abs(math.hypot(*m.vertex(v).pnt[:2]) - RH) < 3 * radius
+                            and abs(m.vertex(v).pnt[1]) < T + 3 * radius for v in brep.explore_vertices(m, f))
+    corners = [[RH, y, z] for y in (-T, T) for z in (Z1, Z2)]
+    p = rd.plotter()
+    for f in brep.explore_faces(m, s):
+        color = "#f28e2b" if any(near(f, c) for c in corners) else "#4e79a7" if at_root(f) else "#bab0ac"
+        rd.add_shape(p, m, f, color=color, edges=False, options=close)
+    p.add_mesh(rd.edge_lines(m, s), color="#222222", line_width=2)
+    p.camera_position = [(0.1009, 0.0016, 0.0409), (RH, T, Z2), (1.0, 0.0, 0.0)]
+    p.camera.zoom(1.0)
+    rd.save(p, out / "fi_blade_root_sharp.png")
 
 
 if __name__ == "__main__":

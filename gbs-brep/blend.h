@@ -96,6 +96,7 @@
 #include <gbs-brep/closure.h>
 #include <gbs-brep/edit.h>
 #include <gbs-brep/fillet.h>
+#include <gbs-brep/fillet_corner.h>
 #include <gbs-brep/pcurve.h>
 #include <gbs-brep/split.h>
 #include <gbs/bscanalysis.h>
@@ -165,7 +166,8 @@ namespace gbs::brep
             Lune,   ///< a kink of the radius law between two pieces of a fillet: the lune of the ball
             Mitre,  ///< blends of edges meeting at a vertex not tangentially: cut along the curves where they meet
             VertexBlend, ///< fillets of all the edges at a vertex, no exact sphere: the face of the vertex blend
-            Cap ///< a full round on a face tangent to both its sides (a rounded end): the sphere of its last ball, `EdgeBlend::caps`
+            Cap, ///< a full round on a face tangent to both its sides (a rounded end): the sphere of its last ball, `EdgeBlend::caps`
+            Round ///< two fillets parting at a vertex round a sharp edge: the ball rolled round it, `round_corner`
         };
 
         /**
@@ -1738,6 +1740,216 @@ namespace gbs::brep
         }
 
         /**
+         * Two fillets parting at a vertex v of three edges round its third edge c, left sharp,
+         * whose convexity is not theirs (the side of a blade at its sharp corner, file header):
+         * each fillet ends on the arc of its ball that touches c, and the ball rolled round c
+         * between them, touching c and the face H between the fillets, closes the corner
+         * (`fillet_detail::corner_piece`). c is split where the balls touch it (Q1, Q2); its part
+         * from v to the nearer is left out, its part between them (none where they meet) bounds the
+         * face of the corner and the face whose contact ends nearer v; H is cut along the arc where
+         * the ball touches it, from the end of one contact to the other (`face_cuts`). The face of
+         * the corner, with the shell it goes in, is added to `corners`. Refused: no face between
+         * the fillets, c not between their other faces, the refusals of `corner_piece`.
+         */
+        template <std::floating_point T>
+        void round_corner(Model<T> &m, const SolidView<T> &sv, std::vector<Blend<T>> &bls, std::pair<std::size_t, std::size_t> pa, std::pair<std::size_t, std::size_t> pb,
+                          EdgeId c, T tol, const FilletOptions<T> &o, const std::string &op, std::vector<std::pair<FaceId, Cut<T>>> &face_cuts,
+                          std::vector<std::pair<ShellId, FaceUse>> &corners)
+        {
+            const VertexId v = bls[pa.first].ends[pa.second].vertex;
+            const std::vector<ShapeId> involved{v, bls[pa.first].g.edge, bls[pb.first].g.edge, c};
+            std::optional<std::array<std::size_t, 2>> common;
+            for (std::size_t k1 = 0; k1 < 2; ++k1)
+                for (std::size_t k2 = 0; k2 < 2; ++k2)
+                    if (bls[pa.first].g.contacts[k1].face == bls[pb.first].g.contacts[k2].face)
+                        common = std::array{k1, k2};
+            if (!common)
+                refuse<T>(RefusalReason::Vertex, op, "blended edges meeting at a vertex with no face between them (not handled)", involved);
+            const std::array<std::size_t, 2> kh{(*common)[0], (*common)[1]};
+            const std::array<std::size_t, 2> ib{pa.first, pb.first}, jb{pa.second, pb.second};
+            for (std::size_t q = 0; q < 2; ++q)
+                if (!std::ranges::contains(sv.users(c), bls[ib[q]].g.contacts[1 - kh[q]].face))
+                    refuse<T>(RefusalReason::Vertex, op, "blended edges at a vertex whose third edge does not lie between their other faces", involved);
+            const auto &ga = bls[pa.first].g, &gb = bls[pb.first].g;
+            const FaceId H = ga.contacts[kh[0]].face;
+            const auto &ec0 = m.edge(c);
+            const auto c_curve = ec0.curve;
+            const T lo = ec0.u1, hi = ec0.u2, tc0 = ec0.v1 == v ? ec0.u1 : ec0.u2;
+            const auto c_on = sv.pcurve(ga.contacts[1 - kh[0]].face, c);
+            if (!c_on)
+                refuse<T>(RefusalReason::Geometry, op, "a sharp edge without pcurve on its face", involved);
+            const T ta = bls[pa.first].ends[pa.second].t, tb = bls[pb.first].ends[pb.second].t;
+            const T r = norm(ga.contacts[0].curve->value(ta) - ga.spine->value(ta));
+            const auto c_on2 = sv.pcurve(gb.contacts[1 - kh[1]].face, c);
+            if (!c_on2)
+                refuse<T>(RefusalReason::Geometry, op, "a sharp edge without pcurve on its face", involved);
+            const auto cp = fillet_detail::corner_piece(ga, ta, kh[0], gb, tb, kh[1], *c_curve, c, c_on, c_on2, lo, hi, tc0, r, o, op);
+            const T limit = T(10) * tol + o.approx_tol;
+            // Q1 and Q2 on c: c split there, from v
+            const std::array<point<T, 3>, 2> q{bls[ib[0]].g.contacts[1 - kh[0]].curve->value(cp.t[0]), bls[ib[1]].g.contacts[1 - kh[1]].curve->value(cp.t[1])};
+            const bool one = norm(q[0] - q[1]) <= tol;
+            std::array<VertexId, 2> vq;
+            // (the nearer v first: c split there, then its part past it at the other)
+            const std::size_t near = std::abs(cp.tc[0] - tc0) <= std::abs(cp.tc[1] - tc0) ? 0 : 1;
+            vq[near] = m.add(Vertex<T>{q[near], tol});
+            cover(m, vq[near], c_curve->value(cp.tc[near]), tol);
+            split_at(m, sv, c, vq[near], tol, op, involved);
+            std::optional<EdgeId> between;
+            if (one)
+            {
+                vq[1 - near] = vq[near];
+                cover(m, vq[near], q[1 - near], tol);
+            }
+            else
+            {
+                vq[1 - near] = m.add(Vertex<T>{q[1 - near], tol});
+                cover(m, vq[1 - near], c_curve->value(cp.tc[1 - near]), tol);
+                // the part of c past Q near: at vq[near], away from v
+                std::optional<EdgeId> past;
+                for (auto e : sv.edges_at(vq[near]))
+                    if (const auto &ed = m.edge(e); !ed.degenerate && ed.v1 != v && ed.v2 != v && ed.curve == c_curve)
+                        past = e;
+                if (!past)
+                    refuse<T>(RefusalReason::Geometry, op, "a sharp edge that cannot be split where the balls of a corner touch it", involved);
+                split_at(m, sv, *past, vq[1 - near], tol, op, involved);
+                for (auto e : sv.edges_at(vq[near]))
+                    if (const auto &ed = m.edge(e); !ed.degenerate && ((ed.v1 == vq[0] && ed.v2 == vq[1]) || (ed.v1 == vq[1] && ed.v2 == vq[0])))
+                        between = e;
+                if (!between)
+                    refuse<T>(RefusalReason::Geometry, op, "a sharp edge that cannot be split where the balls of a corner touch it", involved);
+            }
+            // the ends of the fillets: on the arc of the ball that touches c, from contact 0 to contact 1
+            std::array<VertexId, 2> va; // the ends of the contacts on H
+            std::array<EdgeId, 2> arc;
+            std::array<std::shared_ptr<Curve<T, 2>>, 2> arc_on;
+            for (std::size_t s = 0; s < 2; ++s)
+            {
+                auto &bl = bls[ib[s]];
+                auto &end = bl.ends[jb[s]];
+                const auto &g = bl.g;
+                const T t = cp.t[s];
+                const std::size_t k = kh[s];
+                va[s] = m.add(Vertex<T>{g.contacts[k].curve->value(t), tol});
+                cover(m, va[s], cp.contacts[0].curve->value(s == 0 ? cp.a : cp.b), tol);
+                end.kind = EndKind::Round;
+                end.t = t;
+                end.tc = {t, t};
+                end.v[k] = va[s];
+                end.v[1 - k] = vq[s];
+                cover(m, vq[s], g.contacts[1 - k].curve->value(t), tol);
+                end.on_blend = fillet_detail::segment(across(g, t, T(0)), across(g, t, T(1)), T(0), T(1));
+                end.forward = true;
+                Edge<T> ae;
+                ae.curve = std::make_shared<CurveOnSurface<T, 3>>(end.on_blend, g.surface);
+                ae.u1 = T(0), ae.u2 = T(1);
+                // its pcurve on the corner along the end section of the corner there (v = a or b,
+                // u from 0 on H to 1 on c), u the foot of each point of the arc on it: a projection
+                // on the surface lands anywhere along a side on c nearly a point
+                const T vs = s == 0 ? cp.a : cp.b;
+                const CurveOnSurface<T, 3> iso{fillet_detail::segment<T>({T(0), vs}, {T(1), vs}, T(0), T(1)), cp.surface};
+                T dev = std::numeric_limits<T>::max();
+                for (const int n : {32, 128, 512})
+                {
+                    std::vector<point<T, 2>> pts;
+                    std::vector<T> ts;
+                    T u = k == 0 ? T(0) : T(1);
+                    for (int i = 0; i <= n; ++i)
+                    {
+                        const T t = T(i) / T(n);
+                        u = std::clamp(extrema_curve_point(iso, ae.curve->value(t), u, T(1e-14))[0], T(0), T(1));
+                        pts.push_back(point<T, 2>{u, vs});
+                        ts.push_back(t);
+                    }
+                    pts.front()[0] = k == 0 ? T(0) : T(1), pts.back()[0] = k == 0 ? T(1) : T(0);
+                    const auto pc = std::make_shared<BSCurve<T, 2>>(interpolate<T, 2>(pts, ts, std::size_t{3}));
+                    T d{};
+                    for (int i = 0; i <= 4 * n; ++i)
+                    {
+                        const T t = T(i) / T(4 * n);
+                        const auto w = pc->value(t);
+                        d = std::max(d, norm(cp.surface->value(w[0], w[1]) - ae.curve->value(t)));
+                    }
+                    arc_on[s] = pc, dev = d;
+                    if (dev <= tol / T(10))
+                        break;
+                }
+                if (!(dev <= limit))
+                    refuse<T>(RefusalReason::Approximation, op, "the arc of a fillet at a corner round a sharp edge is not on the corner within the tolerance", involved);
+                end.edge = arc[s] = add_edge(m, ae.curve, T(0), T(1), end.v[0], end.v[1], std::max(tol, dev * (T(1) + T(1e-6))),
+                                             {{g.surface.get(), end.on_blend}, {cp.surface.get(), arc_on[s]}});
+            }
+            // the arc on H, from the contact of the first to that of the second
+            const auto &h = cp.contacts[0];
+            const auto hub = add_edge(m, h.curve, cp.a, cp.b, va[0], va[1], std::max(tol, h.deviation * (T(1) + T(1e-6))),
+                                      {{m.face(H).surface.get(), h.pcurve}, {cp.surface.get(), h.on_blend}});
+            face_cuts.emplace_back(H, Cut<T>{hub, h.pcurve, ga.edge});
+            // the side on c: the part of c between Q1 and Q2 (u = 1 on the corner, at the parameter
+            // of c), or a point (a degenerate edge)
+            EdgeId side;
+            std::shared_ptr<Curve<T, 2>> side_on;
+            if (one)
+            {
+                // (as loose as the side strays from the point: the foot of the ball goes out and back along c)
+                T stray{};
+                for (int i = 0; i <= 64; ++i)
+                    stray = std::max(stray, norm(cp.surface->value(T(1), cp.a + (cp.b - cp.a) * T(i) / T(64)) - m.vertex(vq[0]).pnt));
+                side_on = fillet_detail::segment<T>({T(1), cp.b}, {T(1), cp.a}, cp.a, cp.b);
+                side = add_edge(m, std::shared_ptr<Curve<T, 3>>{}, cp.a, cp.b, vq[1], vq[0], std::max(tol, stray * (T(1) + T(1e-6))), {{cp.surface.get(), side_on}});
+                cover(m, vq[0], m.vertex(vq[0]).pnt, m.edge(side).tol);
+            }
+            else
+            {
+                const auto &eb = m.edge(*between);
+                // s along the corner at the parameter of c: its foot on c at stations, interpolated
+                std::vector<point<T, 1>> ss;
+                std::vector<T> us;
+                for (int i = 0; i <= 32; ++i)
+                {
+                    const T sp = cp.a + (cp.b - cp.a) * T(i) / T(32);
+                    const auto f = fillet_detail::foot_on_curve(*c_curve, cp.contacts[1].curve->value(sp), cp.tc[0] + (cp.tc[1] - cp.tc[0]) * T(i) / T(32), lo, hi);
+                    if (!f)
+                        refuse<T>(RefusalReason::Geometry, op, "the ball of a corner does not touch the sharp edge", involved);
+                    us.push_back(*f);
+                    ss.push_back(point<T, 1>{sp});
+                }
+                if (us.back() < us.front())
+                {
+                    std::ranges::reverse(us);
+                    std::ranges::reverse(ss);
+                }
+                if (!std::ranges::is_sorted(us) || std::ranges::adjacent_find(us) != us.end())
+                    refuse<T>(RefusalReason::Geometry, op, "the ball of a corner does not run along the sharp edge", involved);
+                // (on the bounds of the edge between Q1 and Q2, s within [a, b])
+                us.front() = std::min(us.front(), eb.u1), us.back() = std::max(us.back(), eb.u2);
+                std::vector<point<T, 2>> pts;
+                for (const auto &x : ss)
+                    pts.push_back(point<T, 2>{T(1), std::clamp(x[0], cp.a, cp.b)});
+                const auto pc = std::make_shared<BSCurve<T, 2>>(interpolate<T, 2>(pts, us, std::size_t{std::min<std::size_t>(3, pts.size() - 1)}));
+                side_on = pc;
+                side = *between;
+                // c bounds the corner now: its pcurve there
+                m.edge(side).tol = std::max(m.edge(side).tol, cp.contacts[1].deviation * (T(1) + T(1e-6)));
+            }
+            // the face of the corner: the arc on H, the end of the second, the side on c, the end of the first
+            auto use = [&](EdgeId e, VertexId from, const std::shared_ptr<Curve<T, 2>> &pc) {
+                return CoEdge<T>{e, m.edge(e).v1 == from ? Orientation::Forward : Orientation::Reversed, pc};
+            };
+            std::vector<CoEdge<T>> cs{use(hub, va[0], h.on_blend), use(arc[1], va[1], arc_on[1]), use(side, vq[1], side_on), use(arc[0], vq[0], arc_on[0])};
+            if (uv_signed_area(m, std::span<const CoEdge<T>>{cs}) < T(0))
+                cs = reversed(cs);
+            Wire<T> wire;
+            wire.coedges = std::move(cs);
+            wire.closed = true;
+            const auto wid = m.add(std::move(wire));
+            const auto fid = m.add(Face<T>{cp.surface, {wid}, tol, false});
+            // the solid inside the balls round a convex edge: the face forward where its normal points away from the centre line
+            const T sm = (cp.a + cp.b) / T(2);
+            const auto pm = cp.surface->value(T(0.5), sm);
+            const bool out = normal_direction(*cp.surface, T(0.5), sm) * (pm - cp.spine->value(sm)) > T(0);
+            corners.push_back({sv.shell_of(H), FaceUse{fid, out == ga.convex ? Orientation::Forward : Orientation::Reversed}});
+        }
+
+        /**
          * Three chamfers at a vertex of three edges: a mitre (file header). Each two meet along a
          * line from where their contacts cross on the face between them to the point Q common to
          * the three (Gauss-Newton on the (t, s) of the three), which must lie within each.
@@ -2125,15 +2337,27 @@ namespace gbs::brep
         auto lune_face(Model<T> &m, const SolidView<T> &sv, Blend<T> &b1, std::size_t j1, Blend<T> &b2, std::size_t j2,
                        const std::shared_ptr<SphericalSurface<T>> &sphere, T tol, const std::string &op) -> LuneFace;
 
+        /// The arcs of two blends at the ends where they would join (`joint`): which contact of the
+        /// second each contact of the first meets, how far, the arcs across both and how far apart.
         template <std::floating_point T>
-        void joint(Model<T> &m, const SolidView<T> &sv, Blend<T> &b1, std::size_t j1, Blend<T> &b2, std::size_t j2, T tol, T approx_tol, const std::string &op,
-                   std::vector<LuneFace> &lunes, std::size_t i1)
+        struct JointArcs
         {
-            auto &e1 = b1.ends[j1], &e2 = b2.ends[j2];
-            const auto &g1 = b1.g, &g2 = b2.g;
-            const T limit = T(10) * tol + (g1.exact ? T(0) : approx_tol) + (g2.exact ? T(0) : approx_tol);
+            T limit{};
             std::array<std::size_t, 2> k2{};
             std::array<T, 2> gap{};
+            std::shared_ptr<Curve<T, 2>> pc1, pc2;
+            T arc_gap{};
+
+            /// The contacts meet within the limit of a joint, each with another one.
+            [[nodiscard]] bool contacts_meet() const { return k2[0] != k2[1] && gap[0] <= limit && gap[1] <= limit; }
+        };
+
+        template <std::floating_point T>
+        auto joint_arcs(const EdgeBlend<T> &g1, const End<T> &e1, const EdgeBlend<T> &g2, const End<T> &e2, T tol, T approx_tol) -> JointArcs<T>
+        {
+            JointArcs<T> ja;
+            auto &[limit, k2, gap, pc1, pc2, arc_gap] = ja;
+            limit = T(10) * tol + (g1.exact ? T(0) : approx_tol) + (g2.exact ? T(0) : approx_tol);
             for (std::size_t k = 0; k < 2; ++k)
             {
                 const auto p = g1.contacts[k].curve->value(e1.t);
@@ -2141,9 +2365,9 @@ namespace gbs::brep
                 k2[k] = d0 <= d1 ? 0 : 1;
                 gap[k] = std::min(d0, d1);
             }
-            const auto pc1 = fillet_detail::segment(across(g1, e1.t, T(0)), across(g1, e1.t, T(1)), T(0), T(1));
-            std::shared_ptr<Curve<T, 2>> pc2 = fillet_detail::segment(across(g2, e2.t, T(k2[0])), across(g2, e2.t, T(k2[1])), T(0), T(1));
-            T arc_gap{};
+            pc1 = fillet_detail::segment(across(g1, e1.t, T(0)), across(g1, e1.t, T(1)), T(0), T(1));
+            pc2 = fillet_detail::segment(across(g2, e2.t, T(k2[0])), across(g2, e2.t, T(k2[1])), T(0), T(1));
+            arc_gap = T(0);
             for (int i = 1; i < 8; ++i)
             {
                 const T s = T(i) / T(8);
@@ -2184,6 +2408,24 @@ namespace gbs::brep
                     }
                 }
             }
+            return ja;
+        }
+
+        /// Two blends that `joint` joins at those ends: their contacts meet, and their arcs (or a law kinks there).
+        template <std::floating_point T>
+        bool joins(const EdgeBlend<T> &g1, const End<T> &e1, const EdgeBlend<T> &g2, const End<T> &e2, T tol, T approx_tol)
+        {
+            const auto ja = joint_arcs(g1, e1, g2, e2, tol, approx_tol);
+            return ja.contacts_meet() && (ja.arc_gap <= ja.limit || g1.variable || g2.variable);
+        }
+
+        template <std::floating_point T>
+        void joint(Model<T> &m, const SolidView<T> &sv, Blend<T> &b1, std::size_t j1, Blend<T> &b2, std::size_t j2, T tol, T approx_tol, const std::string &op,
+                   std::vector<LuneFace> &lunes, std::size_t i1)
+        {
+            auto &e1 = b1.ends[j1], &e2 = b2.ends[j2];
+            const auto &g1 = b1.g, &g2 = b2.g;
+            auto [limit, k2, gap, pc1, pc2, arc_gap] = joint_arcs(g1, e1, g2, e2, tol, approx_tol);
             if (k2[0] == k2[1] || gap[0] > limit || gap[1] > limit)
                 refuse<T>(RefusalReason::Vertex, op, "blended edges meeting at a vertex but not tangentially, or blends that do not join there (not handled)", {g1.edge, g2.edge, e1.vertex});
             std::optional<BlendCrease<T>> crease;
@@ -3476,11 +3718,47 @@ namespace gbs::brep
                     if (others.size() == 1)
                     {
                         const auto [i2, j2] = others.front();
+                        // the third edge at a vertex of three edges, where the fillets part round it (its convexity not theirs)
+                        std::optional<EdgeId> c;
+                        if (nv == 3)
+                            for (auto e : sv.edges_at(end.vertex))
+                                if (e != bls[i].g.edge && e != bls[i2].g.edge)
+                                    c = e;
+                        const auto parting = [&]() -> bool {
+                            if (!fillets || !c || bls[i].g.convex != bls[i2].g.convex)
+                                return false;
+                            try
+                            {
+                                return fillet_detail::setup(m, ns, *c, op).convex != bls[i].g.convex;
+                            }
+                            catch (const BuildFailure &)
+                            {
+                                return false;
+                            }
+                        };
+                        // edges tangent for a chain: joined where `joint` joins their blends (their
+                        // contacts and arcs within the limit of a joint, `joins`), the ball rolled round
+                        // the sharp edge where they part wider (a corner within 0.08 degree of flat,
+                        // refused before). Edges not tangent: joined only where their balls meet within
+                        // tol; a corner narrower than the limit of a joint is rolled round (a blade root
+                        // at 0.1 mm, its corner 1.6e-5 wide for a limit of 2.1e-5: joined, refused)
+                        const bool part = c && parting();
                         if (tangent(bls[i], bls[i2], end.vertex))
+                        {
+                            // (the ends where the contact crosses an edge between faces of a side, `crossing_joint`)
+                            crossing_joint(m, sv, blended, bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol);
+                            if (part && !joins(bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol, o.approx_tol))
+                                round_corner(m, sv, bls, {i, j}, others.front(), *c, tol, o, op, face_cuts, corners);
+                            else
+                                joint(m, sv, bls[i], j, bls[i2], j2, tol, o.approx_tol, op, lunes, i);
+                        }
+                        else if (part && norm(bls[i].g.spine->value(end.t) - bls[i2].g.spine->value(bls[i2].ends[j2].t)) <= tol)
                         {
                             crossing_joint(m, sv, blended, bls[i].g, end, bls[i2].g, bls[i2].ends[j2], tol);
                             joint(m, sv, bls[i], j, bls[i2], j2, tol, o.approx_tol, op, lunes, i);
                         }
+                        else if (part)
+                            round_corner(m, sv, bls, {i, j}, others.front(), *c, tol, o, op, face_cuts, corners);
                         else if (nv == 3)
                             mitre(m, sv, bls, {i, j}, others.front(), tol, o.approx_tol, op, face_cuts);
                         else
@@ -3547,7 +3825,7 @@ namespace gbs::brep
                 {
                     auto &end = bl.ends[j];
                     if (end.kind == EndKind::Joint || end.kind == EndKind::Corner || end.kind == EndKind::Lune || end.kind == EndKind::Loop ||
-                        end.kind == EndKind::Mitre || end.kind == EndKind::VertexBlend)
+                        end.kind == EndKind::Mitre || end.kind == EndKind::VertexBlend || end.kind == EndKind::Round)
                         continue;
                     if (const auto *cap = cap_at(g, j))
                     {

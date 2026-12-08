@@ -319,3 +319,54 @@ TEST(tests_brep_classify, face_classifier)
     for (auto n : seen)
         ASSERT_GT(n, 0u);
 }
+
+TEST(tests_brep_classify, a_pcurve_over_a_short_range_far_from_zero)
+{
+    // a rectangle of four pcurves, the right side keeping the parameter of an edge it is a part
+    // of: over [c - span, c]. At c = 0.8 and span 2e-7 an ulp of its parameter moves its point by
+    // 1e-9 along the side, more than the tolerance of the rays (3e-10): the crossing was lost and
+    // 122 points inside of 361 were put outside. The tolerance of a ray against a pcurve is now at
+    // least the resolution of the pcurve (four ulps of its parameter times its speed)
+    for (const T c : {0.8, 100.})
+        for (const T span : {1., 1e-3, 2e-7, 1e-9})
+        {
+            INFO("c " << c << " span " << span);
+            Model<T> m;
+            points_vector<T, 3> poles{{-2., -2., 0.}, {2., -2., 0.}, {-2., 2., 0.}, {2., 2., 0.}};
+            const std::vector<T> k{-2., -2., 2., 2.};
+            const auto plane = std::make_shared<BSSurface<T, 3>>(poles, k, k, 1, 1); // parameters x and y
+            const T h = 1.5708;
+            const std::array<point<T, 2>, 4> corners{{{0., 0.}, {1., 0.}, {1., h}, {0., h}}};
+            std::array<VertexId, 4> v;
+            for (std::size_t i = 0; i < 4; ++i)
+                v[i] = m.add(Vertex<T>{plane->value(corners[i][0], corners[i][1]), 1e-7});
+            Wire<T> w;
+            for (std::size_t i = 0; i < 4; ++i)
+            {
+                const T u1 = i == 1 ? c - span : 0., u2 = i == 1 ? c : 1.;
+                const auto pc = std::make_shared<BSCurve<T, 2>>(points_vector<T, 2>{corners[i], corners[(i + 1) % 4]}, std::vector<T>{u1, u1, u2, u2}, 1);
+                Edge<T> e;
+                e.curve = std::make_shared<CurveOnSurface<T, 3>>(pc, plane);
+                e.u1 = u1, e.u2 = u2, e.v1 = v[i], e.v2 = v[(i + 1) % 4], e.tol = 1e-7;
+                w.coedges.push_back(CoEdge<T>{m.add(std::move(e)), Orientation::Forward, pc});
+            }
+            w.closed = true;
+            const auto f = m.add(Face<T>{plane, {m.add(std::move(w))}, 1e-7, false});
+            const FaceClassifier<T> in_face{m, f, 1e-12};
+            for (int i = 1; i < 20; ++i)
+                for (int j = 1; j < 20; ++j)
+                {
+                    const point<T, 2> q{i / 20., h * j / 20.};
+                    ASSERT_EQ(classify(m, f, q, 1e-12), Location::In);
+                    ASSERT_EQ(in_face(q), Location::In);
+                    ASSERT_EQ(classify(m, f, point<T, 2>{1. + i / 20., h * j / 20.}, 1e-12), Location::Out);
+                }
+            // the points inside found on chords crossing that side
+            const auto inner = interior_points(m, f, 1e-12);
+            ASSERT_FALSE(inner.empty());
+            for (const auto &q : inner)
+                ASSERT_TRUE(q[0] > 0. && q[0] < 1. && q[1] > 0. && q[1] < h);
+            ASSERT_GT(inner.front()[0], 0.4);
+            ASSERT_LT(inner.front()[0], 0.6);
+        }
+}
