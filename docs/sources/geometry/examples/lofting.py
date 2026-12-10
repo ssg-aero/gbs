@@ -52,7 +52,7 @@ def other_sections():
     low = gbs.build_circle_arc(1.0, 0.0, math.pi)       # a rational arc
     high = gbs.build_circle_arc(0.5, 0.0, math.pi, [[0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
     cone = gbs.loft([low, high])        # each arc converted to a polynomial B-spline
-    closer = gbs.loft([low, high], 3, 1e-5)     # more samples of each arc: a finer conversion
+    closer = gbs.loft([low, high], 3, 1e-5)     # more samples of each arc, the same fit tolerances
     # [/converted]
     return low, high, cone, closer
 
@@ -171,7 +171,8 @@ def verify():
         u1, u2, _, _ = s.bounds()
         return max(abs(math.hypot(*s.value(t, 0.0)[:2]) - 1.0) for t in np.linspace(u1, u2, 101))
 
-    assert off_circle(cone) < 1e-4 and off_circle(closer) < off_circle(cone)
+    # both fits already meet the tolerances of the conversion: more samples do not bring it closer
+    assert off_circle(cone) < 1e-4 and off_circle(closer) < 1e-4 and closer.nPolesU() == cone.nPolesU()
     # the same arcs a thousand times larger: the converted sections run from 0 to 3141
     large = [gbs.build_circle_arc(1000.0, 0.0, math.pi),
              gbs.build_circle_arc(500.0, 0.0, math.pi, [[0.0, 0.0, 2000.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])]
