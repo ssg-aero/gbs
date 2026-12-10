@@ -193,6 +193,21 @@ namespace gbs
         auto n_pts = pts.size();
         auto n_poles = crv.poles().size();
         auto p = crv.degree();
+        // A starting fit that already meets the tolerance is returned as is: its
+        // worst point is then only round-off, whose place depends on the platform,
+        // and a knot inserted there would make knots and poles platform dependent.
+        {
+            T d_avg_{}, d_max_{};
+            for (size_t j{}; j < n_pts; j++)
+            {
+                auto d = norm(crv(u[j]) - pts[j]);
+                d_avg_ += d;
+                d_max_ = std::max(d_max_, d);
+            }
+            d_avg_ /= n_pts;
+            if (d_max_ < d_max && d_avg_ < d_avg)
+                return crv;
+        }
         BSCurve<T, dim> crv_refined{crv};
         // A candidate knot is only inserted when the worst point sits "well inside"
         // a span, i.e. at least this fraction of the span away from both its knots.

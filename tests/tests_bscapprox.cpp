@@ -342,6 +342,55 @@ TEST(tests_bscapprox, refine_approx_honors_max_tolerance_near_knots_C2)
     ASSERT_LT(d_max, req_d_max);
 }
 
+// A starting fit that already meets the tolerance is returned unchanged: no knot
+// is inserted at its worst point, which is only round-off and whose place would
+// depend on the platform. A fit out of tolerance still refines as before.
+TEST(tests_bscapprox, refine_approx_keeps_a_fit_within_tolerance)
+{
+    using gbs::operator-;
+    const size_t p = 3;
+
+    // A straight line: the initial fit is exact.
+    {
+        std::vector<std::array<double, 3>> pts;
+        for (size_t i = 0; i < 50; ++i)
+        {
+            double t = double(i) / 49;
+            pts.push_back({1. + 2. * t, -0.5 * t, 0.3 * t});
+        }
+        auto u = gbs::curve_parametrization(pts, gbs::KnotsCalcMode::CHORD_LENGTH, true);
+        auto start = gbs::approx(pts, p, gbs::default_n_poles(p), u, true);
+        auto crv = gbs::approx(pts, u, p, true);
+        ASSERT_EQ(crv.poles().size(), start.poles().size());
+        ASSERT_EQ(crv.knotsFlats(), start.knotsFlats());
+        auto crv_free = gbs::approx(pts, u, p, false);
+        ASSERT_EQ(crv_free.poles().size(), gbs::default_n_poles(p));
+    }
+
+    // A curve already approximated within the tolerance, refined again: unchanged.
+    {
+        auto pts = wavy_point_set();
+        auto u = gbs::curve_parametrization(pts, gbs::KnotsCalcMode::CHORD_LENGTH, true);
+        auto fit = gbs::approx(pts, u, p, true, 1.e-2, 1.e-3, 200);
+        auto [d_max, d_avg] = true_deviation(fit, pts, u);
+        ASSERT_LT(d_max, 1.e-2);
+        ASSERT_LT(d_avg, 1.e-3);
+        auto again = gbs::refine_approx(pts, u, fit, true, 1.e-2, 1.e-3, 200);
+        ASSERT_EQ(again.knotsFlats(), fit.knotsFlats());
+        ASSERT_EQ(again.poles(), fit.poles());
+    }
+
+    // Out of tolerance at the start: the same pole counts as before the change.
+    {
+        auto pts = wavy_point_set();
+        auto u = gbs::curve_parametrization(pts, gbs::KnotsCalcMode::CHORD_LENGTH, true);
+        ASSERT_EQ(gbs::approx(pts, u, p, true, 1.e-1, 1.e-3, 200).poles().size(), 27u);
+        pts = localized_point_set();
+        u = gbs::curve_parametrization(pts, gbs::KnotsCalcMode::CHORD_LENGTH, true);
+        ASSERT_EQ(gbs::approx(pts, u, p, true, 2.e-3, 1.e-1, 200).poles().size(), 25u);
+    }
+}
+
 // C3: every point-set approximation entry rejects ill-posed pole counts
 // consistently: n_poles < p+1 and n_poles > n_pts both throw.
 TEST(tests_bscapprox, approx_rejects_illposed_pole_counts_C3)
