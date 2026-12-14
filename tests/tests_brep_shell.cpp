@@ -8,11 +8,13 @@
 #include <gbs/bsstools.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -22,6 +24,7 @@ using gbs::brep::Model;
 using gbs::brep::ShapeId;
 using gbs::Surface;
 using gbs::operator-;
+using gbs::operator+;
 using gbs::brep::sewn_shell;
 
 namespace
@@ -110,6 +113,190 @@ TEST(tests_brep_shell, loft_pieces)
         p[1] += 1e-3;
     apart[1][2] = gbs::BSCurve3d_d(moved, apart[1][2].knotsFlats(), 1);
     EXPECT_THROW(gbs::loft_pieces(apart, vs), std::invalid_argument);
+}
+
+namespace
+{
+    // The contour at z = 0 translated by t.
+    template <typename C>
+    auto translated(const std::vector<C> &piece0, const std::array<double, 3> &t) -> std::vector<C>
+    {
+        std::vector<C> out;
+        for (const auto &c : piece0)
+        {
+            auto poles = c.poles();
+            for (auto &p : poles)
+            {
+                const double w = std::is_same_v<C, gbs::BSCurveRational3d_d> ? p.back() : 1.;
+                for (size_t d = 0; d < 3; ++d)
+                    p[d] += w * t[d];
+            }
+            out.emplace_back(poles, c.knotsFlats(), c.degree());
+        }
+        return out;
+    }
+
+    // Sine of the angle between the v-derivative of a surface and the spine's tangent.
+    template <typename S>
+    double off_spine(const S &s, const gbs::BSCurve3d_d &spine, double u, double v)
+    {
+        const auto ds = s.value(u, v, 0, 1);
+        const auto t = spine.value(v, 1);
+        return gbs::norm(gbs::cross(ds, t)) / (gbs::norm(ds) * gbs::norm(t));
+    }
+
+    // Pieces sharing their ends: the last column of poles of each surface is the first of
+    // the next, bit for bit.
+    template <typename S>
+    void expect_shared_columns(const std::vector<S> &s)
+    {
+        for (size_t k = 0; k + 1 < s.size(); ++k)
+        {
+            ASSERT_EQ(s[k].knotsFlatsV(), s[k + 1].knotsFlatsV());
+            const size_t na = s[k].nPolesU(), nb = s[k + 1].nPolesU();
+            for (size_t j = 0; j < s[k].nPolesV(); ++j)
+                ASSERT_TRUE(s[k].poles()[na - 1 + j * na] == s[k + 1].poles()[j * nb]);
+        }
+    }
+
+    // The farthest a skinned piece passes from the piece at z = 0 translated along the
+    // spine, spine(v) - spine(0), at u sampled, for v sampled between the sections.
+    template <typename S, typename C>
+    double off_translated(const S &s, const C &c0, const gbs::BSCurve3d_d &spine)
+    {
+        double far = 0.;
+        const auto [c1, c2] = c0.bounds();
+        for (int j = 0; j <= 20; ++j)
+        {
+            const double v = j / 20.;
+            for (int i = 0; i <= 20; ++i)
+            {
+                const double u = c1 + (c2 - c1) * i / 20.;
+                far = std::max(far, gbs::norm(s.value(u, v) - (c0.value(u) + spine.value(v) - spine.value(0.))));
+            }
+        }
+        return far;
+    }
+}
+
+// loft_pieces guided by a spine. Two sections, the same contour translated from the spine's
+// foot at v = 0 to its foot at v = 1, the spine a parabola from (0, 0, 0) to (0, 0, 2) of
+// sagitta 0.2 (the distance from its point at v = 0.5 to the chord's midpoint). At both
+// ends the v-derivative of the surfaces is along the spine's tangent. What is compared:
+// the surfaces against the contour translated along the spine, spine(v) - spine(0), at the
+// same u, on a 21 x 21 grid in (u, v). The cubic across the two sections reproduces the
+// parabola: 0 up to rounding (measured 5e-16, bound 1e-12); the loft without spine is
+// straight between them, off by the sagitta, 0.2 at v = 0.5. Rational pieces likewise.
+// The pieces share their boundary columns of poles bit for bit.
+TEST(tests_brep_shell, loft_pieces_spine_two_sections)
+{
+    const gbs::BSCurve3d_d spine({{0., 0., 0.}, {0.4, 0., 1.}, {0., 0., 2.}}, {0., 0., 0., 1., 1., 1.}, 2);
+    ASSERT_NEAR(gbs::norm(spine.value(0.5) - gbs::point<double, 3>{0., 0., 1.}), 0.2, 1e-15);
+    const auto base = contour_pieces({0.});
+    std::vector<std::vector<gbs::BSCurve3d_d>> pieces(2);
+    for (size_t k = 0; k < 2; ++k)
+        for (double v : {0., 1.})
+            pieces[k].push_back(translated(std::vector{base[k][0]}, spine.value(v) - spine.value(0.))[0]);
+    const std::vector<double> v{0., 1.};
+    const auto s = gbs::loft_pieces(pieces, spine, v);
+    ASSERT_EQ(s.size(), 2u);
+    double far = 0., far_plain = 0., off = 0.;
+    const auto plain = gbs::loft_pieces(pieces, v);
+    for (size_t k = 0; k < 2; ++k)
+    {
+        ASSERT_EQ(s[k].degreeV(), 3u);
+        for (size_t i = 0; i < 2; ++i)
+            for (double u : {0., 0.3, 1.})
+                ASSERT_LT(gbs::norm(s[k].value(u, v[i]) - pieces[k][i].value(u)), 1e-12);
+        for (double vi : v)
+            for (double u : {0., 0.25, 0.5, 0.75, 1.})
+                off = std::max(off, off_spine(s[k], spine, u, vi));
+        far = std::max(far, off_translated(s[k], base[k][0], spine));
+        far_plain = std::max(far_plain, off_translated(plain[k], base[k][0], spine));
+    }
+    MESSAGE("two sections along a parabola of sagitta 0.2: off the translated contour " << far << " with the spine, "
+            << far_plain << " without; v-derivative off the spine's tangent (sine) " << off);
+    CHECK_LT(off, 1e-12);
+    CHECK_LT(far, 1e-12);
+    CHECK_LT(std::abs(far_plain - 0.2), 1e-12);
+    expect_shared_columns(s);
+
+    // rational pieces (weights off 1 inside the side): the same reproduction
+    std::vector<gbs::BSCurveRational3d_d> rbase{
+        gbs::BSCurveRational3d_d(base[0][0].poles(), base[0][0].knotsFlats(), std::vector<double>{1., 0.8, 1.3, 0.9, 1.}, 3),
+        gbs::BSCurveRational3d_d(base[1][0])};
+    std::vector<std::vector<gbs::BSCurveRational3d_d>> rational(2);
+    for (size_t k = 0; k < 2; ++k)
+        for (double vi : v)
+            rational[k].push_back(translated(std::vector{rbase[k]}, spine.value(vi) - spine.value(0.))[0]);
+    const auto r = gbs::loft_pieces(rational, spine, v);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(r.front())>, gbs::BSSurfaceRational<double, 3>>);
+    double rfar = 0., roff = 0.;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        rfar = std::max(rfar, off_translated(r[k], rbase[k], spine));
+        for (double vi : v)
+            for (double u : {0., 0.4, 1.})
+                roff = std::max(roff, off_spine(r[k], spine, u, vi));
+    }
+    MESSAGE("rational: off the translated contour " << rfar << ", v-derivative off the spine (sine) " << roff);
+    CHECK_LT(rfar, 1e-12);
+    CHECK_LT(roff, 1e-12);
+    expect_shared_columns(r);
+}
+
+// loft_pieces guided by a spine through four sections that change shape (contour_pieces at
+// zs), the spine an S-shaped cubic across them: through every section, the v-derivative
+// along the spine's tangent at each, the pieces sharing their boundary columns of poles bit
+// for bit, rational pieces too. Refused: a piece without one curve per parameter, parameters
+// not increasing or outside the spine's, two consecutive feet at the same point of the spine.
+TEST(tests_brep_shell, loft_pieces_spine_sections)
+{
+    const gbs::BSCurve3d_d spine({{0.5, 0.1, 0.}, {0.8, 0.1, 0.7}, {0.3, 0.2, 1.3}, {0.6, 0.1, 2.}}, {0., 0., 0., 0., 1., 1., 1., 1.}, 3);
+    const auto pieces = contour_pieces(zs);
+    const auto s = gbs::loft_pieces(pieces, spine, vs);
+    std::vector<std::vector<gbs::BSCurveRational3d_d>> rational(2);
+    for (size_t i = 0; i < zs.size(); ++i)
+    {
+        const auto &side = pieces[0][i];
+        rational[0].emplace_back(side.poles(), side.knotsFlats(), std::vector<double>{1., 0.8, 1.3, 0.9, 1.}, 3);
+        rational[1].emplace_back(pieces[1][i]);
+    }
+    const auto r = gbs::loft_pieces(rational, spine, vs);
+    double off = 0.;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        ASSERT_EQ(s[k].degreeV(), 3u);
+        for (size_t i = 0; i < vs.size(); ++i)
+            for (double u : {0., 0.3, 0.7, 1.})
+            {
+                ASSERT_LT(gbs::norm(s[k].value(u, vs[i]) - pieces[k][i].value(u)), 1e-12);
+                ASSERT_LT(gbs::norm(r[k].value(u, vs[i]) - rational[k][i].value(u)), 1e-12);
+                off = std::max({off, off_spine(s[k], spine, u, vs[i]), off_spine(r[k], spine, u, vs[i])});
+            }
+    }
+    CHECK_LT(off, 1e-10);
+    expect_shared_columns(s);
+    expect_shared_columns(r);
+
+    auto short_piece = pieces;
+    short_piece[1].pop_back();
+    EXPECT_THROW(gbs::loft_pieces(short_piece, spine, vs), std::invalid_argument);
+    EXPECT_THROW(gbs::loft_pieces(pieces, spine, {0., 0.75, 0.3, 1.}), std::invalid_argument);
+    EXPECT_THROW(gbs::loft_pieces(pieces, spine, {0., 0.3, 0.75, 1.5}), std::invalid_argument);
+    // a closed spine: its feet at v = 0 and v = 1 are the same point
+    const gbs::BSCurve3d_d loop({{0., 0., 0.}, {1., 0., 0.}, {1., 1., 0.}, {0., 0., 0.}}, {0., 0., 0., 0., 1., 1., 1., 1.}, 3);
+    const auto two = contour_pieces({0., 2.});
+    std::string what;
+    try
+    {
+        (void)gbs::loft_pieces(two, loop, {0., 1.});
+    }
+    catch (const std::invalid_argument &e)
+    {
+        what = e.what();
+    }
+    CHECK(what.find("same point of the spine") != std::string::npos);
 }
 
 // A skinned contour (loft_pieces), extended past its ends (extrapolated_v_by_lengths), as one

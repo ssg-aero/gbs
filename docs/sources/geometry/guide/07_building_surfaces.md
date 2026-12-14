@@ -107,6 +107,27 @@ The four sections have the same knots, being copies of one curve: the loft adds 
 The surface closes on itself along the trailing edge, where its two sides u = u1 and u = u2 are
 the same curve.
 
+### Contours in pieces, along a stacking line
+
+`loft_pieces` skins contours cut in pieces, each piece on its own at the same parameters v: pieces
+that share their end poles give surfaces that share those boundaries exactly, the faces of a closed
+shell. With few sections the surfaces do not follow the stacking line between them; with two they
+are straight. Given a spine, read at the same parameters v as the sections, each column of poles
+leaves every section along the spine's tangent there, scaled by its own spacing over the spine's
+(a section moved along the spine gives the spine's own derivative), and the degree across rises to
+3 even through two sections:
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [spine]"
+:end-before: "# [/spine]"
+:dedent: 4
+```
+
+The two sections are the same oval, the second moved along the spine. Halfway up, the guided
+surfaces are the oval moved to the spine's point (the cubic across reproduces the parabola of the
+spine); the straight ones miss it by the spine's bulge, 0.3. Two consecutive sections at the same
+point of the spine, or parameters outside the spine's, are refused.
+
 ## A Gordon surface through a network
 
 A loft holds curves in one direction only. When curves are known in both, a Gordon surface holds
@@ -183,7 +204,7 @@ The chapter on the C++ API shows them.
   (a loft of two sections is one). The BREP kernel sweeps a profile along a path into faces
   ([Sweeps](../../brep/guide/05_sweeps.md)).
 - A loft imposes no tangent across its first and last sections, and no continuity with a
-  neighbouring surface.
+  neighbouring surface; `loft_pieces` with a spine takes the spine's tangent at every section.
 - Sections that are far from similar, or far from evenly placed for their number, make the
   surface swing between them, as any interpolation does: add sections where the shape changes
   fast.

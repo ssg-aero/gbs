@@ -60,3 +60,36 @@ def test_refusals():
     with pytest.raises(brep.BRepError, match="disconnected"):
         brep.sewn_shell(m, [lofted[0], far[1]])
     assert m.empty()
+
+
+def test_pieces_along_a_spine():
+    # the contour at z = 0 moved to z = 2 along a parabola of sagitta 0.2: the surfaces leave both
+    # sections along the spine and pass through the contour moved to the spine's point between them,
+    # where the loft without spine is straight, off by the sagitta
+    spine = gbs.BSCurve3d([[0.0, 0.0, 0.0], [0.4, 0.0, 1.0], [0.0, 0.0, 2.0]], [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2)
+    base = contour_pieces([0.0])
+
+    def moved(c, t):
+        return gbs.BSCurve3d([np.add(p, t).tolist() for p in c.poles()], c.knotsFlats(), c.degree())
+
+    pieces = [[c[0], moved(c[0], np.subtract(spine.value(1.0), spine.value(0.0)))] for c in base]
+    guided = gbs.loft_pieces(pieces, spine, [0.0, 1.0])
+    straight = gbs.loft_pieces(pieces, [0.0, 1.0])
+    assert guided[0].degreeV() == 3
+    for s in guided:
+        for v in (0.0, 1.0):
+            for u in (0.0, 0.5, 1.0):
+                d, t = np.array(s.value(u, v, 0, 1)), np.array(spine.value(v, 1))
+                assert np.linalg.norm(np.cross(d, t)) < 1e-12 * np.linalg.norm(d) * np.linalg.norm(t)
+    for k, c in enumerate(base):
+        target = np.add(c[0].value(0.5), np.subtract(spine.value(0.5), spine.value(0.0)))
+        assert np.linalg.norm(np.subtract(guided[k].value(0.5, 0.5), target)) < 1e-12
+        assert abs(np.linalg.norm(np.subtract(straight[k].value(0.5, 0.5), target)) - 0.2) < 1e-12
+    n, m = guided[0].nPolesU(), guided[1].nPolesU()
+    assert all(guided[0].poles()[n - 1 + j * n] == guided[1].poles()[j * m] for j in range(guided[0].nPolesV()))
+    # refused: a piece short of a curve, the same point of a closed spine at both sections
+    with pytest.raises(ValueError):
+        gbs.loft_pieces([pieces[0], pieces[1][:1]], spine, [0.0, 1.0])
+    loop = gbs.BSCurve3d([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0]], [0.0] * 4 + [1.0] * 4, 3)
+    with pytest.raises(ValueError, match="same point of the spine"):
+        gbs.loft_pieces(pieces, loop, [0.0, 1.0])

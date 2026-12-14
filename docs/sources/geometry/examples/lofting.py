@@ -87,6 +87,26 @@ def blade():
     return foil, sections, surface
 
 
+def stacked():
+    """A contour cut in two pieces, at two heights, skinned along a curved stacking line."""
+    # [spine]
+    def contour(z):
+        """An oval at the height z, cut in two pieces sharing their ends."""
+        k = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]
+        upper = gbs.BSCurve3d([[1.0, 0.0, z], [1.0, 0.6, z], [-1.0, 0.6, z], [-1.0, 0.0, z]], k, 2)
+        lower = gbs.BSCurve3d([[-1.0, 0.0, z], [-1.0, -0.6, z], [1.0, -0.6, z], [1.0, 0.0, z]], k, 2)
+        return upper, lower
+
+    bottom, top = contour(0.0), contour(3.0)
+    pieces = [[bottom[0], top[0]], [bottom[1], top[1]]]     # pieces[k][i]: the piece k at the section i
+    # the stacking line, read at the parameters of the sections: spine(0) and spine(1) are on them
+    spine = gbs.BSCurve3d([[0.0, 0.0, 0.0], [0.6, 0.0, 1.5], [0.0, 0.0, 3.0]], [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2)
+    guided = gbs.loft_pieces(pieces, spine, [0.0, 1.0])      # cubic across, leaving along the spine
+    straight = gbs.loft_pieces(pieces, [0.0, 1.0])           # straight between the two sections
+    # [/spine]
+    return pieces, spine, guided, straight
+
+
 XS = [0.0, 1.0, 2.5, 4.0]
 YS = [0.0, 1.2, 2.0, 3.0]
 
@@ -196,6 +216,21 @@ def verify():
     u1, u2, _, _ = surface.bounds()
     # the blade is closed around: its two sides in u are the same curve
     assert max(math.dist(surface.value(u1, t), surface.value(u2, t)) for t in np.linspace(0.0, 1.0, 11)) < 1e-13
+
+    pieces, spine, guided, straight = stacked()
+    assert guided[0].degreeV() == 3 and straight[0].degreeV() == 1
+
+    def off_stacked(surfaces):
+        """The farthest the surfaces pass from the bottom contour moved along the spine."""
+        return max(math.dist(s.value(a, b), np.add(piece[0].value(a), np.subtract(spine.value(b), spine.value(0.0))))
+                   for s, piece in zip(surfaces, pieces) for a in np.linspace(0.0, 1.0, 11) for b in np.linspace(0.0, 1.0, 11))
+
+    # the spine bulges by 0.3 at v = 0.5: the straight surfaces miss it by that much, the guided
+    # ones (a cubic across, reproducing the parabola of the spine) follow it
+    assert abs(off_stacked(straight) - 0.3) < 1e-12 and off_stacked(guided) < 1e-12
+    # the two pieces share their boundaries, pole for pole
+    n, m = guided[0].nPolesU(), guided[1].nPolesU()
+    assert all(guided[0].poles()[n - 1 + j * n] == guided[1].poles()[j * m] for j in range(guided[0].nPolesV()))
 
     grid, u, v, along_x, along_y, surface = gordon()
     assert surface.bounds() == [0.0, 1.0, 0.0, 1.0]

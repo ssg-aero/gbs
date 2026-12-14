@@ -159,6 +159,31 @@ namespace gbs{
         return loft_generic<T,dim>(bs_lst ,v, q);
     }
 
+    namespace detail
+    {
+        /// The checks of loft_pieces: at least two parameters, finite and increasing, one curve
+        /// of each piece per parameter, consecutive pieces sharing their end poles within `tol`.
+        template <LoftableCurve C>
+        void check_loft_pieces(const std::vector<std::vector<C>> &pieces,
+                               const std::vector<typename loft_curve_traits<C>::value_type> &v,
+                               typename loft_curve_traits<C>::value_type tol)
+        {
+            using T = typename loft_curve_traits<C>::value_type;
+            if (v.size() < 2 || !std::ranges::all_of(v, [](T x) { return std::isfinite(x); }) ||
+                std::ranges::adjacent_find(v, std::greater_equal<>{}) != v.end())
+                throw std::invalid_argument("loft_pieces: at least two parameters, finite and increasing.");
+            for (size_t k = 0; k < pieces.size(); ++k)
+            {
+                if (pieces[k].size() != v.size())
+                    throw std::invalid_argument("loft_pieces: one curve of each piece per parameter.");
+                if (k > 0)
+                    for (size_t i = 0; i < v.size(); ++i)
+                        if (!(distance(pieces[k - 1][i].poles().back(), pieces[k][i].poles().front()) <= tol))
+                            throw std::invalid_argument("loft_pieces: consecutive pieces must share their end poles.");
+            }
+        }
+    } // namespace detail
+
     /**
      * @brief Skinned surfaces (The NURBS Book 10.3) through contours cut in pieces:
      * `pieces[k][i]` the piece k of the contour i, each piece lofted on its own through its
@@ -179,19 +204,7 @@ namespace gbs{
                      typename detail::loft_curve_traits<C>::value_type tol =
                          brep_default_tolerance<typename detail::loft_curve_traits<C>::value_type>)
     {
-        using T = typename detail::loft_curve_traits<C>::value_type;
-        if (v.size() < 2 || !std::ranges::all_of(v, [](T x) { return std::isfinite(x); }) ||
-            std::ranges::adjacent_find(v, std::greater_equal<>{}) != v.end())
-            throw std::invalid_argument("loft_pieces: at least two parameters, finite and increasing.");
-        for (size_t k = 0; k < pieces.size(); ++k)
-        {
-            if (pieces[k].size() != v.size())
-                throw std::invalid_argument("loft_pieces: one curve of each piece per parameter.");
-            if (k > 0)
-                for (size_t i = 0; i < v.size(); ++i)
-                    if (!(distance(pieces[k - 1][i].poles().back(), pieces[k][i].poles().front()) <= tol))
-                        throw std::invalid_argument("loft_pieces: consecutive pieces must share their end poles.");
-        }
+        detail::check_loft_pieces(pieces, v, tol);
         std::vector<decltype(loft(pieces.front(), v, q))> out;
         out.reserve(pieces.size());
         for (const auto &piece : pieces)
