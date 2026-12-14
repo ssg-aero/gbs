@@ -103,8 +103,10 @@ inline void gbs_bind_build_surface(py::module &m)
         {
             return gbs::loft_pieces(pieces, spine, v, q, tol, tangent);
         },
-        "Skinned rational surfaces through contours cut in rational pieces, guided by a spine (interpolated in homogeneous "
-        "space: keep the weights comparable from one section to the next).",
+        "Skinned rational surfaces through contours cut in rational pieces, guided by a spine, interpolated in homogeneous "
+        "space (The NURBS Book 10.3). A surface with a pole whose weight is not positive is refused (ValueError); it "
+        "may happen with weights comparable from one section to the next once the degree across them rises: lower q "
+        "or bring the weights of the sections closer.",
         py::arg("pieces"), py::arg("spine"), py::arg("v"), py::arg("q") = 3, py::arg("tol") = gbs::brep_default_tolerance<T>,
         py::arg("tangent") = gbs::LoftSpineTangent::relative);
 

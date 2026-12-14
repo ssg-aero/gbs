@@ -240,12 +240,14 @@ The chapter on the C++ API shows them.
 - Rational sections are interpolated in homogeneous space: between the sections, the surface
   depends on the scale of each section's weights. A contour moved along a quarter circle of
   radius 2 through two sections, its weights all 2.5 at the second (the same curve), is missed by
-  0.073 relative to the feet and 0.39 along the spine's tangent, instead of 0.030. Keep the
-  weights comparable from one section to the next, for instance 1 at the ends. Weights that vary a
-  lot from one section to the next (alternately 0.2 and 5) can give the surface poles of weight
-  zero or negative, the surface then passing through infinity between the sections: `loft` and
-  `loft_pieces` without spine return such surfaces as they are, `loft_pieces` with a spine refuses
-  them.
+  0.073 relative to the feet and 0.39 along the spine's tangent, instead of 0.030.
+- Interpolated in homogeneous space, the poles of the surface may get weights that are zero or
+  negative (The NURBS Book, § 10.3), even when the sections have comparable weights, once the
+  degree across the sections rises: none at q 2 on the cases measured, more and more from q 3 to
+  q 5, with either tangent of `loft_pieces` along a spine. `loft_pieces` with a spine refuses such
+  a surface, including a few whose denominator would stay positive (the test reads the weights of
+  the poles); `loft` and `loft_pieces` without spine return it as it is, and it may then pass
+  through a weight of zero. Lower `q`, or bring the weights of the sections closer.
 - Sections that are far from similar, or far from evenly placed for their number, make the
   surface swing between them, as any interpolation does: add sections where the shape changes
   fast.

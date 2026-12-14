@@ -427,9 +427,9 @@ namespace gbs
             auto poles = loft_detail::build_loft_surface_poles_core<T, dim_t, 2>(B, kv_flat, v, q, opt.solve);
             if constexpr (rational)
                 if (opt.refuse_nonpositive_weights && std::ranges::any_of(poles, [](const auto &pw) { return !(pw.back() > T(0)); }))
-                    throw std::invalid_argument("loft_pieces: the weights of the sections vary too much from one section to "
-                                                "the next, the surface would have a weight that is not positive; give the "
-                                                "sections comparable weights (for instance 1 at the ends).");
+                    throw std::invalid_argument("loft_pieces: the surface would have a weight that is not positive; lower "
+                                                "the degree across the sections or give the sections weights that are "
+                                                "closer to one another.");
 
             // build surf
             using bss_type = typename std::conditional<rational,BSSurfaceRational<T, dim>,BSSurface<T, dim>>::type;
@@ -507,8 +507,12 @@ namespace gbs
      * The degree across the sections is at most `q` and 2 n - 1 for n sections (a position
      * and a tangent at each), where that loft stays at n - 1: two sections give a cubic (q at
      * least 3), which follows the spine between them where the loft without spine is straight.
-     * Rational pieces are interpolated in homogeneous space: keep their weights comparable
-     * from one section to the next.
+     * Rational pieces are interpolated in homogeneous space (The NURBS Book 10.3): the poles
+     * of the surface may get weights that are not positive, even for sections of comparable
+     * weights once the degree across them rises (none at q 2 on the cases measured, more and
+     * more from q 3 to q 5), with either tangent. Such a surface is refused, some whose
+     * denominator would stay positive included (the test reads the weights of the poles):
+     * lower `q` or bring the weights of the sections closer.
      *
      * Each column of poles is interpolated and solved on its own (its positions, its tangents
      * from its own poles and the spine), with the same v-knots for every piece: consecutive

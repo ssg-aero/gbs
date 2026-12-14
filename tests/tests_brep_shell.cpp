@@ -743,7 +743,7 @@ TEST(tests_brep_shell, loft_pieces_spine_weights)
                 {
                     what = e.what();
                 }
-                CHECK(what.find("weight that is not positive") != std::string::npos);
+                CHECK(what.find("weight that is not positive; lower the degree across the sections") != std::string::npos);
                 const auto s = gbs::loft_pieces(weighted(n, [](size_t j, double x) { return 1. + 0.3 * std::sin(7. * x + double(j)); }), spine, v, q, tol, t);
                 for (const auto &f : s)
                     for (const auto &pw : f.poles())
