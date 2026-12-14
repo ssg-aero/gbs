@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -22,17 +23,33 @@ namespace gbs{
      * The result is written straight into the surface's v-outer / u-inner pole
      * layout, so neither caller needs a transpose round trip.
      *
-     * With `per_column`, each column is solved on its own (a vector right-hand side): its
-     * poles then depend on its own data only, bit for bit, whatever its place among the
-     * others; solved together, the blocked solve of larger systems may round a column
-     * differently by its place.
-     *
      * @return A flattened vector of poles in the layout the surface ctor expects.
      * @throw std::invalid_argument the v-system is singular (Schoenberg-Whitney broken)
      */
     template <std::floating_point T, size_t dim, size_t nc>
     auto build_loft_surface_poles_core(const MatrixX<T> &B, const std::vector<T> &flat_v,
-                                       const std::vector<T> &v, size_t q, bool per_column = false)
+                                       const std::vector<T> &v, size_t q)
+        -> std::vector<std::array<T, dim>>;
+
+    /// Internals of the loft (named apart from `detail`, which code using both `gbs` and
+    /// other namespaces qualifies alone).
+    namespace loft_detail
+    {
+    /// How build_loft_surface_poles_core solves its right-hand sides: all together (`batched`,
+    /// the public functions), or each column on its own (`per_column`): its poles then depend
+    /// on its own data only, bit for bit, whatever its place among the others. Solved together,
+    /// the blocked solve of larger systems may round a column differently by its place; the
+    /// pieces of loft_pieces, which share columns, are solved per column.
+    enum class LoftSolve : std::uint8_t
+    {
+        batched,
+        per_column
+    };
+
+    /// build_loft_surface_poles_core, its right-hand sides solved as `solve` says.
+    template <std::floating_point T, size_t dim, size_t nc>
+    auto build_loft_surface_poles_core(const MatrixX<T> &B, const std::vector<T> &flat_v,
+                                       const std::vector<T> &v, size_t q, LoftSolve solve)
         -> std::vector<std::array<T, dim>>
     {
         const size_t nv = v.size();
@@ -47,7 +64,7 @@ namespace gbs{
         if (!(lu.rcond() > std::numeric_limits<T>::epsilon()))
             throw std::invalid_argument("loft: singular interpolation across the sections");
         MatrixX<T> X(B.rows(), B.cols());
-        if (per_column)
+        if (solve == LoftSolve::per_column)
             for (Eigen::Index c = 0; c < B.cols(); ++c)
                 X.col(c) = lu.solve(Eigen::Matrix<T, Eigen::Dynamic, 1>(B.col(c)));
         else
@@ -62,6 +79,15 @@ namespace gbs{
                     poles[size_t(j) * nu + i][d] = X(j, Eigen::Index(i * dim + d));
 
         return poles;
+    }
+    } // namespace loft_detail
+
+    template <std::floating_point T, size_t dim, size_t nc>
+    auto build_loft_surface_poles_core(const MatrixX<T> &B, const std::vector<T> &flat_v,
+                                       const std::vector<T> &v, size_t q)
+        -> std::vector<std::array<T, dim>>
+    {
+        return loft_detail::build_loft_surface_poles_core<T, dim, nc>(B, flat_v, v, q, loft_detail::LoftSolve::batched);
     }
 
     /**
@@ -80,7 +106,7 @@ namespace gbs{
     template <typename T, size_t dim>
     auto build_loft_surface_poles(const std::vector<std::vector<std::array<T, dim>>> &poles_curves,
                             const std::vector<T> &flat_v, const std::vector<T> &v, const std::vector<T> &flat_u, size_t p,
-                            size_t q, bool per_column = false)
+                            size_t q)
     {
         size_t nu = poles_curves[0].size();
         size_t nv = poles_curves.size();
@@ -94,7 +120,7 @@ namespace gbs{
                 for (size_t j = 0; j < nv; ++j)
                     B(Eigen::Index(j), Eigen::Index(i * dim + d)) = poles_curves[j][i][d];
 
-        return build_loft_surface_poles_core<T, dim, 1>(B, flat_v, v, q, per_column);
+        return build_loft_surface_poles_core<T, dim, 1>(B, flat_v, v, q);
     }
 
     /**
@@ -119,8 +145,7 @@ namespace gbs{
      *     auto surface = loft(curves, v_values, flat_v, degree_v);
      */
     template <std::floating_point T, size_t dim>
-    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, const std::vector<T> &flat_v, size_t q,
-              bool per_column = false)
+    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, const std::vector<T> &flat_v, size_t q)
     {
         // Unify the degrees and knot vectors of the input curves
         unify_degree(curves_info);
@@ -141,7 +166,7 @@ namespace gbs{
         );
 
         // Build and return the lofted surface
-        return std::make_tuple(build_loft_surface_poles(poles_curves, flat_v, v, flat_u, p, q, per_column), flat_u, p);
+        return std::make_tuple(build_loft_surface_poles(poles_curves, flat_v, v, flat_u, p, q), flat_u, p);
     }
 
     /**
@@ -170,13 +195,13 @@ namespace gbs{
      *     auto [poles, flat_u, flat_v, p] = loft(curves_info, v, degree_v); // Lofted surface
      */
     template <std::floating_point T, size_t dim>
-    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, size_t q, bool per_column = false)
+    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, size_t q)
     {
         // Build a simple multiple flat knot vector in the 'v' direction
         auto flat_v = build_simple_mult_flat_knots(v, q);
 
         // Delegate to the main loft function to create the lofted surface
-        auto [poles, flat_u, p] = loft(curves_info, v, flat_v, q, per_column);
+        auto [poles, flat_u, p] = loft(curves_info, v, flat_v, q);
         return std::make_tuple(poles, flat_u, flat_v, p);
     }
 

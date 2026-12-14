@@ -710,6 +710,47 @@ TEST(tests_brep_shell, loft_pieces_shared_columns_many_sections)
         }
 }
 
+// loft_pieces with a spine refuses a rational surface with a pole whose weight is not positive
+// (both tangents): the blade's weights scaled by a factor per section, alternately 0.2 and 5,
+// from 4 sections on (the loft without spine, which refuses nothing, has poles of weight -11
+// to -101 there). Factors from 0.7 to 1.3 build, every weight of the surfaces positive.
+TEST(tests_brep_shell, loft_pieces_spine_weights)
+{
+    const auto spine = twisted_spines()[1];
+    const auto tol = gbs::brep_default_tolerance<double>;
+    auto weighted = [&](size_t n, auto factor) {
+        const auto p = blade<gbs::BSCurve3d_d>(spine, n, 1.5, 0.4);
+        std::vector<std::vector<gbs::BSCurveRational3d_d>> r(2);
+        for (size_t k = 0; k < 2; ++k)
+            for (size_t j = 0; j < n; ++j)
+            {
+                const double w = factor(j, double(j) / double(n - 1));
+                r[k].emplace_back(p[k][j].poles(), p[k][j].knotsFlats(), std::vector<double>{w, 0.8 * w, 1.3 * w, w}, 3);
+            }
+        return r;
+    };
+    for (size_t n : {4u, 6u, 9u})
+        for (size_t q : {3u, 5u})
+            for (auto t : {gbs::LoftSpineTangent::relative, gbs::LoftSpineTangent::along_spine})
+            {
+                const auto v = even(n);
+                std::string what;
+                try
+                {
+                    (void)gbs::loft_pieces(weighted(n, [](size_t j, double) { return j % 2 ? 5. : 0.2; }), spine, v, q, tol, t);
+                }
+                catch (const std::invalid_argument &e)
+                {
+                    what = e.what();
+                }
+                CHECK(what.find("weight that is not positive") != std::string::npos);
+                const auto s = gbs::loft_pieces(weighted(n, [](size_t j, double x) { return 1. + 0.3 * std::sin(7. * x + double(j)); }), spine, v, q, tol, t);
+                for (const auto &f : s)
+                    for (const auto &pw : f.poles())
+                        CHECK_GT(pw.back(), 0.);
+            }
+}
+
 // A skinned contour (loft_pieces), extended past its ends (extrapolated_v_by_lengths), as one
 // shell (sewn_shell): every join one edge of two faces, the open ends free; its mesh draws
 // every edge once, by the points its faces share. Faces that do not sew into one shell are

@@ -148,9 +148,10 @@ across at every section, and the surfaces swing between them:
 Measured by the largest curvature along v times the span (kappa L), the five sections turning by
 1.2 rad give 1.10 without the spine, 1.10 relative to the feet and 13.4 along the spine's tangent.
 Blades of 4 to 9 sections twisting by 0.5 to 1.5 rad and shrinking by 40 % along curved spines
-give 1.1 to 4 without the spine, the same within 1 % relative to the feet, and 3.9 to 23 along the
-spine's tangent. Through two sections, where the loft without spine is straight, relative to the
-feet stays the smoother of the two guided lofts.
+give 1.1 to 4 without the spine, the same within 1 % relative to the feet (at the same degree, on
+these cases; elsewhere, at q 3, up to 39 % above without waves), and 3.9 to 23 along the spine's
+tangent. Through two sections, where the loft without spine is straight, relative to the feet was
+the smoother of the two guided lofts on these blades, not on every case.
 
 Keep the default for sections that twist, scale or change shape along the spine (blades, ducts
 whose section turns); take `along_spine` for sections that the spine orients, which should leave
@@ -239,8 +240,12 @@ The chapter on the C++ API shows them.
 - Rational sections are interpolated in homogeneous space: between the sections, the surface
   depends on the scale of each section's weights. A contour moved along a quarter circle of
   radius 2 through two sections, its weights all 2.5 at the second (the same curve), is missed by
-  0.073 relative to the feet and 0.39 along the spine's tangent, instead of 0.030. Keep the weights comparable from one section to the next, for
-  instance 1 at the ends.
+  0.073 relative to the feet and 0.39 along the spine's tangent, instead of 0.030. Keep the
+  weights comparable from one section to the next, for instance 1 at the ends. Weights that vary a
+  lot from one section to the next (alternately 0.2 and 5) can give the surface poles of weight
+  zero or negative, the surface then passing through infinity between the sections: `loft` and
+  `loft_pieces` without spine return such surfaces as they are, `loft_pieces` with a spine refuses
+  them.
 - Sections that are far from similar, or far from evenly placed for their number, make the
   surface swing between them, as any interpolation does: add sections where the shape changes
   fast.

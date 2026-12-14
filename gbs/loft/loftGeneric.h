@@ -82,7 +82,7 @@ namespace gbs{
      * and types. The function relies on the type of the curve pointed to by the iterator for determining the return type.
      */
     template <typename T, size_t dim, typename InputIt>
-    auto loft_generic(InputIt first, InputIt last, const std::vector<T> &v, size_t q, bool per_column = false)
+    auto loft_generic(InputIt first, InputIt last, const std::vector<T> &v, size_t q)
     {
         auto curves_info = get_bs_curves_info<T, dim>(first, last);
         // A degree-q loft needs at least q+1 sections; clamp so we never build a
@@ -91,7 +91,7 @@ namespace gbs{
         const size_t n_sections = curves_info.size();
         if (n_sections > 0)
             q = std::min(q, n_sections - 1);
-        auto [poles, flat_u, flat_v, p] = loft(curves_info, v, q, per_column);
+        auto [poles, flat_u, flat_v, p] = loft(curves_info, v, q);
 
         using CurveType = typename std::iterator_traits<InputIt>::value_type;
         if constexpr (std::is_same_v<CurveType, BSCurveRational<T, dim>>) {

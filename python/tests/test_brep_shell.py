@@ -159,3 +159,21 @@ def test_pieces_along_a_spine_relative():
         gbs.loft_pieces(pieces, spine, [0.0, 0.2, 0.4, 0.6, 0.8, 1.5], tangent=gbs.LoftSpineTangent.relative)
     with pytest.raises(ValueError, match="the same curve"):
         gbs.loft_pieces([[p[0], p[0]] for p in pieces], spine, [0.0, 1.0], tangent=gbs.LoftSpineTangent.relative)
+
+
+def test_pieces_along_a_spine_weights():
+    # rational sections whose weights jump from one section to the next (0.2, 5, 0.2, ...): the
+    # surface would have poles of weight not positive, refused; weights from 0.7 to 1.3 build
+    spine = gbs.BSCurve3d([[0.0, 0.0, 0.0], [1.0, 0.0, 1.0], [-0.6, 0.3, 2.0], [0.4, 0.0, 3.0]], [0.0] * 4 + [1.0] * 4, 3)
+    pieces = twisted_blade(spine, 6, 1.5, 0.4)
+    v = list(np.linspace(0.0, 1.0, 6))
+
+    def weighted(factor):
+        return [[gbs.BSCurveRational3d(c.poles(), c.knotsFlats(), [w * f for f in (1.0, 0.8, 1.3, 1.0)], 3)
+                 for j, c in enumerate(piece) for w in [factor(j, v[j])]] for piece in pieces]
+
+    for tangent in (gbs.LoftSpineTangent.relative, gbs.LoftSpineTangent.along_spine):
+        with pytest.raises(ValueError, match="weight that is not positive"):
+            gbs.loft_pieces(weighted(lambda j, t: 5.0 if j % 2 else 0.2), spine, v, tangent=tangent)
+        built = gbs.loft_pieces(weighted(lambda j, t: 1.0 + 0.3 * np.sin(7.0 * t + j)), spine, v, tangent=tangent)
+        assert min(p[3] for s in built for p in s.poles()) > 0.0
