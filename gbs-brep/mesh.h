@@ -691,8 +691,8 @@ namespace gbs::brep
                 // other two corners are in the wrong order). Once the folded triangles stop
                 // decreasing (`stalled`), one within the deflection all round is left as it is: the
                 // surface itself folds under it (a face trimmed next to the edge of regression of
-                // its surface, a corner cut along its crease); no point inserted unfolds it, those
-                // given to it pile up to max_points.
+                // its surface); no point inserted unfolds it, those given to it pile up to
+                // max_points.
                 if (!(cross(p1 - p0, p2 - p0) * cross(srf.value(centroid[0], centroid[1], 1, 0), srf.value(centroid[0], centroid[1], 0, 1)) > T(0)))
                     return stalled && std::max({norm(p1 - p0), norm(p2 - p1), norm(p0 - p2)}) <= o_.deflection ? Need::nothing : Need::folded;
                 for (int i = 0; i < 3; ++i)

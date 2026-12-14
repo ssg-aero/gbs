@@ -113,6 +113,8 @@ namespace
         const auto msh = mesh(m, ShapeId{r});
         REQUIRE(msh.has_value());
         CHECK_EQ(open_sides(*msh), 0u);
+        if (!msh->incomplete.empty())
+            MESSAGE(msh->incomplete.size() << " face(s) of the mesh incomplete: refinement stopped short of its criteria");
         if (read_back)
             CHECK_EQ(faces_through_step(m, r, k), explore<FaceId>(m, ShapeId{r}).size());
     }

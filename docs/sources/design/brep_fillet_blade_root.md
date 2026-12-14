@@ -617,20 +617,32 @@ limite le 7 décembre 2026) **:**
   **Règle du mailleur (as built, 14 décembre 2026).** Le mailleur n'insère plus de points sans fin
   sous une surface qui se replie sur elle-même :
   - une fois que le nombre de triangles pliés à leur centroïde n'a pas baissé pendant 4 passes,
-    ceux dont tous les côtés sont sous la déflexion sont laissés tels quels ;
-  - le drapeau `folded` les signale.
+    ceux dont tous les côtés sont sous la déflexion sont laissés tels quels, pour toute la face ;
+  - le drapeau `folded` les signale, ou `incomplete` pour une face que le raffinement n'a pas
+    finie (`mesh` ne met pas une face `incomplete` dans `folded`).
 
   « 4 passes » est un nombre nouveau, non relié à une tolérance. Effets mesurés contre master
   `4c499e5`, test seul :
-  - nez B-spline (`arcs_round_a_nose_of_b_spline`) à 0,5 mm : 130 685 à 136 326 triangles pliés
-    selon l'échelle deviennent 154, et le test passe de 39 s à 3,8 s. À 1 et 2 mm, 40 triangles
-    pliés, comme avant ;
+  - nez B-spline (`arcs_round_a_nose_of_b_spline`) à 0,5 mm, avec et sans FMA : les paires de
+    triangles voisins aux normales opposées passent de 130 685 à 136 326 selon l'échelle à 154, et
+    le test de 39 s à 3,8 s. À 1 et 2 mm, 40 paires, comme avant ;
   - bord de fuite carré : 6,8 s deviennent 6,4 s, sans gain net.
 
   Limites :
-  - des triangles pliés restent, petits et signalés ;
-  - sans FMA, le bord de fuite carré à 0,1 mm (échelles 1 et 1000) s'arrête encore à
-    `max_points` (`incomplete`), le maillage fermé.
+  - des triangles pliés restent, petits et signalés.
+  - Sans FMA, le bord de fuite carré à 0,1 mm (échelles 1 et 1000) a une face qui finit
+    `incomplete`, le maillage fermé :
+    - le raffinement s'arrête vers 4 000 points (3 805 et 4 470), aucun point n'étant plus
+      insérable ;
+    - restent 168 et 189 triangles pliés hors de la règle, de côtés jusqu'à 11,5 déflexions ;
+    - leurs points candidats tombent à moins de `eps` d'un sommet en (u, v) mis à l'échelle
+      (`ConstrainedDelaunay::insert` rend ce sommet), le paramétrage s'étirant là.
+  - Master finit cette face à `max_points` (200 000), `incomplete` aussi, avec les mêmes grands
+    plis (jusqu'à 11,5 déflexions). Il garde en plus 59 000 à 66 000 triangles pliés et 57 000 à
+    63 000 hors du critère de qualité. La règle ne rend donc pas cette face plus grossière : avec
+    elle, tous ses autres triangles tiennent les critères.
+  - Une variante qui réarme la règle quand le compte rebaisse a été essayée et écartée : le nez
+    passe alors à 337 paires pliées à 0,5 mm.
 - **Relecture STEP des arêtes écartées** : mesuré par la revue, `check` faux après lecture
   (*same_parameter_violated*, 1,6·10⁻⁵ pour un `approx_tol` d'écriture de 10⁻⁵), déjà avec les
   fichiers de `77f6b1c` ; l'écart de 10⁻³ (y, r 0,2) lève *Surface V eval … out of bounds* avec les
