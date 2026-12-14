@@ -106,3 +106,56 @@ def test_pieces_along_a_spine():
     for s, piece in zip(gbs.loft_pieces(pinned, spine, [0.0, 1.0]), pinned):
         for i, v in enumerate((0.0, 1.0)):
             assert np.linalg.norm(np.subtract(s.value(0.5, v), piece[i].value(0.5))) < 1e-12
+
+
+def twisted_blade(spine, n, twist, taper):
+    # a thin profile of chord 1 in two pieces, turned by twist * t about its quarter chord,
+    # scaled by 1 - taper * t and set on the spine at spine(t), t = j / (n - 1)
+    k = [0.0] * 4 + [1.0] * 4
+    sides = [[(-0.25, 0.0), (-0.25, 0.08), (0.15, 0.1), (0.75, 0.0)], [(0.75, 0.0), (0.35, -0.04), (-0.25, -0.04), (-0.25, 0.0)]]
+    pieces = [[], []]
+    for j in range(n):
+        t = j / (n - 1)
+        a, sc = twist * t, 1.0 - taper * t
+        fx, fy, fz = spine.value(t)
+        for side, piece in zip(sides, pieces):
+            piece.append(gbs.BSCurve3d([[fx + sc * (np.cos(a) * x - np.sin(a) * y), fy + sc * (np.sin(a) * x + np.cos(a) * y), fz]
+                                        for x, y in side], k, 3))
+    return pieces
+
+
+def kappa_l(surfaces, span):
+    # the largest curvature along v times the span, on 11 x 201 points of each surface
+    kmax = 0.0
+    for s in surfaces:
+        u1, u2, v1, v2 = s.bounds()
+        for u in np.linspace(u1, u2, 11):
+            for v in np.linspace(v1, v2, 201):
+                d1, d2 = np.array(s.value(u, v, 0, 1)), np.array(s.value(u, v, 0, 2))
+                kmax = max(kmax, np.linalg.norm(np.cross(d1, d2)) / np.linalg.norm(d1) ** 3)
+    return kmax * span
+
+
+def test_pieces_along_a_spine_relative():
+    # six sections twisting by 1.5 rad and shrinking along an S-shaped spine: along the spine's
+    # tangent (the default) the surfaces swing between the sections, relative to the feet they
+    # are as smooth as without the spine
+    spine = gbs.BSCurve3d([[0.0, 0.0, 0.0], [1.0, 0.0, 1.0], [-0.6, 0.3, 2.0], [0.4, 0.0, 3.0]], [0.0] * 4 + [1.0] * 4, 3)
+    pieces = twisted_blade(spine, 6, 1.5, 0.4)
+    v = list(np.linspace(0.0, 1.0, 6))
+    relative = gbs.loft_pieces(pieces, spine, v, tangent=gbs.LoftSpineTangent.relative)
+    plain, along = kappa_l(gbs.loft_pieces(pieces, v), 3.0), kappa_l(gbs.loft_pieces(pieces, spine, v), 3.0)
+    rel = kappa_l(relative, 3.0)
+    assert rel <= 1.01 * plain and along > 2.0 * plain
+    assert gbs.loft_pieces(pieces, spine, v, 3, 1e-7, gbs.LoftSpineTangent.along_spine)[0].poles() == \
+        gbs.loft_pieces(pieces, spine, v)[0].poles()
+    for k, s in enumerate(relative):
+        for i, t in enumerate(v):
+            assert np.linalg.norm(np.subtract(s.value(0.5, t), pieces[k][i].value(0.5))) < 1e-12
+    n, m = relative[0].nPolesU(), relative[1].nPolesU()
+    assert all(relative[0].poles()[n - 1 + j * n] == relative[1].poles()[j * m] for j in range(relative[0].nPolesV()))
+    # the same refusals
+    with pytest.raises(ValueError, match="within the spine"):
+        gbs.loft_pieces(pieces, spine, [0.0, 0.2, 0.4, 0.6, 0.8, 1.5], tangent=gbs.LoftSpineTangent.relative)
+    with pytest.raises(ValueError, match="the same curve"):
+        gbs.loft_pieces([[p[0], p[0]] for p in pieces], spine, [0.0, 1.0], tangent=gbs.LoftSpineTangent.relative)

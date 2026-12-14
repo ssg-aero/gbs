@@ -22,12 +22,17 @@ namespace gbs{
      * The result is written straight into the surface's v-outer / u-inner pole
      * layout, so neither caller needs a transpose round trip.
      *
+     * With `per_column`, each column is solved on its own (a vector right-hand side): its
+     * poles then depend on its own data only, bit for bit, whatever its place among the
+     * others; solved together, the blocked solve of larger systems may round a column
+     * differently by its place.
+     *
      * @return A flattened vector of poles in the layout the surface ctor expects.
      * @throw std::invalid_argument the v-system is singular (Schoenberg-Whitney broken)
      */
     template <std::floating_point T, size_t dim, size_t nc>
     auto build_loft_surface_poles_core(const MatrixX<T> &B, const std::vector<T> &flat_v,
-                                       const std::vector<T> &v, size_t q)
+                                       const std::vector<T> &v, size_t q, bool per_column = false)
         -> std::vector<std::array<T, dim>>
     {
         const size_t nv = v.size();
@@ -41,7 +46,12 @@ namespace gbs{
         const auto lu = N.partialPivLu();
         if (!(lu.rcond() > std::numeric_limits<T>::epsilon()))
             throw std::invalid_argument("loft: singular interpolation across the sections");
-        MatrixX<T> X = lu.solve(B);
+        MatrixX<T> X(B.rows(), B.cols());
+        if (per_column)
+            for (Eigen::Index c = 0; c < B.cols(); ++c)
+                X.col(c) = lu.solve(Eigen::Matrix<T, Eigen::Dynamic, 1>(B.col(c)));
+        else
+            X = lu.solve(B);
         if (!X.allFinite())
             throw std::invalid_argument("loft: singular interpolation across the sections");
 

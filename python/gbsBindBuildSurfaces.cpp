@@ -61,6 +61,9 @@ namespace
 
 void gbs_bind_build_surface(py::module &m)
 {
+    py::enum_<gbs::LoftSpineTangent>(m, "LoftSpineTangent", "How a spine sets the tangents across the sections of loft_pieces")
+        .value("along_spine", gbs::LoftSpineTangent::along_spine, "the spine's tangent, scaled by each column's pole spacing over the spine's chord")
+        .value("relative", gbs::LoftSpineTangent::relative, "the spine's derivative plus that of the sections relative to their feet");
         gbs_bind_build_surface<double,1>(m);
         gbs_bind_build_surface<double,2>(m);
         gbs_bind_build_surface<double,3>(m);

@@ -132,6 +132,33 @@ Parameters outside the spine's, two consecutive sections at the same point of th
 consecutive sections of a piece that are the same curve (the surface would shrink to a curve) are
 refused; a single point common to every section is accepted.
 
+Forcing every column along the spine's tangent (the method of The NURBS Book, 10.3) suits sections
+that the spine orients. Sections that twist or change shape are not: each column's own way across
+is lost at every section, and the surfaces swing between them. The option
+`tangent=LoftSpineTangent.relative` takes each column as its foot on the spine plus its position
+relative to it: its tangent is the spine's derivative plus that of the relative positions, as the
+loft without spine interpolates them. A section moved along the spine gets the spine's derivative,
+as by default; a turning section keeps its turn:
+
+```{literalinclude} ../examples/lofting.py
+:start-after: "# [relative]"
+:end-before: "# [/relative]"
+:dedent: 4
+```
+
+Measured by the largest curvature along v times the span (kappa L), the five sections turning by
+1.2 rad give 1.10 without the spine, 13.4 along the spine's tangent and 1.10 relative to the feet.
+Blades of 4 to 9 sections twisting by 0.5 to 1.5 rad and shrinking by 40 % along curved spines
+give 3.9 to 23 along the spine's tangent against 1.1 to 4 without the spine, and relative to the
+feet the same as without the spine within 1 %. Through two sections, where the loft without spine
+is straight, relative to the feet stays the smoother of the two guided lofts.
+
+Take `relative` for sections that twist, scale or change shape along the spine (blades, ducts
+whose section turns), `along_spine` (the default) for sections that the spine carries without
+turning them. Both share the same refusals and the same exact boundaries between pieces; for
+rational pieces, `relative` takes the weights' own variation from the same interpolation across
+the sections.
+
 ## A Gordon surface through a network
 
 A loft holds curves in one direction only. When curves are known in both, a Gordon surface holds
