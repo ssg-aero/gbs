@@ -113,6 +113,8 @@ namespace
         const auto msh = mesh(m, ShapeId{r});
         REQUIRE(msh.has_value());
         CHECK_EQ(open_sides(*msh), 0u);
+        if (!msh->incomplete.empty())
+            MESSAGE(msh->incomplete.size() << " face(s) of the mesh incomplete: refinement stopped short of its criteria");
         if (read_back)
             CHECK_EQ(faces_through_step(m, r, k), explore<FaceId>(m, ShapeId{r}).size());
     }
@@ -1188,5 +1190,9 @@ TEST(tests_brep_fillet_sharp_corner, arcs_round_a_nose_of_b_spline)
                            << folds.farthest / (r * k) << " r of their points");
             CHECK_EQ(folds.on_corners, folds.count);
             CHECK_LE(folds.farthest, 0.1 * r * k);
+            // (the mesher leaves the folded triangles within the deflection as they are once they
+            // stop decreasing: 154 at 0.5 mm, 40 at 1 and 2 mm; 1.3e5 at 0.5 mm before, the points
+            // given to them piling up to max_points)
+            CHECK_LE(folds.count, 400u);
         }
 }

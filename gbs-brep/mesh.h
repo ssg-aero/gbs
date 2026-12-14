@@ -567,7 +567,10 @@ namespace gbs::brep
          *   between the ends of a side of the boundary, within it already: `edge`);
          * - length: its inner sides are shorter than `max_edge`;
          * - not folded: the triangle faces along the surface at its centroid, and at its corners
-         *   when none of its sides is on the boundary (`mesh` reports a fold at the corners).
+         *   when none of its sides is on the boundary (`mesh` reports a fold at the corners); once
+         *   the triangles folded at their centroid have not decreased over 4 passes, those whose
+         *   sides are all within the deflection are left as they are (the surface folds on itself
+         *   under them).
          *
          * A triangle out of these is given a point at its circumcentre in the scaled space, or at
          * its centroid when the circumcentre is outside the face or near its boundary (Ruppert's
@@ -671,8 +674,11 @@ namespace gbs::brep
                 }
                 return it->second;
             };
-            // (folded: a defect of geometry given its centroid)
+            // (folded: a defect of geometry given its centroid; `stalled`: the folded ones have
+            // not decreased over 4 passes)
             enum class Need { nothing, folded, geometry, quality };
+            bool stalled = false;
+            std::size_t folded_before = std::numeric_limits<std::size_t>::max(), flat = 0;
             auto need = [&](const std::array<std::uint32_t, 3> &t) {
                 // along a pole: no area, left out of the mesh (its neighbours cover the surface)
                 if (r.vertices[t[0]] == r.vertices[t[1]] || r.vertices[t[1]] == r.vertices[t[2]] || r.vertices[t[2]] == r.vertices[t[0]])
@@ -682,9 +688,13 @@ namespace gbs::brep
                 const auto centroid = mesh_detail::combination<T, 3>(corners(t), frees(t), {third, third, third});
                 // folded against the surface (near a pole, where (u, v) and 3D disagree most: a
                 // corner at a pole is one 3D point, the triangle folded when the iso lines of its
-                // other two corners are in the wrong order)
+                // other two corners are in the wrong order). Once the folded triangles stop
+                // decreasing (`stalled`), one within the deflection all round is left as it is: the
+                // surface itself folds under it (a face trimmed next to the edge of regression of
+                // its surface); no point inserted unfolds it, those given to it pile up to
+                // max_points.
                 if (!(cross(p1 - p0, p2 - p0) * cross(srf.value(centroid[0], centroid[1], 1, 0), srf.value(centroid[0], centroid[1], 0, 1)) > T(0)))
-                    return Need::folded;
+                    return stalled && std::max({norm(p1 - p0), norm(p2 - p1), norm(p0 - p2)}) <= o_.deflection ? Need::nothing : Need::folded;
                 for (int i = 0; i < 3; ++i)
                 {
                     const auto u = t[(i + 1) % 3], w = t[(i + 2) % 3];
@@ -751,6 +761,7 @@ namespace gbs::brep
                 };
                 std::vector<Candidate> todo;
                 bool unmet = false;
+                std::size_t folded_now = 0;
                 for (std::size_t k = 0; auto t : cdt.domain())
                 {
                     if (++k % 4096 == 0)
@@ -766,6 +777,7 @@ namespace gbs::brep
                         good.insert(t);
                         continue;
                     }
+                    folded_now += n == Need::folded ? 1 : 0;
                     const auto c = mesh_detail::circumcentre(a0, a1, a2);
                     if (cdt.place(c, t[0]) == CDT::Place::inside)
                         todo.push_back({t, c, false});
@@ -775,6 +787,9 @@ namespace gbs::brep
                         todo.push_back({t, inner(t, {a0, a1, a2}), true});
                     unmet = unmet || n != Need::quality;
                 }
+                flat = folded_now > 0 && folded_now >= folded_before ? flat + 1 : 0;
+                folded_before = folded_now;
+                stalled = stalled || flat >= 4;
                 std::size_t inserted{};
                 for (std::size_t k = 0; const auto &[of, xy, forced] : todo)
                 {
