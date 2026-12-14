@@ -244,10 +244,16 @@ namespace gbs
     {
         /// The spine-guided loft, at the parameters `v_imposed` (the spine's at the sections
         /// too) or, without, at the averaged chord length of the columns of poles, each
-        /// section's foot on the spine where it comes closest.
+        /// section's foot on the spine where it comes closest. The degree across the sections
+        /// is at most `v_degree_max` and the number of sections less one or, with
+        /// `hermite_degree`, the number of data across them (a position and a tangent per
+        /// section) less one: a cubic through two sections. With `refuse_same_sections`, two
+        /// consecutive sections whose columns of poles all coincide (the same curve twice, whose
+        /// tangents would all be null) are refused.
         template <typename T, size_t dim, bool rational>
         auto loft_spine(const std::list<BSCurveGeneral<T, dim, rational> *> &bs_lst, const BSCurve<T, dim> &spine,
-                        const std::optional<std::vector<T>> &v_imposed, size_t v_degree_max)
+                        const std::optional<std::vector<T>> &v_imposed, size_t v_degree_max, bool hermite_degree = false,
+                        bool refuse_same_sections = false)
         {
             if(bs_lst.size()<2)
             {
@@ -288,12 +294,20 @@ namespace gbs
             else
                 std::tie(poles_v_lst, v) = get_v_aligned_poles<T, dim, rational>(n_poles_u, n_poles_v, bs_lst_cpy);
 
+            if (refuse_same_sections)
+                for (size_t j = 0; j + 1 < n_poles_v; ++j)
+                    if (std::ranges::all_of(poles_v_lst, [j](const auto &col) {
+                            return norm(weight_projected_pole<T, dim, rational>(col[j + 1]) -
+                                        weight_projected_pole<T, dim, rational>(col[j])) == T(0);
+                        }))
+                        throw std::invalid_argument("loft_pieces: two consecutive sections are the same curve.");
+
             auto tg_i = v_imposed ? get_tg_from_spine_at<T, dim, rational>(poles_v_lst, spine, v)
                                   : get_tg_from_spine<T, dim, rational>(poles_v_lst,spine,bs_lst_cpy);
 
             // interpolate poles
             constexpr size_t dim_t = dim + rational;
-            size_t q = std::max(std::min(v_degree_max, n_poles_v - 1), size_t{1}); // degree V, clamped to a valid range
+            size_t q = std::max(std::min(v_degree_max, hermite_degree ? 2 * n_poles_v - 1 : n_poles_v - 1), size_t{1}); // degree V, clamped to a valid range
             // Each section a position and a tangent: its parameter twice among the data
             // sites. Knots averaged over them (NURBS Book 9.8) satisfy Schoenberg-Whitney
             // whatever the spacing of v; knots spread evenly regardless of v made the
@@ -375,6 +389,62 @@ namespace gbs
     auto loft(const std::list<BSCurve<T, dim>> &bs_lst, const BSCurve<T, dim> &spine, const std::vector<T> &v, size_t v_degree_max = 3)
     {
         return loft<T, dim, false>(detail::curve_pointers(bs_lst), spine, v, v_degree_max);
+    }
+
+    /**
+     * @brief Skinned surfaces through contours cut in pieces, guided by a spine: `pieces[k][i]`
+     * the piece k of the contour i, at the parameter `v[i]`, which is also the spine's at
+     * that section (its foot `spine(v[i])`). Each piece takes the tangents of the spine-guided
+     * loft at imposed parameters (`loft(curves, spine, v, q)`): at each section, the
+     * v-derivative of each column of poles is the spine's tangent at the foot, scaled by the
+     * column's pole spacing across the sections over the spine's chord between the feet. A
+     * section translated along the spine to the next one gives the spine's own derivative.
+     *
+     * The degree across the sections is at most `q` and 2 n - 1 for n sections (a position
+     * and a tangent at each), where that loft stays at n - 1: two sections give a cubic (q at
+     * least 3), which follows the spine between them where the loft without spine is straight.
+     * Rational pieces are interpolated in homogeneous space: keep their weights comparable
+     * from one section to the next.
+     *
+     * Each column of poles is interpolated on its own (its positions, its tangents from its
+     * own poles and the spine), with the same v-knots for every piece: consecutive pieces
+     * sharing their end poles give surfaces sharing those boundaries exactly, as loft_pieces
+     * without spine.
+     * @throw std::invalid_argument fewer than two parameters, parameters not finite or not
+     * increasing, a piece without one curve per parameter, consecutive pieces whose end poles
+     * are farther apart than `tol`, parameters outside the spine's, two consecutive
+     * parameters at the same point of the spine, two consecutive sections of a piece that are
+     * the same curve (all its columns of poles coincide there; one column alone, a point
+     * common to all sections, is accepted)
+     */
+    template <detail::LoftableCurve C>
+    auto loft_pieces(const std::vector<std::vector<C>> &pieces,
+                     const BSCurve<typename detail::loft_curve_traits<C>::value_type, detail::loft_curve_traits<C>::dimension> &spine,
+                     const std::vector<typename detail::loft_curve_traits<C>::value_type> &v, size_t q = 3,
+                     typename detail::loft_curve_traits<C>::value_type tol =
+                         brep_default_tolerance<typename detail::loft_curve_traits<C>::value_type>)
+    {
+        using T = typename detail::loft_curve_traits<C>::value_type;
+        constexpr size_t dim = detail::loft_curve_traits<C>::dimension;
+        constexpr bool rational = std::is_same_v<C, BSCurveRational<T, dim>>;
+        detail::check_loft_pieces(pieces, v, tol);
+        const auto [s1, s2] = spine.bounds();
+        if (!onto_parameter_bounds(v.front(), s1, s2) || !onto_parameter_bounds(v.back(), s1, s2))
+            throw std::invalid_argument("loft_pieces: the parameters must lie within the spine's.");
+        for (size_t i = 1; i < v.size(); ++i)
+            if (!(norm(spine.value(v[i]) - spine.value(v[i - 1])) > T(0)))
+                throw std::invalid_argument("loft_pieces: two consecutive parameters at the same point of the spine.");
+        using S = std::conditional_t<rational, BSSurfaceRational<T, dim>, BSSurface<T, dim>>;
+        std::vector<S> out;
+        out.reserve(pieces.size());
+        for (const auto &piece : pieces)
+        {
+            std::list<BSCurveGeneral<T, dim, rational> *> ptrs;
+            for (const auto &c : piece)
+                ptrs.push_back(const_cast<C *>(&c));
+            out.push_back(detail::loft_spine<T, dim, rational>(ptrs, spine, v, q, true, true));
+        }
+        return out;
     }
 
     namespace detail

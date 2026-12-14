@@ -79,6 +79,31 @@ inline void gbs_bind_build_surface(py::module &m)
         py::arg("pieces"), py::arg("v"), py::arg("q") = 3, py::arg("tol") = gbs::brep_default_tolerance<T>);
 
     m.def(
+        "loft_pieces",
+        [](const std::vector<std::vector<gbs::BSCurve<T, dim>>> &pieces, const gbs::BSCurve<T, dim> &spine, const std::vector<T> &v,
+           size_t q, T tol)
+        {
+            return gbs::loft_pieces(pieces, spine, v, q, tol);
+        },
+        "Skinned surfaces through contours cut in pieces, guided by a spine read at the parameters v of the sections: at each "
+        "section, the v-derivative of each column of poles is the spine's tangent at spine(v[i]), scaled by the column's pole "
+        "spacing over the spine's chord. Degree across at most q and 2 n - 1 for n sections (a cubic through two when q >= 3). "
+        "Consecutive pieces sharing their end poles (within tol) give surfaces sharing those boundaries exactly. Refused: "
+        "parameters outside the spine, two consecutive sections at the same point of the spine or that are the same curve.",
+        py::arg("pieces"), py::arg("spine"), py::arg("v"), py::arg("q") = 3, py::arg("tol") = gbs::brep_default_tolerance<T>);
+
+    m.def(
+        "loft_pieces",
+        [](const std::vector<std::vector<gbs::BSCurveRational<T, dim>>> &pieces, const gbs::BSCurve<T, dim> &spine,
+           const std::vector<T> &v, size_t q, T tol)
+        {
+            return gbs::loft_pieces(pieces, spine, v, q, tol);
+        },
+        "Skinned rational surfaces through contours cut in rational pieces, guided by a spine (interpolated in homogeneous "
+        "space: keep the weights comparable from one section to the next).",
+        py::arg("pieces"), py::arg("spine"), py::arg("v"), py::arg("q") = 3, py::arg("tol") = gbs::brep_default_tolerance<T>);
+
+    m.def(
         "gordonbs",
         [](const std::list<gbs::BSCurve<T, dim>> &u_crv_lst, const std::list<gbs::BSCurve<T, dim>> &v_crv_lst, T tol)
         {
