@@ -36,7 +36,7 @@ THEMES = [
     ("Approximation", "guide/06_approximation",
      ["approx", "approx_bound_fixed", "bscurve1d_approx_from_points", "bscurve2d_approx_from_points",
       "bscurve3d_approx_from_points"]),
-    ("Lofting and Gordon surfaces", "guide/07_building_surfaces", ["loft", "loftbs", "loft_pieces", "gordonbs"]),
+    ("Lofting and Gordon surfaces", "guide/07_building_surfaces", ["loft", "loftbs", "loft_pieces", "LoftSpineTangent", "gordonbs"]),
     ("Editing, joining, extending, offsetting", "guide/08_editing_and_joining",
      ["join", "join_curves", "join_surfaces", "CurveJoin2d", "CurveJoin3d", "SurfaceJoin3d", "c3_connect", "extended",
       "extended_to_curve", "extended_to_point", "extention_to_curve", "extention_to_point", "extrapolated_v",

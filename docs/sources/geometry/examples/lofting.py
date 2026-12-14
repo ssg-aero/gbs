@@ -123,8 +123,8 @@ def twisted():
 
     sections = [section(t) for t in v]
     pieces = [[sec[k] for sec in sections] for k in range(2)]
-    along = gbs.loft_pieces(pieces, spine, v)       # every column along the spine at each section
-    relative = gbs.loft_pieces(pieces, spine, v, tangent=gbs.LoftSpineTangent.relative)
+    relative = gbs.loft_pieces(pieces, spine, v)    # the default: relative to the feet on the spine
+    along = gbs.loft_pieces(pieces, spine, v, tangent=gbs.LoftSpineTangent.along_spine)  # forced along the spine
     # [/relative]
     return pieces, spine, v, along, relative
 

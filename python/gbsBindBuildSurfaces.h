@@ -85,15 +85,16 @@ inline void gbs_bind_build_surface(py::module &m)
         {
             return gbs::loft_pieces(pieces, spine, v, q, tol, tangent);
         },
-        "Skinned surfaces through contours cut in pieces, guided by a spine read at the parameters v of the sections: at each "
-        "section, the v-derivative of each column of poles is the spine's tangent at spine(v[i]), scaled by the column's pole "
-        "spacing over the spine's chord. Degree across at most q and 2 n - 1 for n sections (a cubic through two when q >= 3). "
-        "Consecutive pieces sharing their end poles (within tol) give surfaces sharing those boundaries exactly. Refused: "
-        "parameters outside the spine, two consecutive sections at the same point of the spine or that are the same curve. "
-        "tangent: LoftSpineTangent.along_spine (the default) or LoftSpineTangent.relative, the spine's derivative plus that of "
-        "the sections relative to their feet, for sections that twist or change shape.",
+        "Skinned surfaces through contours cut in pieces, guided by a spine read at the parameters v of the sections. tangent: "
+        "LoftSpineTangent.relative (the default), each column of poles its foot on the spine plus its position relative to it, "
+        "its v-derivative the spine's plus that of the relative positions as the loft without spine interpolates them (sections "
+        "that twist or change shape); LoftSpineTangent.along_spine, the spine's tangent at spine(v[i]) scaled by the column's "
+        "pole spacing over the spine's chord (sections the spine orients). Degree across at most q and 2 n - 1 for n sections "
+        "(a cubic through two when q >= 3). Consecutive pieces sharing their end poles (within tol) give surfaces sharing those "
+        "boundaries bit for bit. Refused: parameters outside the spine, two consecutive sections at the same point of the spine "
+        "or that are the same curve.",
         py::arg("pieces"), py::arg("spine"), py::arg("v"), py::arg("q") = 3, py::arg("tol") = gbs::brep_default_tolerance<T>,
-        py::arg("tangent") = gbs::LoftSpineTangent::along_spine);
+        py::arg("tangent") = gbs::LoftSpineTangent::relative);
 
     m.def(
         "loft_pieces",
@@ -105,7 +106,7 @@ inline void gbs_bind_build_surface(py::module &m)
         "Skinned rational surfaces through contours cut in rational pieces, guided by a spine (interpolated in homogeneous "
         "space: keep the weights comparable from one section to the next).",
         py::arg("pieces"), py::arg("spine"), py::arg("v"), py::arg("q") = 3, py::arg("tol") = gbs::brep_default_tolerance<T>,
-        py::arg("tangent") = gbs::LoftSpineTangent::along_spine);
+        py::arg("tangent") = gbs::LoftSpineTangent::relative);
 
     m.def(
         "gordonbs",

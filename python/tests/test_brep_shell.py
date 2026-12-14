@@ -138,17 +138,17 @@ def kappa_l(surfaces, span):
 
 def test_pieces_along_a_spine_relative():
     # six sections twisting by 1.5 rad and shrinking along an S-shaped spine: along the spine's
-    # tangent (the default) the surfaces swing between the sections, relative to the feet they
+    # tangent the surfaces swing between the sections, relative to the feet (the default) they
     # are as smooth as without the spine
     spine = gbs.BSCurve3d([[0.0, 0.0, 0.0], [1.0, 0.0, 1.0], [-0.6, 0.3, 2.0], [0.4, 0.0, 3.0]], [0.0] * 4 + [1.0] * 4, 3)
     pieces = twisted_blade(spine, 6, 1.5, 0.4)
     v = list(np.linspace(0.0, 1.0, 6))
-    relative = gbs.loft_pieces(pieces, spine, v, tangent=gbs.LoftSpineTangent.relative)
-    plain, along = kappa_l(gbs.loft_pieces(pieces, v), 3.0), kappa_l(gbs.loft_pieces(pieces, spine, v), 3.0)
+    relative = gbs.loft_pieces(pieces, spine, v)  # relative to the feet, the default
+    plain = kappa_l(gbs.loft_pieces(pieces, v), 3.0)
+    along = kappa_l(gbs.loft_pieces(pieces, spine, v, tangent=gbs.LoftSpineTangent.along_spine), 3.0)
     rel = kappa_l(relative, 3.0)
     assert rel <= 1.01 * plain and along > 2.0 * plain
-    assert gbs.loft_pieces(pieces, spine, v, 3, 1e-7, gbs.LoftSpineTangent.along_spine)[0].poles() == \
-        gbs.loft_pieces(pieces, spine, v)[0].poles()
+    assert gbs.loft_pieces(pieces, spine, v, 3, 1e-7, gbs.LoftSpineTangent.relative)[0].poles() == relative[0].poles()
     for k, s in enumerate(relative):
         for i, t in enumerate(v):
             assert np.linalg.norm(np.subtract(s.value(0.5, t), pieces[k][i].value(0.5))) < 1e-12

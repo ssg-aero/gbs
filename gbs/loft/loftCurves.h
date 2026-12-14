@@ -189,7 +189,7 @@ namespace gbs{
      * `pieces[k][i]` the piece k of the contour i, each piece lofted on its own through its
      * curves at the same parameters `v` (degree at most `q` across them), rational or not.
      *
-     * Each column of poles is interpolated on its own, with the same v-knots for every piece:
+     * Each column of poles is interpolated and solved on its own, with the same v-knots for every piece:
      * consecutive pieces sharing their end poles (the end of piece k the start of piece k + 1 in
      * every contour; for rational curves, their weights too) give surfaces sharing those
      * boundaries exactly, the faces of a shell whose corners (where the contours are only C0)
@@ -205,10 +205,14 @@ namespace gbs{
                          brep_default_tolerance<typename detail::loft_curve_traits<C>::value_type>)
     {
         detail::check_loft_pieces(pieces, v, tol);
-        std::vector<decltype(loft(pieces.front(), v, q))> out;
+        using T = typename detail::loft_curve_traits<C>::value_type;
+        constexpr size_t dim = detail::loft_curve_traits<C>::dimension;
+        // each column of poles solved on its own: a column shared by two pieces gets the same
+        // poles bit for bit, whatever its place among the others and the number of sections
+        std::vector<decltype(loft_generic<T, dim>(pieces.front().begin(), pieces.front().end(), v, q, true))> out;
         out.reserve(pieces.size());
         for (const auto &piece : pieces)
-            out.push_back(loft(piece, v, q));
+            out.push_back(loft_generic<T, dim>(piece.begin(), piece.end(), v, q, true));
         return out;
     }
 }

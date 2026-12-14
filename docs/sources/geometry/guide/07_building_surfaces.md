@@ -110,12 +110,13 @@ the same curve.
 ### Contours in pieces, along a stacking line
 
 `loft_pieces` skins contours cut in pieces, each piece on its own at the same parameters v: pieces
-that share their end poles give surfaces that share those boundaries exactly, the faces of a closed
-shell. With few sections the surfaces do not follow the stacking line between them; with two they
-are straight. Given a spine, read at the same parameters v as the sections, each column of poles
-leaves every section along the spine's tangent there, scaled by its own spacing over the spine's
-(a section moved along the spine gives the spine's own derivative), and the degree across rises to
-`q` (3 by default) even through two sections, up to 2 n - 1 for n sections:
+that share their end poles give surfaces that share those boundaries bit for bit, the faces of a
+closed shell. With few sections the surfaces do not follow the stacking line between them; with
+two they are straight. Given a spine, read at the same parameters v as the sections, each column
+of poles is taken as its foot on the spine plus its position relative to it: at every section it
+leaves with the spine's derivative plus that of the relative positions, as the loft without spine
+interpolates them. A section moved along the spine gets the spine's own derivative. The degree
+across rises to `q` (3 by default) even through two sections, up to 2 n - 1 for n sections:
 
 ```{literalinclude} ../examples/lofting.py
 :start-after: "# [spine]"
@@ -132,13 +133,11 @@ Parameters outside the spine's, two consecutive sections at the same point of th
 consecutive sections of a piece that are the same curve (the surface would shrink to a curve) are
 refused; a single point common to every section is accepted.
 
-Forcing every column along the spine's tangent (the method of The NURBS Book, 10.3) suits sections
-that the spine orients. Sections that twist or change shape are not: each column's own way across
-is lost at every section, and the surfaces swing between them. The option
-`tangent=LoftSpineTangent.relative` takes each column as its foot on the spine plus its position
-relative to it: its tangent is the spine's derivative plus that of the relative positions, as the
-loft without spine interpolates them. A section moved along the spine gets the spine's derivative,
-as by default; a turning section keeps its turn:
+The tangents relative to the feet are the default, `tangent=LoftSpineTangent.relative`. The other
+choice, `tangent=LoftSpineTangent.along_spine`, is the method of The NURBS Book (10.3): every column
+leaves each section along the spine's tangent, scaled by its own spacing over the spine's. It suits
+sections that the spine orients. Sections that twist or change shape lose each column's own way
+across at every section, and the surfaces swing between them:
 
 ```{literalinclude} ../examples/lofting.py
 :start-after: "# [relative]"
@@ -147,16 +146,17 @@ as by default; a turning section keeps its turn:
 ```
 
 Measured by the largest curvature along v times the span (kappa L), the five sections turning by
-1.2 rad give 1.10 without the spine, 13.4 along the spine's tangent and 1.10 relative to the feet.
+1.2 rad give 1.10 without the spine, 1.10 relative to the feet and 13.4 along the spine's tangent.
 Blades of 4 to 9 sections twisting by 0.5 to 1.5 rad and shrinking by 40 % along curved spines
-give 3.9 to 23 along the spine's tangent against 1.1 to 4 without the spine, and relative to the
-feet the same as without the spine within 1 %. Through two sections, where the loft without spine
-is straight, relative to the feet stays the smoother of the two guided lofts.
+give 1.1 to 4 without the spine, the same within 1 % relative to the feet, and 3.9 to 23 along the
+spine's tangent. Through two sections, where the loft without spine is straight, relative to the
+feet stays the smoother of the two guided lofts.
 
-Take `relative` for sections that twist, scale or change shape along the spine (blades, ducts
-whose section turns), `along_spine` (the default) for sections that the spine carries without
-turning them. Both share the same refusals and the same exact boundaries between pieces; for
-rational pieces, `relative` takes the weights' own variation from the same interpolation across
+Keep the default for sections that twist, scale or change shape along the spine (blades, ducts
+whose section turns); take `along_spine` for sections that the spine orients, which should leave
+along its tangent. A section moved along the spine without turning gives the same surfaces either
+way. Both share the same refusals and the same boundaries between pieces, bit for bit; for
+rational pieces, the default takes the weights' own variation from the same interpolation across
 the sections.
 
 ## A Gordon surface through a network
@@ -239,7 +239,7 @@ The chapter on the C++ API shows them.
 - Rational sections are interpolated in homogeneous space: between the sections, the surface
   depends on the scale of each section's weights. A contour moved along a quarter circle of
   radius 2 through two sections, its weights all 2.5 at the second (the same curve), is missed by
-  0.39 instead of 0.030. Keep the weights comparable from one section to the next, for
+  0.073 relative to the feet and 0.39 along the spine's tangent, instead of 0.030. Keep the weights comparable from one section to the next, for
   instance 1 at the ends.
 - Sections that are far from similar, or far from evenly placed for their number, make the
   surface swing between them, as any interpolation does: add sections where the shape changes

@@ -80,7 +80,7 @@ namespace gbs{
     template <typename T, size_t dim>
     auto build_loft_surface_poles(const std::vector<std::vector<std::array<T, dim>>> &poles_curves,
                             const std::vector<T> &flat_v, const std::vector<T> &v, const std::vector<T> &flat_u, size_t p,
-                            size_t q)
+                            size_t q, bool per_column = false)
     {
         size_t nu = poles_curves[0].size();
         size_t nv = poles_curves.size();
@@ -94,7 +94,7 @@ namespace gbs{
                 for (size_t j = 0; j < nv; ++j)
                     B(Eigen::Index(j), Eigen::Index(i * dim + d)) = poles_curves[j][i][d];
 
-        return build_loft_surface_poles_core<T, dim, 1>(B, flat_v, v, q);
+        return build_loft_surface_poles_core<T, dim, 1>(B, flat_v, v, q, per_column);
     }
 
     /**
@@ -119,7 +119,8 @@ namespace gbs{
      *     auto surface = loft(curves, v_values, flat_v, degree_v);
      */
     template <std::floating_point T, size_t dim>
-    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, const std::vector<T> &flat_v, size_t q)
+    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, const std::vector<T> &flat_v, size_t q,
+              bool per_column = false)
     {
         // Unify the degrees and knot vectors of the input curves
         unify_degree(curves_info);
@@ -140,7 +141,7 @@ namespace gbs{
         );
 
         // Build and return the lofted surface
-        return std::make_tuple(build_loft_surface_poles(poles_curves, flat_v, v, flat_u, p, q), flat_u, p);
+        return std::make_tuple(build_loft_surface_poles(poles_curves, flat_v, v, flat_u, p, q, per_column), flat_u, p);
     }
 
     /**
@@ -169,13 +170,13 @@ namespace gbs{
      *     auto [poles, flat_u, flat_v, p] = loft(curves_info, v, degree_v); // Lofted surface
      */
     template <std::floating_point T, size_t dim>
-    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, size_t q)
+    auto loft(std::vector<BSCurveInfo<T, dim>> &curves_info, const std::vector<T> &v, size_t q, bool per_column = false)
     {
         // Build a simple multiple flat knot vector in the 'v' direction
         auto flat_v = build_simple_mult_flat_knots(v, q);
 
         // Delegate to the main loft function to create the lofted surface
-        auto [poles, flat_u, p] = loft(curves_info, v, flat_v, q);
+        auto [poles, flat_u, p] = loft(curves_info, v, flat_v, q, per_column);
         return std::make_tuple(poles, flat_u, flat_v, p);
     }
 
