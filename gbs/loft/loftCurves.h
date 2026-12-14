@@ -182,6 +182,36 @@ namespace gbs{
                             throw std::invalid_argument("loft_pieces: consecutive pieces must share their end poles.");
             }
         }
+
+        /// A piece of loft_pieces: loft_generic(first, last, v, q) step for step, each column of
+        /// poles solved on its own (loft_detail::LoftSolve::per_column), so that a column shared by two pieces
+        /// gets the same poles bit for bit whatever its place among the others.
+        template <LoftableCurve C>
+        auto loft_piece(const std::vector<C> &piece, const std::vector<typename loft_curve_traits<C>::value_type> &v, size_t q)
+        {
+            using T = typename loft_curve_traits<C>::value_type;
+            constexpr size_t dim = loft_curve_traits<C>::dimension;
+            auto curves_info = get_bs_curves_info<T, dim>(piece.begin(), piece.end());
+            if (!curves_info.empty())
+                q = std::min(q, curves_info.size() - 1);
+            const auto flat_v = build_simple_mult_flat_knots(v, q);
+            unify_degree(curves_info);
+            unify_knots(curves_info);
+            const auto p = std::get<2>(curves_info.front());
+            const auto flat_u = std::get<1>(curves_info.front());
+            const size_t nu = std::get<0>(curves_info.front()).size(), nv = curves_info.size();
+            constexpr size_t dim_h = std::tuple_size_v<std::remove_cvref_t<decltype(std::get<0>(curves_info.front()).front())>>;
+            MatrixX<T> B(Eigen::Index(nv), Eigen::Index(nu * dim_h));
+            for (size_t i = 0; i < nu; ++i)
+                for (size_t d = 0; d < dim_h; ++d)
+                    for (size_t j = 0; j < nv; ++j)
+                        B(Eigen::Index(j), Eigen::Index(i * dim_h + d)) = std::get<0>(curves_info[j])[i][d];
+            const auto poles = loft_detail::build_loft_surface_poles_core<T, dim_h, 1>(B, flat_v, v, q, loft_detail::LoftSolve::per_column);
+            if constexpr (std::is_same_v<C, BSCurveRational<T, dim>>)
+                return BSSurfaceRational<T, dim>(poles, flat_u, flat_v, p, q);
+            else
+                return BSSurface<T, dim>(poles, flat_u, flat_v, p, q);
+        }
     } // namespace detail
 
     /**
@@ -189,7 +219,7 @@ namespace gbs{
      * `pieces[k][i]` the piece k of the contour i, each piece lofted on its own through its
      * curves at the same parameters `v` (degree at most `q` across them), rational or not.
      *
-     * Each column of poles is interpolated on its own, with the same v-knots for every piece:
+     * Each column of poles is interpolated and solved on its own, with the same v-knots for every piece:
      * consecutive pieces sharing their end poles (the end of piece k the start of piece k + 1 in
      * every contour; for rational curves, their weights too) give surfaces sharing those
      * boundaries exactly, the faces of a shell whose corners (where the contours are only C0)
@@ -205,10 +235,10 @@ namespace gbs{
                          brep_default_tolerance<typename detail::loft_curve_traits<C>::value_type>)
     {
         detail::check_loft_pieces(pieces, v, tol);
-        std::vector<decltype(loft(pieces.front(), v, q))> out;
+        std::vector<decltype(detail::loft_piece(pieces.front(), v, q))> out;
         out.reserve(pieces.size());
         for (const auto &piece : pieces)
-            out.push_back(loft(piece, v, q));
+            out.push_back(detail::loft_piece(piece, v, q));
         return out;
     }
 }

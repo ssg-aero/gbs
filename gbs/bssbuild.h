@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <ranges>
@@ -157,6 +158,75 @@ namespace gbs
     }
 
     /**
+     * @brief How a spine sets the tangents across the sections of `loft_pieces`.
+     *
+     * - `along_spine`: every column of poles leaves each section along the spine's tangent
+     *   there, scaled by the column's pole spacing over the spine's chord (The NURBS Book
+     *   10.3, eqs. 10.12 and 10.13). Meant for sections that the spine orients; sections that
+     *   twist or change shape make the surface swing between them.
+     * - `relative` (the default of loft_pieces): each column is its foot on the spine plus
+     *   its position relative to it,
+     *   R(v) = P(v) - spine(v); its tangent is the spine's derivative plus that of the relative
+     *   positions as the loft without spine would interpolate them (the translational form of
+     *   10.4, S = T(v) + C(u), with sections that vary). A section translated along the spine
+     *   gives the spine's own derivative, as `along_spine`; no tangent is forced along the
+     *   spine otherwise.
+     */
+    enum class LoftSpineTangent : std::uint8_t
+    {
+        along_spine,
+        relative
+    };
+
+    namespace detail
+    {
+    /**
+     * @brief The tangents across the sections for `LoftSpineTangent::relative`: for each column
+     * of poles (`poles_v_lst`, homogeneous when rational), at each section j, the derivative at
+     * v[j] of the interpolant of degree `p` through the column relative to the spine,
+     * H_j - (w_j spine(v[j]), 0), at the parameters `v` (the interpolation the loft without
+     * spine makes, `interpolate(Q, v, p)`), plus that of the spine part, (w_j' spine(v[j]) +
+     * w_j spine'(v[j]), 0), w_j' the weight's derivative taken from the same interpolant (null
+     * for non-rational columns). A column's tangents depend on its own poles and the spine only.
+     */
+    template <typename T, size_t dim, bool rational>
+    auto get_tg_relative_at(const std::vector<points_vector<T, dim + rational>> &poles_v_lst, const BSCurve<T, dim> &spine,
+                            const std::vector<T> &v, size_t p)
+    {
+        const size_t n = v.size();
+        std::vector<std::array<T, dim>> S(n), D(n);
+        for (size_t j = 0; j < n; ++j)
+        {
+            S[j] = spine.value(v[j]);
+            D[j] = spine.value(v[j], 1);
+        }
+        std::vector<points_vector<T, dim + rational>> tg_v_lst(poles_v_lst.size());
+        std::transform(poles_v_lst.begin(), poles_v_lst.end(), tg_v_lst.begin(), [&](const auto &col) {
+            points_vector<T, dim + rational> rel(n);
+            for (size_t j = 0; j < n; ++j)
+            {
+                rel[j] = col[j];
+                const T w = rational ? col[j].back() : T(1);
+                for (size_t d = 0; d < dim; ++d)
+                    rel[j][d] -= w * S[j][d];
+            }
+            const auto r = interpolate<T, dim + rational>(rel, v, p);
+            points_vector<T, dim + rational> tg(n);
+            for (size_t j = 0; j < n; ++j)
+            {
+                tg[j] = r.value(v[j], 1);
+                const T w = rational ? col[j].back() : T(1);
+                const T dw = rational ? tg[j].back() : T(0);
+                for (size_t d = 0; d < dim; ++d)
+                    tg[j][d] += dw * S[j][d] + w * D[j][d];
+            }
+            return tg;
+        });
+        return tg_v_lst;
+    }
+    } // namespace detail
+
+    /**
      * @brief The tangents across the sections of a spine-guided loft: for each column of
      * poles (`poles_v_lst`), at each section, the spine's tangent at its foot `v_spine`
      * scaled by the column's pole spacing over the spine's. A column's tangents depend on
@@ -242,23 +312,40 @@ namespace gbs
 
     namespace detail
     {
+        /// The options of loft_spine; the defaults are those of `loft(curves, spine, ...)`,
+        /// loft_pieces sets them all.
+        struct LoftSpineOptions
+        {
+            /// the degree across the sections up to the number of data across them (a position
+            /// and a tangent per section) less one, 2 n - 1, rather than n - 1: a cubic through two
+            bool hermite_degree = false;
+            /// refuse two consecutive sections whose columns of poles all coincide (the same
+            /// curve twice, whose tangents would all be null)
+            bool refuse_same_sections = false;
+            /// refuse a rational surface with a pole whose weight is not positive
+            bool refuse_nonpositive_weights = false;
+            /// how the columns of poles are solved (LoftSolve::per_column: bit for bit the same
+            /// whatever their place among the others)
+            loft_detail::LoftSolve solve = loft_detail::LoftSolve::batched;
+            /// the tangents across the sections; `relative` needs the parameters imposed
+            LoftSpineTangent tangent = LoftSpineTangent::along_spine;
+        };
+
         /// The spine-guided loft, at the parameters `v_imposed` (the spine's at the sections
         /// too) or, without, at the averaged chord length of the columns of poles, each
         /// section's foot on the spine where it comes closest. The degree across the sections
-        /// is at most `v_degree_max` and the number of sections less one or, with
-        /// `hermite_degree`, the number of data across them (a position and a tangent per
-        /// section) less one: a cubic through two sections. With `refuse_same_sections`, two
-        /// consecutive sections whose columns of poles all coincide (the same curve twice, whose
-        /// tangents would all be null) are refused.
+        /// is at most `v_degree_max` and the number of sections less one, or 2 n - 1 with
+        /// `opt.hermite_degree`; the other options as LoftSpineOptions says.
         template <typename T, size_t dim, bool rational>
         auto loft_spine(const std::list<BSCurveGeneral<T, dim, rational> *> &bs_lst, const BSCurve<T, dim> &spine,
-                        const std::optional<std::vector<T>> &v_imposed, size_t v_degree_max, bool hermite_degree = false,
-                        bool refuse_same_sections = false)
+                        const std::optional<std::vector<T>> &v_imposed, size_t v_degree_max, const LoftSpineOptions &opt = {})
         {
             if(bs_lst.size()<2)
             {
                 throw std::length_error("loft needs at least 2 curves.");
             }
+            if (!v_imposed && opt.tangent == LoftSpineTangent::relative)
+                throw std::invalid_argument("loft: tangents relative to the feet need the parameters of the sections.");
             if (v_imposed)
             {
                 const auto &vi = *v_imposed;
@@ -294,7 +381,7 @@ namespace gbs
             else
                 std::tie(poles_v_lst, v) = get_v_aligned_poles<T, dim, rational>(n_poles_u, n_poles_v, bs_lst_cpy);
 
-            if (refuse_same_sections)
+            if (opt.refuse_same_sections)
                 for (size_t j = 0; j + 1 < n_poles_v; ++j)
                     if (std::ranges::all_of(poles_v_lst, [j](const auto &col) {
                             return norm(weight_projected_pole<T, dim, rational>(col[j + 1]) -
@@ -302,12 +389,15 @@ namespace gbs
                         }))
                         throw std::invalid_argument("loft_pieces: two consecutive sections are the same curve.");
 
-            auto tg_i = v_imposed ? get_tg_from_spine_at<T, dim, rational>(poles_v_lst, spine, v)
-                                  : get_tg_from_spine<T, dim, rational>(poles_v_lst,spine,bs_lst_cpy);
+            auto tg_i = !v_imposed ? get_tg_from_spine<T, dim, rational>(poles_v_lst, spine, bs_lst_cpy)
+                        : opt.tangent == LoftSpineTangent::relative
+                            ? get_tg_relative_at<T, dim, rational>(poles_v_lst, spine, v,
+                                                                   std::max(std::min(v_degree_max, n_poles_v - 1), size_t{1}))
+                            : get_tg_from_spine_at<T, dim, rational>(poles_v_lst, spine, v);
 
             // interpolate poles
             constexpr size_t dim_t = dim + rational;
-            size_t q = std::max(std::min(v_degree_max, hermite_degree ? 2 * n_poles_v - 1 : n_poles_v - 1), size_t{1}); // degree V, clamped to a valid range
+            size_t q = std::max(std::min(v_degree_max, opt.hermite_degree ? 2 * n_poles_v - 1 : n_poles_v - 1), size_t{1}); // degree V, clamped to a valid range
             // Each section a position and a tangent: its parameter twice among the data
             // sites. Knots averaged over them (NURBS Book 9.8) satisfy Schoenberg-Whitney
             // whatever the spacing of v; knots spread evenly regardless of v made the
@@ -322,9 +412,10 @@ namespace gbs
             // One constraint column per u-pole: at each section, position + spine
             // tangent (nc == 2). Assemble them straight into the shared loft core's RHS
             // (rows = 2*n_poles_v v-DOFs, cols = n_poles_u*dim_t) and let it factorize
-            // the v-system ONCE, batch-solve every column, and emit poles already in
-            // the surface layout — the same core the plain loft uses, so spine and
-            // non-spine no longer carry parallel pole builders (issue #40 PR2/PR3 / #44).
+            // the v-system ONCE, solve the columns (together, or each on its own with
+            // LoftSolve::per_column), and emit poles already in the surface layout — the
+            // same core the plain loft uses, so spine and non-spine no longer carry
+            // parallel pole builders (issue #40 PR2/PR3 / #44).
             MatrixX<T> B(Eigen::Index(2 * n_poles_v), Eigen::Index(n_poles_u * dim_t));
             for (size_t i = 0; i < n_poles_u; ++i)
                 for (size_t j = 0; j < n_poles_v; ++j)
@@ -333,7 +424,12 @@ namespace gbs
                         B(Eigen::Index(2 * j + 0), Eigen::Index(i * dim_t + d)) = poles_v_lst[i][j][d];
                         B(Eigen::Index(2 * j + 1), Eigen::Index(i * dim_t + d)) = tg_i[i][j][d];
                     }
-            auto poles = build_loft_surface_poles_core<T, dim_t, 2>(B, kv_flat, v, q);
+            auto poles = loft_detail::build_loft_surface_poles_core<T, dim_t, 2>(B, kv_flat, v, q, opt.solve);
+            if constexpr (rational)
+                if (opt.refuse_nonpositive_weights && std::ranges::any_of(poles, [](const auto &pw) { return !(pw.back() > T(0)); }))
+                    throw std::invalid_argument("loft_pieces: the surface would have a weight that is not positive; lower "
+                                                "the degree across the sections or give the sections weights that are "
+                                                "closer to one another.");
 
             // build surf
             using bss_type = typename std::conditional<rational,BSSurfaceRational<T, dim>,BSSurface<T, dim>>::type;
@@ -394,22 +490,34 @@ namespace gbs
     /**
      * @brief Skinned surfaces through contours cut in pieces, guided by a spine: `pieces[k][i]`
      * the piece k of the contour i, at the parameter `v[i]`, which is also the spine's at
-     * that section (its foot `spine(v[i])`). Each piece takes the tangents of the spine-guided
-     * loft at imposed parameters (`loft(curves, spine, v, q)`): at each section, the
-     * v-derivative of each column of poles is the spine's tangent at the foot, scaled by the
-     * column's pole spacing across the sections over the spine's chord between the feet. A
-     * section translated along the spine to the next one gives the spine's own derivative.
+     * that section (its foot `spine(v[i])`). The tangents across the sections (`tangent`):
+     * - `LoftSpineTangent::relative`, the default: each column of poles is its foot on the spine
+     *   plus its position relative to it; its v-derivative at each section is the spine's plus
+     *   that of the relative positions, as the loft without spine interpolates them (degree
+     *   min(q, n - 1)). Sections that twist or change shape stay as smooth across as without
+     *   the spine.
+     * - `LoftSpineTangent::along_spine`: the tangents of the spine-guided loft at imposed
+     *   parameters (`loft(curves, spine, v, q)`, The NURBS Book 10.3): each column leaves each
+     *   section along the spine's tangent at the foot, scaled by its pole spacing across the
+     *   sections over the spine's chord between the feet. For sections the spine orients;
+     *   sections that twist or change shape make the surface swing between them.
+     * Either way a section translated along the spine to the next one gets the spine's own
+     * derivative.
      *
      * The degree across the sections is at most `q` and 2 n - 1 for n sections (a position
      * and a tangent at each), where that loft stays at n - 1: two sections give a cubic (q at
      * least 3), which follows the spine between them where the loft without spine is straight.
-     * Rational pieces are interpolated in homogeneous space: keep their weights comparable
-     * from one section to the next.
+     * Rational pieces are interpolated in homogeneous space (The NURBS Book 10.3): the poles
+     * of the surface may get weights that are not positive, even for sections of comparable
+     * weights once the degree across them rises (none at q 2 on the cases measured, more and
+     * more from q 3 to q 5), with either tangent. Such a surface is refused, some whose
+     * denominator would stay positive included (the test reads the weights of the poles):
+     * lower `q` or bring the weights of the sections closer.
      *
-     * Each column of poles is interpolated on its own (its positions, its tangents from its
-     * own poles and the spine), with the same v-knots for every piece: consecutive pieces
-     * sharing their end poles give surfaces sharing those boundaries exactly, as loft_pieces
-     * without spine.
+     * Each column of poles is interpolated and solved on its own (its positions, its tangents
+     * from its own poles and the spine), with the same v-knots for every piece: consecutive
+     * pieces sharing their end poles give surfaces sharing those boundaries bit for bit, as
+     * loft_pieces without spine, whatever the number of sections.
      * @throw std::invalid_argument fewer than two parameters, parameters not finite or not
      * increasing, a piece without one curve per parameter, consecutive pieces whose end poles
      * are farther apart than `tol`, parameters outside the spine's, two consecutive
@@ -422,7 +530,8 @@ namespace gbs
                      const BSCurve<typename detail::loft_curve_traits<C>::value_type, detail::loft_curve_traits<C>::dimension> &spine,
                      const std::vector<typename detail::loft_curve_traits<C>::value_type> &v, size_t q = 3,
                      typename detail::loft_curve_traits<C>::value_type tol =
-                         brep_default_tolerance<typename detail::loft_curve_traits<C>::value_type>)
+                         brep_default_tolerance<typename detail::loft_curve_traits<C>::value_type>,
+                     LoftSpineTangent tangent = LoftSpineTangent::relative)
     {
         using T = typename detail::loft_curve_traits<C>::value_type;
         constexpr size_t dim = detail::loft_curve_traits<C>::dimension;
@@ -442,7 +551,12 @@ namespace gbs
             std::list<BSCurveGeneral<T, dim, rational> *> ptrs;
             for (const auto &c : piece)
                 ptrs.push_back(const_cast<C *>(&c));
-            out.push_back(detail::loft_spine<T, dim, rational>(ptrs, spine, v, q, true, true));
+            out.push_back(detail::loft_spine<T, dim, rational>(ptrs, spine, v, q,
+                                                              {.hermite_degree = true,
+                                                               .refuse_same_sections = true,
+                                                               .refuse_nonpositive_weights = true,
+                                                               .solve = loft_detail::LoftSolve::per_column,
+                                                               .tangent = tangent}));
         }
         return out;
     }

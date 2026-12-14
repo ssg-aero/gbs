@@ -501,6 +501,10 @@ See [the chapter of the guide](../guide/07_building_surfaces.md).
 
 .. autofunction:: pygbs.gbs.loft_pieces
 
+.. autoclass:: pygbs.gbs.LoftSpineTangent
+   :members:
+   :undoc-members:
+
 .. autofunction:: pygbs.gbs.gordonbs
 ```
 

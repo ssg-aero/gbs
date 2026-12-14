@@ -246,7 +246,8 @@ TEST(tests_brep_shell, loft_pieces_spine_two_sections)
 }
 
 // loft_pieces guided by a spine through four sections that change shape (contour_pieces at
-// zs), the spine an S-shaped cubic across them: through every section, the v-derivative
+// zs), the spine an S-shaped cubic across them, the tangents along the spine's
+// (LoftSpineTangent::along_spine, not the default): through every section, the v-derivative
 // along the spine's tangent at each, the pieces sharing their boundary columns of poles bit
 // for bit, rational pieces too. Refused: a piece without one curve per parameter, parameters
 // not increasing or outside the spine's, two consecutive feet at the same point of the spine.
@@ -254,7 +255,8 @@ TEST(tests_brep_shell, loft_pieces_spine_sections)
 {
     const gbs::BSCurve3d_d spine({{0.5, 0.1, 0.}, {0.8, 0.1, 0.7}, {0.3, 0.2, 1.3}, {0.6, 0.1, 2.}}, {0., 0., 0., 0., 1., 1., 1., 1.}, 3);
     const auto pieces = contour_pieces(zs);
-    const auto s = gbs::loft_pieces(pieces, spine, vs);
+    const auto along = gbs::LoftSpineTangent::along_spine;
+    const auto s = gbs::loft_pieces(pieces, spine, vs, 3, gbs::brep_default_tolerance<double>, along);
     std::vector<std::vector<gbs::BSCurveRational3d_d>> rational(2);
     for (size_t i = 0; i < zs.size(); ++i)
     {
@@ -262,7 +264,7 @@ TEST(tests_brep_shell, loft_pieces_spine_sections)
         rational[0].emplace_back(side.poles(), side.knotsFlats(), std::vector<double>{1., 0.8, 1.3, 0.9, 1.}, 3);
         rational[1].emplace_back(pieces[1][i]);
     }
-    const auto r = gbs::loft_pieces(rational, spine, vs);
+    const auto r = gbs::loft_pieces(rational, spine, vs, 3, gbs::brep_default_tolerance<double>, along);
     double off = 0.;
     for (size_t k = 0; k < 2; ++k)
     {
@@ -368,8 +370,8 @@ TEST(tests_brep_shell, loft_pieces_spine_arc)
         rational[1].emplace_back(pieces[1][i].poles(), pieces[1][i].knotsFlats(), std::vector<double>{we[i], we[i]}, 1);
     }
     // the same curves, their weights all 2.5 at the second of two sections: interpolated in
-    // homogeneous space, the surface between them depends on that scale (0.39 measured, 0.030
-    // with weights 1 at both)
+    // homogeneous space, the surface between them depends on that scale: 0.39 along the spine's
+    // tangent, 0.073 relative to the feet (the default), 0.030 with weights 1 at both
     {
         const auto two = along({0., 1.});
         std::vector<std::vector<gbs::BSCurveRational3d_d>> scaled(2);
@@ -377,12 +379,19 @@ TEST(tests_brep_shell, loft_pieces_spine_arc)
             for (size_t i = 0; i < 2; ++i)
                 scaled[k].emplace_back(two[k][i].poles(), two[k][i].knotsFlats(),
                                        std::vector<double>(two[k][i].poles().size(), i == 0 ? 1. : 2.5), two[k][i].degree());
-        const auto sc = gbs::loft_pieces(scaled, spine, {0., 1.});
-        double far = 0.;
+        const auto sc = gbs::loft_pieces(scaled, spine, {0., 1.}, 3, gbs::brep_default_tolerance<double>,
+                                         gbs::LoftSpineTangent::along_spine);
+        const auto rel = gbs::loft_pieces(scaled, spine, {0., 1.});
+        double far = 0., far_rel = 0.;
         for (size_t k = 0; k < 2; ++k)
+        {
             far = std::max(far, off_translated(sc[k], base[k][0], spine));
-        MESSAGE("two sections, weights 1 then 2.5: off the translated contour " << far);
+            far_rel = std::max(far_rel, off_translated(rel[k], base[k][0], spine));
+        }
+        MESSAGE("two sections, weights 1 then 2.5: off the translated contour " << far << " along the spine's tangent, "
+                                                                                 << far_rel << " relative");
         CHECK_GT(far, 0.1);
+        CHECK_LT(far_rel, 0.1);
     }
     const auto r = gbs::loft_pieces(rational, spine, v, 5);
     ASSERT_EQ(r[0].degreeV(), 5u);
@@ -436,6 +445,310 @@ TEST(tests_brep_shell, loft_pieces_spine_same_section)
             for (double u : {0., 0.5, 1.})
                 ASSERT_LT(gbs::norm(s[k].value(u, vs[i]) - pinned[k][i].value(u)), 1e-12);
     expect_shared_columns(s);
+}
+
+namespace
+{
+    // A blade of span 3: a thin profile of chord 1 in two pieces (upper and lower sides,
+    // cubic, sharing their ends), turned by twist * t about its quarter chord, scaled by
+    // 1 - taper * t and set on the spine at its foot spine(t), t = j / (n - 1) for the
+    // section j; rational with the weights w[0] (1 + 0.5 t) and w[1] (1 - 0.3 t) inside each
+    // side (1 at the shared ends).
+    template <typename C>
+    auto blade(const gbs::BSCurve3d_d &spine, size_t n, double twist, double taper, const std::vector<double> &w = {})
+        -> std::vector<std::vector<C>>
+    {
+        const std::vector<double> k{0., 0., 0., 0., 1., 1., 1., 1.};
+        const std::vector<std::vector<std::array<double, 2>>> sides{{{-0.25, 0.}, {-0.25, 0.08}, {0.15, 0.1}, {0.75, 0.}},
+                                                                   {{0.75, 0.}, {0.35, -0.04}, {-0.25, -0.04}, {-0.25, 0.}}};
+        std::vector<std::vector<C>> pieces(2);
+        for (size_t j = 0; j < n; ++j)
+        {
+            const double t = double(j) / double(n - 1), a = twist * t, sc = 1. - taper * t;
+            const auto foot = spine.value(t);
+            for (size_t k2 = 0; k2 < 2; ++k2)
+            {
+                gbs::points_vector<double, 3> poles;
+                for (const auto &[x, y] : sides[k2])
+                    poles.push_back({foot[0] + sc * (std::cos(a) * x - std::sin(a) * y), foot[1] + sc * (std::sin(a) * x + std::cos(a) * y), foot[2]});
+                if constexpr (std::is_same_v<C, gbs::BSCurveRational3d_d>)
+                    pieces[k2].emplace_back(poles, k, std::vector<double>{1., w[0] * (1. + 0.5 * t), w[1] * (1. - 0.3 * t), 1.}, 3);
+                else
+                    pieces[k2].emplace_back(poles, k, 3);
+            }
+        }
+        return pieces;
+    }
+
+    // kappa * L: the largest curvature of the iso-u curves (along v) times the span L, on
+    // 11 x 401 points of each surface.
+    template <typename S>
+    double kappa_l(const std::vector<S> &s, double span)
+    {
+        double kmax = 0.;
+        for (const auto &f : s)
+        {
+            const auto [u1, u2, v1, v2] = f.bounds();
+            for (int i = 0; i <= 10; ++i)
+                for (int j = 0; j <= 400; ++j)
+                {
+                    const double u = u1 + (u2 - u1) * i / 10., v = v1 + (v2 - v1) * j / 400.;
+                    const auto d1 = f.value(u, v, 0, 1), d2 = f.value(u, v, 0, 2);
+                    const double n1 = gbs::norm(d1);
+                    kmax = std::max(kmax, gbs::norm(gbs::cross(d1, d2)) / (n1 * n1 * n1));
+                }
+        }
+        return kmax * span;
+    }
+}
+
+namespace
+{
+    // Spines of span 3: a parabola leaning and bending, an S-shaped cubic, 60 degrees of a
+    // circle of radius 3 (interpolated at 41 points, degree 5).
+    auto twisted_spines() -> std::vector<gbs::BSCurve3d_d>
+    {
+        gbs::points_vector<double, 3> pts;
+        std::vector<double> ts;
+        for (int i = 0; i <= 40; ++i)
+        {
+            const double t = i / 40., a = std::numbers::pi / 3. * t;
+            pts.push_back({3. - 3. * std::cos(a), 0., 3. * std::sin(a)});
+            ts.push_back(t);
+        }
+        return {gbs::BSCurve3d_d({{0., 0., 0.}, {0.8, 0., 1.5}, {0., 0.3, 3.}}, {0., 0., 0., 1., 1., 1.}, 2),
+                gbs::BSCurve3d_d({{0., 0., 0.}, {1., 0., 1.}, {-0.6, 0.3, 2.}, {0.4, 0., 3.}}, {0., 0., 0., 0., 1., 1., 1., 1.}, 3),
+                gbs::interpolate(pts, ts, 5)};
+    }
+
+    auto even(size_t n) -> std::vector<double>
+    {
+        std::vector<double> v(n);
+        for (size_t j = 0; j < n; ++j)
+            v[j] = double(j) / double(n - 1);
+        return v;
+    }
+
+    constexpr auto relative = gbs::LoftSpineTangent::relative;
+}
+
+// Sections that twist (0.5 or 1.5 rad over the span) and shrink (by 0.4), on curved spines:
+// kappa L, the largest curvature along v times the span, for the loft without spine, along
+// the spine's tangent (along_spine) and relative to the feet (the default). Along the spine's tangent every
+// column is forced parallel to it at each section and the surfaces swing between them
+// (kappa L 3.9 to 23 from 4 sections); relative to the feet they are as smooth as without the
+// spine, within 1 % (measured 1e-4 at most). Through two sections the loft without spine is
+// straight (0): relative stays below along the spine's tangent.
+TEST(tests_brep_shell, loft_pieces_spine_relative_twisted)
+{
+    const auto spines = twisted_spines();
+    for (size_t sp = 0; sp < spines.size(); ++sp)
+        for (size_t n : {2u, 4u, 6u, 9u})
+            for (double twist : {0.5, 1.5})
+            {
+                const auto &spine = spines[sp];
+                const auto pieces = blade<gbs::BSCurve3d_d>(spine, n, twist, 0.4);
+                const auto v = even(n);
+                const auto r = gbs::loft_pieces(pieces, spine, v, 3, gbs::brep_default_tolerance<double>, relative);
+                const double plain = kappa_l(gbs::loft_pieces(pieces, v), 3.);
+                const double along = kappa_l(gbs::loft_pieces(pieces, spine, v, 3, gbs::brep_default_tolerance<double>, gbs::LoftSpineTangent::along_spine), 3.);
+                const double rel = kappa_l(r, 3.);
+                MESSAGE("spine " << sp << ", " << n << " sections, twist " << twist << ": kappa L " << plain << " without spine, "
+                                 << along << " along its tangent, " << rel << " relative");
+                if (n > 2)
+                {
+                    CHECK_LE(rel, 1.01 * plain);
+                    CHECK_GT(along, 1.1 * plain);
+                }
+                CHECK_LT(rel, along);
+                for (size_t k = 0; k < 2; ++k)
+                    for (size_t i = 0; i < n; ++i)
+                        for (double u : {0., 0.5, 1.})
+                            ASSERT_LT(gbs::norm(r[k].value(u, v[i]) - pieces[k][i].value(u)), 1e-12);
+                expect_shared_columns(r);
+            }
+}
+
+// Relative to the feet, a section translated along the spine: the spine's own derivative at
+// each section, as along its tangent. Two sections along the parabola of sagitta 0.2: exact
+// to rounding; along the quarter circle of radius 2: the same as along the spine's tangent
+// (both the spine's derivative, the same Hermite cubic). Rational blades (weights inside
+// changing from one section to the next): every weight of the surfaces positive, the shared
+// columns bit for bit. The same refusals.
+TEST(tests_brep_shell, loft_pieces_spine_relative_exact_and_rational)
+{
+    const auto tol = gbs::brep_default_tolerance<double>;
+    {
+        const gbs::BSCurve3d_d spine({{0., 0., 0.}, {0.4, 0., 1.}, {0., 0., 2.}}, {0., 0., 0., 1., 1., 1.}, 2);
+        const auto base = contour_pieces({0.});
+        std::vector<std::vector<gbs::BSCurve3d_d>> pieces(2);
+        for (size_t k = 0; k < 2; ++k)
+            for (double v : {0., 1.})
+                pieces[k].push_back(translated(std::vector{base[k][0]}, spine.value(v) - spine.value(0.))[0]);
+        const auto r = gbs::loft_pieces(pieces, spine, {0., 1.}, 3, tol, relative);
+        double far = 0., off = 0.;
+        for (size_t k = 0; k < 2; ++k)
+        {
+            far = std::max(far, off_translated(r[k], base[k][0], spine));
+            for (double vi : {0., 1.})
+                for (double u : {0., 0.5, 1.})
+                    off = std::max(off, off_spine(r[k], spine, u, vi));
+        }
+        MESSAGE("relative, parabola: off the translated contour " << far << ", sine " << off);
+        CHECK_LT(far, 1e-12);
+        CHECK_LT(off, 1e-12);
+        expect_shared_columns(r);
+    }
+    {
+        gbs::points_vector<double, 3> pts;
+        std::vector<double> ts;
+        for (int i = 0; i <= 40; ++i)
+        {
+            const double t = i / 40., a = 0.5 * std::numbers::pi * t;
+            pts.push_back({2. - 2. * std::cos(a), 0., 2. * std::sin(a)});
+            ts.push_back(t);
+        }
+        const auto spine = gbs::interpolate(pts, ts, 5);
+        const auto base = contour_pieces({0.});
+        for (const auto &v : std::vector<std::vector<double>>{{0., 1.}, {0., 0.5, 1.}})
+        {
+            std::vector<std::vector<gbs::BSCurve3d_d>> pieces(2);
+            for (size_t k = 0; k < 2; ++k)
+                for (double vi : v)
+                    pieces[k].push_back(translated(std::vector{base[k][0]}, spine.value(vi) - spine.value(0.))[0]);
+            const auto r = gbs::loft_pieces(pieces, spine, v, 3, tol, relative);
+            const auto a = gbs::loft_pieces(pieces, spine, v, 3, tol, gbs::LoftSpineTangent::along_spine);
+            double far = 0., far_along = 0.;
+            for (size_t k = 0; k < 2; ++k)
+            {
+                far = std::max(far, off_translated(r[k], base[k][0], spine));
+                far_along = std::max(far_along, off_translated(a[k], base[k][0], spine));
+            }
+            MESSAGE("relative, quarter circle, " << v.size() << " sections: off the translated contour " << far << ", along the tangent " << far_along);
+            CHECK_LE(far, far_along + 1e-12);
+        }
+    }
+    // rational blades, weights inside changing along the span
+    const auto spines = twisted_spines();
+    double wmin = 1.;
+    for (const auto &spine : spines)
+        for (size_t n : {2u, 4u, 9u})
+            for (const auto &w : std::vector<std::array<double, 2>>{{0.8, 1.3}, {0.3, 3.}})
+            {
+                const auto pieces = blade<gbs::BSCurveRational3d_d>(spine, n, 1.5, 0.4, {w[0], w[1]});
+                const auto v = even(n);
+                const auto r = gbs::loft_pieces(pieces, spine, v, 3, tol, relative);
+                static_assert(std::is_same_v<std::remove_cvref_t<decltype(r.front())>, gbs::BSSurfaceRational<double, 3>>);
+                for (const auto &f : r)
+                    for (const auto &p : f.poles())
+                        wmin = std::min(wmin, p.back());
+                for (size_t k = 0; k < 2; ++k)
+                    for (size_t i = 0; i < n; ++i)
+                        for (double u : {0., 0.4, 1.})
+                            ASSERT_LT(gbs::norm(r[k].value(u, v[i]) - pieces[k][i].value(u)), 1e-12);
+                expect_shared_columns(r);
+                if (n > 2)
+                    CHECK_LE(kappa_l(r, 3.), 1.01 * kappa_l(gbs::loft_pieces(pieces, v), 3.));
+            }
+    MESSAGE("rational, relative: smallest weight of the surfaces' poles " << wmin);
+    CHECK_GT(wmin, 0.);
+
+    // the same refusals
+    const auto &spine = spines[1];
+    const auto pieces = blade<gbs::BSCurve3d_d>(spine, 4, 1., 0.4);
+    const gbs::BSCurve3d_d loop({{0., 0., 0.}, {1., 0., 0.}, {1., 1., 0.}, {0., 0., 0.}}, {0., 0., 0., 0., 1., 1., 1., 1.}, 3);
+    auto message = [&](auto &&f) {
+        std::string what;
+        try
+        {
+            (void)f();
+        }
+        catch (const std::invalid_argument &e)
+        {
+            what = e.what();
+        }
+        return what;
+    };
+    CHECK(message([&] { return gbs::loft_pieces(pieces, spine, {0., 0.5, 0.3, 1.}, 3, tol, relative); }).find("increasing") != std::string::npos);
+    CHECK(message([&] { return gbs::loft_pieces(pieces, spine, {0., 0.3, 0.6, 1.5}, 3, tol, relative); }).find("within the spine") != std::string::npos);
+    const auto two = blade<gbs::BSCurve3d_d>(loop, 2, 1., 0.4);
+    CHECK(message([&] { return gbs::loft_pieces(two, loop, {0., 1.}, 3, tol, relative); }).find("same point of the spine") != std::string::npos);
+    auto same = pieces;
+    for (auto &piece : same)
+        piece[1] = piece[0];
+    CHECK(message([&] { return gbs::loft_pieces(same, spine, even(4), 3, tol, relative); }).find("the same curve") != std::string::npos);
+}
+
+// Pieces lofted with many sections keep their shared columns of poles bit for bit, at both
+// joins of the closed contour: each column is solved on its own. Solved together, the blocked
+// solve of the larger systems rounded a column by its place among the others: with the spine,
+// two poles differed from 5 sections on (both tangents); without it, at 10 sections (q 3 and 5).
+TEST(tests_brep_shell, loft_pieces_shared_columns_many_sections)
+{
+    auto both_joins = [](const auto &s) {
+        const size_t na = s[0].nPolesU(), nb = s[1].nPolesU();
+        size_t differ = 0;
+        for (size_t j = 0; j < s[0].nPolesV(); ++j)
+            differ += !(s[0].poles()[na - 1 + j * na] == s[1].poles()[j * nb]) + !(s[0].poles()[j * na] == s[1].poles()[nb - 1 + j * nb]);
+        return differ;
+    };
+    const auto tol = gbs::brep_default_tolerance<double>;
+    const auto spine = twisted_spines()[1];
+    for (size_t n : {5u, 9u, 10u, 16u})
+        for (size_t q : {3u, 5u})
+        {
+            const auto v = even(n);
+            const auto p = blade<gbs::BSCurve3d_d>(spine, n, 1.5, 0.4);
+            const auto r = blade<gbs::BSCurveRational3d_d>(spine, n, 1.5, 0.4, {0.8, 1.3});
+            for (auto t : {gbs::LoftSpineTangent::relative, gbs::LoftSpineTangent::along_spine})
+            {
+                CHECK_EQ(both_joins(gbs::loft_pieces(p, spine, v, q, tol, t)), 0u);
+                CHECK_EQ(both_joins(gbs::loft_pieces(r, spine, v, q, tol, t)), 0u);
+            }
+            CHECK_EQ(both_joins(gbs::loft_pieces(p, v, q)), 0u);
+            CHECK_EQ(both_joins(gbs::loft_pieces(r, v, q)), 0u);
+        }
+}
+
+// loft_pieces with a spine refuses a rational surface with a pole whose weight is not positive
+// (both tangents): the blade's weights scaled by a factor per section, alternately 0.2 and 5,
+// from 4 sections on (the loft without spine, which refuses nothing, has poles of weight -11
+// to -101 there). Factors from 0.7 to 1.3 build, every weight of the surfaces positive.
+TEST(tests_brep_shell, loft_pieces_spine_weights)
+{
+    const auto spine = twisted_spines()[1];
+    const auto tol = gbs::brep_default_tolerance<double>;
+    auto weighted = [&](size_t n, auto factor) {
+        const auto p = blade<gbs::BSCurve3d_d>(spine, n, 1.5, 0.4);
+        std::vector<std::vector<gbs::BSCurveRational3d_d>> r(2);
+        for (size_t k = 0; k < 2; ++k)
+            for (size_t j = 0; j < n; ++j)
+            {
+                const double w = factor(j, double(j) / double(n - 1));
+                r[k].emplace_back(p[k][j].poles(), p[k][j].knotsFlats(), std::vector<double>{w, 0.8 * w, 1.3 * w, w}, 3);
+            }
+        return r;
+    };
+    for (size_t n : {4u, 6u, 9u})
+        for (size_t q : {3u, 5u})
+            for (auto t : {gbs::LoftSpineTangent::relative, gbs::LoftSpineTangent::along_spine})
+            {
+                const auto v = even(n);
+                std::string what;
+                try
+                {
+                    (void)gbs::loft_pieces(weighted(n, [](size_t j, double) { return j % 2 ? 5. : 0.2; }), spine, v, q, tol, t);
+                }
+                catch (const std::invalid_argument &e)
+                {
+                    what = e.what();
+                }
+                CHECK(what.find("weight that is not positive; lower the degree across the sections") != std::string::npos);
+                const auto s = gbs::loft_pieces(weighted(n, [](size_t j, double x) { return 1. + 0.3 * std::sin(7. * x + double(j)); }), spine, v, q, tol, t);
+                for (const auto &f : s)
+                    for (const auto &pw : f.poles())
+                        CHECK_GT(pw.back(), 0.);
+            }
 }
 
 // A skinned contour (loft_pieces), extended past its ends (extrapolated_v_by_lengths), as one

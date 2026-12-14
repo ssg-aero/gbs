@@ -107,6 +107,40 @@ def stacked():
     return pieces, spine, guided, straight
 
 
+def twisted():
+    """Five sections of the oval turning along the spine: the tangents along the spine or relative to it."""
+    # [relative]
+    spine = gbs.BSCurve3d([[0.0, 0.0, 0.0], [0.6, 0.0, 1.5], [0.0, 0.0, 3.0]], [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2)
+    v = [0.0, 0.25, 0.5, 0.75, 1.0]
+
+    def section(t):
+        """The oval in two pieces, turned by 1.2 t rad and set on the spine at spine(t)."""
+        c, s = math.cos(1.2 * t), math.sin(1.2 * t)
+        x0, y0, z0 = spine.value(t)
+        k = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]
+        sides = ([(1.0, 0.0), (1.0, 0.6), (-1.0, 0.6), (-1.0, 0.0)], [(-1.0, 0.0), (-1.0, -0.6), (1.0, -0.6), (1.0, 0.0)])
+        return [gbs.BSCurve3d([[x0 + c * x - s * y, y0 + s * x + c * y, z0] for x, y in side], k, 2) for side in sides]
+
+    sections = [section(t) for t in v]
+    pieces = [[sec[k] for sec in sections] for k in range(2)]
+    relative = gbs.loft_pieces(pieces, spine, v)    # the default: relative to the feet on the spine
+    along = gbs.loft_pieces(pieces, spine, v, tangent=gbs.LoftSpineTangent.along_spine)  # forced along the spine
+    # [/relative]
+    return pieces, spine, v, along, relative
+
+
+def kappa_l(surfaces, span):
+    """The largest curvature along v of the surfaces, times the span."""
+    kmax = 0.0
+    for s in surfaces:
+        u1, u2, v1, v2 = s.bounds()
+        for a in np.linspace(u1, u2, 11):
+            for b in np.linspace(v1, v2, 201):
+                d1, d2 = np.array(s.value(a, b, 0, 1)), np.array(s.value(a, b, 0, 2))
+                kmax = max(kmax, np.linalg.norm(np.cross(d1, d2)) / np.linalg.norm(d1) ** 3)
+    return kmax * span
+
+
 XS = [0.0, 1.0, 2.5, 4.0]
 YS = [0.0, 1.2, 2.0, 3.0]
 
@@ -231,6 +265,14 @@ def verify():
     # the two pieces share their boundaries, pole for pole
     n, m = guided[0].nPolesU(), guided[1].nPolesU()
     assert all(guided[0].poles()[n - 1 + j * n] == guided[1].poles()[j * m] for j in range(guided[0].nPolesV()))
+
+    pieces, spine, v, along, relative = twisted()
+    plain = gbs.loft_pieces(pieces, v)
+    # kappa L, the largest curvature along v times the span: 1.10 without the spine, 13.4 along
+    # the spine's tangent (the surfaces swing between the sections), 1.10 relative to the feet
+    assert kappa_l(relative, 3.0) < 1.01 * kappa_l(plain, 3.0) and kappa_l(along, 3.0) > 10.0
+    for k, s in enumerate(relative):
+        assert max(math.dist(s.value(a, t), pieces[k][i].value(a)) for i, t in enumerate(v) for a in (0.0, 0.5, 1.0)) < 1e-12
 
     grid, u, v, along_x, along_y, surface = gordon()
     assert surface.bounds() == [0.0, 1.0, 0.0, 1.0]

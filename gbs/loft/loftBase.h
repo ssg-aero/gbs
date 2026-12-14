@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -28,6 +29,27 @@ namespace gbs{
     template <std::floating_point T, size_t dim, size_t nc>
     auto build_loft_surface_poles_core(const MatrixX<T> &B, const std::vector<T> &flat_v,
                                        const std::vector<T> &v, size_t q)
+        -> std::vector<std::array<T, dim>>;
+
+    /// Internals of the loft (named apart from `detail`, which code using both `gbs` and
+    /// other namespaces qualifies alone).
+    namespace loft_detail
+    {
+    /// How build_loft_surface_poles_core solves its right-hand sides: all together (`batched`,
+    /// the public functions), or each column on its own (`per_column`): its poles then depend
+    /// on its own data only, bit for bit, whatever its place among the others. Solved together,
+    /// the blocked solve of larger systems may round a column differently by its place; the
+    /// pieces of loft_pieces, which share columns, are solved per column.
+    enum class LoftSolve : std::uint8_t
+    {
+        batched,
+        per_column
+    };
+
+    /// build_loft_surface_poles_core, its right-hand sides solved as `solve` says.
+    template <std::floating_point T, size_t dim, size_t nc>
+    auto build_loft_surface_poles_core(const MatrixX<T> &B, const std::vector<T> &flat_v,
+                                       const std::vector<T> &v, size_t q, LoftSolve solve)
         -> std::vector<std::array<T, dim>>
     {
         const size_t nv = v.size();
@@ -41,7 +63,12 @@ namespace gbs{
         const auto lu = N.partialPivLu();
         if (!(lu.rcond() > std::numeric_limits<T>::epsilon()))
             throw std::invalid_argument("loft: singular interpolation across the sections");
-        MatrixX<T> X = lu.solve(B);
+        MatrixX<T> X(B.rows(), B.cols());
+        if (solve == LoftSolve::per_column)
+            for (Eigen::Index c = 0; c < B.cols(); ++c)
+                X.col(c) = lu.solve(Eigen::Matrix<T, Eigen::Dynamic, 1>(B.col(c)));
+        else
+            X = lu.solve(B);
         if (!X.allFinite())
             throw std::invalid_argument("loft: singular interpolation across the sections");
 
@@ -52,6 +79,15 @@ namespace gbs{
                     poles[size_t(j) * nu + i][d] = X(j, Eigen::Index(i * dim + d));
 
         return poles;
+    }
+    } // namespace loft_detail
+
+    template <std::floating_point T, size_t dim, size_t nc>
+    auto build_loft_surface_poles_core(const MatrixX<T> &B, const std::vector<T> &flat_v,
+                                       const std::vector<T> &v, size_t q)
+        -> std::vector<std::array<T, dim>>
+    {
+        return loft_detail::build_loft_surface_poles_core<T, dim, nc>(B, flat_v, v, q, loft_detail::LoftSolve::batched);
     }
 
     /**
