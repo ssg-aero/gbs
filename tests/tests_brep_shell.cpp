@@ -299,6 +299,145 @@ TEST(tests_brep_shell, loft_pieces_spine_sections)
     CHECK(what.find("same point of the spine") != std::string::npos);
 }
 
+// loft_pieces guided by a spine that is not a polynomial: a quarter circle of radius 2 (from
+// (0, 0, 0) up z to (2, 0, 2)), interpolated at 41 points (degree 5, its parameter the angle
+// over pi / 2). The contour at z = 0 translated along it, compared as for the parabola: off
+// the contour translated by spine(v) - spine(0), on a 21 x 21 grid, against the loft without
+// spine at the same v and q. Measured: two sections 0.030 (q 3 or 5, degree 3), against 0.59
+// without; three sections 3.5e-4 (q 3) and 9.4e-5 (q 5), against 0.060 (degree 2). Rational
+// pieces whose shared end weights differ from 1 and from
+// one section to the next (0.7, 0.9, 1.1) still share their boundary columns bit for bit.
+TEST(tests_brep_shell, loft_pieces_spine_arc)
+{
+    gbs::points_vector<double, 3> pts;
+    std::vector<double> ts;
+    for (int i = 0; i <= 40; ++i)
+    {
+        const double t = i / 40., a = 0.5 * std::numbers::pi * t;
+        pts.push_back({2. - 2. * std::cos(a), 0., 2. * std::sin(a)});
+        ts.push_back(t);
+    }
+    const auto spine = gbs::interpolate(pts, ts, 5);
+    const auto base = contour_pieces({0.});
+    auto along = [&](const std::vector<double> &v) {
+        std::vector<std::vector<gbs::BSCurve3d_d>> pieces(2);
+        for (size_t k = 0; k < 2; ++k)
+            for (double vi : v)
+                pieces[k].push_back(translated(std::vector{base[k][0]}, spine.value(vi) - spine.value(0.))[0]);
+        return pieces;
+    };
+    struct Case
+    {
+        std::vector<double> v;
+        size_t q;
+        double with, without; // bounds, above the values measured
+    };
+    for (const auto &[v, q, with, without] : std::vector<Case>{{{0., 1.}, 3, 0.035, 0.55},
+                                                                {{0., 1.}, 5, 0.035, 0.55},
+                                                                {{0., 0.5, 1.}, 3, 5e-4, 0.05},
+                                                                {{0., 0.5, 1.}, 5, 2e-4, 0.05}})
+    {
+        const auto pieces = along(v);
+        const auto s = gbs::loft_pieces(pieces, spine, v, q);
+        const auto plain = gbs::loft_pieces(pieces, v, q);
+        double far = 0., far_plain = 0., off = 0.;
+        for (size_t k = 0; k < 2; ++k)
+        {
+            far = std::max(far, off_translated(s[k], base[k][0], spine));
+            far_plain = std::max(far_plain, off_translated(plain[k], base[k][0], spine));
+            for (double vi : v)
+                for (double u : {0., 0.5, 1.})
+                    off = std::max(off, off_spine(s[k], spine, u, vi));
+        }
+        MESSAGE(v.size() << " sections, q " << q << " (degree " << s[0].degreeV() << "): off the translated contour " << far
+                         << " with the spine, " << far_plain << " without (degree " << plain[0].degreeV() << "); sine " << off);
+        CHECK_LT(far, with);
+        CHECK_GT(far_plain, without);
+        CHECK_LT(off, 1e-12);
+        expect_shared_columns(s);
+    }
+
+    // rational, the shared end weights off 1 and changing from one section to the next
+    const std::vector<double> v{0., 0.5, 1.}, we{0.7, 0.9, 1.1};
+    std::vector<std::vector<gbs::BSCurveRational3d_d>> rational(2);
+    const auto pieces = along(v);
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+        const auto &side = pieces[0][i];
+        rational[0].emplace_back(side.poles(), side.knotsFlats(), std::vector<double>{we[i], 0.8, 1.3, 0.9, we[i]}, 3);
+        rational[1].emplace_back(pieces[1][i].poles(), pieces[1][i].knotsFlats(), std::vector<double>{we[i], we[i]}, 1);
+    }
+    // the same curves, their weights all 2.5 at the second of two sections: interpolated in
+    // homogeneous space, the surface between them depends on that scale (0.39 measured, 0.030
+    // with weights 1 at both)
+    {
+        const auto two = along({0., 1.});
+        std::vector<std::vector<gbs::BSCurveRational3d_d>> scaled(2);
+        for (size_t k = 0; k < 2; ++k)
+            for (size_t i = 0; i < 2; ++i)
+                scaled[k].emplace_back(two[k][i].poles(), two[k][i].knotsFlats(),
+                                       std::vector<double>(two[k][i].poles().size(), i == 0 ? 1. : 2.5), two[k][i].degree());
+        const auto sc = gbs::loft_pieces(scaled, spine, {0., 1.});
+        double far = 0.;
+        for (size_t k = 0; k < 2; ++k)
+            far = std::max(far, off_translated(sc[k], base[k][0], spine));
+        MESSAGE("two sections, weights 1 then 2.5: off the translated contour " << far);
+        CHECK_GT(far, 0.1);
+    }
+    const auto r = gbs::loft_pieces(rational, spine, v, 5);
+    ASSERT_EQ(r[0].degreeV(), 5u);
+    for (size_t k = 0; k < 2; ++k)
+        for (size_t i = 0; i < v.size(); ++i)
+            for (double u : {0., 0.3, 1.})
+                ASSERT_LT(gbs::norm(r[k].value(u, v[i]) - rational[k][i].value(u)), 1e-12);
+    expect_shared_columns(r);
+}
+
+// loft_pieces guided by a spine: a piece whose two consecutive sections are the same curve
+// (every column of poles still there; the surface would shrink to a curve) is refused, rational
+// too; a single column that does not move, a point common to all the sections, is accepted.
+TEST(tests_brep_shell, loft_pieces_spine_same_section)
+{
+    const gbs::BSCurve3d_d spine({{0.5, 0.1, 0.}, {0.8, 0.1, 0.7}, {0.3, 0.2, 1.3}, {0.6, 0.1, 2.}}, {0., 0., 0., 0., 1., 1., 1., 1.}, 3);
+    auto repeated = contour_pieces({0., 0., 2.});
+    auto message = [&](const auto &pieces) {
+        std::string what;
+        try
+        {
+            (void)gbs::loft_pieces(pieces, spine, {0., 0.5, 1.});
+        }
+        catch (const std::invalid_argument &e)
+        {
+            what = e.what();
+        }
+        return what;
+    };
+    CHECK(message(repeated).find("the same curve") != std::string::npos);
+    std::vector<std::vector<gbs::BSCurveRational3d_d>> rational(2);
+    for (size_t k = 0; k < 2; ++k)
+        for (const auto &c : repeated[k])
+            rational[k].emplace_back(c);
+    CHECK(message(rational).find("the same curve") != std::string::npos);
+
+    // the corner at the origin common to every section: one column of poles that does not move
+    auto pinned = contour_pieces(zs);
+    for (size_t i = 0; i < zs.size(); ++i)
+    {
+        auto side = pinned[0][i].poles();
+        side.front() = {0., 0., 0.};
+        pinned[0][i] = gbs::BSCurve3d_d(side, pinned[0][i].knotsFlats(), 3);
+        auto edge = pinned[1][i].poles();
+        edge.back() = {0., 0., 0.};
+        pinned[1][i] = gbs::BSCurve3d_d(edge, pinned[1][i].knotsFlats(), 1);
+    }
+    const auto s = gbs::loft_pieces(pinned, spine, vs);
+    for (size_t k = 0; k < 2; ++k)
+        for (size_t i = 0; i < vs.size(); ++i)
+            for (double u : {0., 0.5, 1.})
+                ASSERT_LT(gbs::norm(s[k].value(u, vs[i]) - pinned[k][i].value(u)), 1e-12);
+    expect_shared_columns(s);
+}
+
 // A skinned contour (loft_pieces), extended past its ends (extrapolated_v_by_lengths), as one
 // shell (sewn_shell): every join one edge of two faces, the open ends free; its mesh draws
 // every edge once, by the points its faces share. Faces that do not sew into one shell are

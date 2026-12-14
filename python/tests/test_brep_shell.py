@@ -93,3 +93,16 @@ def test_pieces_along_a_spine():
     loop = gbs.BSCurve3d([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0]], [0.0] * 4 + [1.0] * 4, 3)
     with pytest.raises(ValueError, match="same point of the spine"):
         gbs.loft_pieces(pieces, loop, [0.0, 1.0])
+    with pytest.raises(ValueError, match="within the spine"):
+        gbs.loft_pieces(pieces, spine, [0.0, 1.5])
+    with pytest.raises(ValueError, match="increasing"):
+        gbs.loft_pieces(pieces, spine, [1.0, 0.0])
+    # the same curve at two consecutive sections: refused, the surface would shrink to a curve
+    with pytest.raises(ValueError, match="the same curve"):
+        gbs.loft_pieces([[c[0], c[0]] for c in base], spine, [0.0, 1.0])
+    # a point common to every section (one column of poles that does not move) is accepted
+    pinned = [[gbs.BSCurve3d([[0.0, 0.0, 0.0]] + c.poles()[1:], c.knotsFlats(), c.degree()) for c in pieces[0]],
+              [gbs.BSCurve3d(c.poles()[:-1] + [[0.0, 0.0, 0.0]], c.knotsFlats(), c.degree()) for c in pieces[1]]]
+    for s, piece in zip(gbs.loft_pieces(pinned, spine, [0.0, 1.0]), pinned):
+        for i, v in enumerate((0.0, 1.0)):
+            assert np.linalg.norm(np.subtract(s.value(0.5, v), piece[i].value(0.5))) < 1e-12
