@@ -613,6 +613,24 @@ limite le 7 décembre 2026) **:**
   sommets sur le côté court sur c (5·10⁻⁴ à r 0,2 et 2·10⁻²), le troisième loin dans l'éventail des
   arcs qui partent de c. Une limite du mailleur près d'un côté presque ponctuel ; les volumes sont
   justes.
+
+  **Règle du mailleur (as built, 14 décembre 2026).** Le mailleur n'insère plus de points sans fin
+  sous une surface qui se replie sur elle-même :
+  - une fois que le nombre de triangles pliés à leur centroïde n'a pas baissé pendant 4 passes,
+    ceux dont tous les côtés sont sous la déflexion sont laissés tels quels ;
+  - le drapeau `folded` les signale.
+
+  « 4 passes » est un nombre nouveau, non relié à une tolérance. Effets mesurés contre master
+  `4c499e5`, test seul :
+  - nez B-spline (`arcs_round_a_nose_of_b_spline`) à 0,5 mm : 130 685 à 136 326 triangles pliés
+    selon l'échelle deviennent 154, et le test passe de 39 s à 3,8 s. À 1 et 2 mm, 40 triangles
+    pliés, comme avant ;
+  - bord de fuite carré : 6,8 s deviennent 6,4 s, sans gain net.
+
+  Limites :
+  - des triangles pliés restent, petits et signalés ;
+  - sans FMA, le bord de fuite carré à 0,1 mm (échelles 1 et 1000) s'arrête encore à
+    `max_points` (`incomplete`), le maillage fermé.
 - **Relecture STEP des arêtes écartées** : mesuré par la revue, `check` faux après lecture
   (*same_parameter_violated*, 1,6·10⁻⁵ pour un `approx_tol` d'écriture de 10⁻⁵), déjà avec les
   fichiers de `77f6b1c` ; l'écart de 10⁻³ (y, r 0,2) lève *Surface V eval … out of bounds* avec les
