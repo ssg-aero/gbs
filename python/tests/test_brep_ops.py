@@ -841,3 +841,35 @@ def test_booleans_partial_coincidences_option():
         with pytest.raises(brep.BRepError) as e:
             op(m, block, box, partial_coincidences=False)
         assert e.value.code == brep.BuildErrc.non_generic_configuration
+
+
+def _cuboid(m, lo, hi):
+    (x0, y0, z0), (x1, y1, z1) = lo, hi
+    quads = [_bilinear([x0, y0, z0], [x1, y0, z0], [x0, y1, z0], [x1, y1, z0]), _bilinear([x0, y0, z1], [x1, y0, z1], [x0, y1, z1], [x1, y1, z1]),
+             _bilinear([x0, y0, z0], [x1, y0, z0], [x0, y0, z1], [x1, y0, z1]), _bilinear([x0, y1, z0], [x1, y1, z0], [x0, y1, z1], [x1, y1, z1]),
+             _bilinear([x0, y0, z0], [x0, y1, z0], [x0, y0, z1], [x0, y1, z1]), _bilinear([x1, y0, z0], [x1, y1, z0], [x1, y0, z1], [x1, y1, z1])]
+    return brep.make_solid(m, brep.sew(m, [brep.make_face(m, q) for q in quads], tol=1e-6).shells[0])
+
+
+def test_booleans_step_out_of_a_surface_refused():
+    # the block -1..1 x -1..1 down to z = -2 under z = -bend max(x, 0)^3, bend = -1e-4 (its top
+    # rising by 1e-4 over x > 0), and the box -1..0.5 x -1..1 x 0..1 on it: the faces meeting at an
+    # edge by more than two are ordered round it by a step off the edge that leaves the bounds of
+    # the B-spline top; refused (it threw an evaluation out of bounds), the model unchanged
+    bend = -1e-4
+    kx, k1 = [-1., -1., -1., -1., 0., 1., 1., 1., 1.], [0., 0., 1., 1.]
+    gx, zx = [-1., -2. / 3., 0., 2. / 3., 1.], [0., 0., 0., 0., -bend]
+    for partial in (True, False):
+        m = brep.Model()
+        top = gbs.BSSurface3d([[x, y, z] for y in (-1., 1.) for x, z in zip(gx, zx)], kx, k1, 3, 1)
+        sides = [gbs.BSSurface3d([[x, y, -2.] for x in gx] + [[x, y, z] for x, z in zip(gx, zx)], kx, k1, 3, 1) for y in (-1., 1.)]
+        flat = [_bilinear([-1., -1., -2.], [1., -1., -2.], [-1., 1., -2.], [1., 1., -2.]),
+                _bilinear([-1., -1., -2.], [-1., 1., -2.], [-1., -1., 0.], [-1., 1., 0.]),
+                _bilinear([1., -1., -2.], [1., 1., -2.], [1., -1., -bend], [1., 1., -bend])]
+        block = brep.make_solid(m, brep.sew(m, [brep.make_face(m, s) for s in [top] + sides + flat], tol=1e-6).shells[0])
+        box = _cuboid(m, [-1., -1., 0.], [0.5, 1., 1.])
+        faces = len(brep.explore_faces(m, block)) + len(brep.explore_faces(m, box))
+        with pytest.raises(brep.BRepError) as e:
+            brep.cut(m, block, box, partial_coincidences=partial)
+        assert e.value.code == brep.BuildErrc.non_generic_configuration and "cannot be paired" in str(e.value)
+        assert len(brep.explore_faces(m, block)) + len(brep.explore_faces(m, box)) == faces

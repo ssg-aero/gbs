@@ -681,6 +681,45 @@ TEST(tests_brep_boolean, partial_coincidence)
             CHECK(counts(m) == n);
         }
     }
+    // faces meeting at an edge by more than two, ordered round it by a step off the edge that
+    // leaves the bounds of the B-spline top (an edge on its border): refused, not thrown
+    // (`OutOfBoundsSurfaceVEval` escaped `boolean`), the model unchanged. The box on the top rising
+    // by 1e-4, cut, with and without the search; a box inside the block, its top on the top of the
+    // block where it rises by 1.6e-5 to 6e-5 over it, common
+    auto expect_unpaired = [&](Model<T> &m, BooleanOp op, const ShapeId &a, const ShapeId &b, bool partial) {
+        BooleanOptions<T> o;
+        o.partial_coincidences = partial;
+        const auto n = counts(m);
+        const auto r = boolean(m, op, a, b, o);
+        REQUIRE_FALSE(r.has_value());
+        CHECK_EQ(r.error().code, BuildErrc::NonGeneric);
+        CHECK(r.error().message.find("cannot be paired") != std::string::npos);
+        CHECK(counts(m) == n);
+    };
+    for (bool partial : {true, false})
+    {
+        INFO("partial_coincidences " << partial);
+        Model<T> m;
+        const auto [block, box, top, box_faces] = operands(m, -1e-4);
+        expect_unpaired(m, BooleanOp::Cut, block, box, partial);
+    }
+    for (T bend : {-1.6e-5, -2e-5, -3e-5, -6e-5})
+    {
+        INFO("bend " << bend);
+        Model<T> m;
+        const auto [block, box, top, box_faces] = operands(m, bend);
+        const point<T, 3> lo{-1., -1., -0.5}, hi{1., 1., 0.};
+        std::vector<FaceId> f;
+        for (const auto &srf : std::array{quad({lo[0], lo[1], lo[2]}, {hi[0], lo[1], lo[2]}, {lo[0], hi[1], lo[2]}, {hi[0], hi[1], lo[2]}),
+                                          quad({lo[0], lo[1], hi[2]}, {hi[0], lo[1], hi[2]}, {lo[0], hi[1], hi[2]}, {hi[0], hi[1], hi[2]}),
+                                          quad({lo[0], lo[1], lo[2]}, {hi[0], lo[1], lo[2]}, {lo[0], lo[1], hi[2]}, {hi[0], lo[1], hi[2]}),
+                                          quad({lo[0], hi[1], lo[2]}, {hi[0], hi[1], lo[2]}, {lo[0], hi[1], hi[2]}, {hi[0], hi[1], hi[2]}),
+                                          quad({lo[0], lo[1], lo[2]}, {lo[0], hi[1], lo[2]}, {lo[0], lo[1], hi[2]}, {lo[0], hi[1], hi[2]}),
+                                          quad({hi[0], lo[1], lo[2]}, {hi[0], hi[1], lo[2]}, {hi[0], lo[1], hi[2]}, {hi[0], hi[1], hi[2]})})
+            f.push_back(unwrap(make_face(m, srf)));
+        const auto inner = ShapeId{unwrap(make_solid(m, unwrap(sew(m, f)).shells.front()))};
+        expect_unpaired(m, BooleanOp::Common, block, inner, true);
+    }
 }
 
 // BooleanOptions::partial_coincidences: true by default (the same result as without the option

@@ -258,9 +258,11 @@ patches, that search takes most of the time. For operands that cross in general 
 cut out of a block it goes through), `partial_coincidences=False` skips it: the cut of a blade of
 B-spline faces out of a sector of a row of blades, ten faces of many patches, takes 0.49 s instead
 of 13.4 s, the same solid (on a box and a cylinder, nothing changes, 5 ms either way). Operands
-whose faces do lie on each other over a part of their overlap are then refused (`BRepError`,
-`BuildErrc.non_generic_configuration`, the model as it was), never given a wrong solid: keep the
-default for them. Faces wholly on each other are handled either way.
+whose faces lie on each other over a part of their overlap are then refused (`BRepError`,
+`BuildErrc.non_generic_configuration`, the model as it was) in the cases measured; but faces whose
+gap stays within about ten times `tol` may be taken as wholly coincident, as with the default (see
+the limits below). Keep the default unless the operands are known to cross in general position.
+Faces wholly on each other are handled either way.
 
 In C++, `BooleanOptions::intersect` and `SectionOptions::intersect` also set the options of the
 intersections (`max_pairs`, `angular_tol`), and `BooleanOptions::stop` and `SectionOptions::stop`
@@ -317,6 +319,7 @@ without pcurve, `disconnected` when the cuts and the boundary do not form closed
 | Faces exactly at the confusion radius from each other: the tests at the radius can contradict each other by rounding, and the operation is refused | below the target |
 | Two cylinders whose axes are more than the confusion radius apart and nearly tangent along a generatrix are refused | below the target |
 | Two solids whose faces are less than the confusion radius apart touch: stacked boxes 1 to 10 `tol` apart fuse into one solid | by design |
+| Two faces whose gap grows from 0 to about ten times `tol` across them (a B-spline face parting slowly from a plane) may be taken as wholly coincident: the sliver between them, up to that thickness, is lost or kept, the face given that far off the true boundary; measured up to 8 `tol` with the default, up to 16 `tol` with `partial_coincidences=False` | below the target |
 | A solid split by a surface stays one solid | OCCT does the same (`BOPAlgo_Splitter`) |
 | A tangency is not followed on a surface without second derivatives (`OffsetSurface`): the operation is refused | below the target |
 | Unification does not merge two faces a few tolerances apart | by design: OCCT merges them by raising the tolerances |

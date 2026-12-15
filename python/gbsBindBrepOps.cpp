@@ -342,7 +342,9 @@ void gbs_bind_brep_ops(py::module &parent)
           "along a curve that ends where the surfaces cross) and incomplete ones; tangent contacts are accepted. "
           "With unify, adjacent faces of the result on one surface are merged into one face. partial_coincidences=False skips the "
           "search for faces lying on each other over a part of their overlap, for operands that cross in general position (much "
-          "faster on B-spline faces of many patches); operands with such faces are then refused",
+          "faster on B-spline faces of many patches); operands with such faces are then refused in the cases measured, but faces "
+          "whose gap stays within about ten times tol may be taken as wholly coincident, as with the default: keep the default "
+          "unless the operands cross in general position",
           release_gil());
     m.def("fuse", bool_op(BooleanOp::Fuse), py::arg("model"), py::arg("a"), py::arg("b"), py::arg("tol") = brep_default_tolerance<T>, py::arg("unify") = true,
           py::arg("partial_coincidences") = true,

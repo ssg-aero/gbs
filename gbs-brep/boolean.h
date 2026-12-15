@@ -72,8 +72,11 @@ namespace gbs::brep
         /// overlap (`split_partial_coincidences`). false skips that search, for operands that cross
         /// in general position: on a blade cut out of a sector of 10 B-spline faces of many
         /// patches, the cut takes 0.49 s instead of 13.4 s, the same solid. Faces coincident on a
-        /// part of their overlap are then not prepared, and the boolean of such operands is
-        /// refused (`NonGeneric`)
+        /// part of their overlap are then not prepared: the boolean of such operands is refused
+        /// (`NonGeneric`, the model unchanged) in the cases measured, but faces whose gap stays
+        /// within about ten times `tol` may be taken as wholly coincident, as with the default
+        /// (up to 16 `tol` measured with false, 8 with the default). Keep the default unless the
+        /// operands are known to cross in general position
         bool partial_coincidences{true};
     };
 
@@ -226,7 +229,17 @@ namespace gbs::brep
                 const T det = a11 * a22 - a12 * a12;
                 if (!(std::abs(det) > T(0)))
                     return std::nullopt;
-                const auto q = s.value(uv[0] + (b1 * a22 - b2 * a12) / det, uv[1] + (a11 * b2 - a12 * b1) / det);
+                // the step leaves the bounds of the surface (an edge on its border, the face across
+                // it): the side of that face cannot be read, the uses are not paired
+                point<T, 3> q;
+                try
+                {
+                    q = s.value(uv[0] + (b1 * a22 - b2 * a12) / det, uv[1] + (a11 * b2 - a12 * b1) / det);
+                }
+                catch (const OutOfBoundsEval<T> &)
+                {
+                    return std::nullopt;
+                }
                 auto r = q - p;
                 r = r - (r * a) * a;
                 const T angle = std::atan2(r * e2, r * e1);
