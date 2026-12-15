@@ -652,7 +652,7 @@ limite le 7 décembre 2026) **:**
   boîtes. Le surcoût n'est pas mesurable sur les tests ; la garder dans `CoEdgeBoxes` l'éviterait
   sur des faces à B-splines de beaucoup de pôles.
 
-### 9.7 CI de la PR 286 : coin presque plat tourné (7 déc. 2026, as built)
+### 9.7 CI de la PR 286 : coin presque plat tourné (7 déc. 2026, as built, validé le 7 décembre 2026)
 
 Sur Linux et Windows, le bloc tourné à 179,99° était construit avec un raccord aux arcs de 1,3 à
 2,5·10⁻⁵, au-dessus d'`angular_tol` ; sur macOS, refusé (point seul retourné, § 9.6, point c).
@@ -744,7 +744,7 @@ normale reste de 10⁻⁵ à 2⁻¹⁰ de l'arc.
 4. Le refus du point seul retourné (§ 9.6, point c) reste, pour l'arête penchée vers le coin de
    3·10⁻⁶ à 2·10⁻⁵ rad ; il ne joue plus sur le bloc tourné. *Validé.*
 
-### 9.8 Arcs du substitut : nez B-spline (7 déc. 2026, as built)
+### 9.8 Arcs du substitut : nez B-spline (7 déc. 2026, as built, validé le 7 décembre 2026)
 
 Sur le substitut d'un bord d'attaque (un nez B-spline entre deux flancs plans, arêtes vives de 9
 et 12° normales au moyeu, congé de pied de 0,5, 1 et 2 mm), les deux arcs entre le congé du nez
@@ -970,16 +970,16 @@ La revue de `feb1ba7` l'a aussi construite à 3·10⁻⁷ et 10⁻⁷, de r 0,00
 - **Rayon variable** : (ii) seul ; une loi réellement variable sur le morceau de rotor reste
   refusée pour d'autres motifs.
 
-### 10.6 Points à valider, et décisions des 7 et 8 décembre 2026
+### 10.6 Points validés, et décisions des 7 et 8 décembre 2026
 
-Les points 1, 2 et 5 restent à valider ; les points 3 et 4 sont tranchés.
+Les points 1, 2 et 5 sont validés le 8 décembre 2026 ; les points 3 et 4 sont tranchés.
 
 1. **La garantie du second essai de la peau** : le contrôle de `skinned` est le même ; un congé
    accepté à l'ordre 2 respecte les tolérances aux points contrôlés, pas entre eux (comme au premier
-   essai). D'accord ?
+   essai). D'accord ? *Validé le 8 décembre 2026 : oui.*
 2. **Les nombres nommés au § 10.3** (5 lignes, `reach` / 64, 4096 pas, demi-tour de la normale, 8
    pas de rayon, résidu 10⁻¹² (1 + |e| + r)) : pas des tolérances, mais des bornes de recherche. À
-   valider comme tels.
+   valider comme tels. *Validé le 8 décembre 2026 : oui, des bornes de recherche.*
 3. **La cassure aux arcs du morceau de rotor** (1,3·10⁻³ à 0,5 mm) : acceptée par le critère de la
    PR 3 (écart de couture sur r). *Validé (7 et 8 décembre 2026) : gardée.* Ce cas diffère du refus
    du § 9.5, point 6 (l'aube rectangulaire à 0,1 mm, 2,5·10⁻⁵ aux arcs, corrigée) : là, le modèle
@@ -1000,7 +1000,7 @@ Les points 1, 2 et 5 restent à valider ; les points 3 et 4 sont tranchés.
    sur l'iso du congé, si la lecture par projection doit tenir plus près du bout, dans une PR à
    part.
 5. **Le volume du morceau de rotor** non contrôlé (signe seulement) : suffisant, le cas exact (nez
-   rond, Pappus à 10⁻¹³) portant la mesure du volume ?
+   rond, Pappus à 10⁻¹³) portant la mesure du volume ? *Validé le 8 décembre 2026 : oui.*
 
 ### 10.7 Tests
 

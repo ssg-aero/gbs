@@ -26,14 +26,13 @@ says so and counts it below the target.
 
 ## Versions
 
-This documentation describes the development version of gbs (after 0.7.1). The features came in
-this order:
+This documentation describes gbs 0.8.0. The features came in this order:
 
 | Version | BREP features |
 |---|---|
 | 0.6.0 (21 Oct 2026) | Data model, builders, checking, sewing; booleans, sections, splits, extrusions, revolutions, face offsets; meshes; STEP reading and writing; IGES export; the `gbs.brep` sub-module |
 | 0.7.1 (9 Nov 2026) | Faces of one surface unified at the end of the booleans; OBJ files of polygon meshes |
-| next release | Sweeps along a path, offsets of solids and hollowed solids, fillets and chamfers (constant and varying), their corners and vertex blends, n-sided filling surfaces |
+| 0.8.0 (15 Dec 2026) | Sweeps along a path, offsets of solids and hollowed solids, fillets and chamfers (constant and varying, conic and G2 sections), their corners and vertex blends, fillets between faces, full rounds, blade roots; n-sided filling surfaces; exact JSON files of models; long operations stopped on request |
 
 ## User guide
 

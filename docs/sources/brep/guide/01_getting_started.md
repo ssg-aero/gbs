@@ -27,8 +27,8 @@ brep = gbs.brep        # the BREP kernel
 print(gbs.__version__)
 ```
 
-The fillets used in this chapter come after version 0.7.1. With 0.7.1 or before, skip the
-section on fillets, or build gbs from its sources (see the README).
+The fillets used in this chapter come with version 0.8.0. With 0.7.1 or before, skip the
+section on fillets, or install 0.8.0 or later.
 
 ## The model
 
