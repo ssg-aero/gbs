@@ -4,12 +4,12 @@
 |---|---|
 | PR | branche `feat/brep-cooperative-stop` |
 | Fichiers | `gbs-brep/model.h` (`StopRequested`, `BuildErrc::Cancelled`, `detail::stop_requested`, `detail::cancelled`, `detail::stop_point`, `Model::releasePartKeys`), `gbs-brep/builders.h` (`detail::rollback` sans allocation, `noexcept`), `gbs-brep/boolean.h`, `gbs-brep/partial.h` (`split_partial_coincidences`), `gbs-brep/section.h`, `gbs-brep/split.h`, `gbs-brep/mesh.h`, `gbs-brep/sweep.h`, `gbs-brep/pipe.h`, `gbs-brep/fillet.h` (champ `stop` de `FilletOptions`), `gbs-brep/blend.h` (quatre points d'arrêt), `gbs-io/step/reader.h`, `python/gbsBindBrep.cpp` (`BuildErrc.cancelled`), `tests/tests_brep_stop.cpp` et `tests/tests_brep_stop_oom.cpp` (nouveaux), `docs/index.rst`, `News.md` |
-| Exigences | besoin d'une application de CAO (CadSmith) : arrêter un booléen, un maillage, une lecture STEP en moins d'une seconde |
+| Exigences | besoin d'une application de CAO : arrêter un booléen, un maillage, une lecture STEP en moins d'une seconde |
 | Statut | Relu ; décisions prises (§ 10) |
 
 ## 1. Objectif
 
-Aucune opération longue de gbs ne pouvait être interrompue : une application de CAO (CadSmith) qui la
+Aucune opération longue de gbs ne pouvait être interrompue : une application de CAO qui la
 lance en tâche de fond sur une copie de son modèle ne peut que jeter le résultat à son arrivée ; le
 thread reste occupé jusqu'au bout, et quitter attend la fin du calcul. Il faut un arrêt demandé
 d'un autre thread, que l'opération voit assez souvent pour s'arrêter en **moins d'une seconde**, en

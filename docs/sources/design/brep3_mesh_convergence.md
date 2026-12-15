@@ -9,7 +9,7 @@
 
 ## 1. Le défaut
 
-CadSmith maille les pièces avec les options par défaut (flèche de 1e-3 de la
+Une application de CAO maille les pièces avec les options par défaut (flèche de 1e-3 de la
 diagonale, angle de 0,5, angle minimal de 20°). Sur une pale d'hélice (un modèle
 privé, hors du dépôt), deux faces B-spline ne convergeaient pas : environ 400 000
 triangles chacune, la limite `max_points` atteinte, près de 5 s chacune, la face

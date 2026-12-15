@@ -4,13 +4,13 @@
 |---|---|
 | PR | branche `feat/brep-serialization` |
 | Fichiers | `gbs-io/brep_json.h` (nouveau), `gbs-brep/equal.h` (nouveau), `gbs-brep/seamless.h` (nouveau, venu de `gbs-brep/fillet.h`), `gbs-brep/fillet.h`, `gbs-brep/brep`, `gbs-brep/model.h` (`nextPart`, `reservePartKeys`, `BuildErrc::UnsupportedVersion`), `gbs-brep/builders.h` (`unwrap` d'un `BuildResult<void>`), `gbs/curveoffset.h` (`unit_direction`), `gbs/curvecomposite.h` (revue, § 13), `python/gbsBindBrep.cpp`, `tests/tests_io_brep_json.cpp` (nouveau), `tests/tests_curves.cpp`, `python/tests/test_brep_json.py` (nouveau), `docs/index.rst`, `docs/Doxyfile`, `ReadMe.md`, `News.md` |
-| Exigences | besoin G11 de CadSmith et sa revue (`CadSmith/docs/revues/plan-v1.md`, section « G11 ») : réponses au § 10 |
+| Exigences | besoin G11 d'une application de CAO et sa revue (document de l'application, section « G11 ») : réponses au § 10 |
 | Statut | À valider (§ 12, § 13) |
 
 ## 1. Objectif
 
 Enregistrer un modèle BREP (`gbs::brep::Model<T>`) et le relire **tel qu'il était**, pas une
-copie de ses formes. Une application de CAO (CadSmith, besoin G11) garde dans son document des
+copie de ses formes. Une application de CAO (besoin G11) garde dans son document des
 identifiants d'entités (racines, corps consommés, formes masquées) : ouvrir le fichier doit rendre
 les mêmes entités aux mêmes identifiants, la même géométrie au bit près, les mêmes partages.
 
@@ -99,7 +99,7 @@ relecture : 69 ms.
 - **Vitesse :** 0,35 à 0,55 Go/s dans les deux sens, l'écriture en flux (l'API SAX de RapidJSON,
   aucun DOM en plus du modèle) ; la lecture analyse un DOM. Une pièce de 50 000 faces s'écrit et se
   relit en moins d'une centaine de millisecondes chacune : le budget de la sauvegarde automatique de
-  CadSmith (moins d'une seconde) est tenu de loin. Lire le JSON coûte de 100 à 400 fois moins que
+  l'application (moins d'une seconde) est tenu de loin. Lire le JSON coûte de 100 à 400 fois moins que
   lire le STEP de la même pièce.
 - **Taille :** de 0,6 à 0,9 fois le STEP. Un binaire serait 2,5 fois plus petit, mais le JSON
   compressé l'est plus encore (3,5 Mo contre 4,4 Mo ; 1,1 Mo contre 6,7 Mo) : une application
@@ -341,7 +341,7 @@ way on the other »), ou rien ; `equal(a, b)` dit s'il n'y en a pas. Elle compar
 - les partages : les paires d'objets rencontrées forment une bijection.
 
 Un modèle et sa copie (les copies de `Model` partagent la géométrie) sont égaux ; un modèle relu
-est égal au modèle écrit. Les tests de gbs s'en servent, CadSmith aussi (critère de L7s).
+est égal au modèle écrit. Les tests de gbs s'en servent, l'application aussi (un de ses critères de recette).
 
 ## 8. Validation
 
@@ -388,14 +388,14 @@ differ ») : l'égalité voit ce que l'écrivain et le relecteur perdraient ense
 
 Python : `test_brep_json.py` (fichier, texte, compactage, pickle, égalité, erreurs).
 
-## 9. Usage attendu par CadSmith
+## 9. Usage attendu par une application
 
 ```cpp
 // Enregistrer (dans un worker, sur l'état immuable) : le modèle dans le document de l'application
 rapidjson::StringBuffer b;
 rapidjson::Writer<rapidjson::StringBuffer> w(b);
 w.StartObject();
-w.Key("cadsmith"); /* … version de l'enveloppe, racines, corps consommés, visibilité … */
+w.Key("application"); /* … version de l'enveloppe, racines, corps consommés, visibilité … */
 w.Key("model");
 if (auto r = gbs::io::write_brep_value(model, w); !r) /* r.error() : l'entité en cause */;
 w.EndObject();
@@ -419,7 +419,7 @@ entité des tables (`Writer::table`, `Reader::table`) et à chaque géométrie d
 (`Writer::run`, `Reader::run`), soit quelques milliers de vérifications pour 50 000 faces. Le
 mécanisme (le jeton, le code d'erreur) sera celui de G7, commun à gbs ; il n'est pas inventé ici.
 
-## 10. Réponses aux exigences de la revue de CadSmith (G11)
+## 10. Réponses aux exigences de la revue de l'application (G11)
 
 | | Exigence | Réponse |
 |---|---|---|

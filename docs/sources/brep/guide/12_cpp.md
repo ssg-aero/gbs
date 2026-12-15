@@ -31,7 +31,7 @@ cmake --build build
 cmake --install build
 ```
 
-As in Python, the fillets and chamfers come after version 0.7.1 (see the
+As in Python, the fillets and chamfers come with version 0.8.0 (see the
 [versions](../index.md)).
 
 ## A CMake project

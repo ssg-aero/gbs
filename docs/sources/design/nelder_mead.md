@@ -18,7 +18,7 @@ tests. Ces objectifs n'ont pas de dérivées commodes et ne sont pas lisses ;
 COBYLA, sans dérivées, leur convenait.
 
 Cette PR rend à gbs un minimiseur sans dérivées sous bornes, sans dépendance,
-pour les bibliothèques qui s'appuient sur gbs (tbs, tbf). Les projections
+pour les bibliothèques qui s'appuient sur gbs. Les projections
 restent le rôle de `gbs/extrema.h` (Newton, plus rapide et exact), les
 fonctions d'une variable celui de Brent (`boost::math::tools::brent_find_minima`).
 
