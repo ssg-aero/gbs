@@ -321,27 +321,39 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("shape", &BooleanResult<T>::shape)
         .def_readonly("solids", &BooleanResult<T>::solids)
         .def_readonly("faces", &BooleanResult<T>::faces);
-    auto options = [](T tol, bool unify) {
+    auto options = [](T tol, bool unify, bool partial_coincidences) {
         BooleanOptions<T> o{tol};
         o.unify = unify;
+        o.partial_coincidences = partial_coincidences;
         return o;
     };
     auto bool_op = [options](BooleanOp op) {
-        return [op, options](M &mdl, const ShapeId &a, const ShapeId &b, T tol, bool unify) {
-            return value_or_raise(boolean(mdl, op, a, b, options(tol, unify)));
+        return [op, options](M &mdl, const ShapeId &a, const ShapeId &b, T tol, bool unify, bool partial_coincidences) {
+            return value_or_raise(boolean(mdl, op, a, b, options(tol, unify, partial_coincidences)));
         };
     };
-    m.def("boolean", [options](M &mdl, BooleanOp op, const ShapeId &a, const ShapeId &b, T tol, bool unify) { return value_or_raise(boolean(mdl, op, a, b, options(tol, unify))); },
+    m.def("boolean",
+          [options](M &mdl, BooleanOp op, const ShapeId &a, const ShapeId &b, T tol, bool unify, bool partial_coincidences) {
+              return value_or_raise(boolean(mdl, op, a, b, options(tol, unify, partial_coincidences)));
+          },
           py::arg("model"), py::arg("op"), py::arg("a"), py::arg("b"), py::arg("tol") = brep_default_tolerance<T>, py::arg("unify") = true,
+          py::arg("partial_coincidences") = true,
           "Boolean operation on solids; raises BRepError (code BuildErrc.non_generic_configuration) on singular intersections (a tangency "
           "along a curve that ends where the surfaces cross) and incomplete ones; tangent contacts are accepted. "
-          "With unify, adjacent faces of the result on one surface are merged into one face",
+          "With unify, adjacent faces of the result on one surface are merged into one face. partial_coincidences=False skips the "
+          "search for faces lying on each other over a part of their overlap, for operands that cross in general position (much "
+          "faster on B-spline faces of many patches); operands with such faces are then refused in the cases measured, but faces "
+          "whose gap stays within about ten times tol may be taken as wholly coincident, as with the default: keep the default "
+          "unless the operands cross in general position",
           release_gil());
     m.def("fuse", bool_op(BooleanOp::Fuse), py::arg("model"), py::arg("a"), py::arg("b"), py::arg("tol") = brep_default_tolerance<T>, py::arg("unify") = true,
+          py::arg("partial_coincidences") = true,
           "Union of solids", release_gil());
     m.def("cut", bool_op(BooleanOp::Cut), py::arg("model"), py::arg("a"), py::arg("b"), py::arg("tol") = brep_default_tolerance<T>, py::arg("unify") = true,
+          py::arg("partial_coincidences") = true,
           "a minus b", release_gil());
     m.def("common", bool_op(BooleanOp::Common), py::arg("model"), py::arg("a"), py::arg("b"), py::arg("tol") = brep_default_tolerance<T>, py::arg("unify") = true,
+          py::arg("partial_coincidences") = true,
           "Intersection of solids", release_gil());
 
     py::class_<UnifyReport>(m, "UnifyReport", "What unify_faces did")

@@ -5,6 +5,7 @@
 #include <gbs-io/step/reader.h>
 #include <gbs-io/step/writer.h>
 #include "tests_brep_geom.h"
+#include <blade_fixture.h>
 
 #include <algorithm>
 #include <array>
@@ -660,6 +661,115 @@ TEST(tests_brep_boolean, partial_coincidence)
         expect_volume(m, unwrap(common(m, block, box)), overlap);
         expect_volume(m, unwrap(cut(m, block, box)), 8. - overlap);
     }
+    // BooleanOptions::partial_coincidences false: the search skipped, every boolean of these operands
+    // is refused (`NonGeneric`), the model unchanged; never a solid built without the faces on
+    // each other prepared
+    for (auto [kind, x0, bend] : {std::tuple{Top::plain, -1., 1.}, std::tuple{Top::plain, -1., -1.}, std::tuple{Top::transposed, -1., 1.},
+                                  std::tuple{Top::rational, -1., 1.}, std::tuple{Top::plain, -0.3, 1.}})
+    {
+        INFO("kind " << int(kind) << ", x0 " << x0 << ", bend " << bend);
+        Model<T> m;
+        const auto [block, box, top, box_faces] = operands(m, bend, kind, x0);
+        BooleanOptions<T> o;
+        o.partial_coincidences = false;
+        for (auto op : {BooleanOp::Fuse, BooleanOp::Common, BooleanOp::Cut})
+        {
+            const auto n = counts(m);
+            const auto r = boolean(m, op, block, box, o);
+            REQUIRE_FALSE(r.has_value());
+            CHECK_EQ(r.error().code, BuildErrc::NonGeneric);
+            CHECK(counts(m) == n);
+        }
+    }
+    // faces meeting at an edge by more than two, ordered round it by a step off the edge that
+    // leaves the bounds of the B-spline top (an edge on its border): refused, not thrown
+    // (`OutOfBoundsSurfaceVEval` escaped `boolean`), the model unchanged. The box on the top rising
+    // by 1e-4, cut, with and without the search; a box inside the block, its top on the top of the
+    // block where it rises by 1.6e-5 to 6e-5 over it, common
+    auto expect_unpaired = [&](Model<T> &m, BooleanOp op, const ShapeId &a, const ShapeId &b, bool partial) {
+        BooleanOptions<T> o;
+        o.partial_coincidences = partial;
+        const auto n = counts(m);
+        const auto r = boolean(m, op, a, b, o);
+        REQUIRE_FALSE(r.has_value());
+        CHECK_EQ(r.error().code, BuildErrc::NonGeneric);
+        CHECK(r.error().message.find("cannot be paired") != std::string::npos);
+        CHECK(counts(m) == n);
+    };
+    for (bool partial : {true, false})
+    {
+        INFO("partial_coincidences " << partial);
+        Model<T> m;
+        const auto [block, box, top, box_faces] = operands(m, -1e-4);
+        expect_unpaired(m, BooleanOp::Cut, block, box, partial);
+    }
+    for (T bend : {-1.6e-5, -2e-5, -3e-5, -6e-5})
+    {
+        INFO("bend " << bend);
+        Model<T> m;
+        const auto [block, box, top, box_faces] = operands(m, bend);
+        const point<T, 3> lo{-1., -1., -0.5}, hi{1., 1., 0.};
+        std::vector<FaceId> f;
+        for (const auto &srf : std::array{quad({lo[0], lo[1], lo[2]}, {hi[0], lo[1], lo[2]}, {lo[0], hi[1], lo[2]}, {hi[0], hi[1], lo[2]}),
+                                          quad({lo[0], lo[1], hi[2]}, {hi[0], lo[1], hi[2]}, {lo[0], hi[1], hi[2]}, {hi[0], hi[1], hi[2]}),
+                                          quad({lo[0], lo[1], lo[2]}, {hi[0], lo[1], lo[2]}, {lo[0], lo[1], hi[2]}, {hi[0], lo[1], hi[2]}),
+                                          quad({lo[0], hi[1], lo[2]}, {hi[0], hi[1], lo[2]}, {lo[0], hi[1], hi[2]}, {hi[0], hi[1], hi[2]}),
+                                          quad({lo[0], lo[1], lo[2]}, {lo[0], hi[1], lo[2]}, {lo[0], lo[1], hi[2]}, {lo[0], hi[1], hi[2]}),
+                                          quad({hi[0], lo[1], lo[2]}, {hi[0], hi[1], lo[2]}, {hi[0], lo[1], hi[2]}, {hi[0], hi[1], hi[2]})})
+            f.push_back(unwrap(make_face(m, srf)));
+        const auto inner = ShapeId{unwrap(make_solid(m, unwrap(sew(m, f)).shells.front()))};
+        expect_unpaired(m, BooleanOp::Common, block, inner, true);
+    }
+}
+
+// BooleanOptions::partial_coincidences: true by default (the same result as without the option
+// given); false on operands that cross in general position, the same solid. The box and the
+// sphere at its corner, and a twisted blade of B-spline faces cut by a copy of it moved a little
+TEST(tests_brep_boolean, partial_coincidences_option)
+{
+    CHECK(BooleanOptions<T>{}.partial_coincidences);
+    auto run = [](bool partial, auto make) {
+        Model<T> m;
+        const auto [a, b] = make(m);
+        BooleanOptions<T> o;
+        o.partial_coincidences = partial;
+        auto r = unwrap(cut(m, a, b, o));
+        expect_valid(m, r.shape);
+        return std::tuple{r.solids.size(), explore<FaceId>(m, r.shape).size(), volume(m, r.shape)};
+    };
+    auto corner = [](Model<T> &m) {
+        const auto bx = ShapeId{box(m, {0., 0., 0.}, 4.)};
+        const point<T, 3> z{1. / std::sqrt(3.), 1. / std::sqrt(3.), 1. / std::sqrt(3.)}, x{1. / std::sqrt(2.), -1. / std::sqrt(2.), 0.};
+        return std::pair{bx, copy_shape(m, read(m, "sphere.stp"), Placement<T>::frame({4., 4., 4.}, x, cross(z, x), z))};
+    };
+    auto blades = [](Model<T> &m) {
+        std::vector<T> zs, twists, twists2;
+        for (int i = 0; i < 8; ++i)
+        {
+            zs.push_back(2. * i / 7.);
+            twists.push_back(-0.4 + 0.8 * i / 7. + 0.05 * std::sin(3. * i));
+            twists2.push_back(twists.back() + 0.02);
+        }
+        const auto a = ShapeId{blade_fixture::blade(m, zs, twists)};
+        return std::pair{a, copy_shape(m, ShapeId{blade_fixture::blade(m, zs, twists2)}, Placement<T>{.t = {0.01, 0.005, 0.3}})};
+    };
+    // the default and the option set: the same, to the bit
+    {
+        Model<T> m1, m2;
+        const auto [a1, b1] = blades(m1);
+        const auto [a2, b2] = blades(m2);
+        BooleanOptions<T> o;
+        o.partial_coincidences = true;
+        const auto r1 = unwrap(cut(m1, a1, b1)), r2 = unwrap(cut(m2, a2, b2, o));
+        CHECK_EQ(explore<FaceId>(m1, r1.shape).size(), explore<FaceId>(m2, r2.shape).size());
+        CHECK_EQ(volume(m1, r1.shape), volume(m2, r2.shape));
+    }
+    for (const auto &[with, without] : {std::pair{run(true, corner), run(false, corner)}, std::pair{run(true, blades), run(false, blades)}})
+    {
+        CHECK_EQ(std::get<0>(with), std::get<0>(without));
+        CHECK_EQ(std::get<1>(with), std::get<1>(without));
+        CHECK_EQ(std::get<2>(with), std::get<2>(without));
+    }
 }
 
 TEST(tests_brep_boolean, tangent_contacts)
@@ -1097,8 +1207,8 @@ TEST(tests_brep_boolean, failure_names_the_operands)
     // created dropped, those of the model before it kept
     Model<T> m;
     const auto a = box(m, {0., 0., 0.}, 1.), b = box(m, {0.5, 0.5, 0.5}, 1.);
-    const auto size = detail::arena_size(m);
-    detail::ShapeCopier<T> copy_a{m, Placement<T>{}}, copy_b{m, Placement<T>{}};
+    const auto size = brep::detail::arena_size(m);
+    brep::detail::ShapeCopier<T> copy_a{m, Placement<T>{}}, copy_b{m, Placement<T>{}};
     std::ignore = copy_a.copy(ShapeId{a});
     std::ignore = copy_b.copy(ShapeId{b});
     const auto fa = explore<FaceId>(m, ShapeId{a})[2];
@@ -1106,8 +1216,8 @@ TEST(tests_brep_boolean, failure_names_the_operands)
     const auto v = explore<VertexId>(m, ShapeId{a})[0];
     const auto added = unwrap(make_vertex(m, {3., 3., 3.}));
     BuildError err{BuildErrc::NonGeneric, "on the copies", {copy_a.copy(fa), copy_b.copy(eb), added, v}};
-    detail::rollback(m, size);
-    err = detail::rolled_back(size, detail::to_originals(std::move(err), {&copy_a, &copy_b}));
+    brep::detail::rollback(m, size);
+    err = brep::detail::rolled_back(size, brep::detail::to_originals(std::move(err), {&copy_a, &copy_b}));
     ASSERT_EQ(err.shapes.size(), 3u);
     ASSERT_TRUE(err.shapes[0] == ShapeId{fa});
     ASSERT_TRUE(err.shapes[1] == ShapeId{eb});
