@@ -68,6 +68,13 @@ namespace gbs::brep
         /// asked between two pairs of faces intersected, two faces split, two faces classified (and
         /// two solids of the other operand): true stops the operation (`Cancelled`, the model as it was)
         StopRequested stop{};
+        /// search first for faces of the two operands that lie on each other over a part of their
+        /// overlap (`split_partial_coincidences`). false skips that search, for operands that cross
+        /// in general position: on a blade cut out of a sector of 10 B-spline faces of many
+        /// patches, the cut takes 0.49 s instead of 13.4 s, the same solid. Faces coincident on a
+        /// part of their overlap are then not prepared, and the boolean of such operands is
+        /// refused (`NonGeneric`)
+        bool partial_coincidences{true};
     };
 
     /// Operand a face of the result comes from.
@@ -345,6 +352,7 @@ namespace gbs::brep
             so.stop = opts.stop;
             if (stopped())
                 return cancelled();
+            if (opts.partial_coincidences)
             {
                 auto r = split_partial_coincidences(m, ca, cb, tol, opts.stop);
                 if (!r)

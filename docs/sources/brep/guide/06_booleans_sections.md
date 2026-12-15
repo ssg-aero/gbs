@@ -247,10 +247,20 @@ stays closed. The pieces share the surface of the face and take its place in its
 
 | Function | Options in Python |
 |---|---|
-| `fuse`, `cut`, `common`, `boolean` | `tol=1e-6`, the tolerance of the operation; `unify=True` |
+| `fuse`, `cut`, `common`, `boolean` | `tol=1e-6`, the tolerance of the operation; `unify=True`; `partial_coincidences=True` |
 | `classify`, `classify_face`, `interior_point` | `tol=1e-6` |
 | `section`, `split` | `tol=1e-6`; with a surface, `box`: its parameter box (its bounds by default) |
 | `split_face` | `tol=1e-6` |
+
+A boolean first looks for faces of the two operands that lie on each other over a part of their
+overlap (`split_partial_coincidences`; see the limits below), patch by patch on B-spline faces: on faces of many
+patches, that search takes most of the time. For operands that cross in general position (a blade
+cut out of a block it goes through), `partial_coincidences=False` skips it: the cut of a blade of
+B-spline faces out of a sector of a row of blades, ten faces of many patches, takes 0.49 s instead
+of 13.4 s, the same solid (on a box and a cylinder, nothing changes, 5 ms either way). Operands
+whose faces do lie on each other over a part of their overlap are then refused (`BRepError`,
+`BuildErrc.non_generic_configuration`, the model as it was), never given a wrong solid: keep the
+default for them. Faces wholly on each other are handled either way.
 
 In C++, `BooleanOptions::intersect` and `SectionOptions::intersect` also set the options of the
 intersections (`max_pairs`, `angular_tol`), and `BooleanOptions::stop` and `SectionOptions::stop`

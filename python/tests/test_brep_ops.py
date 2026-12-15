@@ -805,3 +805,39 @@ def test_chamfer_past_the_axis():
     assert brep.check(m, c).ok()
     expected = math.pi * 0.5 - 2. * math.pi * (0.5 - d / 3.) * d * d / 2.
     assert brep.signed_volume(m, m.solid(c).outer) == pytest.approx(expected, abs=1e-6)
+
+
+def _bilinear(p00, p10, p01, p11):
+    return gbs.BSSurface3d([p00, p10, p01, p11], [0., 0., 1., 1.], [0., 0., 1., 1.], 1, 1)
+
+
+def _block_with_a_bent_top(m):
+    # the block -2..1 x -2..2 down to z = -2 under the B-spline face z = -max(x, 0)^3 (a knot at 0)
+    kx, k1 = [-2., -2., -2., -2., 0., 1., 1., 1., 1.], [0., 0., 1., 1.]
+    gx, zx = [-2., -4. / 3., -1. / 3., 2. / 3., 1.], [0., 0., 0., 0., -1.]
+    top = gbs.BSSurface3d([[x, y, z] for y in (-2., 2.) for x, z in zip(gx, zx)], kx, k1, 3, 1)
+    sides = [gbs.BSSurface3d([[x, y, -2.] for x in gx] + [[x, y, z] for x, z in zip(gx, zx)], kx, k1, 3, 1) for y in (-2., 2.)]
+    flat = [_bilinear([-2., -2., -2.], [1., -2., -2.], [-2., 2., -2.], [1., 2., -2.]),
+            _bilinear([-2., -2., -2.], [-2., 2., -2.], [-2., -2., 0.], [-2., 2., 0.]),
+            _bilinear([1., -2., -2.], [1., 2., -2.], [1., -2., -1.], [1., 2., -1.])]
+    faces = [brep.make_face(m, s) for s in [top] + sides + flat]
+    return brep.make_solid(m, brep.sew(m, faces, tol=1e-6).shells[0])
+
+
+def test_booleans_partial_coincidences_option():
+    m = brep.Model()
+    a = read(m, "box.stp")
+    b = brep.copy_shape(m, a, translation([1., 1., 1.]))
+    # operands in general position: the same solid with or without the search
+    with_search, without = brep.cut(m, a, b), brep.cut(m, a, b, partial_coincidences=False)
+    assert len(brep.explore_faces(m, with_search.shape)) == len(brep.explore_faces(m, without.shape))
+    assert volume(m, with_search.shape) == volume(m, without.shape)
+    # the box 2 x 3 x 4 on the block: its bottom on the top over x <= 0, the top bending away
+    # beyond; built by default, refused without the search
+    block = _block_with_a_bent_top(m)
+    box = brep.copy_shape(m, a, translation([-1.5, -1.5, 0.]))
+    assert math.isclose(volume(m, brep.cut(m, block, box).shape), 24. - 1., rel_tol=2e-3)  # 3 x 4 x 2, less the bend
+    for op in (brep.fuse, brep.common, brep.cut):
+        with pytest.raises(brep.BRepError) as e:
+            op(m, block, box, partial_coincidences=False)
+        assert e.value.code == brep.BuildErrc.non_generic_configuration
