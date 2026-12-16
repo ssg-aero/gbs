@@ -68,6 +68,9 @@ on:
       cold:           # no compilation cache restored
         type: boolean
         default: false
+      gallery:        # Linux: render and publish the gallery of the examples (one job only)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -392,7 +395,7 @@ jobs:
       # meshes rendered off screen, published as an artifact of the build to
       # check them visually
       - name: Gallery of the examples (Linux)
-        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true'
+        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery
         env:
           PYVISTA_OFF_SCREEN: "true"
         run: |
@@ -400,7 +403,7 @@ jobs:
           xvfb-run -a python docs/sources/examples/gallery.py --out gallery
 
       - name: Publish the gallery (Linux)
-        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true'
+        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery
         uses: actions/upload-artifact@v4
         with:
           name: gallery

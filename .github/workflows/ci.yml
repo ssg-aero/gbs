@@ -14,7 +14,8 @@
 # - Windows workarounds (micromamba shell init crashes on the runner
 #   image) carried over as-is
 # - clang (conda-forge) on Linux/Windows like the local setup; Apple
-#   clang on macOS
+#   clang on macOS; and a Linux job with GCC and the glibc 2.17 sysroot,
+#   the compiler of the conda-forge linux-64 package
 #
 # gbs-specific notes vs Mod3D:
 # - OCCT is OFF in the main matrix (kept lean/portable). It is exercised
@@ -135,7 +136,8 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          pattern: parts-ubuntu-*
+          # (not parts-ubuntu-gcc-*: their files have the same names)
+          pattern: parts-ubuntu-[0-9]*
           merge-multiple: true
           path: manifests
       - name: Check the parts
@@ -143,6 +145,70 @@ jobs:
           python3 .github/scripts/ci_parts.py check --manifests manifests
           --parts 2 --platform ubuntu
           --needs-result "${{ needs.ubuntu.result }}"
+
+  # --- Linux: conda-forge GCC on the glibc 2.17 sysroot, as the
+  #     gbs-feedstock builds the linux-64 package ---
+  # What only GCC and the old glibc show, never seen by the clang job: the
+  # minor/major/makedev macros of <sys/sysmacros.h> (included by
+  # <sys/types.h> before glibc 2.28), libpthread apart from libc (before
+  # 2.34), the lifetime of temporaries that clang happens to keep. The
+  # compilers by their names (on the PATH of the environment, the sysroot
+  # built in); the flags of the activation of the compiler (CXXFLAGS,
+  # LDFLAGS) and its CMAKE_ARGS, as the build script of the feedstock. GCC
+  # takes more time and memory than clang on the compilations that include
+  # the BREP kernel: two of them at a time, three compilations in all, and
+  # three parts. The gallery is published by the clang job only.
+  ubuntu-gcc:
+    name: ubuntu-latest (gcc) / py3.13 (part ${{ matrix.part }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    uses: ./.github/workflows/build-part.yml
+    with:
+      platform: ubuntu-gcc
+      part: ${{ matrix.part }}
+      parts: 3
+      os: ubuntu-latest
+      python-version: "3.13"
+      extra-packages: >-
+        gcc_linux-64=15
+        gxx_linux-64=15
+        sysroot_linux-64=2.17
+      cmake-extra: >-
+        $CMAKE_ARGS
+        -DCMAKE_C_COMPILER=x86_64-conda-linux-gnu-gcc
+        -DCMAKE_CXX_COMPILER=x86_64-conda-linux-gnu-g++
+        -DGBS_HEAVY_COMPILE_JOBS=2
+      build-jobs: "3"
+      test-jobs: 4
+      gallery: false
+      shell: micromamba-shell {0}
+      cold: ${{ github.event_name == 'schedule' || inputs.cold == true }}
+
+  ubuntu-gcc-check:
+    # The final check of the platform, as ubuntu-check above.
+    name: ubuntu-latest (gcc) / py3.13
+    needs: ubuntu-gcc
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      # (no manifest at all: the check below says so)
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: parts-ubuntu-gcc-*
+          merge-multiple: true
+          path: manifests
+      - name: Check the parts
+        run: >-
+          python3 .github/scripts/ci_parts.py check --manifests manifests
+          --parts 3 --platform ubuntu-gcc
+          --needs-result "${{ needs.ubuntu-gcc.result }}"
 
   # --- Windows: conda-forge clang (the pre-installed MinGW
   #     conflicts with the conda libs) + bash, because
