@@ -93,6 +93,9 @@ find_package(Eigen3 REQUIRED NO_MODULE)
 # TBB
 if(UNIX)
     find_package(TBB REQUIRED)
+    # the headers use std::thread: before glibc 2.34, libpthread is a library of its own, which
+    # every executable that links gbs must get
+    find_package(Threads REQUIRED)
 endif()
 
 # Python Dev
@@ -185,7 +188,7 @@ target_link_libraries(gbs INTERFACE
     Boost::boost
 )
 if(UNIX)
-    target_link_libraries(gbs INTERFACE TBB::tbb)
+    target_link_libraries(gbs INTERFACE TBB::tbb Threads::Threads)
 endif()
 
 install(TARGETS gbs EXPORT GbsTargets)
