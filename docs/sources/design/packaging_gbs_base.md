@@ -1,0 +1,278 @@
+# Paquet : gbs sans VTK (`gbs-base`)
+
+| | |
+|---|---|
+| PR | branche `feat/gbs-base-no-vtk` (sur master 569e9c9) |
+| Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 2. recette conda-forge à deux sorties, avec la release suivante ; 3. hors gbs (yams, canal ssg-aero) |
+| Fichiers prévus | `CMakeLists.txt`, `cmake/GbsConfig.cmake.in`, `gbs-render/CMakeLists.txt`, `python/CMakeLists.txt`, `python/gbsbind.cpp`, `python/gbsbindmesh.cpp`, `python/gbsbindrender.cpp`, `python/__init__.py`, `python/render.py` (nouveau), `python/tests/conftest.py` et les tests de rendu, `tests/CMakeLists.txt` et les tests C++ qui tracent, `gbs-mesh/tests/CMakeLists.txt`, `.github/workflows/ci.yml`, `.github/workflows/build-part.yml`, `News.md`, le guide (installation, tracés), cette note |
+| Statut | À valider (§ 9) |
+
+## 1. Le besoin
+
+Un utilisateur (CoSApp Turbo, sous Windows) ne peut pas installer gbs à côté de
+ses outils :
+
+* `mamba create -n gbs python=3.12 cosapp gbs yams -c ssg-aero` donne gbs 0.4.3
+  et 513 Mo à télécharger ;
+* installer gbs dans un environnement existant rétrograde matplotlib et pandas,
+  et retire Cantera.
+
+Résolutions mesurées sous Windows (win-64, Python 3.12, priorité stricte des
+canaux, 2026-12-16) :
+
+| Demande | gbs obtenu | Paquets | Téléchargement |
+|---|---|---|---|
+| `cosapp gbs yams -c ssg-aero -c conda-forge` | 0.4.3 (ssg-aero) | 271 | 513 Mo |
+| `cosapp gbs yams -c conda-forge -c ssg-aero` | 0.4.5.4 | 283 | 540 Mo |
+| `gbs -c conda-forge` | 0.8.0 | 251 | 477 Mo |
+| `vtk-base=9.7.2` seul | — | 130 | 397 Mo |
+| python, numpy, tbb, libiges, en-têtes Boost (ce qu'il faut à gbs sans VTK) | — | 36 | 181 Mo |
+| les mêmes, avec cosapp, cantera et matplotlib | — | 143 | 318 Mo |
+
+Trois causes, dont une seule tient à gbs :
+
+1. **Le canal ssg-aero** s'arrête à gbs 0.4.3. En tête de la liste des canaux, il
+   cache la 0.8.0 de conda-forge (priorité stricte). Hors de cette PR (étape 3).
+2. **yams** (canal ssg-aero seulement) demande `gbs 0.4.2.*`, ou
+   `gbs >=0.4.4a0` avec `vtk-io-ffmpeg` 9.6.1 exactement : il fige gbs en 0.4.x.
+   Hors de cette PR (étape 3).
+3. **VTK**, que gbs impose à l'installation. VTK pèse plus de 80 % du
+   téléchargement de gbs ; il impose une version exacte de fmt (12.1 pour
+   VTK 9.7.2) qui exclut Cantera 3.2 (fmt 12.0), et gbs, compilé contre VTK,
+   impose VTK 9.7.2 exactement (`run_exports` de VTK). Les rétrogradations de
+   matplotlib et pandas viennent de cette chaîne. **C'est l'objet de cette PR.**
+
+## 2. Ce qui lie gbs à VTK
+
+* **CMake** : `GBS_USE_RENDER` vaut OFF par défaut, mais il est forcé à ON dès
+  que la liaison Python ou les tests sont construits (`CMakeLists.txt`, l. 321).
+  `find_package(VTK ...)` est appelé sans condition.
+* **Le module Python `pygbs.gbs`** est lié à VTK et à `gbs-render` :
+  * `gbsbindrender.cpp` : `plot_curves`, `plot_curves_2d`, `plot_surfaces`,
+    `make_actor` (sept surcharges : maillage BREP, courbes, surfaces, points),
+    `make_curve3d_actor`, `make_surf3d_actor` ;
+  * `gbsbindmesh.cpp` : `make_structuredgrid` (rend un `vtkStructuredGrid`) ;
+  * `vtk_bind.h` : le convertisseur pybind11 des objets VTK, qui passe par
+    `vtkPythonUtil` (le module Python de VTK, d'où la version exacte).
+* **Le paquet Python** : `__init__.py` importe `BsCurveEditor`, donc
+  ipywidgets, à chaque `import pygbs`. D'où jupyterlab et pythreejs dans les
+  dépendances obligatoires. `vtkplot.py`, `vistaplot.py` et `plotlyplot.py`
+  importent VTK, pyvista et plotly, mais seulement quand on les importe.
+* **Les tests C++** : `tests/CMakeLists.txt` et `gbs-mesh/tests/CMakeLists.txt`
+  lient tous les tests à `gbs-render`. 22 fichiers incluent un en-tête de
+  `gbs-render` : 19 pour un tracé désactivé (16 sous `#ifdef TEST_PLOT_ON`, 3
+  sous `if (PLOT_ON)` avec `PLOT_ON = false`, donc compilé), 2 sans appel actif
+  (appels en commentaire : `tests_bscbuild.cpp`, `tests_extrema.cpp`), et
+  `tests_brep_mesh.cpp`, qui teste vraiment `make_actor` d'un maillage
+  (l. 740 à 765).
+* **La géométrie, le BREP, le maillage, l'IGES et le STEP** n'ont aucun lien avec
+  VTK.
+
+Les utilisateurs C++ du rendu existent : yams lie `GBS::render` dans son module
+Python (son cœur `yams::api` n'en a pas besoin), et les applications de tbs aussi.
+Le rendu C++ doit donc rester disponible, dans le paquet complet.
+
+## 3. Le principe
+
+Deux paquets, sur le modèle de conda-forge (`matplotlib-base`/`matplotlib`,
+`vtk-base`/`vtk`) :
+
+* **`gbs-base`** : la bibliothèque C++ (en-têtes, `gbs-brep`, `gbs-io`,
+  `gbs-mesh`) et `pygbs` sans rendu. Dépendances à l'exécution : python, numpy,
+  tbb, libiges, `libboost-headers`, eigen-abi. Pas de VTK, ni pyvista, ni
+  plotly, ni Jupyter.
+* **`gbs`** : `gbs-base`, plus `gbs-render`, le module Python du rendu, pyvista,
+  plotly, pythreejs et ipywidgets. Ce qu'installe `gbs` aujourd'hui, sans
+  jupyterlab (§ 7.2).
+
+Qui installe `gbs` aujourd'hui ne voit aucune différence : mêmes noms, mêmes
+fonctions. Qui n'a pas besoin des tracés installe `gbs-base`.
+
+**Aucune rupture d'API** (aucune avant la v1.0) : `gbs.plot_curves`,
+`gbs.make_actor`, `gbs.make_structuredgrid` et les autres restent accessibles
+sous leur nom actuel (§ 4.2). Leur place d'avenir est un module public,
+`pygbs.render` ; les noms de `pygbs.gbs` deviennent des renvois, retirés à la
+v1.0 (à noter dans la liste de la v1.0, issue #94).
+
+## 4. La PR (étape 1)
+
+### 4.1 CMake
+
+* `GBS_USE_RENDER` n'est plus forcé par la liaison Python ni par les tests ; il
+  garde sa valeur. **Son défaut passe à ON** pour qu'une construction sans option
+  reste ce qu'elle est (§ 9, point 1).
+* `find_package(VTK ...)` et `cmake/GbsVtkFmt.cmake` passent sous
+  `if(GBS_USE_RENDER)`.
+* **Deux modules Python compilés** :
+  * `pygbs.gbs` (cible `pygbs`, sortie `gbs`) : toutes les sources sauf le rendu ;
+    plus de `${VTK_LIBRARIES}`, de `gbs-render` ni de `vtk_module_autoinit` ;
+  * `pygbs._render` (nouvelle cible `pygbs_render`, sortie `_render`), construit
+    si `GBS_USE_RENDER` : `gbsbindrender.cpp` et la partie VTK de
+    `gbsbindmesh.cpp` (`make_structuredgrid`), avec `vtk_bind.h`. Il a besoin des
+    types de gbs (`Curve`, `Surface`, `brep::Mesh`) enregistrés par `pygbs.gbs` :
+    il l'importe au chargement (`py::module_::import("pygbs.gbs")`), et pybind11
+    retrouve les types entre modules de la même version.
+* **La config CMake installée** : le rendu sort de l'ensemble d'export
+  `GbsTargets` pour un ensemble à lui, `GbsRenderTargets`.
+  `GbsConfig.cmake` cherche VTK et inclut `GbsRenderTargets.cmake` seulement si
+  ce fichier est installé. Une seule passe CMake peut ainsi produire les deux
+  paquets : `gbs-base` ne livre pas ce fichier, et `find_package(GBS)` n'y
+  cherche pas VTK. `GBS::render` reste la cible des utilisateurs C++ (yams, tbs).
+
+### 4.2 Le paquet Python
+
+* `python/render.py` (nouveau, `pygbs.render`) : importe `pygbs._render`, et
+  expose ses fonctions avec `render_actors` et `make_sgrid_actor` de
+  `vtkplot.py`. Sans le module compilé, l'import lève une `ImportError` qui dit
+  quoi installer : « le rendu de gbs n'est pas installé : installez le paquet
+  `gbs` (et non `gbs-base`) ».
+* **Les renvois dans `pygbs.gbs`** : `__init__.py` donne à l'objet module
+  `pygbs.gbs` un `__getattr__` (PEP 562, valable pour un module compilé). Pour un
+  nom du rendu, il importe `pygbs.render` et rend sa fonction, qui garde sa
+  signature et son aide. VTK n'est donc chargé qu'au premier usage, et
+  `from pygbs.gbs import plot_curves` marche aussi.
+
+  Sans le rendu, le renvoi rend une fonction qui lève l'`ImportError` ci-dessus
+  **quand on l'appelle**, pas quand on la lit. Ainsi `hasattr(gbs, "plot_curves")`
+  reste vrai (le `conftest.py` des tests s'en sert) et l'erreur arrive à
+  l'endroit où l'on trace.
+* `__init__.py` ne charge plus `BsCurveEditor` à l'import, mais à la demande
+  (`__getattr__` du paquet `pygbs`). `import pygbs` n'importe ni ipywidgets ni
+  VTK.
+* `vtkplot.py`, `vistaplot.py`, `plotlyplot.py` et `bsCurveEditor.py` ne
+  changent pas : ils sont livrés par `gbs-base` aussi, mais n'importent leurs
+  dépendances qu'à l'usage, et le message d'erreur est celui de Python
+  (`No module named 'pyvista'`). Les déplacer dans le paquet `gbs` compliquerait
+  la recette pour peu (§ 9, point 3).
+* **Les stubs** (`GBS_BUILD_STUBS`) : `pybind11-stubgen` génère aussi
+  `pygbs/_render.pyi` ; `gbs.pyi` reçoit les noms du rendu en ré-export
+  (`from pygbs._render import plot_curves as plot_curves`, …) pour que
+  l'autocomplétion et les vérificateurs de types les trouvent toujours.
+
+### 4.3 Les tests C++
+
+* Un en-tête de test, `testing/plot.h` : avec le rendu (`GBS_TESTS_RENDER`,
+  défini par CMake quand `GBS_USE_RENDER`), il inclut `gbs-render` ; sans, il
+  déclare des `gbs::plot(...)` qui ne font rien. Les 19 fichiers qui tracent
+  sous `TEST_PLOT_ON`/`PLOT_ON` l'incluent à la place de `gbs-render`. Les
+  2 fichiers sans appel actif perdent leur inclusion.
+* Le cas de `tests_brep_mesh.cpp` qui teste `make_actor` passe dans un fichier à
+  lui, `tests/tests_render.cpp`, construit seulement avec le rendu.
+* `tests/CMakeLists.txt` et `gbs-mesh/tests/CMakeLists.txt` ne lient
+  `gbs-render`, VTK et `vtk_module_autoinit` que si `GBS_USE_RENDER`.
+
+### 4.4 Les tests Python
+
+* Un marqueur `render` (déclaré dans `conftest.py`) : un test marqué est sauté,
+  avec sa raison, si `pygbs._render` ne s'importe pas. Le reçoivent les tests qui
+  tracent ou font des acteurs : `test_mesh.py`, `test_brep_mesh.py`,
+  `test_json.py`, `test_BSCinterp.py`, `test_BSSurface.py`, `test_shaping.py`
+  (au cas par cas : seuls les cas qui tracent), et les exemples du guide qui
+  rendent une image (`test_doc_examples.py`, `test_doc_geometry_examples.py`).
+* Un test nouveau, toujours exécuté, `test_no_render.py` :
+  * `import pygbs.gbs` ne charge pas `vtkmodules`, `pyvista` ni `ipywidgets`
+    (`sys.modules`) ;
+  * sans le rendu : `gbs.plot_curves` existe et son appel lève l'`ImportError`
+    qui nomme le paquet `gbs` ;
+  * avec le rendu : `gbs.plot_curves is pygbs.render.plot_curves`.
+
+### 4.5 La CI
+
+* Le job `ubuntu-gcc` (PR 294) se construit **sans VTK** : `-DGBS_USE_RENDER=OFF`,
+  et un environnement sans `vtk`, `pyvista` ni `pythreejs`. Pour cela,
+  `build-part.yml` reçoit une entrée `render` (vrai par défaut) qui retire ces
+  paquets de la liste. Ce job prouve à chaque PR que le cœur se construit et passe
+  ses tests sans VTK, sans job de plus ; le rendu reste testé sous clang, macOS
+  et Windows.
+* Le contrôle des parties (`ci_parts.py check`) compte les cas exécutés par
+  partie : sans le rendu, les cas sautés et les tests absents doivent rester
+  cohérents entre les parties. À vérifier au premier passage.
+
+### 4.6 Documentation
+
+* Guide, installation : `gbs-base` ou `gbs`, et ce qui manque sans le rendu.
+* Guide, tracés (`15_plotting.md`) : `pygbs.render`, et les anciens noms qui
+  restent.
+* `News.md` : une entrée (prochaine version mineure).
+
+## 5. Les étapes suivantes (hors de cette PR)
+
+### 5.1 Recette conda-forge (étape 2, avec la release suivante)
+
+* Une construction, deux sorties (`outputs` de rattler-build) :
+  * `gbs-base` : tout sauf `gbs-render`, `GbsRenderTargets*.cmake`,
+    `pygbs/_render*` et `_render.pyi`. Dépendances : python, numpy, tbb,
+    libiges, `libboost-headers`. Test : import sans VTK, `test_no_render.py`.
+  * `gbs` : ces fichiers, `gbs-base` à la même version et au même build exacts,
+    pyvista >=0.49, plotly, pythreejs, ipywidgets. Il porte les `run_exports` de
+    VTK.
+* `libboost-devel` remplacé par `libboost-headers` dans `host` : gbs n'utilise
+  que les en-têtes de Boost (`Boost::boost`). La contrainte Boost 1.90 exacte
+  disparaît des deux paquets.
+* Retrait des patchs 0001 à 0003 de la 0.8.0, corrigés en amont par la PR 294.
+
+### 5.2 Hors gbs (étape 3)
+
+* **yams** : son module Python lie `GBS::render`. Reconstruit sur gbs 0.8 et
+  VTK 9.7, il dépend de `gbs` ; s'il voulait dépendre de `gbs-base`, son module
+  devrait se découper de la même façon. À décider avec yams.
+* **Canal ssg-aero** : retirer les gbs 0.1 à 0.4.3 (ou les marquer obsolètes)
+  pour qu'il ne cache plus conda-forge.
+* **Réponse à l'utilisateur** : `gbs-base` depuis conda-forge, sans
+  `-c ssg-aero` en tête.
+
+## 6. Ce qui ne change pas
+
+* L'API C++ et l'API Python, noms et signatures.
+* Le contenu de `GBS::render` et des en-têtes `gbs-render/`.
+* Une construction sans option (`GBS_USE_RENDER` ON par défaut) : mêmes cibles,
+  même config installée, à l'ensemble d'export du rendu près.
+
+## 7. Choix et écarts
+
+### 7.1 Renvois en Python plutôt qu'en C++
+
+Des renvois écrits en C++ dans `pygbs.gbs` (`py::args`, `py::kwargs` transmis à
+`pygbs._render`) perdraient les signatures, l'aide et les stubs, et le choix
+entre les surcharges de `make_actor` se ferait plus loin, avec des messages
+d'erreur moins clairs. Le `__getattr__` rend la fonction de pybind11 elle-même.
+
+### 7.2 jupyterlab
+
+jupyterlab est une application, pas une dépendance de bibliothèque : seul
+`BsCurveEditor` a besoin d'ipywidgets. `gbs` dépendra d'ipywidgets ; qui veut
+JupyterLab l'installe. Changement visible pour qui comptait sur gbs pour
+l'apporter : à signaler dans `News.md`.
+
+### 7.3 Écartés
+
+* **Deux passes CMake** (une sans rendu pour `gbs-base`, une avec pour `gbs`) :
+  double le temps de construction de la recette, déjà d'une à deux heures et
+  demie par variante.
+* **Un dépôt ou un paquet `gbs-render` à part** : le rendu suit les types de
+  gbs de très près ; même version, même construction.
+* **Retirer le rendu de gbs** : yams et tbs s'en servent.
+
+## 8. Mesures attendues
+
+À mesurer sur la branche, sous Windows et Linux, et à reporter ici :
+
+* téléchargement et nombre de paquets de `gbs-base` dans un environnement neuf,
+  puis à côté de cosapp, cantera, matplotlib et pandas récents ;
+* le temps d'`import pygbs.gbs` avec et sans le rendu ;
+* le temps de construction et le nombre de cas exécutés du job `ubuntu-gcc` sans
+  VTK, comparés au passage de la PR 294.
+
+## 9. Points à valider
+
+1. **Défaut de `GBS_USE_RENDER`** : ON, pour qu'une construction sans option ne
+   change pas (proposé) ; OFF le rendrait opt-in, ce qui casse les constructions
+   qui comptent dessus sans le dire.
+2. **Le nom du module public** : `pygbs.render` (proposé).
+3. **`vtkplot.py`, `vistaplot.py`, `plotlyplot.py`, `bsCurveEditor.py` dans
+   `gbs-base`** : gardés (proposé), avec le message d'erreur de Python ; ou
+   déplacés dans `gbs`.
+4. **jupyterlab remplacé par ipywidgets** dans `gbs` (§ 7.2).
+5. **Le job `ubuntu-gcc` sans VTK** plutôt qu'un job de plus (§ 4.5).
+6. **Calendrier** : l'étape 1 n'est pas cassante ; elle peut entrer dans la
+   prochaine version mineure, et la recette (étape 2) suivre cette version.
