@@ -1073,7 +1073,7 @@ namespace
             const auto n = cross(b - a, c - a);
             for (int i = 0; i < 3; ++i)
             {
-                const auto key = std::minmax(std::uint32_t(tr[i]), std::uint32_t(tr[(i + 1) % 3]));
+                const auto key = std::minmax({std::uint32_t(tr[i]), std::uint32_t(tr[(i + 1) % 3])});
                 const auto it = across.find(key);
                 if (it == across.end())
                 {

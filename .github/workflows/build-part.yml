@@ -68,6 +68,9 @@ on:
       cold:           # no compilation cache restored
         type: boolean
         default: false
+      gallery:        # Linux: render and publish the gallery of the examples (one job only)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -118,6 +121,7 @@ jobs:
             ninja
             pybind11
             vtk
+            fast_float=8
             eigen>=3.3.9
             libboost
             libboost-devel
@@ -172,6 +176,7 @@ jobs:
             ninja
             pybind11
             vtk
+            fast_float=8
             eigen>=3.3.9
             libboost
             libboost-devel
@@ -197,7 +202,11 @@ jobs:
       - name: Install xvfb (Linux)
         if: runner.os == 'Linux'
         shell: bash
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+        # A third-party list of the runner image (packages.microsoft.com)
+        # may refuse the update; the Ubuntu lists are read all the same.
+        run: |
+          sudo apt-get update || echo "::warning::apt-get update failed on a list, xvfb installed from the lists read"
+          sudo apt-get install -y xvfb
 
       # ------------------------------------------------------------
       # Compilation cache (see the top of this file)
@@ -392,7 +401,7 @@ jobs:
       # meshes rendered off screen, published as an artifact of the build to
       # check them visually
       - name: Gallery of the examples (Linux)
-        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true'
+        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery
         env:
           PYVISTA_OFF_SCREEN: "true"
         run: |
@@ -400,7 +409,7 @@ jobs:
           xvfb-run -a python docs/sources/examples/gallery.py --out gallery
 
       - name: Publish the gallery (Linux)
-        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true'
+        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery
         uses: actions/upload-artifact@v4
         with:
           name: gallery

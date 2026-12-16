@@ -2570,16 +2570,16 @@ namespace gbs::brep
                         {
                             const auto &x = balls[i];
                             const auto e = f.radial(us[i]);
-                            auto minor = [&](const point<T, 3> &p) { const auto w = p - (pr.o + pr.R * e); return std::atan2(w * pr.z, w * e); };
+                            auto minor_angle = [&](const point<T, 3> &p) { const auto w = p - (pr.o + pr.R * e); return std::atan2(w * pr.z, w * e); };
                             // (the contact with M continuous from station to station: atan2 jumps at pi, the bottom of a groove)
-                            T vm = minor(x.p[1]);
+                            T vm = minor_angle(x.p[1]);
                             if (i > 0)
                                 vm += T(2) * pi * std::round((vm_first - vm) / (T(2) * pi));
                             else
                                 vm_first = vm;
                             for (std::size_t k : {std::size_t{0}, std::size_t{2}})
                             {
-                                T v = minor(x.p[k]);
+                                T v = minor_angle(x.p[k]);
                                 v += T(2) * pi * std::round((vm - v) / (T(2) * pi));
                                 v1 = std::min({v1, v, vm}), v2 = std::max({v2, v, vm});
                             }
