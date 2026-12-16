@@ -426,6 +426,7 @@ jobs:
             cmake>=3.28
             ninja
             vtk
+            fast_float=8
             eigen>=3.3.9
             libboost
             libboost-devel

@@ -121,6 +121,7 @@ jobs:
             ninja
             pybind11
             vtk
+            fast_float=8
             eigen>=3.3.9
             libboost
             libboost-devel
@@ -175,6 +176,7 @@ jobs:
             ninja
             pybind11
             vtk
+            fast_float=8
             eigen>=3.3.9
             libboost
             libboost-devel
@@ -200,7 +202,11 @@ jobs:
       - name: Install xvfb (Linux)
         if: runner.os == 'Linux'
         shell: bash
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+        # A third-party list of the runner image (packages.microsoft.com)
+        # may refuse the update; the Ubuntu lists are read all the same.
+        run: |
+          sudo apt-get update || echo "::warning::apt-get update failed on a list, xvfb installed from the lists read"
+          sudo apt-get install -y xvfb
 
       # ------------------------------------------------------------
       # Compilation cache (see the top of this file)
