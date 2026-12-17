@@ -1,0 +1,8 @@
+gbs IGES reader test file: crlf.igs                                     S      1
+,,8Hgbs test,8Hcrlf.igs,22Hgbs make_test_files.py,3H1.0,32,38,6,308,15,8G      1
+Hgbs test,1.,2,2HMM,1,0.1,15H20261217.120000,9.9999999999999995E-07,    G      2
+1000.,3Hgbs,8Hssg-aero,11,0,15H20261217.120000;                         G      3
+     110       1       0       0       0       0       0       000000000D      1
+     110       0       0       1       0                               0D      2
+110,0.,0.,0.,1.,1.,1.;                                                 1P      1
+S      1G      3D      2P      1                                        T      1

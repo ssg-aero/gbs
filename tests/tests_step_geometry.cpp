@@ -279,6 +279,48 @@ TEST(tests_step_geometry, bsplines)
     }
 }
 
+TEST(tests_step_geometry, bspline_clamped_end_with_outside_knots)
+{
+    // cubic with 5 poles: an end knot already of multiplicity p + 1 and a knot outside the domain
+    // [k[p], k[n]] = [0, 1]: the curve is the Bezier of 4 poles, the fifth pole does not count
+    auto f = parse(step_file(R"(
+#10=CARTESIAN_POINT('',(0.,0.,0.));
+#11=CARTESIAN_POINT('',(1.,2.,0.));
+#12=CARTESIAN_POINT('',(3.,2.,1.));
+#13=CARTESIAN_POINT('',(4.,0.,0.));
+#14=CARTESIAN_POINT('',(9.,9.,9.));
+#20=B_SPLINE_CURVE_WITH_KNOTS('',3,(#10,#11,#12,#13,#14),.UNSPECIFIED.,.F.,.F.,(4,4,1),(0.,1.,2.),.UNSPECIFIED.);
+#21=B_SPLINE_CURVE_WITH_KNOTS('',3,(#14,#10,#11,#12,#13),.UNSPECIFIED.,.F.,.F.,(1,4,4),(-1.,0.,1.),.UNSPECIFIED.);
+#22=(BOUNDED_CURVE()B_SPLINE_CURVE(3,(#14,#10,#11,#12,#13),.UNSPECIFIED.,.F.,.F.)B_SPLINE_CURVE_WITH_KNOTS((1,4,4),(-1.,0.,1.),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((5.,1.,2.,1.,1.))REPRESENTATION_ITEM(''));
+#23=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11),.UNSPECIFIED.,.F.,.F.,(1,2,1),(0.,1.,2.),.UNSPECIFIED.);
+#24=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11),.UNSPECIFIED.,.F.,.F.,(2,2),(1.,0.),.UNSPECIFIED.);
+)"));
+    GeometryReader r{f, Units{.length = 1.}};
+    const std::vector<Point<3>> P{{0., 0., 0.}, {1., 2., 0.}, {3., 2., 1.}, {4., 0., 0.}};
+    for (std::uint64_t id : {20, 21})
+    {
+        auto c = r.curve<3>(id);
+        const auto *bs = dynamic_cast<const BSCurve<double, 3> *>(std::get<SplineDef<3>>(c->def).curve.get());
+        ASSERT_NE(bs, nullptr);
+        ASSERT_EQ(bs->poles().size(), 4u);
+        ASSERT_EQ(bs->knotsFlats(), (std::vector<double>{0., 0., 0., 0., 1., 1., 1., 1.}));
+        for (double u : {0., 0.3, 0.8, 1.})
+            ASSERT_LT(dist(c->value(u), de_boor({0, 0, 0, 0, 1, 1, 1, 1}, P, 3, u)), tol);
+    }
+    // rational: the weights of the kept poles are 1, 2, 1, 1
+    auto c = r.curve<3>(22);
+    const auto *bs = dynamic_cast<const BSCurveRational<double, 3> *>(std::get<SplineDef<3>>(c->def).curve.get());
+    ASSERT_NE(bs, nullptr);
+    ASSERT_EQ(bs->poles().size(), 4u);
+    ASSERT_EQ(bs->knotsFlats(), (std::vector<double>{0., 0., 0., 0., 1., 1., 1., 1.}));
+    ASSERT_NEAR(bs->poles()[1][3], 2., tol);
+    ASSERT_LT(dist(c->value(1.), P[3]), tol);
+    ASSERT_LT(dist(c->value(0.), P[0]), tol);
+    // a null domain [k[p], k[n]] = [1, 1]; decreasing knots
+    ASSERT_THROW(r.curve<3>(23), StepError);
+    ASSERT_THROW(r.curve<3>(24), StepError);
+}
+
 TEST(tests_step_geometry, trimmed_composite_and_polyline)
 {
     auto f = parse(step_file(frame + R"(

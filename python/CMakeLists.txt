@@ -24,7 +24,8 @@ pybind11_add_module(
         gbsBindDiscretize.cpp
         gbsBindBrep.cpp
         gbsBindBrepOps.cpp
-        gbsbind.cpp 
+        gbsBindIges.cpp
+        gbsbind.cpp
         # ${SRC_LIST}
 )
 # the bindings of the BREP kernel: up to 4 GB to compile (GBS_HEAVY_COMPILE_JOBS)

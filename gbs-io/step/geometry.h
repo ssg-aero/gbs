@@ -23,6 +23,7 @@
 
 #include <gbs-io/step/p21.h>
 #include <gbs-io/step/units.h>
+#include <gbs-io/nurbs_clamp.h>
 #include <gbs/bscurve.h>
 #include <gbs/bssurf.h>
 #include <gbs/bsctools.h>
@@ -1403,66 +1404,11 @@ namespace gbs::step
 
     namespace detail
     {
-        // Insert the knot u once into a clamped or unclamped knot vector, for every row of poles (Boehm).
-        template <typename P>
-        void insert_knot(std::vector<Real> &k, std::vector<std::vector<P>> &rows, std::size_t p, Real u)
-        {
-            const auto span = static_cast<std::size_t>(std::upper_bound(k.begin(), k.end(), u) - k.begin()) - 1;
-            const auto s = static_cast<std::size_t>(std::count(k.begin(), k.end(), u));
-            for (auto &poles : rows)
-            {
-                std::vector<P> q;
-                q.reserve(poles.size() + 1);
-                for (std::size_t i = 0; i <= poles.size(); ++i)
-                {
-                    if (i + p <= span)
-                        q.push_back(poles[i]);
-                    else if (i + s > span)
-                        q.push_back(poles[i - 1]);
-                    else
-                    {
-                        const Real a = (u - k[i]) / (k[i + p] - k[i]);
-                        q.push_back(a * poles[i] + (1. - a) * poles[i - 1]);
-                    }
-                }
-                poles = std::move(q);
-            }
-            k.insert(k.begin() + static_cast<std::ptrdiff_t>(span) + 1, u);
-        }
-
-        // Clamp the start of a knot vector at its domain start k[p] (multiplicity p + 1).
-        template <typename P>
-        void clamp_start(std::vector<Real> &k, std::vector<std::vector<P>> &rows, std::size_t p)
-        {
-            const Real a = k[p];
-            while (static_cast<std::size_t>(std::count(k.begin(), k.end(), a)) < p)
-                insert_knot(k, rows, p, a);
-            const auto j = static_cast<std::size_t>(std::lower_bound(k.begin(), k.end(), a) - k.begin());
-            if (j == 0)
-                return; // already clamped
-            k.erase(k.begin(), k.begin() + static_cast<std::ptrdiff_t>(j));
-            k.insert(k.begin(), a);
-            for (auto &poles : rows)
-                poles.erase(poles.begin(), poles.begin() + static_cast<std::ptrdiff_t>(j - 1));
-        }
-
-        // Clamp both ends of a (possibly unclamped, e.g. periodic) knot vector.
-        template <typename P>
-        void clamp(std::vector<Real> &k, std::vector<std::vector<P>> &rows, std::size_t p)
-        {
-            clamp_start(k, rows, p);
-            std::ranges::reverse(k);
-            for (auto &x : k)
-                x = -x;
-            for (auto &poles : rows)
-                std::ranges::reverse(poles);
-            clamp_start(k, rows, p);
-            std::ranges::reverse(k);
-            for (auto &x : k)
-                x = -x;
-            for (auto &poles : rows)
-                std::ranges::reverse(poles);
-        }
+        // knot insertion and clamping of unclamped knot vectors (gbs-io/nurbs_clamp.h)
+        using io::insert_knot;
+        using io::clamp_start;
+        using io::clamp;
+        using io::clamped;
 
         // Degree of a B-spline with n poles: 1 at least, and n >= degree + 1 (checked before any
         // knot is generated or allocated).
@@ -1520,12 +1466,11 @@ namespace gbs::step
             k.reserve(total);
             for (std::size_t i = 0; i < knots.size(); ++i)
                 k.insert(k.end(), static_cast<std::size_t>(mults[i].as_int()), knots[i].as_real());
+            if (!std::ranges::is_sorted(k))
+                throw StepError(id, "knots not in increasing order");
+            if (!(k[n] > k[p])) // the domain [k[p], k[n]], clamped or not
+                throw StepError(id, "null parameter range of the knots");
             return k;
-        }
-
-        inline bool clamped(const std::vector<Real> &k, std::size_t p)
-        {
-            return k.size() > 2 * p + 1 && k[0] == k[p] && k[k.size() - 1] == k[k.size() - 1 - p];
         }
     }
 
