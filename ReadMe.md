@@ -64,6 +64,16 @@ AP203, AP214 and the BREP part of AP242 are read, AP214 or AP242 written; planes
 stay analytic, B-splines exact, assemblies flattened into named compounds that keep the provenance of their instances.
 Checked against OpenCascade both ways.
 
+__Example of python code to read the geometry of an IGES file__
+```python
+    r = gbs.read_iges("part.igs")                  # lengths converted to millimetres
+    print(r.report)                                # curves, surfaces, trimmed surfaces, unsupported and failed entities
+    for t in r.trimmed_surfaces:
+        print(t.source.label, t.surface, len(t.outer.model_space) if t.outer else 0, len(t.holes))
+```
+The IGES reader is header-only too (`gbs-io/iges/reader.h`): curves, surfaces, trimmed surfaces and points as exact
+NURBS; the BREP topology of IGES files is not read.
+
 __Example of python code to save a model exactly and read it back__
 ```python
     brep.write_brep(m, "part.brep")                # the whole model, JSON, written whole or not at all

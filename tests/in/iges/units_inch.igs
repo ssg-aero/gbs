@@ -1,0 +1,11 @@
+gbs IGES reader test file: units_inch.igs                               S      1
+,,8Hgbs test,14Hunits_inch.igs,22Hgbs make_test_files.py,3H1.0,32,38,6, G      1
+308,15,8Hgbs test,1.,1,4HINCH,1,0.1,15H20261217.120000,                 G      2
+9.9999999999999995E-07,1000.,3Hgbs,8Hssg-aero,11,0,15H20261217.120000;  G      3
+     110       1       0       0       0       0       0       000000000D      1
+     110       0       0       1       0                               0D      2
+     116       2       0       0       0       0       0       000000000D      3
+     116       0       0       1       0                               0D      4
+110,0.,0.,0.,1.,2.,3.;                                                 1P      1
+116,1.,1.,1.,0;                                                        3P      2
+S      1G      3D      4P      2                                        T      1

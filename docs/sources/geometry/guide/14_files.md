@@ -11,7 +11,7 @@ which the tests run.
 |---|---|---|---|
 | JSON | Python (`repr`), C++ | C++; in Python by the few lines below | B-spline curves and surfaces, and some of the other curves |
 | pickle | Python | Python | most classes |
-| IGES | Python, C++ | — | B-spline curves and surfaces, surfaces of revolution |
+| IGES | Python, C++ | Python, C++ | written: B-spline curves and surfaces, surfaces of revolution; read: curves, surfaces, trimmed surfaces and points, as NURBS |
 | text file of points | — | Python, C++ | points, fitted by a curve |
 | STEP | with the BREP kernel | with the BREP kernel | solids, their faces and edges |
 | OBJ, STL | with the BREP kernel | OBJ, with the BREP kernel | meshes |
@@ -111,7 +111,10 @@ keeping them: use JSON for that.
 Everything else must be made a B-spline first: the exact NURBS of a primitive (`to_nurbs()`), an
 approximation of an offset or of a curve on a surface ([Approximation](06_approximation.md)).
 
-- gbs writes IGES and does not read it.
+- `gbs.read_iges(path)` and `gbs.read_iges_text(text)` read an IGES file: curves, surfaces and
+  points come back as NURBS, lengths in millimetres by default, and a trimmed surface as its
+  surface with its boundary curves, not as a face of the BREP kernel. The entities that are not
+  read are listed in the `report` of the result; an unreadable file raises `gbs.IgesReadError`.
 - The meridian of a `SurfaceOfRevolution` is written exactly only if it is a polynomial
   `BSCurve2d`; any other, a rational arc included, is approximated with fixed settings. For an
   exact file, build the surface with `build_revolution` and write the NURBS.
@@ -165,5 +168,5 @@ function, `gbs::nurbs_export::clean_knots` (`gbs-io/knot_cleanup.h`).
 - A curve or a surface of a type without a description gives `null` in C++, without an error.
 - The C++ reader checks some of its input with assertions only: a description with a field
   missing is not reported in a release build.
-- No IGES reader; no STEP for geometry alone.
+- The IGES reader gives curves and surfaces, not faces or solids; no STEP for geometry alone.
 - The reader of points is strict and its errors are terse.

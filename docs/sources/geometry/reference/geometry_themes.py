@@ -63,6 +63,9 @@ THEMES = [
     ("Structured meshes", "guide/13_meshing",
      ["tfi_mesh", "msh_curves_lattice", "msh_curves_set", "lattice_intersections", "elliptic_structured_smoothing",
       "make_structuredgrid"]),
+    ("Reading IGES files", "guide/14_files",
+     ["read_iges", "read_iges_text", "IgesReadResult", "IgesReadReport", "IgesGlobal", "IgesSource", "IgesIssue",
+      "IgesCurve", "IgesSurface", "IgesPoint", "IgesTrimmedSurface", "IgesBoundary", "IgesReadError"]),
     ("Plotting with VTK", "guide/15_plotting",
      ["plot_curves", "plot_curves_2d", "plot_surfaces", "make_actor", "make_curve3d_actor", "make_surf3d_actor"]),
 ]

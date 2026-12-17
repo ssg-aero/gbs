@@ -1,4 +1,18 @@
 # GBS Release Notes
+Unreleased
+
+Features
+
+**IGES reading** (`gbs-io/iges/reader.h`, design in `docs/sources/design/iges_reader.md`)
+* `read_iges` / `read_iges_file`: the geometry of an IGES 5.3 file (ASCII fixed-line form) as exact NURBS, without libIGES or OpenCascade: curves (100, 102, 104 ellipse, 106, 110, 112, 126), surfaces (118, 120, 122, 128), trimmed surfaces (144 with their 142 boundaries, model space and parameter space curves) and points (116), with the transformation matrices (124) and the Name property (406 form 15).
+* Lengths converted to millimetres, or to a given unit; partial import with a report of the entities unsupported, failed or ignored; a strict mode.
+* Python: `gbs.read_iges(path, ...)` and `gbs.read_iges_text(text, ...)`, raising `gbs.IgesReadError`.
+* Topology (186, 5xx BREP entities) is not read.
+
+Fixes
+
+* STEP reading: a B-spline whose end knot already has the multiplicity degree + 1, with knots outside its domain, was clamped with a knot too many and a dead pole (NaN at its end); decreasing knots and an empty domain are now refused.
+
 v0.8.0 — 15 déc 2026
 
 Fillets and chamfers on the native BREP kernel, from a constant radius on an edge to full rounds and blade roots; offsets of solids and hollowed solids; sweeps along a path with a frame that does not twist; surfaces filling an n-sided hole; exact JSON files of BREP models; long operations that stop on request; and a user guide of the geometry and of the BREP kernel, whose examples run as tests.

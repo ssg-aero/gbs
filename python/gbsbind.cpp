@@ -53,6 +53,7 @@ void gbs_bind_shaping(py::module &m);
 void gbs_bind_discretize(py::module &m);
 void gbs_bind_brep(py::module &m);
 void gbs_bind_brep_ops(py::module &m);
+void gbs_bind_iges(py::module &m);
 // static const std::array<size_t, 3> dims{1, 2, 3};
 // using T = double;
 
@@ -665,6 +666,7 @@ PYBIND11_MODULE(gbs, m) {
         gbs_bind_brep(m);
         gbs_bind_brep_ops(m);
         ////// IGES /////
+        gbs_bind_iges(m); // the reader
         using T = double;
         py::enum_<IGES_UNIT>(m, "IgesUnit", "Units flag of an IGES file")
         .value("inch", UNIT_INCH)

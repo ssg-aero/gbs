@@ -736,6 +736,58 @@ See [the chapter of the guide](../guide/13_meshing.md).
 .. autofunction:: pygbs.gbs.make_structuredgrid
 ```
 
+## Reading IGES files
+
+See [the chapter of the guide](../guide/14_files.md).
+
+```{eval-rst}
+.. autofunction:: pygbs.gbs.read_iges
+
+.. autofunction:: pygbs.gbs.read_iges_text
+
+.. autoclass:: pygbs.gbs.IgesReadResult
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesReadReport
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesGlobal
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesSource
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesIssue
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesCurve
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesSurface
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesPoint
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesTrimmedSurface
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.IgesBoundary
+   :members:
+   :undoc-members:
+
+.. autoexception:: pygbs.gbs.IgesReadError
+```
+
 ## Plotting with VTK
 
 See [the chapter of the guide](../guide/15_plotting.md).

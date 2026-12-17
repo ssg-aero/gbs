@@ -11,6 +11,8 @@ target_link_libraries(${PROJECT_NAME}
                         libIGES::iges
                         TBB::tbb
                     )
+# the IGES test files read by both readers (tests_iges_read_occt.cpp)
+target_compile_definitions(${PROJECT_NAME} PRIVATE GBS_TESTS_IN_DIR="${CMAKE_SOURCE_DIR}/tests/in")
 if ( MSVC )
         SET_OUT_DIR(${PROJECT_NAME} ${CMAKE_BINARY_DIR})
 endif ( MSVC )
