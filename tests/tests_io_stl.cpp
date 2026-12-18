@@ -1,8 +1,9 @@
+#include <gbs-io/stl.h> // first: it compiles alone
+
 #include <doctest_gtest.hpp>
 #include <gbs-brep/brep>
 #include <gbs-io/mesh_writer.h>
 #include <gbs-io/step/reader.h>
-#include <gbs-io/stl.h>
 
 #include <array>
 #include <bit>
@@ -133,6 +134,34 @@ namespace
             f.vertices.push_back({float(p[0]), float(p[1]), float(p[2])});
         f.faces = m.faces;
         return f;
+    }
+
+    /// A closed sphere of radius r about c, facing outwards: n around, m from pole to pole.
+    auto sphere(point<double, 3> c, double r, std::uint32_t n, std::uint32_t m) -> PolygonMesh<double>
+    {
+        const double pi = std::acos(-1.);
+        PolygonMesh<double> s;
+        s.vertices.push_back({c[0], c[1], c[2] - r}); // south pole, 0
+        for (std::uint32_t j = 1; j < m; ++j)
+            for (std::uint32_t i = 0; i < n; ++i)
+            {
+                const double v = -pi / 2 + pi * j / m, u = 2 * pi * i / n;
+                s.vertices.push_back({c[0] + r * std::cos(v) * std::cos(u), c[1] + r * std::cos(v) * std::sin(u), c[2] + r * std::sin(v)});
+            }
+        s.vertices.push_back({c[0], c[1], c[2] + r}); // north pole
+        const auto north = static_cast<std::uint32_t>(s.vertices.size() - 1);
+        const auto at = [&](std::uint32_t j, std::uint32_t i) { return 1 + (j - 1) * n + i % n; };
+        for (std::uint32_t i = 0; i < n; ++i)
+        {
+            s.faces.push_back({0, at(1, i + 1), at(1, i)});
+            for (std::uint32_t j = 1; j + 1 < m; ++j)
+            {
+                s.faces.push_back({at(j, i), at(j, i + 1), at(j + 1, i + 1)});
+                s.faces.push_back({at(j, i), at(j + 1, i + 1), at(j + 1, i)});
+            }
+            s.faces.push_back({at(m - 1, i), at(m - 1, i + 1), north});
+        }
+        return s;
     }
 
     /// The corners of each face, in order: a mesh whatever the numbering of its vertices.
@@ -276,9 +305,10 @@ TEST(io_stl, single_precision_collapse)
     ASSERT_NE(m.vertices[4][0], m.vertices[5][0]);
     // A 0, B 1, C 2, D 3, M1 4, M2 5
     m.faces = Polygons{{2, 1, 5}, {2, 5, 4}, {2, 4, 0}, {3, 0, 4}, {3, 4, 5}, {3, 5, 1}, {1, 2, 3}, {0, 3, 2}};
-    std::size_t dropped = 99;
-    const auto bytes = write_stl(m, {}, {.binary = true, .dropped = &dropped});
+    std::size_t dropped = 99, merged = 99;
+    const auto bytes = write_stl(m, {}, {.binary = true, .dropped = &dropped, .merged = &merged});
     EXPECT_EQ(dropped, 2u);
+    EXPECT_EQ(merged, 1u); // M2 written at M1
     EXPECT_EQ(bytes.size(), 84u + 50u * 6u);
     const auto back = read_stl(bytes);
     EXPECT_EQ(back.mesh.faces.size(), 6u);
@@ -286,9 +316,33 @@ TEST(io_stl, single_precision_collapse)
     EXPECT_EQ(back.report.open_sides, 0u);
     EXPECT_EQ(back.report.degenerate, 0u);
     // in ASCII nothing is squashed
-    const auto text = write_stl(m, {}, {.binary = false, .name = "t", .dropped = &dropped});
+    const auto text = write_stl(m, {}, {.binary = false, .name = "t", .dropped = &dropped, .merged = &merged});
     EXPECT_EQ(dropped, 0u);
+    EXPECT_EQ(merged, 0u);
     EXPECT_EQ(read_stl(text).mesh.faces.size(), 8u);
+    // a small sphere far from the origin: no triangle squashed, but vertices that share none,
+    // on either side of the plane x = x0, rounded to the same floats, so one node once read: the
+    // binary file has sides of four triangles, still each used once in each sense; counted
+    {
+        const auto s = sphere({1e4, 0, 0}, 0.01, 40, 20);
+        ASSERT_EQ(read_stl(write_stl(s, {}, {.binary = false, .name = "s"})).report.non_manifold, 0u);
+        const std::vector<StlZone> halves{{"a", 0, 760}, {"b", 760, 760}};
+        ASSERT_EQ(s.faces.size(), 1520u);
+        const auto b = write_stl(s, halves, {.binary = true, .attribute_zones = true, .dropped = &dropped, .merged = &merged});
+        EXPECT_EQ(dropped, 0u);
+        EXPECT_GT(merged, 0u);
+        const auto r = read_stl(b, {.attribute_zones = true});
+        EXPECT_EQ(r.mesh.vertices.size(), s.vertices.size() - merged);
+        EXPECT_EQ(r.mesh.faces.size(), s.faces.size());
+        EXPECT_GT(r.report.non_manifold, 0u);
+        EXPECT_EQ(r.report.open_sides, 0u);
+        // a vertex of the mesh twice (the same point in T) is not counted: it is one node already
+        auto twice = tetrahedron();
+        twice.vertices.push_back(twice.vertices[0]);
+        twice.faces = Polygons{{4, 2, 1}, {0, 1, 3}, {1, 2, 3}, {0, 3, 2}};
+        (void)write_stl(twice, {}, {.merged = &merged});
+        EXPECT_EQ(merged, 0u);
+    }
     // a degenerate triangle in a file is dropped at reading, and counted
     const auto deg = read_stl("solid d\nfacet normal 0 0 0\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 0 0\nendloop\nendfacet\nendsolid\n");
     EXPECT_EQ(deg.report.facets, 1u);
@@ -316,8 +370,20 @@ TEST(io_stl, detects_the_form)
     EXPECT_NE(std::string{e.reason()}.find("asks for 284"), std::string::npos) << e.what();
     // too long
     EXPECT_NE(std::string{refusal(write_stl(t) + "x").reason()}.find("asks for 284"), std::string::npos);
-    // a binary starting with "solid", truncated: read as ASCII, refused
-    (void)refusal(bytes.substr(0, bytes.size() - 1));
+    // a binary starting with "solid", a byte short or too long: not text, refused as a binary
+    // of the wrong size, no trailing byte accepted
+    auto solid_first = write_stl(t);
+    solid_first.replace(0, 6, "solid ");
+    ASSERT_TRUE(read_stl(solid_first).report.binary);
+    for (const auto &wrong : {solid_first.substr(0, solid_first.size() - 1), solid_first + '\0'})
+    {
+        const auto w = refusal(wrong);
+        EXPECT_NE(std::string{w.reason()}.find("asks for 284"), std::string::npos) << w.what();
+        EXPECT_NE(std::string{w.reason()}.find("not ASCII"), std::string::npos) << w.what();
+    }
+    // a word quoted in a message: its bytes not printable UTF-8 escaped
+    EXPECT_NE(std::string{refusal("solid x\nf\xFFo\n").reason()}.find("\"f\\xFFo\""), std::string::npos);
+    EXPECT_NE(std::string{refusal("solid x\nf\xC3\xA9\n").reason()}.find("\"f\xC3\xA9\""), std::string::npos); // (UTF-8 kept)
     // empty, any text, a short binary
     EXPECT_NE(std::string{refusal("").reason()}.find("empty"), std::string::npos);
     EXPECT_NE(std::string{refusal("hello world").reason()}.find("neither ASCII"), std::string::npos);
@@ -409,11 +475,31 @@ TEST(io_stl, faults_named)
     EXPECT_EQ(write_refusal(m, {{"a", 0, 2}, {"", 2, 2}}, {.binary = false, .name = "x"}), "");
     EXPECT_NE(write_refusal(m, {{"a\nb", 0, 4}}, {.binary = false}).find("line end"), std::string::npos);
     EXPECT_NE(write_refusal(m, {{" a", 0, 4}}, {.binary = false}).find("blank"), std::string::npos);
+    // a zone that takes the solid name: the rule of a zone name
+    EXPECT_NE(write_refusal(m, {{"a", 0, 2}, {"", 2, 2}}, {.binary = false, .name = " x"}).find("blank"), std::string::npos);
+    EXPECT_EQ(write_refusal(m, {{"a", 0, 2}, {"b", 2, 2}}, {.binary = false, .name = " x"}), "");
     std::vector<StlZone> many(65537);
     many[0].count = 4;
     for (std::uint32_t z = 1; z < many.size(); ++z)
         many[z].first = 4;
     EXPECT_NE(write_refusal(m, many, {.attribute_zones = true}).find("65536"), std::string::npos);
+}
+
+// The zones of the attributes: one per value up to the largest, empty for a value no triangle
+// has, so that the index of a zone, in borders too, is its value.
+TEST(io_stl, attribute_zones_by_value)
+{
+    const auto m = tetrahedron();
+    const std::vector<StlZone> zones{{"a", 0, 1}, {"b", 1, 0}, {"c", 1, 3}};
+    const auto bytes = write_stl(m, zones, {.attribute_zones = true});
+    const auto r = read_stl(bytes, {.attribute_zones = true});
+    ASSERT_EQ(r.zones.size(), 3u);
+    EXPECT_EQ(r.zones[0], (StlZone{"zone0", 0, 1}));
+    EXPECT_EQ(r.zones[1], (StlZone{"zone1", 1, 0}));
+    EXPECT_EQ(r.zones[2], (StlZone{"zone2", 1, 3}));
+    ASSERT_EQ(r.report.borders.size(), 1u);
+    EXPECT_EQ(r.report.borders[0], (StlBorder{0, 2, 3}));
+    EXPECT_EQ(r.report.open_sides, 0u);
 }
 
 TEST(io_stl, open_and_non_manifold)

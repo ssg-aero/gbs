@@ -15,7 +15,9 @@
 #include <sstream>
 #include <map>
 #include <numbers>
+#include <iterator>
 #include <optional>
+#include <random>
 #include <set>
 #include <stdexcept>
 
@@ -836,6 +838,40 @@ TEST(tests_brep_mesh, deflection_sweep)
         MESSAGE(std::string{name} << ": " << factors.size() << " deflections, " << least << " to " << most << " triangles");
         ASSERT_LT(most, least * 3 / 2);
     }
+}
+
+// The STL and OBJ files of a mesh written whole or not at all, over an old file too; the ASCII
+// STL without a name as before ("solid \n"); a name with a line end refused.
+TEST(tests_brep_mesh, stl_and_obj_files_whole)
+{
+    Model<T> m;
+    const auto root = unwrap(step::read_step_file(m, std::string(GBS_TESTS_IN_DIR) + "/step/cylinder.stp")).root;
+    const auto mesh = unwrap(brep::mesh(m, root, MeshOptions<T>{.deflection = 1e-2}));
+    const auto text = io::write_stl(mesh, false, "");
+    ASSERT_TRUE(text.starts_with("solid \n"));
+    ASSERT_TRUE(text.ends_with("endsolid \n"));
+    ASSERT_THROW((void)io::write_stl(mesh, false, "a\nb"), std::invalid_argument);
+    std::random_device r;
+    const auto dir = std::filesystem::temp_directory_path() / ("gbs_tests_mesh_files_" + std::to_string(r()) + std::to_string(r()));
+    std::filesystem::create_directories(dir);
+    const auto obj = dir / "m.obj", stl = dir / "m.stl";
+    {
+        std::ofstream old(obj);
+        old << "an old file, longer than nothing\n";
+    }
+    ASSERT_TRUE(io::write_obj_file(mesh, obj).has_value());
+    ASSERT_TRUE(io::write_stl_file(mesh, stl).has_value());
+    std::ifstream in(obj, std::ios::binary);
+    const std::string back{std::istreambuf_iterator<char>{in}, {}};
+    ASSERT_EQ(back, io::write_obj(mesh));
+    const auto bad = io::write_obj_file(mesh, dir / "no_such_directory" / "x.obj");
+    ASSERT_FALSE(bad.has_value());
+    ASSERT_EQ(bad.error().code, BuildErrc::InvalidFile);
+    std::size_t files = 0;
+    for ([[maybe_unused]] const auto &e : std::filesystem::directory_iterator(dir))
+        ++files;
+    ASSERT_EQ(files, 2u); // no temporary file left
+    std::filesystem::remove_all(dir);
 }
 
 // STL zones from the names of the faces of a boolean (the faces of a name not contiguous in the

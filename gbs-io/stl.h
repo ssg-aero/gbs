@@ -12,8 +12,13 @@
  * same shortest exact decimal in the ASCII form, `append_real`), so two triangles, two zones,
  * write their common nodes identical. A triangle two corners of which are written at the same
  * point (two vertices rounded to the same float) is dropped; its neighbour across the side so
- * squashed has the same two corners and is dropped too, and a closed mesh stays closed. The
- * normal of a facet is that of its corners in T, zero if they are aligned.
+ * squashed has the same two corners and is dropped too, so the sides of a closed mesh stay each
+ * used once in each sense (`open_sides` 0 on reading). The binary form is faithful only while the
+ * vertices stay distinct in single precision: two vertices that share no triangle but round to the
+ * same float (the two sides of a thin part far from the origin) are one node once read, and the
+ * mesh read may have sides of more than two triangles; they are counted, not refused
+ * (`StlWriteOptions::merged`). The ASCII form writes the exact decimal of each coordinate and
+ * merges nothing. The normal of a facet is that of its corners in T, zero if they are aligned.
  * - ASCII: one `solid <name>` ... `endsolid <name>` block per zone, one after the other (the
  *   convention of the CFD tools); a zone without a name takes that of the options.
  * - binary: an 80-byte header "binary STL <name>" (never "solid" first: readers would take it for
@@ -23,6 +28,9 @@
  *
  * Reading (`read_stl`): binary if the size is 84 + 50 n, n the count at bytes 80 to 83 (a binary
  * file may start with "solid"); otherwise ASCII if its first word is `solid`; otherwise refused.
+ * A file that starts with "solid" but holds bytes no text holds (a binary file of a wrong size) is
+ * refused as a binary one, with the size its count asks for; no trailing byte is accepted. The
+ * words quoted in a message have their bytes that are not printable UTF-8 escaped (`\xNN`).
  * The ASCII keywords are read whatever their case, blanks and line ends (`\n`, `\r\n`, `\r`)
  * free, a UTF-8 byte order mark skipped; a zone per `solid` block, its name the rest of its line.
  * The vertices are welded where their three coordinates are equal (-0 and 0 equal): never two
@@ -32,6 +40,7 @@
  * more than two triangles, and the sides common to each two zones.
  */
 #include <gbs-io/obj.h>
+#include <gbs/vecop.ixx>
 
 #include <algorithm>
 #include <array>
@@ -70,7 +79,9 @@ namespace gbs::io
         std::vector<StlZone> zones;
     };
 
-    /// The sides common to the zones a < b (by their index).
+    /// The sides common to the zones a < b (by their index): sides of exactly two triangles, one in
+    /// each zone, whatever their senses (two triangles of the same sense, an orientation that does
+    /// not agree, make a common side too; it is also counted in `open_sides`).
     struct StlBorder
     {
         std::uint32_t a{}, b{};
@@ -100,7 +111,8 @@ namespace gbs::io
 
     struct StlReadOptions
     {
-        /// binary: a zone `zone<k>` per value k of the 16-bit attribute of the triangles.
+        /// binary: a zone `zone<k>` per value k of the 16-bit attribute, from 0 to the largest in
+        /// the file, empty for a value no triangle has: the index of a zone is its value.
         bool attribute_zones{false};
     };
 
@@ -113,6 +125,10 @@ namespace gbs::io
         std::string_view name{};
         /// if not null, set to the number of triangles dropped (two corners written at the same point).
         std::size_t *dropped{};
+        /// if not null, set to the number of vertices of the triangles written whose written point
+        /// is that of another vertex distinct from it in T (binary: rounded to the same floats), so
+        /// that they are one node once read; 0 in ASCII.
+        std::size_t *merged{};
     };
 
     /// An STL file that cannot be read: the line (ASCII, from 1) or the byte (binary) of the
@@ -356,6 +372,8 @@ namespace gbs::io
                     check_name(z.name, "zone name");
                     if (z.name.empty() && o.name.empty())
                         throw std::invalid_argument{std::format("STL: a zone without a name (faces {} to {}) and no solid name to give it", z.first, z.first + z.count)};
+                    if (z.name.empty()) // the zone takes the solid name: the rule of a zone name
+                        check_name(o.name, "solid name given to a zone");
                 }
             for (std::size_t i = 0; i < V.size(); ++i)
             {
@@ -382,6 +400,23 @@ namespace gbs::io
             }
             if (o.dropped)
                 *o.dropped = n - kept;
+            if (o.merged)
+            {
+                // the distinct points (in T) of the triangles kept, then those of them written at
+                // the point of another (binary: the same floats)
+                std::size_t merged = 0;
+                if (o.binary)
+                {
+                    std::unordered_map<std::array<T, 3>, char, KeyHash<T>, KeyEq<T>> seen;
+                    std::unordered_map<std::array<float, 3>, char, KeyHash<float>, KeyEq<float>> written;
+                    for (std::size_t k = 0; k < n; ++k)
+                        if (keep[k])
+                            for (const auto v : tri(k))
+                                if (seen.try_emplace(as_written<T>(V[v]), 0).second && !written.try_emplace(as_written<float>(V[v]), 0).second)
+                                    ++merged;
+                }
+                *o.merged = merged;
+            }
             const StlZone whole{std::string{o.name}, 0, static_cast<std::uint32_t>(n)};
             const auto zs = zones.empty() ? std::span<const StlZone>{&whole, 1} : zones;
             std::string out;
@@ -413,10 +448,7 @@ namespace gbs::io
             for (const auto &z : zs)
             {
                 const std::string_view name = z.name.empty() ? o.name : std::string_view{z.name};
-                out.append("solid");
-                if (!name.empty())
-                    out.append(" ").append(name);
-                out += '\n';
+                out.append("solid ").append(name) += '\n'; // ("solid \n" without a name, as before)
                 for (std::size_t k = z.first; k < std::size_t(z.first) + z.count; ++k)
                 {
                     if (!keep[k])
@@ -428,12 +460,60 @@ namespace gbs::io
                         line(out, "      vertex", V[v]);
                     out += "    endloop\n  endfacet\n";
                 }
-                out.append("endsolid");
-                if (!name.empty())
-                    out.append(" ").append(name);
-                out += '\n';
+                out.append("endsolid ").append(name) += '\n';
             }
             return out;
+        }
+
+        /// The bytes of s, those that are not printable UTF-8 escaped (`\xNN`), to quote in a message.
+        inline auto shown(std::string_view s) -> std::string
+        {
+            std::string out;
+            const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(s[i]); };
+            for (std::size_t i = 0; i < s.size();)
+            {
+                const auto c = byte(i);
+                // the length of a valid UTF-8 sequence at i, 0 if none
+                std::size_t n = c >= 0x20 && c < 0x7F ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+                if (n > 1)
+                {
+                    if (i + n > s.size())
+                        n = 0;
+                    else
+                    {
+                        const auto c1 = byte(i + 1);
+                        const bool first_ok = c == 0xE0 ? c1 >= 0xA0 && c1 <= 0xBF : c == 0xED ? c1 >= 0x80 && c1 <= 0x9F
+                                            : c == 0xF0   ? c1 >= 0x90 && c1 <= 0xBF
+                                            : c == 0xF4   ? c1 >= 0x80 && c1 <= 0x8F
+                                                          : c1 >= 0x80 && c1 <= 0xBF;
+                        if (!first_ok)
+                            n = 0;
+                        for (std::size_t k = 2; k < n && n != 0; ++k)
+                            if (byte(i + k) < 0x80 || byte(i + k) > 0xBF)
+                                n = 0;
+                    }
+                }
+                if (n == 0)
+                {
+                    out += std::format("\\x{:02X}", c);
+                    ++i;
+                }
+                else
+                {
+                    out.append(s.substr(i, n));
+                    i += n;
+                }
+            }
+            return out;
+        }
+
+        /// Whether the bytes may be those of a text: no control byte but blanks.
+        inline bool is_text(std::string_view s)
+        {
+            return std::ranges::none_of(s, [](char ch) {
+                const auto c = static_cast<unsigned char>(ch);
+                return (c < 0x20 && !is_blank(ch)) || c == 0x7F;
+            });
         }
 
         /// The words of an ASCII STL, with their line.
@@ -481,6 +561,83 @@ namespace gbs::io
         {
             return w.size() == k.size() && std::ranges::equal(w, k, [](char a, char b) { return (a >= 'A' && a <= 'Z' ? char(a - 'A' + 'a') : a) == b; });
         }
+
+        /// The solids of an ASCII STL into the welder.
+        template <obj_real T>
+        void ascii(Words &words, Welder<T> &w, std::string_view source)
+        {
+            const auto many = [&](std::size_t line) { return StlError{source, line, 0, std::format("more than {} vertices", obj_detail::max_vertices)}; };
+            const auto real = [&](std::string_view s) {
+                T x{};
+                if (s.empty())
+                    throw StlError{source, words.line(), 0, "a number is missing"};
+                if (parse_real(s, x) != std::errc{} || !std::isfinite(x))
+                    throw StlError{source, words.line(), 0, std::format("\"{}\" is not a finite number{}", shown(s), std::same_as<T, float> ? " (as a float)" : "")};
+                return x;
+            };
+            const auto expect = [&](std::string_view k, std::string_view after) {
+                const auto x = words.next();
+                if (!keyword(x, k))
+                    throw StlError{source, words.line(), 0, x.empty() ? std::format("the file ends where \"{}\" is expected {}", k, after) : std::format("\"{}\" where \"{}\" is expected {}", shown(x), k, after)};
+            };
+            for (auto x = words.next(); !x.empty(); x = words.next())
+            {
+                if (!keyword(x, "solid"))
+                    throw StlError{source, words.line(), 0, std::format("\"{}\" where \"solid\" (or the end of the file) is expected", shown(x))};
+                const auto z = static_cast<std::uint32_t>(w.out.zones.size());
+                w.out.zones.push_back({std::string{words.rest_of_line()}, static_cast<std::uint32_t>(w.out.mesh.faces.size()), 0});
+                for (;;)
+                {
+                    const auto k = words.next();
+                    if (k.empty())
+                        throw StlError{source, words.line(), 0, std::format("the file ends inside solid \"{}\"", shown(w.out.zones.back().name))};
+                    if (keyword(k, "endsolid"))
+                    {
+                        (void)words.rest_of_line();
+                        break;
+                    }
+                    if (!keyword(k, "facet"))
+                        throw StlError{source, words.line(), 0, std::format("\"{}\" where \"facet\" or \"endsolid\" is expected", shown(k))};
+                    const auto facet_line = words.line();
+                    expect("normal", "after \"facet\"");
+                    std::array<T, 3> normal{};
+                    for (auto &v : normal)
+                        v = real(words.next());
+                    expect("outer", "after the normal");
+                    expect("loop", "after \"outer\"");
+                    std::array<std::array<T, 3>, 3> c{};
+                    std::size_t n = 0;
+                    std::string_view v;
+                    while (keyword(v = words.next(), "vertex"))
+                    {
+                        std::array<T, 3> p{};
+                        for (auto &q : p)
+                            q = real(words.next());
+                        if (n < 3)
+                            c[n] = p;
+                        ++n;
+                    }
+                    if (!keyword(v, "endloop"))
+                        throw StlError{source, words.line(), 0, v.empty() ? std::string{"the file ends inside a facet"} : std::format("\"{}\" where \"vertex\" or \"endloop\" is expected", shown(v))};
+                    if (n != 3)
+                        throw StlError{source, facet_line, 0, std::format("a facet has {} vertices, not 3", n)};
+                    expect("endfacet", "after \"endloop\"");
+                    const auto kept = w.out.mesh.faces.size();
+                    if (!w.facet(c, normal, z))
+                        throw many(facet_line);
+                    w.out.zones.back().count += static_cast<std::uint32_t>(w.out.mesh.faces.size() - kept);
+                }
+            }
+        }
+
+        /// What the size of a binary file asks for, against what it is.
+        inline auto binary_size(std::string_view bytes) -> std::string
+        {
+            if (bytes.size() < 84)
+                return std::format("{} bytes, fewer than the 84 of a binary header", bytes.size());
+            return std::format("{} bytes, where the count of {} triangles at byte 80 asks for {}", bytes.size(), get_u32(bytes, 80),
+                               std::uint64_t{get_u32(bytes, 80)} * 50 + 84);
+        }
     }
 
     /**
@@ -505,6 +662,7 @@ namespace gbs::io
             const std::size_t n = get_u32(bytes, 80);
             std::vector<std::uint16_t> attribute;
             attribute.reserve(n);
+            std::size_t values = 0; // the largest attribute of the file, plus one
             for (std::size_t k = 0; k < n; ++k)
             {
                 const std::size_t at = 84 + 50 * k;
@@ -519,6 +677,7 @@ namespace gbs::io
                 }
                 const auto a = static_cast<std::uint16_t>(static_cast<unsigned char>(bytes[at + 48]) | (static_cast<unsigned char>(bytes[at + 49]) << 8));
                 r.attributes += a != 0;
+                values = std::max<std::size_t>(values, std::size_t{a} + 1);
                 const auto kept = w.out.mesh.faces.size();
                 if (!w.facet(c, normal, o.attribute_zones ? a : 0))
                     throw many(0, at);
@@ -529,27 +688,30 @@ namespace gbs::io
                 w.out.zones.push_back({{}, 0, static_cast<std::uint32_t>(w.out.mesh.faces.size())});
             else
             {
-                // a zone per value of the attribute, in increasing order, its triangles in the order of the file
-                std::vector<std::uint32_t> order(w.out.mesh.faces.size());
+                // a zone per value of the attribute, from 0 to the largest (empty for a value no
+                // triangle kept has, so that the index of a zone is its value), its triangles in
+                // the order of the file
+                const auto &F = w.out.mesh.faces;
+                for (std::size_t z = 0; z < values; ++z)
+                    w.out.zones.push_back({std::format("zone{}", z), 0, 0});
+                for (const auto a : attribute)
+                    ++w.out.zones[a].count;
+                std::vector<std::uint32_t> at(values);
+                for (std::size_t z = 1; z < values; ++z)
+                    w.out.zones[z].first = at[z] = w.out.zones[z - 1].first + w.out.zones[z - 1].count;
+                std::vector<std::uint32_t> order(F.size());
                 for (std::uint32_t k = 0; k < order.size(); ++k)
-                    order[k] = k;
-                std::ranges::stable_sort(order, {}, [&](std::uint32_t k) { return attribute[k]; });
+                    order[at[attribute[k]]++] = k;
                 Polygons faces;
-                std::vector<std::uint32_t> zone_of;
                 for (const auto k : order)
-                {
-                    if (w.out.zones.empty() || attribute[k] != attribute[order[w.out.zones.back().first]])
-                        w.out.zones.push_back({std::format("zone{}", attribute[k]), static_cast<std::uint32_t>(faces.size()), 0});
-                    ++w.out.zones.back().count;
-                    faces.push_back(w.out.mesh.faces[k]);
-                }
+                    faces.push_back(F[k]);
                 if (w.out.zones.empty())
                     w.out.zones.push_back({{}, 0, 0});
-                w.out.mesh.faces = std::move(faces);
                 // the zones by index from here on (the borders)
                 w.zone_of.clear();
                 for (std::uint32_t z = 0; z < w.out.zones.size(); ++z)
                     w.zone_of.insert(w.zone_of.end(), w.out.zones[z].count, z);
+                w.out.mesh.faces = std::move(faces);
             }
             w.report();
             return std::move(w.out);
@@ -564,73 +726,19 @@ namespace gbs::io
             {
                 if (bytes.empty())
                     throw StlError{source, 0, 0, "an empty file"};
-                if (bytes.size() >= 84)
-                    throw StlError{source, 0, 0,
-                                   std::format("neither ASCII (no \"solid\" first) nor binary: {} bytes, where the count of {} triangles at byte 80 asks for {}",
-                                               bytes.size(), get_u32(bytes, 80), std::uint64_t{get_u32(bytes, 80)} * 50 + 84)};
-                throw StlError{source, 0, 0, std::format("neither ASCII (no \"solid\" first) nor binary ({} bytes, fewer than the 84 of a header)", bytes.size())};
+                throw StlError{source, 0, 0, std::format("neither ASCII (no \"solid\" first) nor binary: {}", binary_size(bytes))};
             }
         }
-        const auto real = [&](std::string_view s) {
-            T x{};
-            if (s.empty())
-                throw StlError{source, words.line(), 0, "a number is missing"};
-            if (parse_real(s, x) != std::errc{} || !std::isfinite(x))
-                throw StlError{source, words.line(), 0, std::format("\"{}\" is not a finite number{}", s, std::same_as<T, float> ? " (as a float)" : "")};
-            return x;
-        };
-        const auto expect = [&](std::string_view k, std::string_view after) {
-            const auto x = words.next();
-            if (!keyword(x, k))
-                throw StlError{source, words.line(), 0, x.empty() ? std::format("the file ends where \"{}\" is expected {}", k, after) : std::format("\"{}\" where \"{}\" is expected {}", x, k, after)};
-        };
-        for (auto x = words.next(); !x.empty(); x = words.next())
+        try
         {
-            if (!keyword(x, "solid"))
-                throw StlError{source, words.line(), 0, std::format("\"{}\" where \"solid\" (or the end of the file) is expected", x)};
-            const auto z = static_cast<std::uint32_t>(w.out.zones.size());
-            w.out.zones.push_back({std::string{words.rest_of_line()}, static_cast<std::uint32_t>(w.out.mesh.faces.size()), 0});
-            for (;;)
-            {
-                const auto k = words.next();
-                if (k.empty())
-                    throw StlError{source, words.line(), 0, std::format("the file ends inside solid \"{}\"", w.out.zones.back().name)};
-                if (keyword(k, "endsolid"))
-                {
-                    (void)words.rest_of_line();
-                    break;
-                }
-                if (!keyword(k, "facet"))
-                    throw StlError{source, words.line(), 0, std::format("\"{}\" where \"facet\" or \"endsolid\" is expected", k)};
-                const auto facet_line = words.line();
-                expect("normal", "after \"facet\"");
-                std::array<T, 3> normal{};
-                for (auto &v : normal)
-                    v = real(words.next());
-                expect("outer", "after the normal");
-                expect("loop", "after \"outer\"");
-                std::array<std::array<T, 3>, 3> c{};
-                std::size_t n = 0;
-                std::string_view v;
-                while (keyword(v = words.next(), "vertex"))
-                {
-                    std::array<T, 3> p{};
-                    for (auto &q : p)
-                        q = real(words.next());
-                    if (n < 3)
-                        c[n] = p;
-                    ++n;
-                }
-                if (!keyword(v, "endloop"))
-                    throw StlError{source, words.line(), 0, v.empty() ? std::string{"the file ends inside a facet"} : std::format("\"{}\" where \"vertex\" or \"endloop\" is expected", v)};
-                if (n != 3)
-                    throw StlError{source, facet_line, 0, std::format("a facet has {} vertices, not 3", n)};
-                expect("endfacet", "after \"endloop\"");
-                const auto kept = w.out.mesh.faces.size();
-                if (!w.facet(c, normal, z))
-                    throw many(facet_line, 0);
-                w.out.zones.back().count += static_cast<std::uint32_t>(w.out.mesh.faces.size() - kept);
-            }
+            ascii(words, w, source);
+        }
+        catch (const StlError &)
+        {
+            // a binary file of a wrong size whose header starts with "solid": say so
+            if (!is_text(text))
+                throw StlError{source, 0, 0, std::format("not ASCII (bytes no text holds) and not binary: {}", binary_size(bytes))};
+            throw;
         }
         w.report();
         return std::move(w.out);

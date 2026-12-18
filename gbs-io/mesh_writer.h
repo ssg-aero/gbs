@@ -10,7 +10,8 @@
  *   at the same point dropped, the file written whole or not at all). `stl_zones` groups the
  *   triangles by the name of their face, for an STL file in zones.
  * - OBJ: the vertices once (`v`), the normal of each corner (`vn`, those of the surfaces), one
- *   group per face of the model (`g face<index>`); the vertices of a shared edge are shared.
+ *   group per face of the model (`g face<index>`); the vertices of a shared edge are shared; the
+ *   file written whole or not at all.
  */
 #include <gbs-brep/mesh.h>
 #include <gbs-io/real_format.h>
@@ -21,8 +22,8 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
+#include <stdexcept>
 #include <string_view>
 
 namespace gbs::io
@@ -43,19 +44,36 @@ namespace gbs::io
             out += '\n';
         }
 
-        inline auto write_file(const std::string &text, const std::filesystem::path &path) -> brep::BuildResult<void>
+        /// Writes a file whole or not at all (`write_text_atomic`); `InvalidFile` when it cannot be
+        /// written, or when the text cannot be made (`std::invalid_argument` of `text()`).
+        template <typename F>
+        auto write_file(F &&text, const std::filesystem::path &path) -> brep::BuildResult<void>
         {
-            std::ofstream f(path, std::ios::binary);
-            if (!f || !f.write(text.data(), static_cast<std::streamsize>(text.size())))
-                return std::unexpected(brep::BuildError{brep::BuildErrc::InvalidFile, "cannot write " + path.string(), {}});
+            try
+            {
+                write_text_atomic(path, std::forward<F>(text)());
+            }
+            catch (const std::filesystem::filesystem_error &e)
+            {
+                return std::unexpected(brep::BuildError{brep::BuildErrc::InvalidFile, "cannot write " + path.string() + ": " + e.code().message(), {}});
+            }
+            catch (const std::invalid_argument &e) // (a vertex not finite in single precision, a name)
+            {
+                return std::unexpected(brep::BuildError{brep::BuildErrc::InvalidFile, "cannot write " + path.string() + ": " + e.what(), {}});
+            }
             return {};
         }
     }
 
-    /// The STL text of a mesh: binary (an 80-byte header "binary STL <name>", then 50 bytes per
-    /// triangle) or ASCII ("solid <name>"); a triangle two corners of which are written at the
-    /// same point (two vertices rounded to the same float) dropped, and its neighbour across the
-    /// side so squashed with it (`stl.h`).
+    /**
+     * @brief The STL text of a mesh: binary (an 80-byte header "binary STL <name>", then 50 bytes
+     * per triangle) or ASCII ("solid <name>"); a triangle two corners of which are written at the
+     * same point (two vertices rounded to the same float) dropped, and its neighbour across the
+     * side so squashed with it (`stl.h`).
+     *
+     * @throws std::invalid_argument for a vertex not finite in single precision (binary) or not
+     * finite (ASCII), a name with a line end
+     */
     template <std::floating_point T>
     [[nodiscard]] std::string write_stl(const brep::Mesh<T> &mesh, bool binary = true, std::string_view name = "gbs")
     {
@@ -132,29 +150,18 @@ namespace gbs::io
     }
 
     /// Writes the STL file of a mesh (`write_stl`), whole or not at all; `InvalidFile` when it
-    /// cannot be written.
+    /// cannot be written or made.
     template <std::floating_point T>
     auto write_stl_file(const brep::Mesh<T> &mesh, const std::filesystem::path &path, bool binary = true) -> brep::BuildResult<void>
     {
-        try
-        {
-            write_text_atomic(path, write_stl(mesh, binary, path.stem().string()));
-        }
-        catch (const std::filesystem::filesystem_error &e)
-        {
-            return std::unexpected(brep::BuildError{brep::BuildErrc::InvalidFile, "cannot write " + path.string() + ": " + e.code().message(), {}});
-        }
-        catch (const std::invalid_argument &e) // (a vertex not finite in single precision, a name)
-        {
-            return std::unexpected(brep::BuildError{brep::BuildErrc::InvalidFile, "cannot write " + path.string() + ": " + e.what(), {}});
-        }
-        return {};
+        return mesh_writer_detail::write_file([&] { return write_stl(mesh, binary, path.stem().string()); }, path);
     }
 
-    /// Writes the OBJ file of a mesh (`write_obj`); `InvalidFile` when it cannot be written.
+    /// Writes the OBJ file of a mesh (`write_obj`), whole or not at all; `InvalidFile` when it
+    /// cannot be written.
     template <std::floating_point T>
     auto write_obj_file(const brep::Mesh<T> &mesh, const std::filesystem::path &path) -> brep::BuildResult<void>
     {
-        return mesh_writer_detail::write_file(write_obj(mesh), path);
+        return mesh_writer_detail::write_file([&] { return write_obj(mesh); }, path);
     }
 }

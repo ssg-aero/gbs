@@ -194,7 +194,7 @@ def test_stl_zones(tmp_path):
     assert [z.name for z in zoned.zones] == ["inlet", "outlet", "wall"]
     assert sum(z.count for z in zoned.zones) == len(mesh.triangles)
     path = tmp_path / "duct.stl"
-    assert brep.write_stl(zoned.mesh, path, zones=zoned.zones, binary=False) == 0
+    assert brep.write_stl(zoned.mesh, path, zones=zoned.zones, binary=False) == (0, 0)
     back = brep.read_stl(path)
     assert [z.name for z in back.zones] == ["inlet", "outlet", "wall"]
     assert [tuple(z) for z in back.zones] == [tuple(z) for z in zoned.zones]
@@ -227,3 +227,14 @@ def test_stl_faults(tmp_path):
     with pytest.raises(ValueError):
         brep.write_stl(quad, tmp_path / "q.stl")
     assert not (tmp_path / "q.stl").exists()
+    # a binary file whose header starts with "solid", a byte short: StlError with the size expected
+    tet = brep.PolygonMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])
+    data = b"solid " + brep.write_stl_bytes(tet)[6:]
+    assert brep.read_stl_bytes(data).report.binary
+    with pytest.raises(brep.StlError) as err:
+        brep.read_stl_bytes(data[:-1])
+    assert "asks for 284" in err.value.reason
+    # vertices merged in single precision: counted
+    far = brep.PolygonMesh([[1e4, 0, 0], [1e4 + 1e-5, 0, 0], [1e4, 1, 0], [1e4, 0, 1]], [[0, 2, 3], [1, 3, 2]])
+    assert brep.write_stl(far, tmp_path / "far.stl") == (0, 1)
+    assert brep.write_stl(far, tmp_path / "far.stl", binary=False) == (0, 0)

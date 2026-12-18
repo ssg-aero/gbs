@@ -31,10 +31,11 @@ THEMES = [
     ("N-sided filling", "guide/09_n_sided_filling",
      ["gbs.fill_n_sided", "gbs.Ribbon", "gbs.NSidedOptions", "gbs.GuideSphere", "gbs.NSidedSurface"]),
     ("Meshing", "guide/10_meshing",
-     ["mesh", "MeshOptions", "Mesh", "MeshFaceRange", "write_stl", "write_obj", "write_obj_text"]),
+     ["mesh", "MeshOptions", "Mesh", "MeshFaceRange", "write_stl", "write_obj", "write_obj_text", "stl_zones", "StlMesh",
+      "StlZone", "write_stl_bytes"]),
     ("Data exchange", "guide/11_data_exchange",
      ["read_step", "read_step_text", "StepReadReport", "StepIssue", "write_step", "write_step_text", "StepWriteReport",
       "KnotCleanupStats", "gbs.IgesWriter", "gbs.IgesExportReport", "gbs.IgesModel", "gbs.IgesUnit", "PolygonMesh",
-      "read_obj", "read_obj_text", "ObjError", "write_brep", "write_brep_text", "write_brep_compact_text", "read_brep",
+      "read_obj", "read_obj_text", "ObjError", "read_stl", "read_stl_bytes", "StlRead", "StlReport", "StlError", "write_brep", "write_brep_text", "write_brep_compact_text", "read_brep",
       "read_brep_text"]),
 ]

@@ -995,23 +995,25 @@ void gbs_bind_brep_ops(py::module &parent)
         "write_stl",
         [os_error](const PM &x, const std::filesystem::path &path, const std::vector<io::StlZone> &zones, bool binary, bool attribute_zones,
                    const std::string &name) {
-            std::size_t dropped{};
+            std::size_t dropped{}, merged{};
             try
             {
                 py::gil_scoped_release nogil;
-                io::write_stl_file(x, path, zones, {.binary = binary, .attribute_zones = attribute_zones, .name = name, .dropped = &dropped});
+                io::write_stl_file(x, path, zones,
+                                   {.binary = binary, .attribute_zones = attribute_zones, .name = name, .dropped = &dropped, .merged = &merged});
             }
             catch (const std::filesystem::filesystem_error &e)
             {
                 os_error(e);
             }
-            return dropped;
+            return py::make_tuple(dropped, merged);
         },
         py::arg("mesh"), py::arg("path"), py::arg("zones") = std::vector<io::StlZone>{}, py::arg("binary") = true, py::arg("attribute_zones") = false,
         py::arg("name") = "",
         "Writes the STL file of a triangle mesh in zones (ASCII: a solid block each; binary: one solid, or with attribute_zones the index of "
-        "its zone in the attribute of each triangle), whole or not at all; the number of triangles dropped (two corners written at the same "
-        "point). The name of a zone without one, and of the solid: name, else that of the file. ValueError for a mesh or zones it cannot "
+        "its zone in the attribute of each triangle), whole or not at all; (dropped, merged): the number of triangles dropped (two corners "
+        "written at the same point) and of vertices written at the point of another distinct one (binary: the same floats; one node once "
+        "read, the binary file is faithful only while it is 0). The name of a zone without one, and of the solid: name, else that of the file. ValueError for a mesh or zones it cannot "
         "write, OSError if the file cannot be written");
     m.def(
         "write_stl_bytes",

@@ -503,6 +503,18 @@ See [the chapter of the guide](../guide/10_meshing.md).
 .. autofunction:: pygbs.gbs.brep.write_obj
 
 .. autofunction:: pygbs.gbs.brep.write_obj_text
+
+.. autofunction:: pygbs.gbs.brep.stl_zones
+
+.. autoclass:: pygbs.gbs.brep.StlMesh
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.StlZone
+   :members:
+   :undoc-members:
+
+.. autofunction:: pygbs.gbs.brep.write_stl_bytes
 ```
 
 ## Data exchange
@@ -559,6 +571,20 @@ See [the chapter of the guide](../guide/11_data_exchange.md).
 .. autofunction:: pygbs.gbs.brep.read_obj_text
 
 .. autoexception:: pygbs.gbs.brep.ObjError
+
+.. autofunction:: pygbs.gbs.brep.read_stl
+
+.. autofunction:: pygbs.gbs.brep.read_stl_bytes
+
+.. autoclass:: pygbs.gbs.brep.StlRead
+   :members:
+   :undoc-members:
+
+.. autoclass:: pygbs.gbs.brep.StlReport
+   :members:
+   :undoc-members:
+
+.. autoexception:: pygbs.gbs.brep.StlError
 
 .. autofunction:: pygbs.gbs.brep.write_brep
 
