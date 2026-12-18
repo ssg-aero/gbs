@@ -301,12 +301,12 @@ def stl(out: pathlib.Path):
     # a plate 1e-4 thick, 1e4 from the origin, where two floats are 9.8e-4 apart
     p = brep.Model()
     plate = make_box(p, [1e4, 0.0, 0.0], [1e-4, 1.0, 1.0])
-    thin = brep.stl_zones(p, brep.mesh(p, plate, brep.MeshOptions(max_edge=0.1)), default="plate")
-    dropped, merged = brep.write_stl(thin.mesh, out / "plate.stl")
+    thin = brep.mesh(p, plate, brep.MeshOptions(max_edge=0.1))
+    dropped, merged = brep.write_stl(thin, out / "plate.stl")   # (the same pair for a PolygonMesh)
     report = brep.read_stl(out / "plate.stl").report
-    print(len(thin.mesh.faces), dropped, merged, report.open_sides, report.non_manifold)
+    print(len(thin.triangles), dropped, merged, report.open_sides, report.non_manifold)
     # 1122 128 74 0 30: not faithful (merged), the sides of the plate fused
-    brep.write_stl(thin.mesh, out / "plate_ascii.stl", binary=False)
+    brep.write_stl(thin, out / "plate_ascii.stl", binary=False)
     report = brep.read_stl(out / "plate_ascii.stl").report
     print(report.facets, report.open_sides, report.non_manifold)
     # 1122 0 0: the ASCII form keeps every vertex
@@ -791,16 +791,16 @@ def verify():
         assert brep.read_stl(out / "duct_zones.stl").report.attributes == 108   # counted, not read
         # the thin plate far away: 128 triangles dropped, 74 vertices merged; 0 open sides, 30
         # sides of more than two triangles; the ASCII exact
-        assert brep.write_stl_bytes(t["thin"].mesh, name="plate") == (out / "plate.stl").read_bytes()
+        same = brep.stl_zones(t["p"], t["thin"], default="").mesh   # the PolygonMesh writer: the same bytes
+        assert brep.write_stl_bytes(same, name="plate") == (out / "plate.stl").read_bytes()
         assert (out / "plate.stl").stat().st_size == 84 + 50 * (1122 - 128)
         rep = brep.read_stl(out / "plate.stl").report
         assert (rep.facets, rep.open_sides, rep.non_manifold) == (994, 0, 30)
-        assert brep.write_stl(t["thin"].mesh, out / "plate_ascii.stl", binary=False) == (0, 0)
+        assert brep.write_stl(t["thin"], out / "plate_ascii.stl", binary=False) == (0, 0)
         # 5e-4 thick, beyond half the spacing of the floats there: faithful
         q = brep.Model()
-        thicker = brep.stl_zones(q, brep.mesh(q, make_box(q, [1e4, 0.0, 0.0], [5e-4, 1.0, 1.0]),
-                                              brep.MeshOptions(max_edge=0.1)), default="plate")
-        assert brep.write_stl(thicker.mesh, out / "thicker.stl") == (0, 0)
+        thicker = brep.mesh(q, make_box(q, [1e4, 0.0, 0.0], [5e-4, 1.0, 1.0]), brep.MeshOptions(max_edge=0.1))
+        assert brep.write_stl(thicker, out / "thicker.stl") == (0, 0)
         # faults
         try:
             brep.read_stl_bytes(brep.write_stl_bytes(zoned.mesh)[:-1])

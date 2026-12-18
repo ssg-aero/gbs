@@ -681,7 +681,7 @@ differences:
 | `m.edge(e)` returns a copy; `m.set_edge(e, edge)` writes | `m.edge(e)` returns a reference |
 | `MeshOptions(deflection=0.005)` | `MeshOptions<double>{.deflection = 0.005}` |
 | `mesh.volume()`, `mesh.open_sides()` | `volume(mesh)`, `open_sides(mesh)` |
-| `write_stl(mesh, path)`, `write_obj(mesh, path)` | `gbs::io::write_stl_file(mesh, path)`, `write_obj_file` |
+| `write_stl(mesh, path)` returns `(dropped, merged)`, `write_obj(mesh, path)` | `gbs::io::write_stl_file(mesh, path)`, `write_obj_file` (no counts: for them, write the `PolygonMesh` of `stl_zones` with the options below) |
 | `stl_zones(m, mesh, default="wall")` | `gbs::io::stl_zones(m, mesh, "wall")` |
 | `write_stl(polygon_mesh, path, zones=..., binary=False)` returns `(dropped, merged)` | `gbs::io::write_stl_file(polygon_mesh, path, zones, {.binary = false, .dropped = &d, .merged = &n})` |
 | `read_stl(path)`, `read_stl_bytes(data)`; a zone a `StlZone` or a tuple, a border a tuple | `gbs::io::read_stl_file(path)`, `read_stl(bytes)`; `StlZone`, `StlBorder` |

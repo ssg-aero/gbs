@@ -639,8 +639,9 @@ namespace gbs::io
         {
             if (bytes.size() < 84)
                 return std::format("{} bytes, fewer than the 84 of a binary header", bytes.size());
-            return std::format("{} bytes, where the count of {} triangles at byte 80 asks for {}", bytes.size(), get_u32(bytes, 80),
-                               std::uint64_t{get_u32(bytes, 80)} * 50 + 84);
+            const auto n = get_u32(bytes, 80);
+            return std::format("{} bytes, where the count of {} triangle{} at byte 80 asks for {}", bytes.size(), n, n == 1 ? "" : "s",
+                               std::uint64_t{n} * 50 + 84);
         }
     }
 

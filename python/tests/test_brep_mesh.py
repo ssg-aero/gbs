@@ -234,6 +234,12 @@ def test_stl_faults(tmp_path):
     with pytest.raises(brep.StlError) as err:
         brep.read_stl_bytes(data[:-1])
     assert "asks for 284" in err.value.reason
+    # one triangle, a byte short: the count in the singular
+    one = brep.PolygonMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]])
+    with pytest.raises(brep.StlError) as err:
+        brep.read_stl_bytes(brep.write_stl_bytes(one)[:-1])
+    assert "count of 1 triangle at" in err.value.reason and err.value.line == 0 and err.value.offset == 0
+    assert "line" in brep.StlError.__doc__
     # a zone name in Latin-1: read, its bytes that are not UTF-8 replaced, never raising
     latin = b"solid pi\xe8ce\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n"
     zone = brep.read_stl_bytes(latin).zones[0]
@@ -243,3 +249,24 @@ def test_stl_faults(tmp_path):
     far = brep.PolygonMesh([[1e4, 0, 0], [1e4 + 1e-5, 0, 0], [1e4, 1, 0], [1e4, 0, 1]], [[0, 2, 3], [1, 3, 2]])
     assert brep.write_stl(far, tmp_path / "far.stl") == (0, 1)
     assert brep.write_stl(far, tmp_path / "far.stl", binary=False) == (0, 0)
+
+
+def test_stl_counts_of_a_mesh(tmp_path):
+    # write_stl of a Mesh returns (dropped, merged) as that of a PolygonMesh
+    m = brep.Model()
+    mesh = brep.mesh(m, read(m, "sphere.stp"))
+    assert brep.write_stl(mesh, tmp_path / "sphere.stl") == (0, 0)
+    assert brep.write_stl(mesh, tmp_path / "sphere.txt", binary=False) == (0, 0)
+    # a plate 1e-4 thick, 1e4 from the origin: its two sides fused in single precision; the counts
+    # are those of the PolygonMesh writer
+    x, a = 1e4, 1e-4
+    points = [[x, 0.0, 0.0], [x + a, 0.0, 0.0], [x + a, 1.0, 0.0], [x, 1.0, 0.0]]
+    edges = [brep.make_edge(m, points[i], points[(i + 1) % 4]) for i in range(4)]
+    face = brep.make_face(m, gbs.Plane([points[0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], [-1.0, 1.0, -1.0, 1.0]),
+                          brep.make_wire(m, edges))
+    plate = brep.explore_solids(m, brep.make_prism(m, face, [0.0, 0.0, 1.0]).shape)[0]
+    far_mesh = brep.mesh(m, plate, brep.MeshOptions(max_edge=0.1))
+    counts = brep.write_stl(far_mesh, tmp_path / "plate.stl")
+    assert counts[1] > 0
+    assert brep.write_stl(brep.stl_zones(m, far_mesh).mesh, tmp_path / "plate_zones.stl") == counts
+    assert brep.write_stl(far_mesh, tmp_path / "plate.txt", binary=False) == (0, 0)

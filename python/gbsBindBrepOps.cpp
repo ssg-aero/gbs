@@ -809,10 +809,18 @@ void gbs_bind_brep_ops(py::module &parent)
     m.def(
         "write_stl",
         [](const Mesh<T> &x, const std::filesystem::path &path, bool binary) {
-            if (auto r = io::write_stl_file(x, path, binary); !r)
-                throw BuildFailure(std::move(r.error()));
+            std::size_t dropped{}, merged{};
+            {
+                py::gil_scoped_release nogil;
+                if (auto r = io::mesh_writer_detail::write_stl_file(x, path, binary, &dropped, &merged); !r)
+                    throw BuildFailure(std::move(r.error()));
+            }
+            return py::make_tuple(dropped, merged);
         },
-        py::arg("mesh"), py::arg("path"), py::arg("binary") = true, "Writes the STL file of a mesh (binary or ASCII)", release_gil());
+        py::arg("mesh"), py::arg("path"), py::arg("binary") = true,
+        "Writes the STL file of a mesh (binary or ASCII), whole or not at all; (dropped, merged): the number of triangles dropped (two "
+        "corners written at the same point) and of vertices written at the point of another distinct one (binary: the same floats; the "
+        "file is faithful while it is 0)");
     m.def(
         "write_obj",
         [](const Mesh<T> &x, const std::filesystem::path &path) {
@@ -959,6 +967,9 @@ void gbs_bind_brep_ops(py::module &parent)
         .def_readonly("report", &io::StlRead<T>::report);
     // StlError: a ValueError that carries the line (ASCII), the byte (binary) and the reason
     const py::object stl_error = py::exception<io::StlError>(m, "StlError", PyExc_ValueError);
+    stl_error.attr("__doc__") =
+        "An STL file that cannot be read (a ValueError): line, the line of the fault in an ASCII file (from 1); offset, its byte in a "
+        "binary file; both 0 where the fault is not at a place (a file of the wrong size, empty); reason, why (the end of the message)";
     const auto read_stl_with = [stl_error, os_error](auto &&f) {
         std::optional<io::StlRead<T>> r;
         try

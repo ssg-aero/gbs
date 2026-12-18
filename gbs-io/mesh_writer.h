@@ -63,6 +63,23 @@ namespace gbs::io
             }
             return {};
         }
+
+        /// The STL text of a mesh (`write_stl`), the triangles dropped and the vertices merged
+        /// counted where the pointers are not null (`StlWriteOptions`).
+        template <std::floating_point T>
+        [[nodiscard]] std::string write_stl(const brep::Mesh<T> &mesh, bool binary, std::string_view name, std::size_t *dropped, std::size_t *merged)
+        {
+            return stl_detail::write(std::span<const point<T, 3>>{mesh.vertices}, mesh.triangles.size(), [&](std::size_t k) { return mesh.triangles[k]; },
+                                     {}, StlWriteOptions{.binary = binary, .name = name, .dropped = dropped, .merged = merged});
+        }
+
+        /// Writes the STL file of a mesh (`write_stl_file`), the counts as `write_stl` above.
+        template <std::floating_point T>
+        auto write_stl_file(const brep::Mesh<T> &mesh, const std::filesystem::path &path, bool binary, std::size_t *dropped, std::size_t *merged)
+            -> brep::BuildResult<void>
+        {
+            return write_file([&] { return write_stl(mesh, binary, path.stem().string(), dropped, merged); }, path);
+        }
     }
 
     /**
@@ -77,8 +94,7 @@ namespace gbs::io
     template <std::floating_point T>
     [[nodiscard]] std::string write_stl(const brep::Mesh<T> &mesh, bool binary = true, std::string_view name = "gbs")
     {
-        return stl_detail::write(std::span<const point<T, 3>>{mesh.vertices}, mesh.triangles.size(), [&](std::size_t k) { return mesh.triangles[k]; },
-                                 {}, StlWriteOptions{.binary = binary, .name = name});
+        return mesh_writer_detail::write_stl(mesh, binary, name, nullptr, nullptr);
     }
 
     /**
@@ -154,7 +170,7 @@ namespace gbs::io
     template <std::floating_point T>
     auto write_stl_file(const brep::Mesh<T> &mesh, const std::filesystem::path &path, bool binary = true) -> brep::BuildResult<void>
     {
-        return mesh_writer_detail::write_file([&] { return write_stl(mesh, binary, path.stem().string()); }, path);
+        return mesh_writer_detail::write_stl_file(mesh, path, binary, nullptr, nullptr);
     }
 
     /// Writes the OBJ file of a mesh (`write_obj`), whole or not at all; `InvalidFile` when it

@@ -581,7 +581,7 @@ is only counted (`attributes`).
 
 **The binary form is faithful only while the vertices stay distinct in single precision.** Its
 coordinates are `float`: two vertices distinct in double precision can be rounded to the same
-point. `write_stl` returns `(dropped, merged)`:
+point. `write_stl` returns `(dropped, merged)`, for the `Mesh` of a shape as for a `PolygonMesh`:
 
 - `dropped`: the triangles left out because two of their corners are written at the same point
   (a triangle of zero area). The triangle on the other side of the side that collapsed goes too,

@@ -194,7 +194,9 @@ mesh cuts a little less than the ball away.
 ## Writing files
 
 `write_stl(mesh, path, binary=True)` writes an STL file, `write_obj(mesh, path)` a Wavefront OBJ
-file; `path` is a `str` or a `pathlib.Path`.
+file; `path` is a `str` or a `pathlib.Path`. `write_stl` returns `(dropped, merged)`, the triangles
+left out and the vertices fused in single precision: the binary file is faithful while `merged` is
+0 (see [Data exchange](11_data_exchange.md#stl-files-in-zones)).
 
 ```{literalinclude} ../examples/meshing.py
 :start-after: "# [files]"

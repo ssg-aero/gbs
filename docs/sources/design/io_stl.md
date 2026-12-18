@@ -38,7 +38,8 @@ zoned = brep.stl_zones(m, mesh, default="wall")
 brep.write_stl(zoned.mesh, "duct.stl", zones=zoned.zones, binary=False)
 
 back = brep.read_stl("duct.stl")
-assert [z.name for z in back.zones] == ["inlet", "outlet", "wall"]  # ordre de première apparition
+assert sorted(z.name for z in back.zones) == ["inlet", "outlet", "wall"]
+# (dans l'ordre de la première face de chaque zone dans le maillage : wall peut venir d'abord)
 assert back.report.open_sides == 0          # fermé : les zones se raccordent nœud à nœud
 assert back.report.degenerate == 0
 ```
@@ -294,3 +295,7 @@ sur une arête entre deux zones, les nœuds des deux côtés.
   sans refus.
 - `write_obj_file` d'un `brep::Mesh` écrit aussi son fichier entier ou pas du
   tout.
+- Python : `write_stl` d'un `brep.Mesh` rend aussi `(dropped, merged)`, par une
+  variante interne (`mesh_writer_detail::write_stl_file`) ; la fonction C++
+  publique garde sa signature. `StlError` a une docstring (`line`, `offset`,
+  `reason` ; `line` et `offset` à 0 quand la faute n'est pas localisée).
