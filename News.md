@@ -14,6 +14,7 @@ Fixes
 
 * STEP reading: a B-spline whose end knot already has the multiplicity degree + 1, with knots outside its domain, was clamped with a knot too many and a dead pole (NaN at its end); decreasing knots and an empty domain are now refused.
 * Degree elevation of a curve with an interior knot of multiplicity degree + 1 (a curve in two pieces) never returned or crashed (#297): `increase_degree`, `bezier_segments` and the degree reduction now handle the break, and `unify_curves` gives such a knot to the other curves. `bezier_segments` refuses a multiplicity above degree + 1 and poles that do not match the knots.
+* IGES reading: the parameter of a composite curve (102) starts at 0 as the standard defines it (it started at the first parameter of its first segment). The conventions of the reader (chained 124 matrices, 102, 118, 120, 122) are checked against the text of the standard, see `docs/sources/design/iges_reader.md` § 5.
 
 v0.8.0 — 15 déc 2026
 

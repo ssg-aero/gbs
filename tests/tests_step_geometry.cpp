@@ -321,6 +321,40 @@ TEST(tests_step_geometry, bspline_clamped_end_with_outside_knots)
     ASSERT_THROW(r.curve<3>(24), StepError);
 }
 
+TEST(tests_step_geometry, bspline_with_a_break_in_a_composite)
+{
+    // a B-spline of degree 1 in two pieces (the knot 0.5 of multiplicity 2 = degree + 1), alone and joined to
+    // a cubic in a composite curve: the join raises it to the degree 3 (#297, the elevation did not end)
+    auto f = parse(step_file(R"(
+#10=CARTESIAN_POINT('',(0.,0.,0.));
+#11=CARTESIAN_POINT('',(1.,0.,0.));
+#12=CARTESIAN_POINT('',(1.,1.,0.));
+#13=CARTESIAN_POINT('',(2.,1.,0.));
+#14=CARTESIAN_POINT('',(3.,1.,0.));
+#15=CARTESIAN_POINT('',(3.,2.,0.));
+#16=CARTESIAN_POINT('',(4.,2.,0.));
+#20=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11,#12,#13),.UNSPECIFIED.,.F.,.F.,(2,2,2),(0.,0.5,1.),.UNSPECIFIED.);
+#21=B_SPLINE_CURVE_WITH_KNOTS('',3,(#13,#14,#15,#16),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);
+#30=COMPOSITE_CURVE_SEGMENT(.DISCONTINUOUS.,.T.,#20);
+#31=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#21);
+#32=COMPOSITE_CURVE('',(#30,#31),.F.);
+)"));
+    GeometryReader r{f, Units{.length = 1.}};
+    auto broken = r.curve<3>(20);
+    ASSERT_LT(dist(broken->value(0.25), Point<3>{0.5, 0., 0.}), tol);
+    ASSERT_LT(dist(broken->value(0.75), Point<3>{1.5, 1., 0.}), tol);
+    auto cc = r.curve<3>(32);
+    const auto [a, b] = cc->domain();
+    ASSERT_NEAR(a, 0., tol);
+    ASSERT_NEAR(b, 2., tol);
+    ASSERT_LT(dist(cc->value(0.), Point<3>{0., 0., 0.}), tol);
+    ASSERT_LT(dist(cc->value(0.25), Point<3>{0.5, 0., 0.}), tol);
+    ASSERT_LT(dist(cc->value(0.75), Point<3>{1.5, 1., 0.}), tol);
+    ASSERT_LT(dist(cc->value(1.), Point<3>{2., 1., 0.}), tol);
+    ASSERT_LT(dist(cc->value(1.5), Point<3>{3., 1.5, 0.}), tol);
+    ASSERT_LT(dist(cc->value(2.), Point<3>{4., 2., 0.}), tol);
+}
+
 TEST(tests_step_geometry, trimmed_composite_and_polyline)
 {
     auto f = parse(step_file(frame + R"(

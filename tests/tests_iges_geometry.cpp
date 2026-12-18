@@ -1006,6 +1006,88 @@ TEST(tests_iges_geometry, ruled_surface_on_a_rail_with_a_break)
         }
 }
 
+TEST(tests_iges_geometry, composite_curve_parameter)
+{
+    // IGES 4.4: the parameter of a 102 runs from 0, each constituent over the length of its own range
+    // (T(i) = T(i-1) + PE(i) - PS(i)), whatever the start of these ranges: [3, 3.5], [0, 1] and [7, 9] here
+    const std::string dep = "00010000";
+    const auto res = read_ok({{.type = 102, .params = params({"3", "3", "5", "7"})},
+                              {.type = 126, .params = bspline126(1, {3., 3., 3.5, 3.5}, {1., 1.}, {{0., 0., 0.}, {1., 0., 0.}}, 3., 3.5, true), .status = dep},
+                              {.type = 110, .params = line110({1., 0., 0.}, {1., 1., 0.}), .status = dep},
+                              {.type = 126, .params = bspline126(1, {7., 7., 9., 9.}, {1., 1.}, {{1., 1., 0.}, {3., 1., 0.}}, 7., 9., true), .status = dep}});
+    ASSERT_EQ(res.curves.size(), 1u) << dump(res.report);
+    const auto &c = *res.curves[0].curve;
+    const auto [a, b] = c.bounds();
+    EXPECT_NEAR(a, 0., tol);
+    EXPECT_NEAR(b, 3.5, tol);
+    expect_near(c.value(0.25), {0.5, 0., 0.});
+    expect_near(c.value(0.5), {1., 0., 0.});
+    expect_near(c.value(1.), {1., 0.5, 0.});
+    expect_near(c.value(1.5), {1., 1., 0.});
+    expect_near(c.value(2.5), {2., 1., 0.});
+    expect_near(c.value(3.5), {3., 1., 0.});
+}
+
+TEST(tests_iges_geometry, revolution_and_tabulated_cylinder_on_a_curve_with_a_break)
+{
+    // the curve in two pieces at z = 1 turned by pi around the x axis (120), and extruded to z = 3 (122)
+    const std::string dep = "00010000";
+    const auto res = read_ok({{.type = 120, .params = params({"3", "5", "0.", r(pi)})},
+                              {.type = 110, .params = line110({0., 0., 0.}, {1., 0., 0.}), .status = dep},
+                              {.type = 126, .params = broken126(1.), .status = dep},
+                              {.type = 122, .params = params({"9", "0.", "0.", "3."})},
+                              {.type = 126, .params = broken126(0.), .status = dep}});
+    ASSERT_EQ(res.surfaces.size(), 2u) << dump(res.report);
+    EXPECT_TRUE(res.report.failed.empty()) << dump(res.report);
+    ASSERT_EQ(res.surfaces[0].source.de, 1u);
+    ASSERT_EQ(res.surfaces[1].source.de, 7u);
+    auto c = [](double u, double z) { return u < 0.5 ? point<double, 3>{2. * u, 0., z} : point<double, 3>{2. * u, 1., z}; };
+    const auto &rev = *res.surfaces[0].surface;
+    const auto &tab = *res.surfaces[1].surface;
+    for (double u : {0., 0.2, 0.4, 0.6, 0.9, 1.})
+    {
+        INFO("u " << u);
+        const auto g = c(u, 1.);
+        expect_near(rev.value(u, 0.), g);
+        expect_near(rev.value(u, 0.5 * pi), {g[0], -g[2], g[1]}); // a quarter turn: (y, z) -> (-z, y)
+        expect_near(rev.value(u, pi), {g[0], -g[1], -g[2]});
+        const auto p = rev.value(u, 0.3 * pi);
+        EXPECT_NEAR(p[0], g[0], tol);
+        EXPECT_NEAR(std::hypot(p[1], p[2]), std::hypot(g[1], g[2]), tol);
+        for (double v : {0., 0.25, 1.})
+            expect_near(tab.value(u, v), c(u, 3. * v));
+    }
+}
+
+TEST(tests_iges_geometry, bspline_with_a_break_restricted)
+{
+    // [V0, V1] across the break, from the break and up to the break
+    auto broken = [](double v0, double v1) {
+        return bspline126(1, {0., 0., 0.5, 0.5, 1., 1.}, std::vector<double>(4, 1.), {{0., 0., 0.}, {1., 0., 0.}, {1., 1., 0.}, {2., 1., 0.}}, v0, v1, true);
+    };
+    const auto res = read_ok({{.type = 126, .params = broken(0.25, 0.75)},
+                              {.type = 126, .params = broken(0.5, 1.)},
+                              {.type = 126, .params = broken(0., 0.5)}});
+    ASSERT_EQ(res.curves.size(), 3u) << dump(res.report);
+    EXPECT_TRUE(res.report.failed.empty()) << dump(res.report);
+    const auto &across = *curve_of(res, 1).curve;
+    EXPECT_EQ(across.bounds(), (std::array<double, 2>{0.25, 0.75}));
+    expect_near(across.value(0.25), {0.5, 0., 0.});
+    expect_near(across.value(0.4), {0.8, 0., 0.});
+    expect_near(across.value(0.6), {1.2, 1., 0.});
+    expect_near(across.value(0.75), {1.5, 1., 0.});
+    const auto &from = *curve_of(res, 3).curve;
+    EXPECT_EQ(from.bounds(), (std::array<double, 2>{0.5, 1.}));
+    expect_near(from.value(0.5), {1., 1., 0.});
+    expect_near(from.value(0.75), {1.5, 1., 0.});
+    expect_near(from.value(1.), {2., 1., 0.});
+    const auto &upto = *curve_of(res, 5).curve;
+    EXPECT_EQ(upto.bounds(), (std::array<double, 2>{0., 0.5}));
+    expect_near(upto.value(0.), {0., 0., 0.});
+    expect_near(upto.value(0.25), {0.5, 0., 0.});
+    expect_near(upto.value(0.5), {1., 0., 0.});
+}
+
 TEST(tests_iges_geometry, bspline_surface_with_a_break)
 {
     // 128 of degree 1 x 1 in two pieces along u: the knot 0.5 of multiplicity 2
