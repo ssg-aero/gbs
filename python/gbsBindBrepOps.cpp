@@ -912,6 +912,9 @@ void gbs_bind_brep_ops(py::module &parent)
         py::arg("comment") = "", "The OBJ text of a polygon mesh", release_gil());
 
     // STL files of a triangle mesh in zones (gbs-io/stl.h)
+    static const auto stl_zone_name = [](const io::StlZone &z) {
+        return py::reinterpret_steal<py::str>(PyUnicode_DecodeUTF8(z.name.data(), static_cast<Py_ssize_t>(z.name.size()), "replace"));
+    };
     py::class_<io::StlZone>(m, "StlZone", "A zone of an STL mesh: the faces [first, first + count), named")
         .def(py::init<std::string, std::uint32_t, std::uint32_t>(), py::arg("name") = "", py::arg("first") = 0, py::arg("count") = 0)
         .def(py::init([](const py::tuple &t) {
@@ -920,12 +923,15 @@ void gbs_bind_brep_ops(py::module &parent)
                  return io::StlZone{t[0].cast<std::string>(), t[1].cast<std::uint32_t>(), t[2].cast<std::uint32_t>()};
              }),
              py::arg("zone"))
-        .def_readwrite("name", &io::StlZone::name)
+        // (the name of a zone read is kept byte for byte: decoded with the bytes that are not UTF-8 replaced)
+        .def_property(
+            "name", [](const io::StlZone &z) { return stl_zone_name(z); }, [](io::StlZone &z, std::string name) { z.name = std::move(name); },
+            "the name of the zone; read from a file, decoded as UTF-8, a byte that is not replaced by U+FFFD")
         .def_readwrite("first", &io::StlZone::first)
         .def_readwrite("count", &io::StlZone::count)
         .def("__eq__", [](const io::StlZone &a, const io::StlZone &b) { return a == b; }, py::is_operator())
-        .def("__iter__", [](const io::StlZone &z) { return py::iter(py::make_tuple(z.name, z.first, z.count)); })
-        .def("__repr__", [](const io::StlZone &z) { return "StlZone('" + z.name + "', " + std::to_string(z.first) + ", " + std::to_string(z.count) + ")"; });
+        .def("__iter__", [](const io::StlZone &z) { return py::iter(py::make_tuple(stl_zone_name(z), z.first, z.count)); })
+        .def("__repr__", [](const io::StlZone &z) { return py::str("StlZone({!r}, {}, {})").format(stl_zone_name(z), z.first, z.count); });
     py::implicitly_convertible<py::tuple, io::StlZone>();
     py::class_<io::StlReport>(m, "StlReport", "What an STL file held, and what its mesh is once welded")
         .def_readonly("binary", &io::StlReport::binary)
@@ -982,7 +988,8 @@ void gbs_bind_brep_ops(py::module &parent)
         },
         py::arg("path"), py::arg("attribute_zones") = false,
         "The mesh of an STL file (binary or ASCII), its vertices welded where equal, its zones (a solid block each in ASCII; in binary one, "
-        "or with attribute_zones one per value of the 16-bit attribute) and its report; StlError (a ValueError, with line, offset and reason) "
+        "or with attribute_zones one per value of the 16-bit attribute, from 0 to the largest, empty ones included: not for files whose "
+        "attribute holds a colour) and its report; the names of the zones decoded as UTF-8, the bytes that are not replaced; StlError (a ValueError, with line, offset and reason) "
         "for a fault, OSError if the file cannot be read");
     m.def(
         "read_stl_bytes",

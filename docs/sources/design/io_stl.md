@@ -130,8 +130,13 @@ namespace gbs::io // gbs-io/mesh_writer.h, avec le BREP
   avec `attribute_zones`, une zone `zone<k>` par valeur k de 0 à la plus grande
   valeur du fichier, vide pour une valeur qu'aucun triangle gardé ne porte :
   l'indice d'une zone, dans `borders` aussi, est sa valeur d'attribut ; les
-  triangles regroupés de façon stable. Sans l'option, les attributs non nuls
-  sont comptés (`StlReport::attributes`), pas interprétés.
+  triangles regroupés de façon stable. L'option n'est pas faite pour les
+  fichiers dont l'attribut porte une couleur (bit 15 levé) : un seul triangle
+  coloré donne des dizaines de milliers de zones vides. Sans l'option, les
+  attributs non nuls sont comptés (`StlReport::attributes`), pas interprétés.
+- **Noms non UTF-8** : le nom d'un `solid` lu est gardé octet pour octet en
+  C++ (un fichier en Latin-1, par exemple). En Python, `StlZone.name` le décode
+  en UTF-8, chaque octet invalide remplacé par U+FFFD, sans jamais lever.
 - **Nom des options pris par une zone** (ASCII) : la règle des noms de zones
   s'applique (pas de blanc de bout). Sans zones, le nom du solide garde la
   règle d'avant (pas de saut de ligne seulement), comme pour un `brep::Mesh`.
@@ -189,8 +194,11 @@ c'est là que se voit un défaut de raccord entre zones.
   `solid` ; sinon `StlError`. Un binaire tronqué ou trop long tombe dans le
   second cas et est refusé avec la taille attendue. S'il commence par `solid`
   (fréquent), la lecture ASCII échoue ; si le fichier porte alors des octets
-  qu'un texte n'a pas (octet de contrôle autre qu'un blanc), le refus est
-  celui d'un binaire de mauvaise taille, avec la taille attendue. Aucun octet de
+  qu'un texte n'a pas (octet de contrôle autre qu'un blanc) dans ses 84
+  premiers octets (l'en-tête et le compte d'un binaire ; le compte de moins de
+  2²⁴ triangles a un octet nul), le refus est celui d'un binaire de mauvaise
+  taille, avec la taille attendue. Un fichier ASCII fautif portant un octet de
+  contrôle plus loin (0x1A de fin de fichier DOS) garde son refus à la ligne. Aucun octet de
   fin n'est toléré. Dans tout message, les octets d'un mot cité qui ne sont pas
   de l'UTF-8 imprimable sont échappés (`\xNN`).
 - **ASCII** : mots-clés sans égard à la casse, blancs et fins de ligne

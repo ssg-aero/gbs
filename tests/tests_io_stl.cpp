@@ -381,6 +381,12 @@ TEST(io_stl, detects_the_form)
         EXPECT_NE(std::string{w.reason()}.find("asks for 284"), std::string::npos) << w.what();
         EXPECT_NE(std::string{w.reason()}.find("not ASCII"), std::string::npos) << w.what();
     }
+    // an ASCII file at fault with a control byte past the first 84 (the end of a DOS file): its line
+    {
+        const std::string dos = "solid part\n" + std::string(100, ' ') + "\nfoo\n\x1A";
+        const auto d = refusal(dos);
+        EXPECT_EQ(d.line, 3u) << d.what(); // (the line of "foo")
+    }
     // a word quoted in a message: its bytes not printable UTF-8 escaped
     EXPECT_NE(std::string{refusal("solid x\nf\xFFo\n").reason()}.find("\"f\\xFFo\""), std::string::npos);
     EXPECT_NE(std::string{refusal("solid x\nf\xC3\xA9\n").reason()}.find("\"f\xC3\xA9\""), std::string::npos); // (UTF-8 kept)

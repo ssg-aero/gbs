@@ -234,6 +234,11 @@ def test_stl_faults(tmp_path):
     with pytest.raises(brep.StlError) as err:
         brep.read_stl_bytes(data[:-1])
     assert "asks for 284" in err.value.reason
+    # a zone name in Latin-1: read, its bytes that are not UTF-8 replaced, never raising
+    latin = b"solid pi\xe8ce\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n"
+    zone = brep.read_stl_bytes(latin).zones[0]
+    assert zone.name == "pi\ufffdce"
+    assert tuple(zone)[0] == "pi\ufffdce" and "pi" in repr(zone)
     # vertices merged in single precision: counted
     far = brep.PolygonMesh([[1e4, 0, 0], [1e4 + 1e-5, 0, 0], [1e4, 1, 0], [1e4, 0, 1]], [[0, 2, 3], [1, 3, 2]])
     assert brep.write_stl(far, tmp_path / "far.stl") == (0, 1)

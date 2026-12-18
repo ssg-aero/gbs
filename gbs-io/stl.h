@@ -14,10 +14,11 @@
  * point (two vertices rounded to the same float) is dropped; its neighbour across the side so
  * squashed has the same two corners and is dropped too, so the sides of a closed mesh stay each
  * used once in each sense (`open_sides` 0 on reading). The binary form is faithful only while the
- * vertices stay distinct in single precision: two vertices that share no triangle but round to the
- * same float (the two sides of a thin part far from the origin) are one node once read, and the
- * mesh read may have sides of more than two triangles; they are counted, not refused
- * (`StlWriteOptions::merged`). The ASCII form writes the exact decimal of each coordinate and
+ * vertices stay distinct in single precision: two vertices that round to the same floats are one
+ * node once read, and where they share no triangle (the two sides of a thin part far from the
+ * origin) the mesh read may have sides of more than two triangles. The vertices written at the
+ * point of another distinct one are counted (`StlWriteOptions::merged`), neighbours included, not
+ * refused; the file is faithful while it is 0. The ASCII form writes the exact decimal of each coordinate and
  * merges nothing. The normal of a facet is that of its corners in T, zero if they are aligned.
  * - ASCII: one `solid <name>` ... `endsolid <name>` block per zone, one after the other (the
  *   convention of the CFD tools); a zone without a name takes that of the options.
@@ -28,8 +29,9 @@
  *
  * Reading (`read_stl`): binary if the size is 84 + 50 n, n the count at bytes 80 to 83 (a binary
  * file may start with "solid"); otherwise ASCII if its first word is `solid`; otherwise refused.
- * A file that starts with "solid" but holds bytes no text holds (a binary file of a wrong size) is
- * refused as a binary one, with the size its count asks for; no trailing byte is accepted. The
+ * A file that starts with "solid" but holds bytes no text holds in its first 84 (the header and
+ * the count of a binary file of a wrong size; the count of fewer than 2^24 triangles has a zero
+ * byte) is refused as a binary one, with the size its count asks for; no trailing byte is accepted. The
  * words quoted in a message have their bytes that are not printable UTF-8 escaped (`\xNN`).
  * The ASCII keywords are read whatever their case, blanks and line ends (`\n`, `\r\n`, `\r`)
  * free, a UTF-8 byte order mark skipped; a zone per `solid` block, its name the rest of its line.
@@ -112,7 +114,9 @@ namespace gbs::io
     struct StlReadOptions
     {
         /// binary: a zone `zone<k>` per value k of the 16-bit attribute, from 0 to the largest in
-        /// the file, empty for a value no triangle has: the index of a zone is its value.
+        /// the file, empty for a value no triangle has: the index of a zone is its value. Not made
+        /// for the files whose attribute holds a colour (bit 15 set): one coloured triangle gives
+        /// tens of thousands of empty zones.
         bool attribute_zones{false};
     };
 
@@ -736,7 +740,7 @@ namespace gbs::io
         catch (const StlError &)
         {
             // a binary file of a wrong size whose header starts with "solid": say so
-            if (!is_text(text))
+            if (!is_text(text.substr(0, 84))) // (the header and the count of a binary file)
                 throw StlError{source, 0, 0, std::format("not ASCII (bytes no text holds) and not binary: {}", binary_size(bytes))};
             throw;
         }
