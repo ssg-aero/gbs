@@ -337,7 +337,8 @@ namespace gbs
         /// The knot u of a curve, there `have` times (0 if absent, the exact value otherwise),
         /// brought to the multiplicity `want`. Up to the degree by knot insertion; the multiplicity
         /// degree + 1, a curve in two pieces, by repeating the pole the curve passes through at u,
-        /// which insert_knots does not do.
+        /// which insert_knots does not do. Only inside the knots: an end knot is left to
+        /// insert_knots, which stops at the degree.
         template <std::floating_point T, size_t dim>
         void raise_knot_multiplicity(T u, size_t degree, size_t have, size_t want, std::vector<T> &k, std::vector<std::array<T, dim>> &poles)
         {
@@ -347,9 +348,13 @@ namespace gbs
                 return;
             if (have < degree)
                 insert_knots(u, degree, std::min(want, degree) - have, k, poles);
-            if (want == degree + 1)
+            if (want == degree + 1 && u > k.front() && u < k.back())
             {
-                // u is now degree times in k, from the index j: the curve passes through poles[j - 1]
+                // u is now degree times in k, from the index j: the curve passes through poles[j - 1].
+                // `have` counts the knots within knot_eps of u (unflat_knots), u being the first of
+                // them: when some are a few ulps after u, the degree knots from j are not all equal
+                // and the curve passes within as little of poles[j - 1]; the count of knots stays
+                // that of the other curve, whose knots unify_knots then gives to this one.
                 const auto j = std::distance(k.begin(), std::ranges::lower_bound(k, u));
                 const auto pole = poles[size_t(j) - 1];
                 poles.insert(std::next(poles.begin(), j), pole);

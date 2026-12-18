@@ -1174,6 +1174,55 @@ TEST(tests_knotsfunctions, unify_curves_with_a_broken_curve)
     ASSERT_LT(sampled_deviation(smooth, curves[1]), 1e-12);
 }
 
+// #297: the break is given inside the knots only. A first knot of multiplicity p (knots not
+// clamped) facing a clamped curve is left as it was: no pole read before the first one.
+// (unify_curves refuses knots that are not clamped, in its degree elevation.)
+TEST(tests_knotsfunctions, unify_knots_end_knot_of_multiplicity_p)
+{
+    const gbs::points_vector<double, 3> poles{{0., 0., 0.}, {1., 1., 0.}, {2., 1., 0.}, {3., 0., 0.}};
+    const gbs::BSCurve<double, 3> open(poles, std::vector<double>{0., 0., 0., 0.5, 1., 1., 1., 1.}, 3);
+    const gbs::BSCurve<double, 3> clamped(poles, std::vector<double>{0., 0., 0., 0., 1., 1., 1., 1.}, 3);
+    std::vector infos{open.info(), clamped.info()};
+    gbs::unify_knots(infos);
+    ASSERT_TRUE(std::get<1>(infos[0]) == open.knotsFlats());
+    ASSERT_TRUE(std::get<0>(infos[0]) == open.poles());
+    // the clamped curve received the knot 0.5
+    ASSERT_EQ(std::get<0>(infos[1]).size(), 5u);
+
+    std::vector<gbs::BSCurve<double, 3>> curves{open, clamped};
+    ASSERT_THROW(gbs::unify_curves(curves), std::invalid_argument);
+}
+
+// #297: a knot a few ulps from the break (one knot of multiplicity 2 within knot_eps, two knots
+// by their values): the curves keep their shape and end with the same knots.
+TEST(tests_knotsfunctions, unify_curves_break_next_to_a_near_knot)
+{
+    const size_t p = 3;
+    const double near = 0.5 + 1e-14;
+    ASSERT_NE(near, 0.5);
+    const std::vector<double> k{0., 0., 0., 0., 0.5, near, 1., 1., 1., 1.};
+    gbs::points_vector<double, 3> poles(k.size() - p - 1);
+    for (size_t i = 0; i < poles.size(); i++)
+        poles[i] = {double(i), std::sin(1.3 * i), std::cos(0.7 * i)};
+    const gbs::BSCurve<double, 3> smooth(poles, k, p);
+
+    const std::vector<double> kb{0., 0., 0., 0., 0.5, 0.5, 0.5, 0.5, 1., 1., 1., 1.};
+    gbs::points_vector<double, 3> poles_b(kb.size() - p - 1);
+    for (size_t i = 0; i < poles_b.size(); i++)
+        poles_b[i] = {double(i), std::cos(1.1 * i), 2.};
+    const gbs::BSCurve<double, 3> broken(poles_b, kb, p);
+
+    for (bool broken_first : {false, true})
+    {
+        CAPTURE(broken_first);
+        std::vector<gbs::BSCurve<double, 3>> curves{broken_first ? broken : smooth, broken_first ? smooth : broken};
+        gbs::unify_curves(curves);
+        ASSERT_TRUE(curves[0].knotsFlats() == curves[1].knotsFlats());
+        ASSERT_LT(sampled_deviation(broken_first ? broken : smooth, curves[0]), 1e-10);
+        ASSERT_LT(sampled_deviation(broken_first ? smooth : broken, curves[1]), 1e-10);
+    }
+}
+
 // #297: elevating then reducing a curve in two pieces restores it, the break included.
 TEST(tests_knotsfunctions, reduce_degree_of_a_broken_curve)
 {
