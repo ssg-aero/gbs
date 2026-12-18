@@ -111,7 +111,7 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | `min_angle` is not guaranteed (a triangle whose circumcentre falls on the boundary is left) and its face is not reported. | Below target | `mesh.h`; [Meshing](guide/10_meshing.md) |
 | `min_angle` 20°: 2 to 3 times the triangles of OpenCascade on cylinders and cones (it has no such criterion). An angle of 0.35 with a loose deflection can fold a triangle; `min_angle` 30° gives defective meshes. | Below target | `brep_palier3_mesh.md` § 9.2, § 10 |
 | No volume mesh, quadrangles, remeshing or repair; no adjacency. | Below target | `brep_palier3_mesh.md` § 1.2 |
-| Binary STL stores single precision (volume to 1e-4). | Format | test `stl_and_obj` |
+| Binary STL stores single precision (volume to 1e-4). It is faithful only while the vertices stay distinct in single precision: two vertices rounded to the same point are one node once read (a thin part far from the origin: its sides fused, sides of more than two triangles), counted by `write_stl` (`merged`), not refused; the triangles of zero area dropped (`dropped`). The ASCII form is exact. | Format | test `stl_and_obj`; `io_stl.md` § 5; [Data exchange](guide/11_data_exchange.md#binary-files) |
 
 ## Data exchange
 
@@ -128,7 +128,8 @@ paragraph, the headers, and the example scripts of this guide where a behaviour 
 | Written approximated: surfaces of revolution and extrusion, curves on surfaces off their iso lines, the offset of a basis that is not C1 (OpenCascade refuses that offset), a self-intersecting torus over both its parts. | Below target | `step_wpr02_geometry.md` § 3.1, § 7; `step_pr11_offset_surfaces.md` § 4 |
 | Free wires, edges and vertices are not written (`skipped`). | Below target | `step_writer.md`, question 8 |
 | IGES: no BREP entities (186), no face sense, no IGES reader, 8-character labels; pcurves on non-planar primitives approximated. | Below target | `brep_pr09_iges.md` § 3.1, § 4, § 7 |
-| STEP, IGES, STL and OBJ files are written in place, not atomically. | Below target | `base_utilities.md` § 7 |
+| STEP and IGES files are written in place, not atomically (STL and OBJ files are written whole or not at all). | Below target | `base_utilities.md` § 7; `io_stl.md` § 7 |
+| STL: zones are named in ASCII only; in binary, the index of a zone goes in the 16-bit attribute on option (not for files whose attribute holds a colour). The vertices are welded by exact equality, without tolerance: a file whose zones do not share their nodes reads back open (the report shows it, nothing mends it). | By design | `io_stl.md` § 4, § 5, § 9; [Data exchange](guide/11_data_exchange.md#stl-files-in-zones) |
 | Exact files written before #263: `read_brep` grows the box of a plane, a cylinder or a cone (along its axis) that does not cover the wires of its face, as `make_face` would; the model read is then not `brep::equal` to the one written. A face beyond the box of another surface, or of a closed direction, is read as written, and the booleans refuse it (see above). | By design | `brep_silent_wrong_results.md` § 2.2; [Data exchange](guide/11_data_exchange.md#exact-files-of-a-model) |
 | Files written by OpenCascade with loops against their `same_sense` (repaired there by ShapeFix) are read valid without repair. | Above OCCT | `step_pr08_occt_compare.md` § 3.4 |
 

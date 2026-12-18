@@ -204,18 +204,24 @@ file; `path` is a `str` or a `pathlib.Path`.
 
 - **Binary STL**: an 80-byte header `binary STL <name of the file>` (never `solid`, which readers
   take for the ASCII form), the number of triangles, then 50 bytes per triangle: the normal of the
-  triangle and its three corners in single precision, little endian whatever the computer.
+  triangle and its three corners in single precision, little endian whatever the computer. A
+  triangle two of whose corners round to the same point in single precision is left out, and so
+  is its neighbour across the side that collapsed: the file has 84 + 50 bytes per triangle
+  written, which is the number of triangles of the mesh unless some were left out.
 - **ASCII STL**: `solid <name>`, one `facet normal` per triangle, `endsolid <name>`.
 - **OBJ**: the vertices once (`v`), the normal of each corner (`vn`), one group per face of the
   model (`g face<index>`), the triangles as `f v//vn`; the vertices of a shared edge are shared.
 
 The numbers of the text formats are written in their shortest form that reads back exactly, with a
-point whatever the locale. A path that cannot be written raises `BRepError` with the code
-`invalid_file`.
+point whatever the locale. The files are written whole or not at all: a file that existed is
+replaced only once the new one is complete. A path that cannot be written raises `BRepError` with
+the code `invalid_file`.
 
-`write_obj` also writes polygon meshes (`PolygonMesh`), and `read_obj` reads OBJ files into them:
-see [Data exchange](11_data_exchange.md). No function reads an STL file or reads an OBJ file back
-into a `Mesh`.
+These files hold the mesh as one solid. To write it in named zones (an inlet, an outlet, a wall,
+from the names of the faces), make them with `stl_zones` and write its `PolygonMesh`; `read_stl`
+reads STL files back into a `PolygonMesh` and its zones, and `read_obj` reads OBJ files: see
+[Data exchange](11_data_exchange.md#stl-files-in-zones). No function reads a file back into a
+`Mesh`.
 
 ## Numpy and PyVista
 
@@ -307,14 +313,17 @@ check it first (see [Checking and editing](04_checking_and_editing.md)).
 - **Triangles only**: no volume mesh, no quadrangles, no remeshing, no repair; the mesh is a list
   of indexed triangles, without an adjacency structure.
 - **STL** stores single-precision floats: a volume read back from a binary STL file is good to
-  about 1e-4 of it.
+  about 1e-4 of it. Two vertices that round to the same point are one node once read back: the
+  binary file is faithful only while they stay distinct (see
+  [Binary files](11_data_exchange.md#binary-files)); the ASCII form is exact.
 
 ## See also
 
 - [Meshing (architecture)](../architecture/meshing.md): how the edges are cut, how a face is
   triangulated and refined, what the mesh guarantees.
 - [Getting started](01_getting_started.md): a part meshed and written to STL.
-- [Data exchange](11_data_exchange.md): STEP and IGES files, polygon meshes in OBJ files.
+- [Data exchange](11_data_exchange.md): STEP and IGES files, polygon meshes in OBJ files, STL files
+  in zones.
 - [Orientation](../concepts/orientation.md), [Pcurves](../concepts/pcurves.md),
   [Invariants and errors](../concepts/invariants_and_errors.md).
 - [Limits](../limits.md), [Python reference](../reference/python.md).

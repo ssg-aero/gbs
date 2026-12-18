@@ -14,7 +14,8 @@ which the tests run.
 | IGES | Python, C++ | Python, C++ | written: B-spline curves and surfaces, surfaces of revolution; read: curves, surfaces, trimmed surfaces and points, as NURBS |
 | text file of points | — | Python, C++ | points, fitted by a curve |
 | STEP | with the BREP kernel | with the BREP kernel | solids, their faces and edges |
-| OBJ, STL | with the BREP kernel | OBJ, with the BREP kernel | meshes |
+| OBJ | with the BREP kernel | with the BREP kernel | polygon meshes, the meshes of shapes |
+| STL | with the BREP kernel | with the BREP kernel | triangle meshes in named zones (ASCII), the meshes of shapes |
 
 There is no function that writes or reads a STEP file of curves and surfaces alone: STEP goes
 through the BREP kernel, as do the mesh files

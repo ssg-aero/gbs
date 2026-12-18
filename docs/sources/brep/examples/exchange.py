@@ -8,7 +8,8 @@ STEP files of the test suite (`tests/in/step`) are read: a box, a plate in inche
 without seam edge, a box with an unsupported face, an assembly. Shapes are written to STEP and
 read back, a face on a surface of revolution shows what the writer approximates, a B-spline with
 two knots 1e-13 apart shows the knot cleanup. Shapes are exported to IGES, a polygon mesh is
-written to OBJ and read back, and a model is written to an exact file of gbs and read back as it
+written to OBJ and read back, the mesh of a duct is written to STL in zones and
+read back, and a model is written to an exact file of gbs and read back as it
 was.
 """
 from __future__ import annotations
@@ -45,6 +46,16 @@ def seam_edges(m, face):
                 seams.append(coedge.edge)
             seen.add(coedge.edge)
     return seams
+
+
+def make_box(m, corner, size):
+    """A box from `corner`, of sides `size` along x, y and z: a rectangle swept along z."""
+    (x, y, z), (a, b, c) = corner, size
+    points = [[x, y, z], [x + a, y, z], [x + a, y + b, z], [x, y + b, z]]
+    edges = [brep.make_edge(m, points[i], points[(i + 1) % 4]) for i in range(4)]
+    face = brep.make_face(m, gbs.Plane([points[0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], [-1.0, 1.0, -1.0, 1.0]),
+                          brep.make_wire(m, edges))
+    return brep.explore_solids(m, brep.make_prism(m, face, [0.0, 0.0, c]).shape)[0]
 
 
 def vase(m):
@@ -256,6 +267,59 @@ def obj(out: pathlib.Path):
         print(error.line, error.reason)   # 3 a face needs 3 vertices or more
     # [/obj-skipped]
     return dict(pyramid=pyramid, back=back, mesh=mesh, skipped=skipped)
+
+
+def stl(out: pathlib.Path):
+    """STL files in zones: written from the named faces of a duct, read back, checked."""
+    # [stl]
+    m = brep.Model()
+    duct, _ = brep.read_step(m, STEP_DIR / "torus_elbow.stp")     # a pipe elbow, two disc ends
+    inlet, outlet = [f for f in brep.explore_faces(m, duct) if isinstance(m.face(f).surface, gbs.Plane)]
+    m.set_name(inlet, "inlet")
+    m.set_name(outlet, "outlet")                                 # the torus left without a name
+    mesh = brep.mesh(m, duct)
+    zoned = brep.stl_zones(m, mesh, default="wall")              # the triangles grouped by name
+    print([tuple(z) for z in zoned.zones])
+    # [('wall', 0, 1530), ('inlet', 1530, 54), ('outlet', 1584, 54)]
+    brep.write_stl(zoned.mesh, out / "duct.stl", zones=zoned.zones, binary=False)
+    back = brep.read_stl(out / "duct.stl")
+    print([z.name for z in back.zones], back.report.open_sides, back.report.borders)
+    # ['wall', 'inlet', 'outlet'] 0 [(0, 1, 32), (0, 2, 32)]: closed, 32 sides round each end
+    # [/stl]
+
+    # [stl-binary]
+    dropped, merged = brep.write_stl(zoned.mesh, out / "duct_binary.stl", zones=zoned.zones)
+    print(dropped, merged, [tuple(z) for z in brep.read_stl(out / "duct_binary.stl").zones])
+    # 0 0 [('', 0, 1638)]: faithful, but one solid without a name
+    brep.write_stl(zoned.mesh, out / "duct_zones.stl", zones=zoned.zones, attribute_zones=True)
+    tagged = brep.read_stl(out / "duct_zones.stl", attribute_zones=True)
+    print([tuple(z) for z in tagged.zones], tagged.report.borders)
+    # [('zone0', 0, 1530), ('zone1', 1530, 54), ('zone2', 1584, 54)] [(0, 1, 32), (0, 2, 32)]
+    # [/stl-binary]
+
+    # [stl-float]
+    # a plate 1e-4 thick, 1e4 from the origin, where two floats are 9.8e-4 apart
+    p = brep.Model()
+    plate = make_box(p, [1e4, 0.0, 0.0], [1e-4, 1.0, 1.0])
+    thin = brep.stl_zones(p, brep.mesh(p, plate, brep.MeshOptions(max_edge=0.1)), default="plate")
+    dropped, merged = brep.write_stl(thin.mesh, out / "plate.stl")
+    report = brep.read_stl(out / "plate.stl").report
+    print(len(thin.mesh.faces), dropped, merged, report.open_sides, report.non_manifold)
+    # 1122 128 74 0 30: not faithful (merged), the sides of the plate fused
+    brep.write_stl(thin.mesh, out / "plate_ascii.stl", binary=False)
+    report = brep.read_stl(out / "plate_ascii.stl").report
+    print(report.facets, report.open_sides, report.non_manifold)
+    # 1122 0 0: the ASCII form keeps every vertex
+    # [/stl-float]
+
+    # [stl-errors]
+    text = "solid a\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex 1 0 0\n  endloop\n endfacet\nendsolid a\n"
+    try:
+        brep.read_stl_bytes(text.encode())
+    except brep.StlError as error:
+        print(error.line, error.reason)          # 2 a facet has 2 vertices, not 3
+    # [/stl-errors]
+    return dict(m=m, duct=duct, mesh=mesh, zoned=zoned, back=back, tagged=tagged, thin=thin, plate=plate, p=p)
 
 
 def brep_files(out: pathlib.Path):
@@ -700,6 +764,62 @@ def verify():
         except OSError:
             pass
 
+        # STL in zones: the three zones, closed, joined node to node, the ASCII exact
+        t = stl(out)
+        zoned, back, mesh = t["zoned"], t["back"], t["mesh"]
+        assert [tuple(z) for z in zoned.zones] == [("wall", 0, 1530), ("inlet", 1530, 54), ("outlet", 1584, 54)]
+        assert len(zoned.mesh.faces) == len(mesh.triangles) and zoned.mesh.vertices.tolist() == mesh.vertices.tolist()
+        rep = back.report
+        assert [tuple(z) for z in back.zones] == [tuple(z) for z in zoned.zones]
+        assert (rep.binary, rep.facets, rep.degenerate, rep.open_sides, rep.non_manifold, rep.flipped) == (False, 1638, 0, 0, 0, 0)
+        assert rep.borders == [(0, 1, 32), (0, 2, 32)]
+        # every vertex read back as written, bit for bit; the nodes of an end shared with the wall
+        assert sorted(map(tuple, back.mesh.vertices.tolist())) == sorted(map(tuple, mesh.vertices.tolist()))
+        nodes = lambda z: {tuple(back.mesh.vertices[v]) for f in back.mesh.faces[z.first:z.first + z.count] for v in f}
+        wall, inlet, outlet = back.zones
+        assert len(nodes(inlet) & nodes(wall)) == 32 and len(nodes(outlet) & nodes(wall)) == 32
+        text = (out / "duct.stl").read_text(encoding="utf-8")
+        assert [line for line in text.splitlines() if "solid" in line] == [
+            "solid wall", "endsolid wall", "solid inlet", "endsolid inlet", "solid outlet", "endsolid outlet"]
+        # binary: 84 + 50 bytes per triangle, nothing dropped; zones by the attribute, named zone<k>
+        assert (out / "duct_binary.stl").stat().st_size == 84 + 50 * 1638
+        b = brep.read_stl(out / "duct_binary.stl")
+        assert [tuple(z) for z in b.zones] == [("", 0, 1638)] and b.report.binary and b.report.open_sides == 0
+        assert b.report.attributes == 0
+        tagged = t["tagged"]
+        assert [z.name for z in tagged.zones] == ["zone0", "zone1", "zone2"] and tagged.report.attributes == 108
+        assert brep.read_stl(out / "duct_zones.stl").report.attributes == 108   # counted, not read
+        # the thin plate far away: 128 triangles dropped, 74 vertices merged; 0 open sides, 30
+        # sides of more than two triangles; the ASCII exact
+        assert brep.write_stl_bytes(t["thin"].mesh, name="plate") == (out / "plate.stl").read_bytes()
+        assert (out / "plate.stl").stat().st_size == 84 + 50 * (1122 - 128)
+        rep = brep.read_stl(out / "plate.stl").report
+        assert (rep.facets, rep.open_sides, rep.non_manifold) == (994, 0, 30)
+        assert brep.write_stl(t["thin"].mesh, out / "plate_ascii.stl", binary=False) == (0, 0)
+        # 5e-4 thick, beyond half the spacing of the floats there: faithful
+        q = brep.Model()
+        thicker = brep.stl_zones(q, brep.mesh(q, make_box(q, [1e4, 0.0, 0.0], [5e-4, 1.0, 1.0]),
+                                              brep.MeshOptions(max_edge=0.1)), default="plate")
+        assert brep.write_stl(thicker.mesh, out / "thicker.stl") == (0, 0)
+        # faults
+        try:
+            brep.read_stl_bytes(brep.write_stl_bytes(zoned.mesh)[:-1])
+            assert False
+        except brep.StlError as error:
+            assert isinstance(error, ValueError) and "where the count of 1638 triangles" in error.reason
+        try:
+            brep.write_stl(zoned.mesh, out / "bad.stl", zones=[("inlet ", 0, 1638)], binary=False)
+            assert False
+        except ValueError as error:
+            assert "blank" in str(error) and not (out / "bad.stl").exists()
+        try:
+            brep.read_stl(out / "none.stl")
+            assert False
+        except OSError:
+            pass
+        latin = brep.read_stl_bytes("solid caf\xe9\nendsolid\n".encode("latin-1"))
+        assert latin.zones[0].name == "caf\ufffd"
+
     # a file written before the elementary surfaces were unbounded: its boxes grown at reading
     o = old_file()
     assert o["written"].count('"box":[-0.2,2.2,0.0,1.0]') == 3     # three planes grown by make_face
@@ -802,6 +922,38 @@ def render(out=None):
     rd.add_shape(p, w["v"], w["v"].ids(brep.ShapeType.Face)[0], options=fine)
     view(p, (1.0, -1.0, 0.45), 1.1)
     rd.save(p, out / "dx_vase.png")
+
+    # the STL file of the duct read back, one color per zone, the triangles drawn; then close to
+    # the edge between the inlet and the wall, the nodes the two zones share in yellow
+    import numpy as np
+    import pyvista as pv
+
+    with tempfile.TemporaryDirectory() as tmp:
+        back = stl(pathlib.Path(tmp))["back"]
+    points = np.asarray(back.mesh.vertices)
+    faces = np.asarray(back.mesh.faces)
+    zone = lambda z: pv.PolyData(points, np.hstack([np.full((z.count, 1), 3), faces[z.first:z.first + z.count]]).ravel())
+    colors = {"wall": rd.PALETTE[0], "inlet": rd.PALETTE[1], "outlet": rd.PALETTE[2]}
+    p = rd.plotter()
+    for z in back.zones:
+        p.add_mesh(zone(z), color=colors[z.name], show_edges=True, edge_color="#333333", line_width=0.5,
+                   label=z.name, **rd.LIGHTING)
+    p.add_legend(bcolor="white", size=(0.16, 0.14), face="rectangle")
+    view(p, (-1.0, -1.0, 0.8), 1.2)              # from inside the bend: both ends
+    rd.save(p, out / "dx_stl_zones.png")
+
+    wall, inlet = back.zones[0], back.zones[1]
+    nodes = lambda z: {tuple(points[v]) for f in faces[z.first:z.first + z.count] for v in f}
+    shared = np.array(sorted(nodes(inlet) & nodes(wall)))
+    c = shared[0]
+    size = np.linalg.norm(points.max(0) - points.min(0))
+    p = rd.plotter()
+    for z in (wall, inlet):
+        p.add_mesh(zone(z), color=colors[z.name], show_edges=True, edge_color="black", line_width=1.5, **rd.LIGHTING)
+    p.add_points(pv.PolyData(shared), color="#ffd92f", point_size=14, render_points_as_spheres=True)
+    p.camera.focal_point = c
+    p.camera.position = c + 0.1 * size * np.array([1.0, 0.6, 0.8])
+    rd.save(p, out / "dx_stl_edge.png")
 
 
 if __name__ == "__main__":

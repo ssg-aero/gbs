@@ -1,14 +1,16 @@
 # Data exchange
 
 This chapter moves shapes in and out of gbs. STEP files are read into a model and written from
-it, shapes are exported to IGES, polygon meshes go through OBJ files, and a whole model is saved
-to an exact file of gbs and read back as it was.
+it, shapes are exported to IGES, polygon meshes go through OBJ files, triangle meshes go through
+STL files in named zones, and a whole model is saved to an exact file of gbs and read back as it
+was.
 
 | Format | Read | Written | Functions |
 |---|---|---|---|
 | STEP (AP203, AP214, the BREP part of AP242) | yes | AP214 or AP242 | `brep.read_step`, `brep.read_step_text`, `brep.write_step`, `brep.write_step_text` |
 | IGES | no | faces as trimmed surfaces | `gbs.IgesWriter`, its method `add_brep` |
 | OBJ of a polygon mesh | yes | yes | `brep.read_obj`, `brep.read_obj_text`, `brep.write_obj`, `brep.write_obj_text` |
+| STL of a triangle mesh, in zones | yes | yes | `brep.read_stl`, `brep.read_stl_bytes`, `brep.write_stl`, `brep.write_stl_bytes`, `brep.stl_zones` |
 | STL and OBJ of the mesh of a shape | no | yes | `brep.write_stl`, `brep.write_obj`: see [Meshing](10_meshing.md) |
 | Exact file of a model (JSON, gbs only) | yes | yes | `brep.write_brep`, `brep.write_brep_text`, `brep.write_brep_compact_text`, `brep.read_brep`, `brep.read_brep_text` |
 
@@ -489,6 +491,157 @@ non-finite coordinate. `write_obj` raises `ValueError` on what the reader would 
 writing anything; a file that cannot be read or written raises `OSError`. `read_obj_text` and
 `write_obj_text` work on text.
 
+## STL files in zones
+
+An STL file is a list of triangles, each with its three corners and a normal. gbs reads both
+forms, binary and ASCII, and writes them from a `PolygonMesh` of triangles in **zones**: groups of
+triangles under a name (an inlet, an outlet, a wall), as a CFD mesher takes them. `stl_zones`
+makes the zones of the mesh of a shape from the names of its faces. The faces with the same name
+go in one zone, the faces without a name in the zone `default`, and the zones come in the order of
+their first face in the mesh.
+
+A duct (the pipe elbow of the test suite: a quarter of a torus closed by two discs), its ends
+named, meshed, written in zones to an ASCII STL file and read back:
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [stl]"
+:end-before: "# [/stl]"
+:dedent: 4
+```
+
+```{image} ../images/dx_stl_zones.png
+:alt: The STL file of a pipe elbow read back, its triangles drawn, one color per zone: the wall in blue, the inlet in orange at one end, the outlet in green at the other
+```
+
+A zone is a `StlZone`: its `name` and its triangles, `faces[first:first + count]` of the mesh;
+it unpacks to `(name, first, count)`, and a tuple can be given wherever a zone is expected. The
+zones of a mesh are contiguous, in order, and cover all its faces. `stl_zones` reorders the
+triangles to make them so, and keeps the vertices as they are.
+
+**The zones meet node to node.** The mesher cuts each edge once and the faces on both sides of it
+share its points, so two zones share the nodes of the edges between them. In the file, each
+coordinate depends only on its vertex: a node common to two zones is written the same in both,
+to the bit. When the file is read, the corners are welded where their three coordinates are equal,
+and two zones meet again on common nodes. Below, close to the edge between the inlet and the wall:
+the 32 nodes of that circle are the same in both zones (in yellow):
+
+```{image} ../images/dx_stl_edge.png
+:alt: Close view of the edge between the inlet (orange) and the wall (blue) of the elbow read back from STL, the triangles of both zones ending on the same nodes, drawn as yellow dots
+```
+
+The ASCII form writes every coordinate in its shortest decimal form that reads back exactly: the
+mesh read back has the vertices written, bit for bit.
+
+### What a file reads back to
+
+`read_stl(path)` returns a `StlRead`: its `mesh` (a `PolygonMesh` of triangles, its vertices
+welded), its `zones`, and a `report` (`StlReport`) on what the file held:
+
+| Field | What it counts |
+|---|---|
+| `binary` | the form of the file |
+| `facets` | the triangles of the file |
+| `degenerate` | triangles dropped, two of their corners at the same point |
+| `open_sides` | sides not used once in each sense, as `Mesh.open_sides()`: 0 for a closed mesh |
+| `non_manifold` | sides of more than two triangles |
+| `flipped` | triangles whose normal in the file is against the order of their corners (the order is kept) |
+| `attributes` | triangles whose 16-bit attribute is not 0 (binary) |
+| `borders` | for each pair of zones that meet, `(a, b, sides)`: the indices of the zones (a < b) and the number of sides they share |
+
+The report is the check of a file: a mesh that should be closed and has `open_sides`, sides of
+more than two triangles, or a `borders` that is not the one expected, has lost its joins
+somewhere. A zone whose sides at its border find no side in another zone leaves open sides there.
+
+The vertices are welded by **exact** equality, with no tolerance: two nodes 1e-12 apart stay two
+nodes. A file whose zones were written with nodes that differ (a mesher that cut an edge twice)
+reads back open, and the report shows it; it is not mended.
+
+In ASCII, each `solid` block is a zone, in the order of the file (two blocks of the same name stay
+two zones). A name that is not UTF-8 (a file in Latin-1) is kept byte for byte in C++; in Python
+the bytes that are not UTF-8 are replaced by U+FFFD. The keywords are read whatever their case, and
+the line ends `\n`, `\r\n` and `\r` are all taken. The normal of the file is not kept: the
+orientation of a triangle is the order of its corners.
+
+### Binary files
+
+The binary form has no names. Written as such, the zones are lost: the file holds one solid, and
+reads back as one zone without a name. With `attribute_zones=True`, the index of the zone of each
+triangle is written in its 16-bit attribute (from 0; at most 65536 zones), and `read_stl` with
+`attribute_zones=True` makes a zone `zone<k>` for each value k, from 0 to the largest one of the
+file (empty for a value no triangle has, so that the index of a zone is its value). Many programs
+put a colour in that attribute (bit 15 set): this option is not made for such files, where one
+coloured triangle gives tens of thousands of empty zones. Without the option, a non-zero attribute
+is only counted (`attributes`).
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [stl-binary]"
+:end-before: "# [/stl-binary]"
+:dedent: 4
+```
+
+**The binary form is faithful only while the vertices stay distinct in single precision.** Its
+coordinates are `float`: two vertices distinct in double precision can be rounded to the same
+point. `write_stl` returns `(dropped, merged)`:
+
+- `dropped`: the triangles left out because two of their corners are written at the same point
+  (a triangle of zero area). The triangle on the other side of the side that collapsed goes too,
+  and the mesh stays closed.
+- `merged`: the vertices written at the point of another, distinct, vertex. Read back, they are
+  one node: the file is faithful while `merged` is 0.
+
+The typical failure is a thin part far from the origin: its two sides fall on the same floats. A
+plate 1e-4 thick, 1e4 from the origin, where two floats are 9.8e-4 apart (in millimetres: 0.1 µm
+thick, 10 m away; in metres: 0.1 mm thick, 10 km away):
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [stl-float]"
+:end-before: "# [/stl-float]"
+:dedent: 4
+```
+
+Read back from the binary file, the two sides of the plate share nodes, and 30 sides are carried by
+more than two triangles (`non_manifold`); `open_sides` is still 0, so a closed mesh is not enough to
+trust such a file. Check `merged` when writing, or `non_manifold` and `borders` when reading.
+The ASCII form writes the exact decimal and fuses nothing: write ASCII, or bring the part near the
+origin, when `merged` is not 0. The same plate 5e-4 thick, more than half the spacing of the
+floats there, is faithful.
+
+A binary file is recognized by its size, `84 + 50 n` for the n triangles its header announces,
+even when it starts with `solid`. Its size is no longer always 84 + 50 times the triangles of the
+mesh: the dropped triangles are not written (994 triangles for the 1122 of the plate above).
+
+### Writing
+
+`write_stl(mesh, path, zones=[], binary=True, attribute_zones=False, name="")` writes a
+`PolygonMesh` whole or not at all (a file that existed is replaced only once the new one is
+complete); `write_stl_bytes` returns the bytes. In ASCII, each zone is a block `solid <name>` …
+`endsolid <name>`, one after the other in one file. A zone without a name takes `name`, or else
+the name of the file. A name with a line end, or with a blank at either end (lost at reading), is
+refused; the blanks inside are kept. In binary, `name` goes in the 80-byte header
+(`binary STL <name>`).
+
+Every face must be a triangle; the lines and points of a `PolygonMesh` are not written (STL has
+none) and refuse the writing. A face of another number of sides, a reference outside the
+vertices, a vertex that is not finite (in single precision, for the binary form), or zones that
+are not contiguous or do not cover the faces, raise `ValueError` before anything is written.
+
+### Errors
+
+A file that cannot be read raises `brep.StlError`, a `ValueError` whose `line` (ASCII, from 1),
+`offset` (the byte, binary) and `reason` say where and why; 0 where neither applies. A file that
+does not exist raises `OSError`.
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [stl-errors]"
+:end-before: "# [/stl-errors]"
+:dedent: 4
+```
+
+Refused: a facet of other than three vertices, an unexpected word, a missing or malformed number,
+a coordinate that is not finite, a file that ends inside a solid, a binary file truncated or too
+long (the message gives the size its count of triangles asks for), a file that is neither ASCII
+(no `solid` first) nor of the size of a binary. No byte is tolerated after the end.
+
 ## Exact files of a model
 
 STEP is a format of **exchange**: the writer writes the roots only, numbers the entities its own
@@ -617,7 +770,8 @@ The format, its bounds and the reading of a hostile file are in
 | Surfaces of revolution, of extrusion, offsets of surfaces that are not C1, curves on surfaces off their iso lines are approximated when written | below the target |
 | Free wires, edges and vertices are not written to STEP | below the target |
 | IGES: no BREP entities, the sense of the faces is not written, no IGES reader | below the target |
-| STEP, IGES, STL and the OBJ of a shape's mesh are written in place, not through a temporary file | below the target |
+| STEP and IGES are written in place, not through a temporary file (STL and OBJ are written whole or not at all) | below the target |
+| STL: the vertices are welded by exact equality only, no tolerance; a binary file is faithful only while the vertices stay distinct in single precision (`merged` 0); zones are named in ASCII only (in binary, their index in the attribute, on option) | by design (the format) |
 | The exact files of a model are read by gbs only, in one piece; no partial or incremental saving, no compression | by design |
 | A model written before the elementary surfaces were unbounded (pull request #263, November 2026) is read with the boxes of its planes, cylinders and cones grown to their wires: it is not `brep.equal` to the model written. A face beyond the box of another surface is read as it is, and refused by the booleans: build the shape again | by design |
 
@@ -629,5 +783,5 @@ The [Known limits](../limits.md) page gathers the limits of every chapter.
   step, the entities read and written.
 - [Tolerances](../concepts/tolerances.md), [Pcurves](../concepts/pcurves.md),
   [Orientation](../concepts/orientation.md).
-- [Meshing](10_meshing.md): the STL and OBJ files of the mesh of a shape.
+- [Meshing](10_meshing.md): the mesh of a shape, its STL and OBJ files.
 - [Python reference](../reference/python.md).

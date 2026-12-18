@@ -4,6 +4,7 @@
 
 #include <gbs-brep/brep>
 #include <gbs-io/mesh_writer.h>
+#include <gbs-io/stl.h>
 #include <gbs-io/step/reader.h>
 #include <gbs-io/step/writer.h>
 
@@ -11,8 +12,10 @@
 
 #include <filesystem>
 #include <numbers>
+#include <set>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace
 {
@@ -127,5 +130,68 @@ TEST_CASE("meshes and STL in C++")
     // [/stl]
 
     std::error_code ignored;          // (a file still held, on Windows: left)
+    fs::remove_all(dir, ignored);
+}
+
+TEST_CASE("STL files in zones in C++")
+{
+    const auto dir = fs::temp_directory_path() / "gbs_doc_cpp_stl";
+    fs::create_directories(dir);
+
+    // [stl-zones]
+    // a pipe elbow: a quarter of a torus closed by two discs
+    Model<T> m;
+    const auto duct = unwrap(
+        gbs::step::read_step_file(m, step_dir / "torus_elbow.stp")).root;
+    std::vector<FaceId> ends;
+    for (const auto f : explore<FaceId>(m, duct))
+        if (dynamic_cast<const Plane<T> *>(m.face(f).surface.get()))
+            ends.push_back(f);
+    REQUIRE(ends.size() == 2);
+    m.setName(ends[0], "inlet");
+    m.setName(ends[1], "outlet");              // the torus without a name
+    const auto tri = unwrap(mesh(m, duct));
+    // the triangles grouped by the names of their faces, the vertices unchanged
+    const auto zoned = gbs::io::stl_zones(m, tri, "wall");
+    CHECK(zoned.zones.size() == 3);
+    CHECK(zoned.zones[0].name == "wall");       // the order of their first face
+
+    // ASCII: a solid block per zone; throws on a fault
+    const auto path = dir / "duct.stl";
+    gbs::io::write_stl_file(zoned.mesh, path, zoned.zones, {.binary = false});
+    const auto back = gbs::io::read_stl_file(path);
+    CHECK(back.zones == zoned.zones);           // names, firsts and counts
+    CHECK(back.report.open_sides == 0);         // closed: the zones meet
+    CHECK(back.report.non_manifold == 0);       // node to node
+    CHECK(back.report.borders ==                // 32 sides round each end
+          std::vector<gbs::io::StlBorder>{{0, 1, 32}, {0, 2, 32}});
+    // [/stl-zones]
+
+    // [stl-binary]
+    // binary: single precision; faithful while no vertex is merged
+    std::size_t dropped{}, merged{};
+    const auto bytes = gbs::io::write_stl(
+        zoned.mesh, zoned.zones,
+        {.attribute_zones = true, .dropped = &dropped, .merged = &merged});
+    CHECK(dropped == 0);
+    CHECK(merged == 0);
+    const auto tagged = gbs::io::read_stl(bytes, {.attribute_zones = true});
+    CHECK(tagged.zones[1].name == "zone1");     // the names are lost
+    CHECK(tagged.report.borders == back.report.borders);
+    // [/stl-binary]
+
+    // [stl-error]
+    try
+    {
+        (void)gbs::io::read_stl(std::string_view{bytes}.substr(0, 100));
+        FAIL("read");
+    }
+    catch (const gbs::io::StlError &e)   // the line (ASCII) or the byte
+    {
+        CHECK(e.reason().starts_with("neither ASCII"));
+    }
+    // [/stl-error]
+
+    std::error_code ignored;
     fs::remove_all(dir, ignored);
 }

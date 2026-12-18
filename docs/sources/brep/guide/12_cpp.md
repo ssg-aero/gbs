@@ -78,7 +78,8 @@ as in the repository.
 | `<gbs-brep/brep>` | `gbs::brep` | the whole kernel: the model, the builders, `check`, sewing, booleans, sections, splits, sweeps, offsets, fillets and chamfers, meshes |
 | `<gbs-brep/model.h>`, `<gbs-brep/boolean.h>`... | `gbs::brep` | one part of the kernel each; `<gbs-brep/brep>` includes them all |
 | `<gbs-io/step/reader.h>`, `<gbs-io/step/writer.h>` | `gbs::step` | STEP files, read and written |
-| `<gbs-io/mesh_writer.h>` | `gbs::io` | STL and OBJ files of a mesh |
+| `<gbs-io/mesh_writer.h>` | `gbs::io` | STL and OBJ files of a mesh; `stl_zones` |
+| `<gbs-io/stl.h>` | `gbs::io` | STL files of a triangle mesh in zones, read and written (no BREP) |
 | `<gbs-io/iges_brep.h>` | `gbs` | IGES files, written (with the library libIGES) |
 
 The curves and surfaces (`Plane`, `EllipseCurve`, the B-splines...) and the points
@@ -577,6 +578,41 @@ return the text.
 :dedent: 4
 ```
 
+### STL files in zones
+
+`<gbs-io/stl.h>` reads and writes the STL files of a `PolygonMesh` in zones, without the BREP;
+`stl_zones` of `<gbs-io/mesh_writer.h>` makes those zones from the names of the faces (`setName`).
+These functions throw instead of returning a `BuildResult`: `StlError` (its `line`, `offset` and
+`reason()`) for a file that cannot be read, `std::invalid_argument` for a mesh or zones that cannot
+be written, `std::filesystem::filesystem_error` for a file that cannot be read or written, as the
+OBJ functions do. See [Data exchange](11_data_exchange.md#stl-files-in-zones).
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [stl-zones]"
+:end-before: "// [/stl-zones]"
+:dedent: 4
+```
+
+The options of the writer, `StlWriteOptions`: `binary` (true by default), `attribute_zones`, the
+`name` of the solid, and `dropped` and `merged`, pointers set to the number of triangles left out
+and of vertices written at the point of another one. The binary file is faithful only while
+`merged` is 0:
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [stl-binary]"
+:end-before: "// [/stl-binary]"
+:dedent: 4
+```
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [stl-error]"
+:end-before: "// [/stl-error]"
+:dedent: 4
+```
+
 ## STEP files
 
 The STEP functions are in `gbs::step` and take a `Model<double>`. `read_step_file(m, path)`
@@ -646,6 +682,9 @@ differences:
 | `MeshOptions(deflection=0.005)` | `MeshOptions<double>{.deflection = 0.005}` |
 | `mesh.volume()`, `mesh.open_sides()` | `volume(mesh)`, `open_sides(mesh)` |
 | `write_stl(mesh, path)`, `write_obj(mesh, path)` | `gbs::io::write_stl_file(mesh, path)`, `write_obj_file` |
+| `stl_zones(m, mesh, default="wall")` | `gbs::io::stl_zones(m, mesh, "wall")` |
+| `write_stl(polygon_mesh, path, zones=..., binary=False)` returns `(dropped, merged)` | `gbs::io::write_stl_file(polygon_mesh, path, zones, {.binary = false, .dropped = &d, .merged = &n})` |
+| `read_stl(path)`, `read_stl_bytes(data)`; a zone a `StlZone` or a tuple, a border a tuple | `gbs::io::read_stl_file(path)`, `read_stl(bytes)`; `StlZone`, `StlBorder` |
 | `read_step(m, path)`, `read_step_text(m, text)` | `gbs::step::read_step_file(m, path)`, `read_step(m, text)` |
 | `write_step(m, shapes, path)`, `write_step_text(m, shapes)` | `gbs::step::write_step_file(m, shapes, path)`, `write_step(m, shapes)` |
 | `read_step` returns `(root, report)` | `read_step_file` returns a `StepReadResult` (`root`, `report`) |
