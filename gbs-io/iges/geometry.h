@@ -12,7 +12,7 @@
  * | Entity | Conversion |
  * |---|---|
  * | 100 circular arc | rational quadratic arc (build_ellipse_arc), counterclockwise in its plane ZT |
- * | 102 composite curve | its segments joined (gbs::join), each starting where the previous one ends |
+ * | 102 composite curve | its segments joined (gbs::join), each starting where the previous one ends; its parameter from 0, the sum of the ranges of the segments |
  * | 104 conic arc, form 1 (ellipse) | rational quadratic arc; hyperbolas and parabolas unsupported |
  * | 106 copious data, forms 11, 12, 13, 63 | polyline of degree 1 (13: vectors ignored, 63 closed); forms 1-3: points |
  * | 110 line | segment of degree 1 on [0, 1] (forms 1 and 2, half-line and line, read as the segment) |
@@ -1013,7 +1013,8 @@ namespace gbs::iges
             return s;
         }
 
-        // 102: N, then N pointers to the segments, each starting where the previous one ends
+        // 102: N, then N pointers to the segments, each starting where the previous one ends; the parameter
+        // from 0, the sum of the ranges of the segments
         LocalCurve read_composite(const EntityView &e)
         {
             std::optional<Nurbs> joined;
@@ -1039,6 +1040,10 @@ namespace gbs::iges
                     fail(e, "composite curve of more than " + std::to_string(max_composite_poles) + " poles");
                 joined = Nurbs{join(*joined, seg.c)};
             }
+            // IGES 4.4: the parameter runs from T(0) = 0, each constituent over the length of its own range
+            // (join keeps these lengths, and the start of the first constituent)
+            if (const auto [a, b] = joined->bounds(); a != 0.)
+                joined->changeBounds(0., b - a);
             return {*joined, exact};
         }
 
