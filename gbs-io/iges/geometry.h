@@ -22,7 +22,7 @@
  * | 120 surface of revolution | rational revolution (build_revolution), u along the generatrix, v the rotation |
  * | 122 tabulated cylinder | linear extrusion (build_extrusion), u the directrix on [0, 1], v on [0, 1] |
  * | 124 transformation matrix | applied to the homogeneous poles; chained 124 composed |
- * | 126, 128 rational B-splines | exact; unclamped (periodic) knot vectors clamped, the domain [V0, V1] trimmed ([V0, V1] empty or outside the knots: the whole domain, a note); a knot of multiplicity p + 1 inside the domain unsupported |
+ * | 126, 128 rational B-splines | exact; unclamped (periodic) knot vectors clamped, the domain [V0, V1] trimmed ([V0, V1] empty or outside the knots: the whole domain, a note); a knot of multiplicity p + 1 inside the domain (a curve or a surface in two pieces) kept |
  * | 142, 144 trimmed surface | the base surface and its boundaries, model space and parameter space curves |
  *
  * Coordinates are read in the unit of the file and converted by the length factor (file unit -> target
@@ -229,44 +229,49 @@ namespace gbs::iges
         /**
          * The homogeneous poles of c multiplied by the weight function of w (c and w on the same knots and
          * degree p): the same curve, of degree 2p, whose weight function is w1 w2. Built segment by segment
-         * in Bezier form (product of Bernstein polynomials), the interior knots of multiplicity 2p.
-         * nullopt if a knot is a break (multiplicity p + 1 inside).
+         * in Bezier form (product of Bernstein polynomials), the interior knots of multiplicity 2p, or
+         * 2p + 1 where the curves break (a knot of multiplicity p + 1). nullopt if the knots of c and w differ.
          */
         inline std::optional<Nurbs> times_weight(const Nurbs &c, const Nurbs &w)
         {
             const auto p = c.degree();
             const auto &k = c.knotsFlats();
+            if (w.degree() != p || w.knotsFlats() != k)
+                return std::nullopt;
             std::vector<std::array<Real, 1>> ws;
             for (const auto &h : w.poles())
                 ws.push_back({h[3]});
-            const auto a = bezier_poles(k, c.poles(), p);
-            const auto b = bezier_poles(w.knotsFlats(), ws, p);
-            if (!a || !b || a->size() != b->size())
-                return std::nullopt;
-            const auto q = 2 * p, n_seg = (a->size() - 1) / p;
+            const auto a = bezier_segments(k, c.poles(), p);
+            const auto b = bezier_segments(k, ws, p);
+            const auto [U, M] = knots_and_mults(k);
+            const auto q = 2 * p;
             auto binomial = [](std::size_t n, std::size_t r) {
                 Real x = 1.;
                 for (std::size_t i = 1; i <= r; ++i)
                     x = x * Real(n - r + i) / Real(i);
                 return x;
             };
-            std::vector<HPole> poles(n_seg * q + 1);
-            for (std::size_t s = 0; s < n_seg; ++s)
-                for (std::size_t m = 0; m <= q; ++m)
+            std::vector<HPole> poles;
+            std::vector<Real> kq(q + 1, k.front());
+            for (std::size_t s = 0; s < a.size(); ++s)
+            {
+                // U[s] starts the segment s: a break there if its multiplicity is p + 1
+                const bool is_break = s > 0 && M[s] > p;
+                if (s > 0)
+                    kq.insert(kq.end(), is_break ? q + 1 : q, U[s]);
+                // the first pole of a segment is the last of the previous one, except after a break
+                for (std::size_t m = (s == 0 || is_break) ? 0 : 1; m <= q; ++m)
                 {
                     HPole h{};
                     for (std::size_t i = m > p ? m - p : 0; i <= std::min(p, m); ++i)
                     {
-                        const Real f = binomial(p, i) * binomial(p, m - i) / binomial(q, m) * (*b)[s * p + m - i][0];
+                        const Real f = binomial(p, i) * binomial(p, m - i) / binomial(q, m) * b[s].first[m - i][0];
                         for (std::size_t d = 0; d < 4; ++d)
-                            h[d] += f * (*a)[s * p + i][d];
+                            h[d] += f * a[s].first[i][d];
                     }
-                    poles[s * q + m] = h;
+                    poles.push_back(h);
                 }
-            std::vector<Real> kq(q + 1, k.front());
-            for (std::size_t i = p + 1; i + p + 1 < k.size(); ++i)
-                if (k[i] != k[i - 1])
-                    kq.insert(kq.end(), q, k[i]);
+            }
             kq.insert(kq.end(), q + 1, k.back());
             return Nurbs{poles, kq, q};
         }
@@ -865,8 +870,7 @@ namespace gbs::iges
 
         /// Knot vector of `n` values from parameter `first` for the degree p: non decreasing, each knot of
         /// multiplicity at most p + 1, a domain [k[p], k[n - p - 1]] not null. A knot of multiplicity p + 1
-        /// inside the domain (a break, the curve may be discontinuous) is unsupported: the algorithms of gbs
-        /// on the NURBS read (degree elevation of join and unify_curves, Bezier decomposition) need at most p.
+        /// inside the domain is a break: the curve is in two pieces there, which may not meet.
         std::vector<Real> knots(const EntityView &e, std::size_t first, std::size_t n, std::size_t p)
         {
             std::vector<Real> k(n);
@@ -874,7 +878,6 @@ namespace gbs::iges
                 k[i] = e.at(first + i).as_real();
             if (!std::ranges::is_sorted(k))
                 fail(e, "knots not in increasing order");
-            std::optional<Real> brk;
             for (std::size_t i = 0; i < n;)
             {
                 std::size_t j = i + 1;
@@ -882,14 +885,10 @@ namespace gbs::iges
                     ++j;
                 if (j - i > p + 1)
                     fail(e, "knot " + std::to_string(k[i]) + " of multiplicity " + std::to_string(j - i) + " above degree + 1");
-                if (j - i == p + 1 && k[i] > k[p] && k[i] < k[n - p - 1] && !brk)
-                    brk = k[i];
                 i = j;
             }
             if (!(k[n - p - 1] > k[p]))
                 fail(e, "null knot range");
-            if (brk)
-                unsupported(e, "knot " + std::to_string(*brk) + " of multiplicity degree + 1 inside the domain (a break)");
             return k;
         }
 
@@ -1078,7 +1077,7 @@ namespace gbs::iges
                 else
                 {
                     exact = false;
-                    note(e, "rails of different weights with a break (a knot of multiplicity p + 1): v is not the "
+                    note(e, "rails of different weights that could not be given the same knots: v is not the "
                             "parameter of the ruled surface");
                 }
             }

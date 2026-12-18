@@ -902,20 +902,104 @@ TEST(tests_iges_geometry, bspline_clamped_end_with_outside_knots)
 
 TEST(tests_iges_geometry, bspline_knot_multiplicity_bound)
 {
-    // a multiplicity above p + 1, at an end or inside: failed; p + 1 inside the domain (a break, which the
-    // degree elevation of gbs does not handle): unsupported; p inside: read
+    // a multiplicity above p + 1, at an end or inside: failed; p + 1 inside the domain (a break, the curve
+    // in two pieces) and p inside: read
     const auto res = read_ok({{.type = 126, .params = bspline126(2, {0., 0., 0., 0., 1., 1.}, {1., 1., 1.}, {{0., 0., 0.}, {1., 0., 0.}, {2., 0., 0.}}, 0., 1., true)},
                               {.type = 126, .params = bspline126(1, {0., 0., 0.5, 0.5, 0.5, 1., 1.}, {1., 1., 1., 1., 1.}, {{0., 0., 0.}, {1., 0., 0.}, {2., 0., 0.}, {3., 0., 0.}, {4., 0., 0.}}, 0., 1., true)},
                               {.type = 126, .params = bspline126(1, {0., 0., 0.5, 0.5, 1., 1.}, {1., 1., 1., 1.}, {{0., 0., 0.}, {1., 0., 0.}, {1., 1., 0.}, {2., 1., 0.}}, 0., 1., true)},
                               {.type = 126, .params = bspline126(2, {0., 0., 0., 0.5, 0.5, 1., 1., 1.}, {1., 1., 1., 1., 1.}, {{0., 0., 0.}, {1., 0., 0.}, {1., 1., 0.}, {2., 1., 0.}, {2., 2., 0.}}, 0., 1., true)}});
-    ASSERT_EQ(res.curves.size(), 1u) << dump(res.report);
-    EXPECT_EQ(res.curves[0].source.de, 7u);
+    ASSERT_EQ(res.curves.size(), 2u) << dump(res.report);
     ASSERT_EQ(res.report.failed.size(), 2u);
     for (const auto &f : res.report.failed)
         EXPECT_NE(f.message.find("multiplicity"), std::string::npos) << f.message;
-    ASSERT_EQ(res.report.unsupported.size(), 1u);
-    EXPECT_EQ(res.report.unsupported[0].de, 5u);
-    EXPECT_NE(res.report.unsupported[0].message.find("break"), std::string::npos);
+    EXPECT_TRUE(res.report.unsupported.empty()) << dump(res.report);
+    // the curve in two pieces: (0,0,0) (1,0,0) on [0, 0.5[, then (1,1,0) (2,1,0)
+    const auto &broken = *curve_of(res, 5).curve;
+    expect_near(broken.value(0.), {0., 0., 0.});
+    expect_near(broken.value(0.25), {0.5, 0., 0.});
+    expect_near(broken.value(0.75), {1.5, 1., 0.});
+    expect_near(broken.value(1.), {2., 1., 0.});
+    expect_near(curve_of(res, 7).curve->value(0.5), {1., 1., 0.});
+}
+
+namespace
+{
+    // degree 1 in two pieces, the knot 0.5 of multiplicity 2: (0,0,z) (1,0,z), then (1,1,z) (2,1,z)
+    std::string broken126(double z, const std::vector<double> &w = {})
+    {
+        return bspline126(1, {0., 0., 0.5, 0.5, 1., 1.}, w.empty() ? std::vector<double>(4, 1.) : w,
+                          {{0., 0., z}, {1., 0., z}, {1., 1., z}, {2., 1., z}}, 0., 1., w.empty());
+    }
+}
+
+TEST(tests_iges_geometry, bspline_break_in_composite)
+{
+    // a 102 of a curve in two pieces and a cubic: the join raises the first to the degree 3 (#297)
+    const auto res = read_ok({{.type = 102, .params = params({"2", "3", "5"})},
+                              {.type = 126, .params = broken126(0.), .status = "00010000"},
+                              {.type = 126, .params = bspline126(3, {0., 0., 0., 0., 1., 1., 1., 1.}, std::vector<double>(4, 1.), {{2., 1., 0.}, {3., 1., 0.}, {3., 2., 0.}, {4., 2., 0.}}, 0., 1., true), .status = "00010000"}});
+    ASSERT_EQ(res.curves.size(), 1u) << dump(res.report);
+    EXPECT_TRUE(res.report.failed.empty()) << dump(res.report);
+    const auto &c = *res.curves[0].curve;
+    EXPECT_EQ(c.bounds(), (std::array<double, 2>{0., 2.}));
+    expect_near(c.value(0.), {0., 0., 0.});
+    expect_near(c.value(0.25), {0.5, 0., 0.});
+    expect_near(c.value(0.75), {1.5, 1., 0.});
+    expect_near(c.value(1.5), {3., 1.5, 0.});
+    expect_near(c.value(2.), {4., 2., 0.});
+}
+
+TEST(tests_iges_geometry, ruled_surface_on_a_rail_with_a_break)
+{
+    // 118 from a rail in two pieces to a quadratic (the rail raised to the degree 2, the quadratic given the
+    // break), and to a rational rail in two pieces (different weights: both on the denominator w1 w2)
+    const std::string dep = "00010000";
+    const auto res = read_ok({{.type = 118, .params = params({"5", "7", "0", "0"}), .form = 1},
+                              {.type = 118, .params = params({"5", "9", "0", "0"}), .form = 1},
+                              {.type = 126, .params = broken126(0.), .status = dep},
+                              {.type = 126, .params = bspline126(2, {0., 0., 0., 1., 1., 1.}, {1., 1., 1.}, {{0., 0., 2.}, {1., 3., 2.}, {2., 0., 2.}}, 0., 1., true), .status = dep},
+                              {.type = 126, .params = broken126(2., {1., 2., 1., 1.}), .status = dep}});
+    ASSERT_EQ(res.surfaces.size(), 2u) << dump(res.report);
+    EXPECT_TRUE(res.report.failed.empty()) << dump(res.report);
+    EXPECT_TRUE(res.report.notes.empty()) << dump(res.report);
+    ASSERT_EQ(res.surfaces[0].source.de, 1u);
+    ASSERT_EQ(res.surfaces[1].source.de, 3u);
+    auto c1 =[](double u) { return u < 0.5 ? point<double, 3>{2. * u, 0., 0.} : point<double, 3>{2. * u, 1., 0.}; };
+    auto quadratic = [](double u) { return point<double, 3>{2. * u, 6. * u * (1. - u), 2.}; };
+    auto rational = [](double u) {
+        if (u >= 0.5)
+            return point<double, 3>{2. * u, 1., 2.};
+        const double t = 2. * u; // weights 1 and 2 on (0,0,2) (1,0,2)
+        return point<double, 3>{2. * t / (1. + t), 0., 2.};
+    };
+    for (double u : {0., 0.2, 0.4, 0.6, 0.9, 1.})
+        for (double v : {0., 0.25, 0.5, 1.})
+        {
+            INFO("u " << u << " v " << v);
+            expect_near(res.surfaces[0].surface->value(u, v), (1. - v) * c1(u) + v * quadratic(u));
+            expect_near(res.surfaces[1].surface->value(u, v), (1. - v) * c1(u) + v * rational(u));
+        }
+}
+
+TEST(tests_iges_geometry, bspline_surface_with_a_break)
+{
+    // 128 of degree 1 x 1 in two pieces along u: the knot 0.5 of multiplicity 2
+    std::vector<std::string> p{"3", "1", "1", "1", "0", "0", "1", "0", "0"};
+    for (auto x : {0., 0., 0.5, 0.5, 1., 1., 0., 0., 1., 1.})
+        p.push_back(r(x));
+    for (int i = 0; i < 8; ++i)
+        p.push_back(r(1.));
+    for (auto x : {0., 0., 0., 1., 0., 0., 1., 0., 1., 2., 0., 1.,
+                   0., 1., 0., 1., 1., 0., 1., 1., 1., 2., 1., 1.})
+        p.push_back(r(x));
+    for (auto b : {0., 1., 0., 1.})
+        p.push_back(r(b));
+    const auto res = read_ok({{.type = 128, .params = params(p)}});
+    ASSERT_EQ(res.surfaces.size(), 1u) << dump(res.report);
+    const auto &s = *res.surfaces[0].surface;
+    expect_near(s.value(0.25, 0.5), {0.5, 0.5, 0.});
+    expect_near(s.value(0.75, 0.5), {1.5, 0.5, 1.});
+    expect_near(s.value(1., 1.), {2., 1., 1.});
 }
 
 TEST(tests_iges_geometry, bspline_clamped_end_in_composite)

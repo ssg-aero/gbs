@@ -8,6 +8,7 @@ Features
 * Lengths converted to millimetres, or to a given unit; partial import with a report of the entities unsupported, failed or ignored; a strict mode.
 * Python: `gbs.read_iges(path, ...)` and `gbs.read_iges_text(text, ...)`, raising `gbs.IgesReadError`.
 * Topology (186, 5xx BREP entities) is not read.
+* A 126 or a 128 with a knot of multiplicity degree + 1 inside its domain (a curve or a surface in two pieces) is read, alone, in a composite curve (102) and as a rail of a ruled surface (118); it was reported unsupported.
 
 Fixes
 
