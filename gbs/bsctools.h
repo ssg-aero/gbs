@@ -332,6 +332,37 @@ namespace gbs
      * @param degree Degree of the NURBS curve.
      * @param km_in Const reference to the vector of knot-multiplicity pairs for the input curve.
      */
+    namespace bsc_detail
+    {
+        /// The knot u of a curve, there `have` times (0 if absent, the exact value otherwise),
+        /// brought to the multiplicity `want`. Up to the degree by knot insertion; the multiplicity
+        /// degree + 1, a curve in two pieces, by repeating the pole the curve passes through at u,
+        /// which insert_knots does not do. Only inside the knots: an end knot is left to
+        /// insert_knots, which stops at the degree.
+        template <std::floating_point T, size_t dim>
+        void raise_knot_multiplicity(T u, size_t degree, size_t have, size_t want, std::vector<T> &k, std::vector<std::array<T, dim>> &poles)
+        {
+            if (want > degree + 1)
+                throw std::invalid_argument("unify_knots: knot multiplicity above degree + 1");
+            if (want <= have)
+                return;
+            if (have < degree)
+                insert_knots(u, degree, std::min(want, degree) - have, k, poles);
+            if (want == degree + 1 && u > k.front() && u < k.back())
+            {
+                // u is now degree times in k, from the index j: the curve passes through poles[j - 1].
+                // `have` counts the knots within knot_eps of u (unflat_knots), u being the first of
+                // them: when some are a few ulps after u, the degree knots from j are not all equal
+                // and the curve passes within as little of poles[j - 1]; the count of knots stays
+                // that of the other curve, whose knots unify_knots then gives to this one.
+                const auto j = std::distance(k.begin(), std::ranges::lower_bound(k, u));
+                const auto pole = poles[size_t(j) - 1];
+                poles.insert(std::next(poles.begin(), j), pole);
+                k.insert(std::next(k.begin(), j), u);
+            }
+        }
+    } // namespace bsc_detail
+
     template <std::floating_point T, size_t dim>
     void unify_knots(std::vector<std::pair<T, size_t>> &km_out, std::vector<T> &k_out, std::vector<std::array<T, dim>> &poles_out, size_t degree, const std::vector<std::pair<T, size_t>> &km_in, T tol = knot_eps<T>)
     {
@@ -339,7 +370,7 @@ namespace gbs
         {
             // Find if the knot 'u' is already present in the output knots
             auto it = std::ranges::find_if(
-                km_out, 
+                km_out,
                 [u, tol](const auto &km0_)
                 { return std::abs(km0_.first - u) < tol; });
             if (it != km_out.end()) // Current knot is present in the first curve
@@ -348,13 +379,13 @@ namespace gbs
                 {
                     // at the value already there: u, within tol of it but not equal, would be
                     // another knot a few ulps away
-                    insert_knots(it->first, degree, m - it->second, k_out, poles_out);
+                    bsc_detail::raise_knot_multiplicity(it->first, degree, it->second, m, k_out, poles_out);
                     it->second = m;
                 }
             }
             else
             {
-                insert_knots(u, degree, m, k_out, poles_out);
+                bsc_detail::raise_knot_multiplicity(u, degree, size_t{0}, m, k_out, poles_out);
                 // Insert the knot and its multiplicity into the output knot-multiplicity pairs
                 // TODO use ranges
                 //    auto it_ = std::ranges::lower_bound(km_out, u, [](const auto &kmi1, auto value)
