@@ -932,6 +932,31 @@ namespace
     }
 }
 
+TEST(tests_iges_geometry, bspline_knots_within_knot_eps)
+{
+    // knots a few ulps apart are one knot for gbs: the reader counts them the same way, and writes them equal.
+    // 0.5 twice and 0.5 + 1e-15 at the degree 1: a multiplicity 3, refused by the reader itself
+    const double near = 0.5 + 1e-15;
+    ASSERT_NE(near, 0.5);
+    const auto res = read_ok({{.type = 126, .params = bspline126(1, {0., 0., 0.5, 0.5, near, 1., 1.}, std::vector<double>(5, 1.), {{0., 0., 0.}, {1., 0., 0.}, {2., 0., 0.}, {3., 0., 0.}, {4., 0., 0.}}, 0., 1., true)},
+                              {.type = 126, .params = bspline126(1, {0., 0., 0.5, near, 1., 1.}, std::vector<double>(4, 1.), {{0., 0., 0.}, {1., 0., 0.}, {1., 1., 0.}, {2., 1., 0.}}, 0., 1., true)}});
+    ASSERT_EQ(res.report.failed.size(), 1u) << dump(res.report);
+    EXPECT_EQ(res.report.failed[0].de, 1u);
+    EXPECT_NE(res.report.failed[0].message.find("of multiplicity 3"), std::string::npos) << res.report.failed[0].message;
+    // 0.5 and 0.5 + 1e-15: a break, the two knots equal
+    ASSERT_EQ(res.curves.size(), 1u) << dump(res.report);
+    const auto broken = std::dynamic_pointer_cast<BSC3>(curve_of(res, 3).curve);
+    ASSERT_TRUE(broken);
+    EXPECT_EQ(broken->knotsFlats(), (std::vector<double>{0., 0., 0.5, 0.5, 1., 1.}));
+    expect_near(broken->value(0.25), {0.5, 0., 0.});
+    expect_near(broken->value(0.75), {1.5, 1., 0.});
+
+    // knots that bezier_segments refuses: no product of the weights, and no exception
+    const std::vector<std::array<double, 4>> poles{{0., 0., 0., 1.}, {1., 0., 0., 2.}, {2., 0., 0., 1.}, {3., 0., 0., 2.}, {4., 0., 0., 1.}};
+    const Nurbs c{poles, std::vector<double>{0., 0., 0.5, 0.5, near, 1., 1.}, 1};
+    EXPECT_FALSE(gbs::iges::detail::times_weight(c, c).has_value());
+}
+
 TEST(tests_iges_geometry, bspline_break_in_composite)
 {
     // a 102 of a curve in two pieces and a cubic: the join raises the first to the degree 3 (#297)

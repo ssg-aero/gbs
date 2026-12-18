@@ -230,7 +230,8 @@ namespace gbs::iges
          * The homogeneous poles of c multiplied by the weight function of w (c and w on the same knots and
          * degree p): the same curve, of degree 2p, whose weight function is w1 w2. Built segment by segment
          * in Bezier form (product of Bernstein polynomials), the interior knots of multiplicity 2p, or
-         * 2p + 1 where the curves break (a knot of multiplicity p + 1). nullopt if the knots of c and w differ.
+         * 2p + 1 where the curves break (a knot of multiplicity p + 1). nullopt if the knots of c and w differ
+         * or are refused by `bezier_segments`.
          */
         inline std::optional<Nurbs> times_weight(const Nurbs &c, const Nurbs &w)
         {
@@ -241,8 +242,19 @@ namespace gbs::iges
             std::vector<std::array<Real, 1>> ws;
             for (const auto &h : w.poles())
                 ws.push_back({h[3]});
-            const auto a = bezier_segments(k, c.poles(), p);
-            const auto b = bezier_segments(k, ws, p);
+            using Segments = decltype(bezier_segments(k, c.poles(), p));
+            using WeightSegments = decltype(bezier_segments(k, ws, p));
+            Segments a;
+            WeightSegments b;
+            try
+            {
+                a = bezier_segments(k, c.poles(), p);
+                b = bezier_segments(k, ws, p);
+            }
+            catch (const std::invalid_argument &)
+            {
+                return std::nullopt; // knots that gbs refuses: the caller keeps the rails as they are, with a note
+            }
             const auto [U, M] = knots_and_mults(k);
             const auto q = 2 * p;
             auto binomial = [](std::size_t n, std::size_t r) {
@@ -870,7 +882,8 @@ namespace gbs::iges
 
         /// Knot vector of `n` values from parameter `first` for the degree p: non decreasing, each knot of
         /// multiplicity at most p + 1, a domain [k[p], k[n - p - 1]] not null. A knot of multiplicity p + 1
-        /// inside the domain is a break: the curve is in two pieces there, which may not meet.
+        /// inside the domain is a break: the curve is in two pieces there, which may not meet. Knots within
+        /// knot_eps of each other are returned equal (the first of them).
         std::vector<Real> knots(const EntityView &e, std::size_t first, std::size_t n, std::size_t p)
         {
             std::vector<Real> k(n);
@@ -880,9 +893,11 @@ namespace gbs::iges
                 fail(e, "knots not in increasing order");
             for (std::size_t i = 0; i < n;)
             {
+                // knots within knot_eps are one knot for gbs (unflat_knots, bezier_segments, unify_knots):
+                // counted and written as one here, so that the reader and gbs see the same multiplicities
                 std::size_t j = i + 1;
-                while (j < n && k[j] == k[i])
-                    ++j;
+                while (j < n && k[j] - k[i] <= knot_eps<Real>)
+                    k[j++] = k[i];
                 if (j - i > p + 1)
                     fail(e, "knot " + std::to_string(k[i]) + " of multiplicity " + std::to_string(j - i) + " above degree + 1");
                 i = j;
