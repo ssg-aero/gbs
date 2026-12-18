@@ -1052,6 +1052,148 @@ TEST(tests_knotsfunctions, reduce_degree_needs_degree_2)
     ASSERT_THROW(line.reduceDegree(1.), std::invalid_argument);
 }
 
+namespace
+{
+    // Degree-p clamped curve in two pieces: the knot 0.5 has the multiplicity p+1, and the
+    // poles on each side of it differ. A simple knot before the break, a double one after.
+    std::vector<double> broken_curve_knots(size_t p)
+    {
+        std::vector<double> k(p + 1, 0.);
+        k.push_back(0.3);
+        k.insert(k.end(), p + 1, 0.5);
+        k.push_back(0.8);
+        if (p >= 2)
+            k.push_back(0.8);
+        k.insert(k.end(), p + 1, 1.);
+        return k;
+    }
+
+    gbs::BSCurve<double, 3> make_broken_curve(size_t p)
+    {
+        const auto k = broken_curve_knots(p);
+        const size_t n = k.size() - p - 1;
+        gbs::points_vector<double, 3> poles(n);
+        for (size_t i = 0; i < n; i++)
+            poles[i] = {double(i), std::sin(1.3 * i), std::cos(0.7 * i) + 0.1 * i * i};
+        return gbs::BSCurve<double, 3>(poles, k, p);
+    }
+}
+
+// #297: the Bezier segments on each side of a knot of multiplicity p+1 keep their own end pole.
+TEST(tests_knotsfunctions, bezier_segments_of_a_broken_curve)
+{
+    for (size_t p : {1, 2, 3, 4})
+    {
+        CAPTURE(p);
+        const auto crv = make_broken_curve(p);
+        const auto segs = gbs::bezier_segments(crv.knotsFlats(), crv.poles(), p);
+        ASSERT_EQ(segs.size(), 4u);
+        const std::vector<double> ends{0., 0.3, 0.5, 0.8, 1.};
+        for (size_t s = 0; s < segs.size(); s++)
+        {
+            ASSERT_EQ(segs[s].first.size(), p + 1);
+            ASSERT_EQ(segs[s].second.first, ends[s]);
+            ASSERT_EQ(segs[s].second.second, ends[s + 1]);
+            const gbs::BSCurve<double, 3> seg{segs[s].first, {ends[s], ends[s + 1]}, {p + 1, p + 1}, p};
+            for (double x : {0.01, 0.25, 0.5, 0.75, 0.99})
+            {
+                const double u = ends[s] + x * (ends[s + 1] - ends[s]);
+                ASSERT_LT(gbs::distance(seg(u), crv(u)), 1e-12);
+            }
+        }
+        // continuous at 0.3 and 0.8, in two pieces at 0.5
+        ASSERT_LT(gbs::distance(segs[0].first.back(), segs[1].first.front()), 1e-12);
+        ASSERT_GT(gbs::distance(segs[1].first.back(), segs[2].first.front()), 0.1);
+        ASSERT_LT(gbs::distance(segs[2].first.back(), segs[3].first.front()), 1e-12);
+    }
+}
+
+// #297: a multiplicity above p+1, or poles that do not match the knots, are refused.
+TEST(tests_knotsfunctions, bezier_segments_refuses_invalid_knots)
+{
+    const std::vector<std::array<double, 2>> poles(7, {0., 0.});
+    ASSERT_THROW(gbs::bezier_segments(std::vector<double>{0., 0., 0., 1., 1., 1., 1., 2., 2., 2.}, poles, 2),
+                 std::invalid_argument);
+    // 6 poles where these knots of degree 2 take 5
+    ASSERT_THROW(gbs::bezier_segments(std::vector<double>{0., 0., 0., 1., 1., 2., 2., 2.},
+                                      std::vector<std::array<double, 2>>(6, {0., 0.}), 2),
+                 std::invalid_argument);
+}
+
+// #297: degree elevation of a curve in two pieces returned never, or crashed.
+TEST(tests_knotsfunctions, increase_degree_of_a_broken_curve)
+{
+    for (size_t p : {1, 2, 3, 4})
+        for (size_t t : {1, 2, 3})
+        {
+            CAPTURE(p);
+            CAPTURE(t);
+            const auto crv = make_broken_curve(p);
+            auto elevated = crv;
+            elevated.increaseDegree(t);
+            ASSERT_EQ(elevated.degree(), p + t);
+            // every multiplicity grows by t: the continuity of the curve is unchanged
+            const auto [U, M] = gbs::knots_and_mults(crv.knotsFlats());
+            const auto [U2, M2] = gbs::knots_and_mults(elevated.knotsFlats());
+            ASSERT_TRUE(U2 == U);
+            for (size_t i = 0; i < M.size(); i++)
+                ASSERT_EQ(M2[i], M[i] + t);
+            ASSERT_LT(sampled_deviation(crv, elevated), 1e-12);
+        }
+}
+
+TEST(tests_knotsfunctions, increase_degree_of_a_broken_rational_curve)
+{
+    const size_t p = 2;
+    const auto k = broken_curve_knots(p);
+    const size_t n = k.size() - p - 1;
+    gbs::points_vector<double, 4> poles(n);
+    for (size_t i = 0; i < n; i++)
+    {
+        const double w = 1. + 0.3 * (i % 3);
+        poles[i] = {w * double(i), w * std::sin(1.3 * i), w * std::cos(0.7 * i), w};
+    }
+    const gbs::BSCurveRational<double, 3> crv(poles, k, p);
+    auto elevated = crv;
+    elevated.increaseDegree(2);
+    ASSERT_EQ(elevated.degree(), p + 2);
+    ASSERT_LT(sampled_deviation(crv, elevated), 1e-12);
+}
+
+// #297: curves brought to one degree and one knot vector, a curve in two pieces among them.
+TEST(tests_knotsfunctions, unify_curves_with_a_broken_curve)
+{
+    const auto broken = make_broken_curve(2);
+    const auto smooth = make_reduction_test_curve(4);
+    std::vector<gbs::BSCurve<double, 3>> curves{broken, smooth};
+    gbs::unify_curves(curves);
+    ASSERT_EQ(curves[0].degree(), 4u);
+    ASSERT_EQ(curves[1].degree(), 4u);
+    ASSERT_TRUE(curves[0].knotsFlats() == curves[1].knotsFlats());
+    ASSERT_LT(sampled_deviation(broken, curves[0]), 1e-12);
+    ASSERT_LT(sampled_deviation(smooth, curves[1]), 1e-12);
+}
+
+// #297: elevating then reducing a curve in two pieces restores it, the break included.
+TEST(tests_knotsfunctions, reduce_degree_of_a_broken_curve)
+{
+    for (size_t p : {2, 3, 4})
+    {
+        CAPTURE(p);
+        const auto crv = make_broken_curve(p);
+        auto elevated = crv;
+        elevated.increaseDegree();
+        auto [ok, err] = elevated.reduceDegree(1e-10);
+        ASSERT_TRUE(ok);
+        ASSERT_LT(err, 1e-10);
+        ASSERT_EQ(elevated.degree(), p);
+        ASSERT_TRUE(elevated.knotsFlats() == crv.knotsFlats());
+        ASSERT_EQ(elevated.poles().size(), crv.poles().size());
+        for (size_t i = 0; i < crv.poles().size(); i++)
+            ASSERT_LT(gbs::distance(elevated.poles()[i], crv.poles()[i]), 1e-10);
+    }
+}
+
 TEST(tests_knotsfunctions, simple_mult_flat_knots_even)
 {
     // the interior knots spread evenly: the last span was twice as long (j / (n - p + 1))

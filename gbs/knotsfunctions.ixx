@@ -853,18 +853,26 @@ GBS_MODULE_EXPORT namespace gbs
  * @param poles Control points of the NURBS curve
  * @param p Degree of the NURBS curve
  * @return Vector of pairs, where each pair contains a Bezier segment's control points and its parameter range
+ *
+ * Consecutive segments share their end pole, except at an interior knot of multiplicity p+1,
+ * where the curve is in two pieces: the segments on each side then have their own end pole.
+ * @throws std::invalid_argument if an interior knot has a multiplicity above p+1, or if the
+ * numbers of poles and of knots do not match (clamped knots are expected)
  */
     template<typename T, size_t dim>
-    auto bezier_segments(std::vector<T> k,  std::vector<std::array<T,dim>> poles, size_t p) 
+    auto bezier_segments(std::vector<T> k,  std::vector<std::array<T,dim>> poles, size_t p)
         -> std::vector< std::pair< std::vector<std::array<T,dim>>, std::pair<T,T> > >
     {
-        // Insert knots to obtain segments of degree p with multiplicity p
+        // Insert knots to obtain segments of degree p with multiplicity p; a knot of
+        // multiplicity p+1 (a break of the curve) is left as it is
         {
             auto [U, M] = knots_and_mults(k);
-            auto m = U.size() - 1;
-            for (size_t i{1}; i < m; i++)
+            for (size_t i{1}; i + 1 < U.size(); i++)
             {
-                insert_knots(U[i], p, p - M[i], k, poles);
+                if (M[i] > p + 1)
+                    throw std::invalid_argument("bezier_segments: knot multiplicity above degree + 1");
+                if (M[i] < p)
+                    insert_knots(U[i], p, p - M[i], k, poles);
             }
         }
 
@@ -872,28 +880,26 @@ GBS_MODULE_EXPORT namespace gbs
         std::vector< std::pair< std::vector<std::array<T,dim>>, std::pair<T,T> > > bezier_seg;
         {
             auto [U, M] = knots_and_mults(k);
-            
-            assert(poles.size() == p * (U.size() - 1)+1); // sanity check: the number of poles should match the number of segments
+            if (U.size() < 2)
+                throw std::invalid_argument("bezier_segments: at least two distinct knots are needed");
+            const size_t n_seg = U.size() - 1;
+            size_t n_breaks{};
+            for (size_t i{1}; i < n_seg; i++)
+                if (M[i] == p + 1)
+                    n_breaks++;
+            // p poles per segment plus one, plus one more per break
+            if (poles.size() != p * n_seg + 1 + n_breaks)
+                throw std::invalid_argument("bezier_segments: the numbers of poles and of knots do not match");
 
-            auto step = p+1;
-            auto itp{poles.begin()};
-            auto itu{U.begin()};
-            auto itp_ {itp};
-            auto itu_ {itu};
-            
-            // iterate through each segment
-            while (itp_ != poles.end())
+            size_t first{};
+            for (size_t s{}; s < n_seg; s++)
             {
-                itp_ = next(itp, step); // advance step positions
-                itu_ = next(itu); // advance one position
-
-                std::vector<std::array<T, dim>> poles_bezier{itp, itp_}; // extract the control points for the current Bezier segment
-
-                // append the current segment (control points and parameter range) to the output list
-                bezier_seg.push_back(std::make_pair(poles_bezier, std::make_pair(*itu, *itu_)));
-
-                itp=next(itp_,-1); // back up one position
-                itu = itu_;
+                const auto begin = std::next(poles.begin(), static_cast<std::ptrdiff_t>(first));
+                bezier_seg.emplace_back(
+                    std::vector<std::array<T, dim>>(begin, std::next(begin, static_cast<std::ptrdiff_t>(p + 1))),
+                    std::make_pair(U[s], U[s + 1]));
+                // the next segment starts on the last pole of this one, unless the curve breaks there
+                first += (s + 1 < n_seg && M[s + 1] == p + 1) ? p + 1 : p;
             }
         }
 
@@ -995,19 +1001,23 @@ GBS_MODULE_EXPORT namespace gbs
         for(size_t s{1}; s<bezier_seg.size(); s++)
         {
             const auto & seg = bezier_seg[s];
-            for(size_t i{1}; i <= p_new; i++)
+            // U[s] starts the segment s: with a multiplicity p+1 the curve breaks there,
+            // the segment keeps its first pole and the knot gets the multiplicity p_new+1
+            const bool is_break = M[s] > p;
+            for(size_t i{is_break ? size_t{0} : size_t{1}}; i <= p_new; i++)
             {
                 poles_new.push_back(seg.first[i]);
             }
-            M_new.push_back(p_new);
+            M_new.push_back(is_break ? p_new + 1 : p_new);
             U_new.push_back(seg.second.second);
         }
         M_new.push_back(p_new+1);
-        // Remove knots
+        // Remove knots, back to the continuity of the original curve; nothing to remove at a break
         auto k_new = flat_knots(U_new, M_new);
         auto m = U.size()-1;
         for(size_t i{1}; i < m; i++){
-            remove_knot(U[i], p_new-(M[i]+t), k_new, poles_new, p_new);
+            if (M[i] <= p)
+                remove_knot(U[i], p - M[i], k_new, poles_new, p_new);
         }
         k=std::move(k_new);
         poles=std::move(poles_new);
@@ -1078,7 +1088,8 @@ GBS_MODULE_EXPORT namespace gbs
         const auto [U, M] = knots_and_mults(k);
         const size_t q = p - 1;
 
-        // Bezier segments reduced one by one, joined at their shared end poles
+        // Bezier segments reduced one by one, joined at their shared end poles; at a knot of
+        // multiplicity p+1 the curve is in two pieces, which keep their own end poles
         std::vector<std::vector<std::array<T, dim>>> rows_red(rows.size());
         for (size_t r{}; r < rows.size(); r++)
         {
@@ -1086,10 +1097,13 @@ GBS_MODULE_EXPORT namespace gbs
             for (size_t s{}; s < segs.size(); s++)
             {
                 const auto Qs = reduce_bezier_degree(segs[s].first);
-                rows_red[r].insert(rows_red[r].end(), s == 0 ? Qs.begin() : std::next(Qs.begin()), Qs.end());
+                rows_red[r].insert(rows_red[r].end(), s == 0 || M[s] > p ? Qs.begin() : std::next(Qs.begin()), Qs.end());
             }
         }
         std::vector<size_t> M_red(U.size(), q);
+        for (size_t i{1}; i + 1 < U.size(); i++)
+            if (M[i] > p)
+                M_red[i] = q + 1;
         M_red.front() = M_red.back() = q + 1;
         auto k_red = flat_knots(U, M_red);
 
