@@ -838,6 +838,49 @@ TEST(tests_brep_mesh, deflection_sweep)
     }
 }
 
+// STL zones from the names of the faces of a boolean (the faces of a name not contiguous in the
+// mesh): each zone contiguous, its triangles those of its faces, the vertices unchanged; written in
+// ASCII and read back closed, the zones meeting node to node.
+TEST(tests_brep_mesh, stl_zones_of_a_boolean)
+{
+    Model<T> m;
+    const auto bx = ShapeId{unwrap(make_solid(m, unwrap(sew(m, box_faces(m, {0., 0., 0.}, 4.))).shells.front()))};
+    const auto sph = unwrap(step::read_step_file(m, std::string(GBS_TESTS_IN_DIR) + "/step/sphere.stp")).root;
+    const point<T, 3> z0{1. / std::sqrt(3.), 1. / std::sqrt(3.), 1. / std::sqrt(3.)}, x0{1. / std::sqrt(2.), -1. / std::sqrt(2.), 0.};
+    const auto s = copy_shape(m, sph, Placement<T>::frame({4., 4., 4.}, x0, cross(z0, x0), z0));
+    const auto d = unwrap(cut(m, bx, s));
+    ASSERT_EQ(d.solids.size(), 1u);
+    const auto mesh = unwrap(brep::mesh(m, d.solids.front(), MeshOptions<T>{.deflection = 1e-2}));
+    ASSERT_EQ(open_sides(mesh), 0u);
+    ASSERT_GE(mesh.faces.size(), 4u);
+    // the first and the last face "ends", the third "middle", the others unnamed
+    m.setName(mesh.faces.front().face, "ends");
+    m.setName(mesh.faces.back().face, "ends");
+    m.setName(mesh.faces[2].face, "middle");
+    const auto z = io::stl_zones(m, mesh, "");
+    ASSERT_EQ(z.zones.size(), 3u);
+    EXPECT_EQ(z.zones[0].name, "ends");
+    EXPECT_EQ(z.zones[1].name, "");
+    EXPECT_EQ(z.zones[2].name, "middle");
+    EXPECT_EQ(z.zones[0].count, mesh.faces.front().count + mesh.faces.back().count);
+    EXPECT_EQ(z.zones[2].count, mesh.faces[2].count);
+    EXPECT_EQ(z.zones[0].count + z.zones[1].count + z.zones[2].count, mesh.triangles.size());
+    EXPECT_EQ(z.mesh.vertices, mesh.vertices);
+    // the same triangles, reordered
+    std::multiset<std::array<std::uint32_t, 3>> a(mesh.triangles.begin(), mesh.triangles.end()), b;
+    for (const auto f : z.mesh.faces)
+        b.insert({f[0], f[1], f[2]});
+    EXPECT_EQ(a, b);
+    EXPECT_EQ(z.mesh.faces[z.zones[0].first + mesh.faces.front().count][0], mesh.triangles[mesh.faces.back().first][0]);
+    const auto back = io::read_stl(io::write_stl(z.mesh, z.zones, {.binary = false, .name = "rest"}));
+    ASSERT_EQ(back.zones.size(), 3u);
+    EXPECT_EQ(back.zones[1].name, "rest");
+    EXPECT_EQ(back.report.open_sides, 0u);
+    EXPECT_EQ(back.report.non_manifold, 0u);
+    EXPECT_EQ(back.mesh.vertices.size(), mesh.vertices.size());
+    EXPECT_GE(back.report.borders.size(), 2u);
+}
+
 TEST(tests_brep_mesh, narrow_curved_strips)
 {
     // Half a tube of radius 0.2 around an arc of radius 100 and length 100: a narrow strip curved

@@ -10,6 +10,7 @@
 #include <gbs-brep/brep>
 #include <gbs-io/mesh_writer.h>
 #include <gbs-io/obj.h>
+#include <gbs-io/stl.h>
 #include "np_points.h"
 #include <gbs/intersect/curves.h>
 #include <gbs/intersect/curve_surface.h>
@@ -909,4 +910,125 @@ void gbs_bind_brep_ops(py::module &parent)
     m.def(
         "write_obj_text", [](const PM &x, const std::string &comment) { return io::write_obj(x, comment); }, py::arg("mesh"),
         py::arg("comment") = "", "The OBJ text of a polygon mesh", release_gil());
+
+    // STL files of a triangle mesh in zones (gbs-io/stl.h)
+    py::class_<io::StlZone>(m, "StlZone", "A zone of an STL mesh: the faces [first, first + count), named")
+        .def(py::init<std::string, std::uint32_t, std::uint32_t>(), py::arg("name") = "", py::arg("first") = 0, py::arg("count") = 0)
+        .def(py::init([](const py::tuple &t) {
+                 if (t.size() != 3)
+                     throw py::value_error("a zone is (name, first, count)");
+                 return io::StlZone{t[0].cast<std::string>(), t[1].cast<std::uint32_t>(), t[2].cast<std::uint32_t>()};
+             }),
+             py::arg("zone"))
+        .def_readwrite("name", &io::StlZone::name)
+        .def_readwrite("first", &io::StlZone::first)
+        .def_readwrite("count", &io::StlZone::count)
+        .def("__eq__", [](const io::StlZone &a, const io::StlZone &b) { return a == b; }, py::is_operator())
+        .def("__iter__", [](const io::StlZone &z) { return py::iter(py::make_tuple(z.name, z.first, z.count)); })
+        .def("__repr__", [](const io::StlZone &z) { return "StlZone('" + z.name + "', " + std::to_string(z.first) + ", " + std::to_string(z.count) + ")"; });
+    py::implicitly_convertible<py::tuple, io::StlZone>();
+    py::class_<io::StlReport>(m, "StlReport", "What an STL file held, and what its mesh is once welded")
+        .def_readonly("binary", &io::StlReport::binary)
+        .def_readonly("facets", &io::StlReport::facets, "triangles of the file")
+        .def_readonly("degenerate", &io::StlReport::degenerate, "dropped: two corners at the same point")
+        .def_readonly("open_sides", &io::StlReport::open_sides, "sides not used once in each sense, on the welded mesh (0: closed)")
+        .def_readonly("non_manifold", &io::StlReport::non_manifold, "sides of more than two triangles")
+        .def_readonly("flipped", &io::StlReport::flipped, "normal of the file against the order of the corners")
+        .def_readonly("attributes", &io::StlReport::attributes, "triangles of a non-zero attribute (binary)")
+        .def_property_readonly(
+            "borders",
+            [](const io::StlReport &r) {
+                py::list out;
+                for (const auto &b : r.borders)
+                    out.append(py::make_tuple(b.a, b.b, b.sides));
+                return out;
+            },
+            "the sides common to two zones: [(a, b, sides)], a < b");
+    py::class_<io::StlMesh<T>>(m, "StlMesh", "A triangle mesh (PolygonMesh) and its zones (contiguous, in order, covering its faces)")
+        .def(py::init([](PM mesh, std::vector<io::StlZone> zones) { return io::StlMesh<T>{std::move(mesh), std::move(zones)}; }), py::arg("mesh"),
+             py::arg("zones") = std::vector<io::StlZone>{})
+        .def_readwrite("mesh", &io::StlMesh<T>::mesh)
+        .def_readwrite("zones", &io::StlMesh<T>::zones);
+    py::class_<io::StlRead<T>, io::StlMesh<T>>(m, "StlRead", "The mesh of an STL file, its zones and its report")
+        .def_readonly("report", &io::StlRead<T>::report);
+    // StlError: a ValueError that carries the line (ASCII), the byte (binary) and the reason
+    const py::object stl_error = py::exception<io::StlError>(m, "StlError", PyExc_ValueError);
+    const auto read_stl_with = [stl_error, os_error](auto &&f) {
+        std::optional<io::StlRead<T>> r;
+        try
+        {
+            py::gil_scoped_release nogil;
+            r = f();
+        }
+        catch (const io::StlError &e)
+        {
+            py::object x = stl_error(e.what());
+            x.attr("line") = e.line;
+            x.attr("offset") = e.offset;
+            x.attr("reason") = std::string{e.reason()};
+            PyErr_SetObject(stl_error.ptr(), x.ptr());
+            throw py::error_already_set();
+        }
+        catch (const std::filesystem::filesystem_error &e)
+        {
+            os_error(e);
+        }
+        return std::move(*r);
+    };
+    m.def(
+        "read_stl",
+        [read_stl_with](const std::filesystem::path &path, bool attribute_zones) {
+            return read_stl_with([&] { return io::read_stl_file<T>(path, {.attribute_zones = attribute_zones}); });
+        },
+        py::arg("path"), py::arg("attribute_zones") = false,
+        "The mesh of an STL file (binary or ASCII), its vertices welded where equal, its zones (a solid block each in ASCII; in binary one, "
+        "or with attribute_zones one per value of the 16-bit attribute) and its report; StlError (a ValueError, with line, offset and reason) "
+        "for a fault, OSError if the file cannot be read");
+    m.def(
+        "read_stl_bytes",
+        [read_stl_with](const py::bytes &data, bool attribute_zones) {
+            const std::string bytes = data;
+            return read_stl_with([&] { return io::read_stl<T>(bytes, {.attribute_zones = attribute_zones}); });
+        },
+        py::arg("data"), py::arg("attribute_zones") = false, "Same as read_stl, from the bytes of an STL file");
+    m.def(
+        "write_stl",
+        [os_error](const PM &x, const std::filesystem::path &path, const std::vector<io::StlZone> &zones, bool binary, bool attribute_zones,
+                   const std::string &name) {
+            std::size_t dropped{};
+            try
+            {
+                py::gil_scoped_release nogil;
+                io::write_stl_file(x, path, zones, {.binary = binary, .attribute_zones = attribute_zones, .name = name, .dropped = &dropped});
+            }
+            catch (const std::filesystem::filesystem_error &e)
+            {
+                os_error(e);
+            }
+            return dropped;
+        },
+        py::arg("mesh"), py::arg("path"), py::arg("zones") = std::vector<io::StlZone>{}, py::arg("binary") = true, py::arg("attribute_zones") = false,
+        py::arg("name") = "",
+        "Writes the STL file of a triangle mesh in zones (ASCII: a solid block each; binary: one solid, or with attribute_zones the index of "
+        "its zone in the attribute of each triangle), whole or not at all; the number of triangles dropped (two corners written at the same "
+        "point). The name of a zone without one, and of the solid: name, else that of the file. ValueError for a mesh or zones it cannot "
+        "write, OSError if the file cannot be written");
+    m.def(
+        "write_stl_bytes",
+        [](const PM &x, const std::vector<io::StlZone> &zones, bool binary, bool attribute_zones, const std::string &name) {
+            std::string out;
+            {
+                py::gil_scoped_release nogil;
+                out = io::write_stl(x, zones, {.binary = binary, .attribute_zones = attribute_zones, .name = name});
+            }
+            return py::bytes(out);
+        },
+        py::arg("mesh"), py::arg("zones") = std::vector<io::StlZone>{}, py::arg("binary") = true, py::arg("attribute_zones") = false,
+        py::arg("name") = "", "The STL bytes of a triangle mesh in zones (write_stl)");
+    m.def(
+        "stl_zones", [](const M &mdl, const Mesh<T> &mesh, const std::string &default_name) { return io::stl_zones(mdl, mesh, default_name); },
+        py::arg("model"), py::arg("mesh"), py::arg("default") = "",
+        "The triangles of a mesh of the model in zones, for an STL file: the faces of the same name together, those without a name in "
+        "default (empty: the name of the file when written), in the order their first face comes; the vertices unchanged",
+        release_gil());
 }

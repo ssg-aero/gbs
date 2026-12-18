@@ -9,6 +9,13 @@ Features
 * Python: `gbs.read_iges(path, ...)` and `gbs.read_iges_text(text, ...)`, raising `gbs.IgesReadError`.
 * Topology (186, 5xx BREP entities) is not read.
 
+**STL files: reading, writing, zones** (`gbs-io/stl.h`, design in `docs/sources/design/io_stl.md`)
+* `read_stl` / `read_stl_file`: binary and ASCII files (the form told by the size, a binary file may start with "solid"), the vertices welded where their coordinates are equal (never two distinct nodes merged), a zone per `solid` block, and a report: open sides, sides of more than two triangles, degenerate triangles dropped, normals against the order of the corners, the sides common to each two zones.
+* `write_stl` / `write_stl_file` for a triangle `PolygonMesh` in zones: in ASCII a `solid` block per zone, in binary one solid, or with `attribute_zones` the index of its zone in the 16-bit attribute of each triangle; written whole or not at all.
+* `stl_zones`: the triangles of a mesh of the BREP grouped by the names of their faces (those without a name in a default zone), its vertices unchanged: the faces and the zones meet node to node, the same coordinates to the bit in the file, and a closed mesh reads back closed.
+* A triangle two corners of which round to the same point in single precision is dropped at writing, with its neighbour across the squashed side: the binary file of a closed mesh stays closed. The writers of a `brep::Mesh` give the same bytes as before otherwise, and now write their file whole or not at all.
+* Python: `brep.read_stl`, `read_stl_bytes`, `write_stl` (a `PolygonMesh` in zones), `write_stl_bytes`, `stl_zones`, `StlZone`, `StlError` (a `ValueError` with `line`, `offset` and `reason`).
+
 Fixes
 
 * STEP reading: a B-spline whose end knot already has the multiplicity degree + 1, with knots outside its domain, was clamped with a knot too many and a dead pole (NaN at its end); decreasing knots and an empty domain are now refused.

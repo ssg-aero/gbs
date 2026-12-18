@@ -180,3 +180,50 @@ def test_default_deflection_on_the_exact_box():
     root = read(m, "sphere.stp")
     lo, hi = brep.exact_bounding_box(m, root)
     assert lo == pytest.approx([-3.0] * 3, abs=1e-9) and hi == pytest.approx([3.0] * 3, abs=1e-9)
+
+
+def test_stl_zones(tmp_path):
+    # a cylinder, its ends named, its side not: written in zones, read back closed, the zones
+    # meeting node to node
+    m = brep.Model()
+    root = read(m, "cylinder.stp")
+    mesh = brep.mesh(m, root, brep.MeshOptions(deflection=1e-2))
+    m.set_name(mesh.faces[0].face, "inlet")
+    m.set_name(mesh.faces[1].face, "outlet")
+    zoned = brep.stl_zones(m, mesh, default="wall")
+    assert [z.name for z in zoned.zones] == ["inlet", "outlet", "wall"]
+    assert sum(z.count for z in zoned.zones) == len(mesh.triangles)
+    path = tmp_path / "duct.stl"
+    assert brep.write_stl(zoned.mesh, path, zones=zoned.zones, binary=False) == 0
+    back = brep.read_stl(path)
+    assert [z.name for z in back.zones] == ["inlet", "outlet", "wall"]
+    assert [tuple(z) for z in back.zones] == [tuple(z) for z in zoned.zones]
+    assert back.report.open_sides == 0
+    assert back.report.degenerate == 0
+    assert back.report.non_manifold == 0
+    assert len(back.report.borders) == 2
+    assert len(back.mesh.vertices) == len(mesh.vertices)  # the nodes of the edges shared, not doubled
+    # binary, the zones in the attributes
+    data = brep.write_stl_bytes(zoned.mesh, zoned.zones, attribute_zones=True)
+    assert len(data) == 84 + 50 * len(mesh.triangles)
+    back = brep.read_stl_bytes(data, attribute_zones=True)
+    assert [z.name for z in back.zones] == ["zone0", "zone1", "zone2"]
+    assert back.report.binary and back.report.open_sides == 0
+    assert brep.read_stl_bytes(data).report.attributes == zoned.zones[1].count + zoned.zones[2].count
+    # zones as tuples, a polygon mesh of its own
+    tet = brep.PolygonMesh([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])
+    text = brep.write_stl_bytes(tet, [("bottom", 0, 1), ("rest", 1, 3)], binary=False)
+    assert brep.read_stl_bytes(text).zones == [brep.StlZone("bottom", 0, 1), brep.StlZone("rest", 1, 3)]
+
+
+def test_stl_faults(tmp_path):
+    with pytest.raises(brep.StlError) as err:
+        brep.read_stl_bytes(b"solid x\nfoo\n")
+    assert err.value.line == 2 and isinstance(err.value, ValueError)
+    assert "facet" in err.value.reason
+    with pytest.raises(OSError):
+        brep.read_stl(tmp_path / "none.stl")
+    quad = brep.PolygonMesh([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], [[0, 1, 2, 3]])
+    with pytest.raises(ValueError):
+        brep.write_stl(quad, tmp_path / "q.stl")
+    assert not (tmp_path / "q.stl").exists()

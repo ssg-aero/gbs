@@ -6,12 +6,15 @@
  *
  * - STL: one facet per triangle, its normal that of the triangle (the corners in the sense of
  *   the mesh, counter-clockwise seen from outside); single precision in the binary form, little
- *   endian whatever the host.
+ *   endian whatever the host; the writer of `stl.h` (a triangle two corners of which are written
+ *   at the same point dropped, the file written whole or not at all). `stl_zones` groups the
+ *   triangles by the name of their face, for an STL file in zones.
  * - OBJ: the vertices once (`v`), the normal of each corner (`vn`, those of the surfaces), one
  *   group per face of the model (`g face<index>`); the vertices of a shared edge are shared.
  */
 #include <gbs-brep/mesh.h>
 #include <gbs-io/real_format.h>
+#include <gbs-io/stl.h>
 
 #include <algorithm>
 #include <array>
@@ -26,17 +29,6 @@ namespace gbs::io
 {
     namespace mesh_writer_detail
     {
-        /// Appends the bytes of x, little endian whatever the host.
-        template <typename X>
-        void put(std::string &out, X x)
-        {
-            using U = std::conditional_t<sizeof(X) == 4, std::uint32_t, std::uint16_t>;
-            U u;
-            std::memcpy(&u, &x, sizeof(X));
-            for (std::size_t k = 0; k < sizeof(U); ++k)
-                out.push_back(static_cast<char>((u >> (8 * k)) & 0xFF));
-        }
-
         /// Appends the three coordinates of p after the tag, each in its shortest exact form,
         /// with a point as decimal separator whatever the locale (`append_real`).
         template <std::floating_point T>
@@ -51,14 +43,6 @@ namespace gbs::io
             out += '\n';
         }
 
-        template <std::floating_point T>
-        point<T, 3> facet_normal(const brep::Mesh<T> &mesh, const std::array<std::uint32_t, 3> &t)
-        {
-            const auto n = cross(mesh.vertices[t[1]] - mesh.vertices[t[0]], mesh.vertices[t[2]] - mesh.vertices[t[0]]);
-            const T l = norm(n);
-            return l > T(0) ? n / l : n;
-        }
-
         inline auto write_file(const std::string &text, const std::filesystem::path &path) -> brep::BuildResult<void>
         {
             std::ofstream f(path, std::ios::binary);
@@ -69,43 +53,55 @@ namespace gbs::io
     }
 
     /// The STL text of a mesh: binary (an 80-byte header "binary STL <name>", then 50 bytes per
-    /// triangle) or ASCII ("solid <name>").
+    /// triangle) or ASCII ("solid <name>"); a triangle two corners of which are written at the
+    /// same point (two vertices rounded to the same float) dropped, and its neighbour across the
+    /// side so squashed with it (`stl.h`).
     template <std::floating_point T>
     [[nodiscard]] std::string write_stl(const brep::Mesh<T> &mesh, bool binary = true, std::string_view name = "gbs")
     {
-        using namespace mesh_writer_detail;
-        std::string out;
-        if (binary)
+        return stl_detail::write(std::span<const point<T, 3>>{mesh.vertices}, mesh.triangles.size(), [&](std::size_t k) { return mesh.triangles[k]; },
+                                 {}, StlWriteOptions{.binary = binary, .name = name});
+    }
+
+    /**
+     * @brief The triangles of a mesh of the model in zones, for an STL file: the faces of the same
+     * name together, those without a name in `default_name` (empty: the name of the file, when
+     * written), the zones in the order their first face comes in the mesh.
+     *
+     * The triangles are reordered so that each zone is contiguous; the vertices are those of the
+     * mesh, unchanged, so the nodes common to two zones stay common.
+     */
+    template <std::floating_point T>
+        requires obj_real<T>
+    [[nodiscard]] auto stl_zones(const brep::Model<T> &model, const brep::Mesh<T> &mesh, std::string_view default_name) -> StlMesh<T>
+    {
+        StlMesh<T> out;
+        out.mesh.vertices.assign(mesh.vertices.begin(), mesh.vertices.end());
+        std::vector<std::string> names;
+        std::vector<std::vector<const typename brep::Mesh<T>::FaceRange *>> ranges;
+        for (const auto &fr : mesh.faces)
         {
-            out.reserve(84 + 50 * mesh.triangles.size());
-            // (never "solid" first: readers would take the file for ASCII)
-            std::string header = "binary STL ";
-            header.append(name.substr(0, 80 - header.size()));
-            header.resize(80, ' ');
-            out += header;
-            put(out, static_cast<std::uint32_t>(mesh.triangles.size()));
-            for (const auto &t : mesh.triangles)
+            auto name = model.name(fr.face);
+            if (name.empty())
+                name = default_name;
+            auto it = std::ranges::find(names, name);
+            if (it == names.end())
             {
-                for (T x : facet_normal(mesh, t))
-                    put(out, static_cast<float>(x));
-                for (auto v : t)
-                    for (T x : mesh.vertices[v])
-                        put(out, static_cast<float>(x));
-                put(out, std::uint16_t{0});
+                names.push_back(name);
+                ranges.emplace_back();
+                it = names.end() - 1;
             }
-            return out;
+            ranges[std::size_t(it - names.begin())].push_back(&fr);
         }
-        out.append("solid ").append(name).append("\n");
-        for (const auto &t : mesh.triangles)
+        for (std::size_t z = 0; z < names.size(); ++z)
         {
-            const auto n = facet_normal(mesh, t);
-            line(out, "  facet normal", n);
-            out += "    outer loop\n";
-            for (auto v : t)
-                line(out, "      vertex", mesh.vertices[v]);
-            out += "    endloop\n  endfacet\n";
+            StlZone zone{names[z], static_cast<std::uint32_t>(out.mesh.faces.size()), 0};
+            for (const auto *fr : ranges[z])
+                for (std::uint32_t k = fr->first; k < fr->first + fr->count; ++k)
+                    out.mesh.faces.push_back(mesh.triangles[k]);
+            zone.count = static_cast<std::uint32_t>(out.mesh.faces.size() - zone.first);
+            out.zones.push_back(std::move(zone));
         }
-        out.append("endsolid ").append(name).append("\n");
         return out;
     }
 
@@ -135,11 +131,24 @@ namespace gbs::io
         return out;
     }
 
-    /// Writes the STL file of a mesh (`write_stl`); `InvalidFile` when it cannot be written.
+    /// Writes the STL file of a mesh (`write_stl`), whole or not at all; `InvalidFile` when it
+    /// cannot be written.
     template <std::floating_point T>
     auto write_stl_file(const brep::Mesh<T> &mesh, const std::filesystem::path &path, bool binary = true) -> brep::BuildResult<void>
     {
-        return mesh_writer_detail::write_file(write_stl(mesh, binary, path.stem().string()), path);
+        try
+        {
+            write_text_atomic(path, write_stl(mesh, binary, path.stem().string()));
+        }
+        catch (const std::filesystem::filesystem_error &e)
+        {
+            return std::unexpected(brep::BuildError{brep::BuildErrc::InvalidFile, "cannot write " + path.string() + ": " + e.code().message(), {}});
+        }
+        catch (const std::invalid_argument &e) // (a vertex not finite in single precision, a name)
+        {
+            return std::unexpected(brep::BuildError{brep::BuildErrc::InvalidFile, "cannot write " + path.string() + ": " + e.what(), {}});
+        }
+        return {};
     }
 
     /// Writes the OBJ file of a mesh (`write_obj`); `InvalidFile` when it cannot be written.
