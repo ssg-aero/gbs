@@ -158,3 +158,40 @@ Chaque commentaire a été reproduit par une sonde ; les tests cités sont nouve
 | 2. Une sphère coupée par un plan hors de son axe (x = 2,4) : la face sphérique contient les deux pôles et sa boucle ne s'enroule pas. La petite calotte était construite à sa place, et le shell n'était pas orientable | corrigé : une face dont toutes les boucles sont des trous (aire signée en (u, v) contraire à son sens) sur une surface fermée par deux pôles reçoit un seam d'un pôle à l'autre, à un angle hors des trous ; ses boucles deviennent des trous. Testé (`sphere_cut_off_axis.stp`) |
 | 3. La même sphère coupée par le plan x = 0 : le cercle passe par les deux pôles, où l'angle de ses points saute de π. L'approximation des pcurves échouait | corrigé : une arête qui passe par un pôle de la surface y est coupée (`split_at_poles`), et les boucles sont rééchantillonnées. Le pôle devient un sommet de la boucle, et son passage est réglé comme au commentaire 1. Testé (`sphere_cut_through_poles.stp`) |
 | 4. Limite du § 3.2 : un tore sans arête de seam échouait. C'est le cas d'un congé autour d'une arête de révolution (bande qui s'enroule en u), ou d'un coude de tuyau (boucles qui s'enroulent en v). Ces faces sont aussi courantes que les bandes de cylindre sans seam des exporteurs qui n'en écrivent pas | corrigé : le seam est inséré dans la direction où les boucles s'enroulent, u ou v (`SeamPlan::k`) : ligne iso-v, coupe des arêtes et boîte [v_s, v_s + 2π] pour un coude. Reste non pris en charge : des boucles enroulées dans les deux directions. Testé (`torus_without_seam_edge` : solides dont le volume est exact à 1e-4 près) |
+
+## 8. Correctif : arêtes au seam dans la tolérance du fichier
+
+Des faces sur des surfaces fermées étaient refusées quand leurs arêtes
+touchaient le seam un peu à côté, dans la tolérance du fichier, et leur shell
+restait ouvert. Trois causes, chacune reproduite par un cas réduit (ci-dessous) ;
+`edges_on_the_seam_within_the_tolerance` et `plane_strip_narrower_than_the_tolerance`
+échouent sur la version précédente.
+
+| Cause | Correctif |
+|---|---|
+| A. Une arête finit **au-delà du seam** d'une surface fermée, à moins de la tolérance du fichier (quelques 1e-5 mm). Le dernier point est projeté de l'autre côté, et `make_continuous` y voit une traversée (« edge goes across the seam ») | `detail::make_continuous` reçoit `seam_tol = max(opts.tol, opts.pcurve_tol)`. S'il reste un saut, les échantillons à moins de `seam_tol` du seam en 3D (distance de S(u, v) à S sur la ligne du seam) sont repris sans résolution : ceux de l'autre côté sont ramenés **sur** le seam, du côté de leurs voisins (jamais décalés d'une période, ce qui sortirait du rectangle). Leur écart est ensuite mesuré comme les autres : la pcurve doit tenir `pcurve_tol`, sinon l'échelle de précision du lecteur s'applique. Une vraie traversée garde son saut et reste refusée |
+| A′. Une arête **le long du seam**, décalée de moins de la tolérance mais de plus que `seam_eps` (1e-7 de la période, en paramètre). Elle n'était pas reconnue comme arête du seam, ne prenait pas le côté de ses voisines, et la boucle « faisait le tour » (« wire goes around the seam ») | étape 2 de `make_face_from_wires` : un échantillon est sur le seam s'il est à `seam_eps` en paramètre **ou** à `seam_tol` en 3D. Dans `make_continuous`, une arête dont tous les échantillons sont à `seam_tol` du seam (et qui a un `hint`) est placée d'emblée du côté du `hint` |
+| B. Une **bande de plan** plus étroite que la tolérance (deux droites qui se rejoignent en un sommet dans sa tolérance). Le lecteur borne le plan au dixième de l'étendue des boucles, soit moins que la tolérance : `surface_closure` voyait le plan fermé en v, puis la boucle faisait le tour du « seam » | `unbounded_box` agrandit aussi, dans une direction ouverte, une boîte qui n'est pas plus large que `tol` (même marge qu'avant : un dixième de l'étendue, et `tol` au moins). Un plan ne se ferme pas, et ses bords ne sont plus pris pour un seam |
+
+**Surface plus étroite que la tolérance** : le critère 3D (`detail::near_seam`) ne vaut
+que là où la surface est plus large que `2 seam_tol` autour de son seam (ligne iso à une
+demi-période plus loin que `2 seam_tol` du seam). Sur un cylindre de rayon inférieur à la
+tolérance (des congés très petits relus d'un fichier en écrivent), chaque point serait « sur
+le seam » ; le seam s'y reconnaît alors au paramètre seul, comme avant.
+
+**Aucune tolérance nouvelle** : `seam_tol` est `max(opts.tol, opts.pcurve_tol)`,
+la précision à laquelle `surface_closure` accepte déjà le seam. La marge de
+`unbounded_box` est inchangée. Les fichiers déjà lus donnent les mêmes résultats
+(suites STEP et BREP inchangées).
+
+**Tests** (`tests_brep_face_wire`) :
+
+| Test | Couvre |
+|---|---|
+| `edges_on_the_seam_within_the_tolerance` | demi-cylindre [0, π], tolérance 1e-4 : arc du bas qui commence 5e-5 avant le seam (A), côté le long du seam à 1e-5 (A′), les deux ensemble. Face valide (`check`), aire π, pcurves dans [0, π]. À 1e-3 et à 0,3 rad, la traversée reste refusée (`CrossesSeam`) |
+| `seam_of_a_cylinder_narrower_than_the_tolerance` | cylindre de rayon 1e-6, tolérance 1e-5 : face [π/2, 3π/2] construite telle quelle (sans la garde de `near_seam`, refusée : « wire goes around the seam ») |
+| `plane_strip_narrower_than_the_tolerance` | bande de plan de 10 × 1,5e-4, tolérance 2,5e-4, deux droites jointes en un sommet ; plan borné comme le fait le lecteur (B). Face valide, boîte agrandie au-delà de la tolérance |
+
+**Limites** : une arête qui finit au-delà du seam **de plus** que la tolérance
+reste une traversée, à couper (`split_edge`). Une bande de plan est construite,
+mais une bande aussi fine peut gêner le mailleur ailleurs dans le solide.

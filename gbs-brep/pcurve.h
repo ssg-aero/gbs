@@ -170,17 +170,44 @@ namespace gbs::brep
         }
 
         /**
+         * Whether the point `w` of `srf` is within `tol` in 3D of the seam of direction `k` (its iso
+         * line at `lo` or `hi`), where the surface is wider than `2 tol` around the seam (the iso
+         * line half a period away farther than `2 tol` from it): on a surface narrower than that,
+         * every point would be, and the seam is told by the parameter alone.
+         */
+        template <std::floating_point T>
+        bool near_seam(const Surface<T, 3> &srf, const point<T, 2> &w, std::size_t k, T lo, T hi, T tol)
+        {
+            if (!(tol > T(0)))
+                return false;
+            auto q = w;
+            q[k] = lo;
+            const auto p = srf.value(w[0], w[1]), a = srf.value(q[0], q[1]);
+            q[k] = hi;
+            if (!(std::min(distance(p, a), distance(p, srf.value(q[0], q[1]))) <= tol))
+                return false;
+            q[k] = (lo + hi) / T(2);
+            return distance(a, srf.value(q[0], q[1])) > T(2) * tol;
+        }
+
+        /**
          * Makes the parametric samples of an edge continuous on a closed surface:
          * a sample lying on the seam (u = u1 or u = u2) takes the value consistent
          * with its resolved neighbours; if the whole edge lies on the seam, the
          * value nearest to `hint` (where the previous co-edge ended) is taken.
          * Samples at a singular point copy the free coordinate of a neighbour.
-         * Returns false if two consecutive samples are more than half a period
-         * apart (the edge crosses the seam).
+         *
+         * Where two consecutive samples are then more than half a period apart, the
+         * samples within `seam_tol` of the seam in 3D (`near_seam`: an edge ending on the seam
+         * a little past it, within the accuracy the seam is accepted at) that lie
+         * on the other side are brought onto the seam on the side of their
+         * neighbours (moved in 3D by less than `seam_tol`; the deviation of the
+         * pcurve is then measured as any other). Returns false if a jump remains
+         * (the edge crosses the seam).
          */
         template <std::floating_point T>
         bool make_continuous(const Surface<T, 3> &srf, const SurfaceClosure &cl, std::vector<point<T, 2>> &uv,
-                             const std::optional<point<T, 2>> &hint)
+                             const std::optional<point<T, 2>> &hint, T seam_tol = T(0))
         {
             const auto [u1, u2, v1, v2] = srf.bounds();
             const std::array<T, 2> lo{u1, v1}, hi{u2, v2};
@@ -191,40 +218,59 @@ namespace gbs::brep
             {
                 const T period = hi[k] - lo[k];
                 const T seam_eps = T(1e-7) * period;
-                std::vector<std::uint8_t> resolved(n, 1);
-                for (std::size_t i = 0; i < n; ++i)
-                {
-                    const bool on_seam = closed[k] && (std::abs(uv[i][k] - lo[k]) < seam_eps || std::abs(uv[i][k] - hi[k]) < seam_eps);
-                    if (on_seam || free_coordinate(srf, uv[i], k))
-                        resolved[i] = 0;
-                }
-                auto pick = [&](std::size_t i, T ref) {
-                    if (free_coordinate(srf, uv[i], k))
-                        uv[i][k] = ref; // singular point: any value is the same 3D point
-                    else
-                        uv[i][k] = std::abs(lo[k] - ref) <= std::abs(hi[k] - ref) ? lo[k] : hi[k];
-                    resolved[i] = 1;
-                };
-                const auto first = std::ranges::find(resolved, std::uint8_t{1});
-                if (first == resolved.end())
-                {
-                    const T ref = hint ? (*hint)[k] : lo[k];
+                const std::vector<point<T, 2>> given = uv;
+                // near: the samples within seam_tol of the seam, also unresolved (the second pass)
+                auto pass = [&](bool near) {
+                    uv = given;
+                    std::vector<std::uint8_t> resolved(n, 1), shifted(n, 0);
                     for (std::size_t i = 0; i < n; ++i)
-                        pick(i, ref);
-                }
-                else
-                {
-                    const auto f = static_cast<std::size_t>(first - resolved.begin());
-                    for (std::size_t i = f; i-- > 0;)
-                        pick(i, uv[i + 1][k]);
-                    for (std::size_t i = f + 1; i < n; ++i)
-                        if (!resolved[i])
-                            pick(i, uv[i - 1][k]);
-                }
-                if (closed[k])
-                    for (std::size_t i = 1; i < n; ++i)
-                        if (std::abs(uv[i][k] - uv[i - 1][k]) > period / 2)
-                            return false;
+                    {
+                        const bool on_seam = closed[k] && (std::abs(uv[i][k] - lo[k]) < seam_eps || std::abs(uv[i][k] - hi[k]) < seam_eps);
+                        if (on_seam || free_coordinate(srf, uv[i], k))
+                            resolved[i] = 0;
+                        else if (near && near_seam(srf, uv[i], k, lo[k], hi[k], seam_tol))
+                            resolved[i] = 0, shifted[i] = 1;
+                    }
+                    auto pick = [&](std::size_t i, T ref) {
+                        if (free_coordinate(srf, uv[i], k))
+                            uv[i][k] = ref; // singular point: any value is the same 3D point
+                        else if (shifted[i]) // near the seam: kept on the side of ref, else brought onto it
+                        {
+                            const T x = uv[i][k];
+                            if (std::abs(x - ref) > period / 2)
+                                uv[i][k] = std::abs(lo[k] - ref) <= std::abs(hi[k] - ref) ? lo[k] : hi[k];
+                        }
+                        else
+                            uv[i][k] = std::abs(lo[k] - ref) <= std::abs(hi[k] - ref) ? lo[k] : hi[k];
+                        resolved[i] = 1;
+                    };
+                    const auto first = std::ranges::find(resolved, std::uint8_t{1});
+                    if (first == resolved.end())
+                    {
+                        const T ref = hint ? (*hint)[k] : lo[k];
+                        for (std::size_t i = 0; i < n; ++i)
+                            pick(i, ref);
+                    }
+                    else
+                    {
+                        const auto f = static_cast<std::size_t>(first - resolved.begin());
+                        for (std::size_t i = f; i-- > 0;)
+                            pick(i, uv[i + 1][k]);
+                        for (std::size_t i = f + 1; i < n; ++i)
+                            if (!resolved[i])
+                                pick(i, uv[i - 1][k]);
+                    }
+                    if (closed[k])
+                        for (std::size_t i = 1; i < n; ++i)
+                            if (std::abs(uv[i][k] - uv[i - 1][k]) > period / 2)
+                                return false;
+                    return true;
+                };
+                // the second pass where a jump remains, or for an edge along the seam within seam_tol
+                // whose side is sought (hint): it takes the side of the hint as one on the seam
+                const bool along = hint && closed[k] && seam_tol > T(0) && std::ranges::all_of(given, [&](const point<T, 2> &w) { return near_seam(srf, w, k, lo[k], hi[k], seam_tol); });
+                if (along ? !pass(true) : !pass(false) && !(closed[k] && seam_tol > T(0) && pass(true)))
+                    return false;
             }
             return true;
         }
@@ -545,7 +591,7 @@ namespace gbs::brep
                 uv[i] = {r[0], r[1]};
                 dev = std::max(dev, r[2]);
             }
-            if (!detail::make_continuous(srf, cl, uv, hint))
+            if (!detail::make_continuous(srf, cl, uv, hint, std::max(opts.tol, opts.pcurve_tol)))
                 return std::unexpected(PCurveErrc::CrossesSeam);
 
             std::vector<constrType<T, 2, 1>> q(n);
