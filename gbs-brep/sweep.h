@@ -434,10 +434,17 @@ namespace gbs::brep
                 return res;
             }
             // a face with holes turned completely: the holes sweep cavities, inside the largest shell
+            // (the order alone: `Bounded`, exact when the two largest are within an eighth of each other)
             std::vector<std::pair<T, ShellId>> by_volume;
             for (auto sh : sewn->shells)
-                by_volume.emplace_back(std::abs(signed_volume(m, sh, 64)), sh);
+                by_volume.emplace_back(std::abs(signed_volume(m, sh, 64, VolumeAccuracy::Bounded)), sh);
             std::ranges::sort(by_volume, std::greater<>{});
+            if (by_volume.size() > 1 && !(by_volume[0].first - by_volume[1].first > by_volume[1].first / T(8)))
+            {
+                for (auto &[v, sh] : by_volume)
+                    v = std::abs(signed_volume(m, sh, 64));
+                std::ranges::sort(by_volume, std::greater<>{});
+            }
             std::vector<ShellId> voids;
             for (std::size_t k = 1; k < by_volume.size(); ++k)
                 voids.push_back(by_volume[k].second);

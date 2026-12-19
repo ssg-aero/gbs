@@ -10,9 +10,13 @@ Features
 * Topology (186, 5xx BREP entities) is not read.
 * A 126 or a 128 with a knot of multiplicity degree + 1 inside its domain (a curve or a surface in two pieces) is read, alone, in a composite curve (102) and as a rail of a ruled surface (118); it was reported unsupported.
 
+Results that change
+
+* `signed_volume` integrates about the point of the box of the shell's vertices nearest to the origin (the origin itself when the box holds it), in both accuracies; `face_volume_integral` keeps the origin. The same volume on a shell closed exactly, to the rounding (and to the bit when the box holds the origin). On a shell whose faces meet only within their tolerance or deviation (read from a file, approximated fillets and sweeps), the value moves by the gaps times the distance to the origin: 7.8e-4 (relative) on a solid read 180 mm from the origin, now within 2e-5 of any point of the shell; in the test suites, up to 5e-4 on approximated shells, no check changing its outcome.
+
 Fixes
 
-* Volume of solids whose faces have many knots (fitted B-splines): `make_solid` and `check` need only the sign of a shell's volume and no longer pay the exact integral, whose cost grows with the knots whatever `n` (a STEP file of such faces read 20 times faster). `signed_volume` keeps the exact integral by default; `VolumeAccuracy::Bounded` (`brep.VolumeAccuracy` in Python, argument `accuracy`) lets `n` bound the work again, for fewer significant digits. See `docs/sources/design/brep_volume_faces_with_holes.md` § 9.
+* Volume of solids whose faces have many knots (fitted B-splines): `make_solid` and `check` need only the sign of a shell's volume and no longer pay the exact integral, whose cost grows with the knots whatever `n` (a STEP file of such faces read 20 times faster). `signed_volume` keeps the exact integral by default; `VolumeAccuracy::Bounded` (`brep.VolumeAccuracy` in Python, argument `accuracy`) lets `n` bound the work again, for fewer significant digits. Booleans take the sign of their shells the same way (the exact volume only to place a cavity), and a full turn of a face with holes orders its shells by the bounded volume, exact when the two largest are within an eighth of each other. See `docs/sources/design/brep_volume_faces_with_holes.md` § 9.
 
 * STEP reading: a B-spline whose end knot already has the multiplicity degree + 1, with knots outside its domain, was clamped with a knot too many and a dead pole (NaN at its end); decreasing knots and an empty domain are now refused.
 * Degree elevation of a curve with an interior knot of multiplicity degree + 1 (a curve in two pieces) never returned or crashed (#297): `increase_degree`, `bezier_segments` and the degree reduction now handle the break, and `unify_curves` gives such a knot to the other curves. `bezier_segments` refuses a multiplicity above degree + 1 and poles that do not match the knots.

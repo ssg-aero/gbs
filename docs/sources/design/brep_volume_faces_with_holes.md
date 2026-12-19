@@ -236,7 +236,7 @@ travées par direction par insertion de nœuds, même géométrie, écrit en STE
 | `read_step_file`, bord de fuite (9 faces) | 582 ms | 24 ms |
 | `read_step_file`, bord d'attaque (9 faces) | 490 ms | 30 ms |
 | `read_step_file`, bord de fuite, nœuds d'origine | 24 ms | 12 ms |
-| `signed_volume` exact, n = 16 / 64 / 256 (bord de fuite, 60 travées) | 268 / 287 / 416 ms | identique (mêmes valeurs au bit) |
+| `signed_volume` exact, n = 16 / 64 / 256 (bord de fuite, 60 travées) | 268 / 287 / 416 ms | 262 / 281 / 409 ms |
 | `signed_volume` borné, n = 16 / 64 / 256 | — | 1,1 / 3,0 / 47 ms |
 
 ### 9.2 `VolumeAccuracy::Bounded`
@@ -250,12 +250,12 @@ travées par direction par insertion de nœuds, même géométrie, écrit en STE
   de la surface). Sinon, seules les `k` coupures régulières servent.
 - Là où aucun nœud n'est écarté, le résultat est l'intégrale exacte, au bit près
   (testé).
-- `signed_volume` en `Bounded` intègre autour d'un sommet du shell,
-  `(S - x0) · (Su × Sv)`. Le volume d'un shell fermé n'en dépend pas, mais les
-  faces se compensent beaucoup moins : sur le pied d'aube, à quelques centaines de
-  millimètres de l'origine, la somme des |intégrales de face| vaut 125 fois le
-  volume. `face_volume_integral` garde l'origine : c'est la contribution d'une
-  face.
+- `signed_volume` intègre, dans les deux modes, autour d'un point `x0` lié au
+  shell, `(S - x0) · (Su × Sv)` (§ 9.7). Le volume d'un shell fermé n'en dépend
+  pas, mais les faces se compensent beaucoup moins : sur le pied d'aube, à quelques
+  centaines de millimètres de l'origine, la somme des |intégrales de face| autour
+  de l'origine vaut 125 fois le volume. `face_volume_integral` garde l'origine :
+  c'est la contribution d'une face.
 
 Précision du mode borné (erreur relative, mesurée) :
 
@@ -264,8 +264,12 @@ Précision du mode borné (erreur relative, mesurée) :
 | patch bicubique lisse de 100 × 100 travées, pcurves de 100 travées | 1,2e-6 | 1,9e-6 | 2,6e-8 | 2,1e-8 |
 | le même à 200 × 200 travées | 3,1e-7 | 1,4e-7 | 3,2e-9 | 9,4e-10 |
 | patch à pôles alternés (relief à l'échelle de la travée), 100 × 100 | 1,7e-1 | 7,4e-2 | 4,2e-5 | 4,3e-6 |
-| pied d'aube, bord de fuite (shell, réf. : exact autour d'un sommet) | 1,3e-5 | 1,0e-7 | 7,6e-9 | — |
-| pied d'aube, bord d'attaque (shell, idem) | 5,9e-7 | 4,5e-7 | 3,5e-7 | — |
+| pied d'aube, bord de fuite (shell, réf. : exact autour du même `x0`) | 8,1e-6 | 7,7e-6 | 5,3e-8 | — |
+| pied d'aube, bord d'attaque (shell, idem) | 1,2e-5 | 2,0e-5 | 9,4e-7 | — |
+
+Sur le pied d'aube, l'erreur du mode borné dépend du point `x0` : à n = 64, de 1e-7
+autour d'un sommet à 2e-5 autour du point retenu (§ 9.7) ou du centre des sommets.
+Il faut compter environ 1e-5 à n = 64 et 1e-6 à n = 256.
 
 Le mode borné convient à une surface lisse d'une travée à l'autre, comme une surface
 ajustée. Il ne convient pas à un relief plus fin que `1 / k` de la face : il faut
@@ -280,8 +284,8 @@ Le travail de `Bounded` à `n` = 64 ne dépend presque pas des travées : 11 190
 `make_solid` et `check` n'ont besoin que du signe. `detail::volume_sign(m, shell, n)`
 procède ainsi :
 
-1. intégrer en `Bounded` à `n`, autour d'un sommet du shell. Si aucun nœud n'a été
-   écarté, c'est l'intégrale exacte (autour de ce sommet), et son signe est pris ;
+1. intégrer en `Bounded` à `n`, autour du point `x0` de `signed_volume` (§ 9.7). Si
+   aucun nœud n'a été écarté, c'est l'intégrale exacte, et son signe est pris ;
 2. sinon, intégrer encore en `Bounded` à `n / 2`. Le signe est pris si les deux
    estimations ont le même signe et diffèrent de moins d'un huitième de la plus
    petite : l'estimation grossière est déjà à moins d'un huitième de la fine ;
@@ -294,9 +298,9 @@ Ce n'est pas une preuve : deux estimations fausses de la même façon passeraien
 Cela suppose une erreur commune aux deux découpages (k et k/2 panneaux), plus grande
 que le volume, et de même signe.
 
-Le calcul autour d'un sommet ne change le signe que pour un shell dont l'écart de
-fermeture (ses arêtes dans leur tolérance), multiplié par sa taille, dépasse le
-volume. Un tel shell est dégénéré dans les deux calculs.
+Le calcul autour de `x0` plutôt que de l'origine ne change le signe que pour un
+shell dont l'écart de fermeture (ses arêtes dans leur tolérance), multiplié par sa
+taille, dépasse le volume. Un tel shell est dégénéré dans les deux calculs.
 
 Mesures :
 
@@ -311,29 +315,93 @@ Mesures :
 Un shell lu d'un fichier n'est fermé qu'à la tolérance de ses arêtes près. Sur un tel
 shell, `∮ x0 · n dA` n'est pas nul, et l'intégrale exacte dépend de l'origine :
 
-| | origine 0 | autour d'un sommet | autour du centre des sommets |
-|---|---|---|---|
-| bord de fuite (tolérance d'arête 1e-3 mm, à ~770 mm de l'origine) | 429,09277 | 429,07886 | 429,07875 |
-| bord d'attaque (idem, à ~180 mm) | 98,94877 | 99,02591 | 99,02664 |
+| | origine 0 | point de la boîte le plus proche de 0 (retenu) | un sommet | centre des sommets |
+|---|---|---|---|---|
+| bord de fuite (tolérance d'arête 1e-3 mm, à ~770 mm de l'origine) | 429,09277 | 429,07890 | 429,07886 | 429,07875 |
+| bord d'attaque (idem, à ~180 mm) | 98,94877 | 99,02481 | 99,02591 | 99,02664 |
 
 L'écart à l'origine 0 atteint 7,8e-4 en relatif. C'est l'écart de fermeture
 multiplié par la distance à l'origine, et non une erreur de quadrature : à l'origine
-0, l'intégrale à n = 64 et celle à n = 256 donnent la même valeur. Intégrer le mode
-`Exact` autour d'un point du shell le rendrait plus juste. Cela changerait ses
-résultats par défaut : décision à prendre (§ 9.6).
+0, l'intégrale à n = 64 et celle à n = 256 donnent la même valeur. Autour d'un
+point lié au shell, les valeurs restent entre elles à 2e-5 près (l'écart de
+fermeture multiplié par la taille du shell), contre 7,8e-4 autour de l'origine. Le
+mode `Exact` intègre désormais autour d'un tel point (§ 9.7).
 
 ### 9.5 Tests (`tests_brep_solid`)
 
 | Test | Couvre |
 |---|---|
 | `face_volume_bounded` | `Bounded` égal à `Exact` au bit quand aucun nœud n'est écarté ; patch lisse de 100 et 200 travées : plus de 20 fois moins d'évaluations, moins de deux fois plus de travail pour deux fois plus de travées, erreur < 1e-5 à n = 64 et < 1e-7 à 256 ; relief à pôles alternés : < 1e-5 à n = 512 |
+| `volume_about_a_point_of_the_shell` | boîte cousue exactement, en 0, autour de 0, à 1e3 et à 1e5 de l'origine : `signed_volume` égal au volume à 1e-12 près, égal à la somme des faces autour de l'origine à l'arrondi près (au bit quand la boîte contient l'origine), et jamais moins juste qu'elle (à 1e5 : 2e-13 contre 3e-8) |
 | `orientation_of_shells_with_many_knots` | boîte à 1e3 de l'origine, faces à 60 × 60 travées, cousue vers l'intérieur : volumes exact et borné de −1 ; `make_solid` la retourne, `check` voit un solide vers l'extérieur puis, retourné, `SolidNotOutward` ; `make_solid` et `check` font chacun plus de 20 fois moins d'évaluations que l'intégrale exacte |
 
-### 9.6 Points à valider
+### 9.6 Points validés
 
 1. `VolumeAccuracy` (`Exact` par défaut, `Bounded` sur demande), en C++ et en Python
-   (`brep.VolumeAccuracy`, argument `accuracy` de `brep.signed_volume`).
-2. Le critère de `detail::volume_sign` (§ 9.3), et son emploi par `make_solid` et par
-   `check`.
-3. Le mode `Exact` autour d'un point du shell (§ 9.4) : plus juste sur les shells lus,
-   mais il change les valeurs par défaut.
+   (`brep.VolumeAccuracy`, argument `accuracy` de `brep.signed_volume`) : une
+   énumération, comme en C++.
+2. Le critère de `detail::volume_sign` (§ 9.3), tel quel, et son emploi par
+   `make_solid` et par `check`. `check` ne prend pas d'option pour forcer l'exact.
+3. `signed_volume` en `Exact` autour d'un point lié au shell (§ 9.7).
+4. `boolean` et `sweep` : le signe ou l'ordre seuls par le calcul léger (§ 9.7).
+
+### 9.7 Le point d'intégration ; `boolean` et `sweep`
+
+**Le point `x0`.** `signed_volume` intègre, en `Exact` comme en `Bounded`, autour
+du point de la boîte des sommets du shell le plus proche de l'origine : l'origine
+elle-même quand la boîte la contient. Le bras de levier des écarts de fermeture est
+alors au plus la diagonale de cette boîte, au lieu de la distance à l'origine.
+`detail::volume_sign` prend le même point, y compris pour son repli exact.
+
+Trois points ont été essayés :
+
+| Point | Suites | Bord d'attaque, exact |
+|---|---|---|
+| un sommet du shell | — | 99,02591 |
+| centre des sommets | 3 vérifications hors seuil : un tore partiel lu d'un fichier à 2,7e-9 de sa forme close (seuil 1e-13 ; 4e-14 autour de l'origine), deux exemples de la documentation sur les congés à 4,5e-8 (seuil 1e-9) | 99,02664 |
+| point de la boîte le plus proche de l'origine (retenu) | toutes les vérifications passent, aucun seuil touché | 99,02481 |
+
+Le point retenu ne change rien aux shells qui entourent l'origine : la plupart des
+cas des suites, construits autour d'elle, gardent leurs valeurs au bit près.
+Les trois points se valent devant l'écart de fermeture, à 2e-5 près sur le bord
+d'attaque. Le centre des sommets décale des volumes comparés à des formes closes
+sans les rendre plus justes : sur le tore partiel, l'erreur de quadrature dépend du
+point.
+
+**Ampleur sur les suites** (ctest et pytest complets, chaque appel de
+`signed_volume` comparé à sa valeur autour de l'origine) :
+
+- 412 cas de test appellent `signed_volume` ; 143 voient au moins une valeur
+  changer.
+- Écart relatif le plus grand :
+
+  | Écart relatif | Cas |
+  |---|---|
+  | > 1e-15 | 65 |
+  | > 1e-12 | 52 |
+  | > 1e-9 | 37 |
+  | > 1e-6 | 16 |
+  | > 1e-3 | 8 |
+
+- Les 8 cas au-delà de 1e-3 sont tous des appels `Bounded` à n = 64, par le
+  classement de `sweep` : des estimations grossières, de 0,4 % à 7 %, sur des tubes
+  et des congés pleins pliés. Ce ne sont pas des valeurs rendues.
+- En `Exact`, les plus grands écarts (2e-5 à 5e-4) sont sur des shells approchés, de
+  congés et de balayages, ou lus d'un fichier : leurs faces ne se rejoignent qu'à
+  leur déviation près.
+- Aucune vérification des suites ne change d'issue.
+
+**`boolean`**, cas par cas :
+
+- le sens de chaque shell du résultat (solide ou cavité) et le refus d'un volume nul
+  (`ZeroVolume`) : le signe seul, par `detail::volume_sign` ;
+- le choix du solide qui reçoit une cavité, le plus petit qui la contient : une
+  comparaison de volumes, donc l'exact. Il n'est calculé que s'il y a des cavités, et
+  une fois par solide.
+
+**`sweep`** (une face à trous balayée d'un tour complet, les trous en cavités du
+plus grand shell) : l'ordre seul, d'abord en `Bounded`. Les estimations des suites
+s'écartent jusqu'à 7 % de l'exact, sur des tubes pliés. Si les deux plus grandes sont
+à moins d'un huitième l'une de l'autre, l'ordre est repris en `Exact`.
+
+Les résultats des booléens et des balayages sont inchangés sur les suites.

@@ -550,8 +550,10 @@ namespace gbs::brep
             for (std::size_t k = 0; k < kept.size(); ++k)
                 shells[root(k)].faces.push_back(FaceUse{kept[k].face, kept[k].orient});
             // the shells keep the sense of their faces: outwards for a solid (positive volume), into
-            // a cavity (negative); computed once, the solids are made from them directly
-            std::vector<std::pair<ShellId, T>> outers, voids;
+            // a cavity (negative): the sign alone (`detail::volume_sign`); the solids are made from them
+            // directly. The volume of a solid itself (exact, computed once when needed) only orders the
+            // solids holding a cavity
+            std::vector<std::pair<ShellId, std::optional<T>>> outers, voids;
             for (auto &[r, sh] : shells)
             {
                 if (stopped())
@@ -562,10 +564,10 @@ namespace gbs::brep
                 if (!is_orientable(m, id))
                     return detail::fail(BuildErrc::ShellNotOrientable, "boolean: a shell of the result is not orientable", {id});
                 m.shell(id).closed = true;
-                const T v = signed_volume(m, id, 64);
-                if (!(std::abs(v) > T(0)) || !std::isfinite(v))
+                const int sign = detail::volume_sign(m, id, 64);
+                if (sign == 0)
                     return detail::fail(BuildErrc::ZeroVolume, "boolean: a shell of the result encloses no volume", {id});
-                (v > T(0) ? outers : voids).emplace_back(id, v);
+                (sign > 0 ? outers : voids).emplace_back(id, std::nullopt);
             }
             BooleanResult<T> res;
             for (const auto &[oid, ov] : outers)
@@ -581,12 +583,18 @@ namespace gbs::brep
                     return fail_non_generic<T>("a face of a cavity without inside");
                 const auto p = m.face(f).surface->value((*uv)[0], (*uv)[1]);
                 std::optional<std::size_t> owner;
+                auto volume = [&](std::size_t k) -> T {
+                    auto &v = outers[k].second;
+                    if (!v)
+                        v = signed_volume(m, outers[k].first, 64);
+                    return *v;
+                };
                 for (std::size_t k = 0; k < outers.size(); ++k)
                 {
                     const auto l = classify_detail::in_solid(m, res.solids[k], p, tol);
                     if (!l)
                         return fail_non_generic<T>("a cavity cannot be located");
-                    if (*l == Location::In && (!owner || outers[k].second < outers[*owner].second))
+                    if (*l == Location::In && (!owner || volume(k) < volume(*owner)))
                         owner = k;
                 }
                 if (!owner)
