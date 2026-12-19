@@ -12,6 +12,8 @@ Features
 
 Fixes
 
+* Volume of solids whose faces have many knots (fitted B-splines): `make_solid` and `check` need only the sign of a shell's volume and no longer pay the exact integral, whose cost grows with the knots whatever `n` (a STEP file of such faces read 20 times faster). `signed_volume` keeps the exact integral by default; `VolumeAccuracy::Bounded` (`brep.VolumeAccuracy` in Python, argument `accuracy`) lets `n` bound the work again, for fewer significant digits. See `docs/sources/design/brep_volume_faces_with_holes.md` § 9.
+
 * STEP reading: a B-spline whose end knot already has the multiplicity degree + 1, with knots outside its domain, was clamped with a knot too many and a dead pole (NaN at its end); decreasing knots and an empty domain are now refused.
 * Degree elevation of a curve with an interior knot of multiplicity degree + 1 (a curve in two pieces) never returned or crashed (#297): `increase_degree`, `bezier_segments` and the degree reduction now handle the break, and `unify_curves` gives such a knot to the other curves. `bezier_segments` refuses a multiplicity above degree + 1 and poles that do not match the knots.
 * IGES reading: the parameter of a composite curve (102) starts at 0 as the standard defines it (it started at the first parameter of its first segment). The conventions of the reader (chained 124 matrices, 102, 118, 120, 122) are checked against the text of the standard, see `docs/sources/design/iges_reader.md` § 5.

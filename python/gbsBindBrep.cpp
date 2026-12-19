@@ -340,7 +340,14 @@ void gbs_bind_brep(py::module &parent)
         auto b = exact_bounding_box(mdl, s, tol);
         return std::make_pair(b.min, b.max); }, py::arg("model"), py::arg("shape"), py::arg("tol") = brep_default_tolerance<T>,
           "(min, max) corners of the exact box: the extrema of the coordinates on the edges and inside the faces (the default deflection of mesh is 1e-3 of its diagonal)");
-    m.def("signed_volume", &signed_volume<T>, py::arg("model"), py::arg("shell"), py::arg("n") = 64);
+    py::enum_<VolumeAccuracy>(m, "VolumeAccuracy",
+                              "How signed_volume spends its work: Exact cuts its quadratures at every knot (a cost that grows with the "
+                              "knots whatever n); Bounded lets n bound the work (the knots are breaks only where they are no more than "
+                              "max(2, n / 16) in a range), and integrates about a vertex of the shell")
+        .value("Exact", VolumeAccuracy::Exact)
+        .value("Bounded", VolumeAccuracy::Bounded);
+    m.def("signed_volume", &signed_volume<T>, py::arg("model"), py::arg("shell"), py::arg("n") = 64, py::arg("accuracy") = VolumeAccuracy::Exact,
+          "Signed volume enclosed by a closed shell, positive when its normals point outwards; accuracy: VolumeAccuracy");
     m.def("uv_signed_area", py::overload_cast<const M &, WireId, std::size_t>(&uv_signed_area<T>),
           py::arg("model"), py::arg("wire"), py::arg("n_per_coedge") = 16);
 

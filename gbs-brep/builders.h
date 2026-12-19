@@ -1368,10 +1368,11 @@ namespace gbs::brep
                 return detail::fail(BuildErrc::ShellNotClosed, "make_solid needs closed shells", {sid});
             if (!is_orientable(m, sid))
                 return detail::fail(BuildErrc::ShellNotOrientable, "make_solid needs consistently oriented shells", {sid});
-            const T v = signed_volume(m, sid, n_volume);
-            if (!(std::abs(v) > T(0)) || !std::isfinite(v))
+            // (the sign of signed_volume(m, sid, n_volume), for less work on faces with many knots)
+            const int sign = detail::volume_sign(m, sid, n_volume);
+            if (sign == 0)
                 return detail::fail(BuildErrc::ZeroVolume, "shell encloses no volume", {sid});
-            volume.push_back(v);
+            volume.push_back(T(sign));
         }
         // ---- write
         for (std::size_t i{}; i < shells.size(); ++i)

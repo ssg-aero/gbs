@@ -12,7 +12,7 @@ THEMES = [
     ("Exploring and measuring", "guide/03_exploring",
      ["explore_vertices", "explore_edges", "explore_wires", "explore_faces", "explore_shells", "explore_solids",
       "explore_compounds", "TopologyIndex", "free_edges", "is_closed", "is_chained", "is_manifold", "is_orientable",
-      "bounding_box", "exact_bounding_box", "signed_volume", "uv_signed_area", "surface_closure", "SurfaceClosure"]),
+      "bounding_box", "exact_bounding_box", "signed_volume", "VolumeAccuracy", "uv_signed_area", "surface_closure", "SurfaceClosure"]),
     ("Checking, editing, placing", "guide/04_checking_and_editing",
      ["check", "CheckReport", "CheckEntry", "Issue", "split_edge", "reverse", "Placement", "copy_shape"]),
     ("Sweeps", "guide/05_sweeps",

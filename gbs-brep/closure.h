@@ -14,6 +14,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -442,6 +444,32 @@ namespace gbs::brep
     } // namespace detail
 
     /**
+     * How `face_volume_integral` and `signed_volume` spend their work:
+     * - `Exact`: the quadratures are cut at every knot of the surface (and where a pcurve
+     *   crosses one), exact on polynomial B-spline faces of degree up to 3, a cost that grows
+     *   with the product of the knot spans whatever n;
+     * - `Bounded`: n bounds the work. The knots are breaks only where they are no more than
+     *   k = max(2, n / 16) in a range (along u, along v, along a co-edge: the knots of its pcurve,
+     *   and those of the surface it crosses in each span); else the k regular breaks alone. Where no knot is left out the result is the exact one; on a face
+     *   with many knots the rule then spans several of them, and its error falls as a power of
+     *   1 / n set by the continuity of the surface at its knots.
+     */
+    enum class VolumeAccuracy : std::uint8_t
+    {
+        Exact,
+        Bounded,
+    };
+
+    namespace detail
+    {
+        /// `face_volume_integral`; `coarse`, if given, set when a knot was left out (`Bounded`); the
+        /// integrand (S - origin) · (Su × Sv) (the same sum over a closed shell, less cancellation).
+        template <std::floating_point T>
+        [[nodiscard]] auto face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n, VolumeAccuracy accuracy, bool *coarse,
+                                                const point<T, 3> &origin = point<T, 3>{}) -> T;
+    }
+
+    /**
      * @brief Volume integral of a face, (1/3) ∬ S · (Su × Sv) du dv over the
      * region of (u,v) bounded by its wires (outer minus holes), turned by
      * Green's theorem into the integral over its wires of F(u, v) dv, where
@@ -464,15 +492,25 @@ namespace gbs::brep
      * Exact, up to rounding, on a planar face with straight pcurves and on a
      * polynomial B-spline face of degree up to 3 with straight pcurves,
      * whatever their holes; on a curved one, the error falls as a high power
-     * of 1 / n. A parameter beyond the bounds of the surface by at most 1e-5
+     * of 1 / n. `VolumeAccuracy::Bounded`: the knots are breaks only where
+     * they are no more than k in a range, n then bounds the work (see
+     * `VolumeAccuracy`). A parameter beyond the bounds of the surface by at most 1e-5
      * of their range (a pcurve within its tolerance off a boundary) is taken
      * on them, where a B-spline refuses it. Every co-edge of the face must
      * carry a pcurve. Contribution of the face to the volume of a closed shell
      * when its normal Su × Sv points outwards.
      */
     template <std::floating_point T>
-    [[nodiscard]] auto face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n = 64) -> T
+    [[nodiscard]] auto face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n = 64, VolumeAccuracy accuracy = VolumeAccuracy::Exact) -> T
     {
+        return detail::face_volume_integral(m, fid, n, accuracy, nullptr);
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto detail::face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n, VolumeAccuracy accuracy, bool *coarse,
+                                                    const point<T, 3> &origin) -> T
+    {
+        const bool bounded = accuracy == VolumeAccuracy::Bounded;
         const auto &f = m.face(fid);
         if (!f.surface || f.wires.empty())
             return T(0);
@@ -514,7 +552,13 @@ namespace gbs::brep
                 const auto &e = m.edge(ce.edge);
                 const auto &pc = *ce.pcurve; // checked by uv_polygon
                 const T sign = ce.orient == Orientation::Forward ? wire_sign : -wire_sign; // a Reversed co-edge runs backwards
-                const auto spans = smooth_spans(pc, e.u1, e.u2);
+                auto spans = smooth_spans(pc, e.u1, e.u2);
+                if (bounded && spans.size() > k + 1) // more spans than k (Bounded): the co-edge as one, cut by its length
+                {
+                    spans = {spans.front(), spans.back()};
+                    if (coarse)
+                        *coarse = true;
+                }
                 for (const auto [a, b] : std::views::zip(spans, spans | std::views::drop(1)))
                 {
                     // a chord polygon of 8 sides: the (u,v) length of the span, and where it crosses the knots
@@ -528,8 +572,20 @@ namespace gbs::brep
                         if (j > 0)
                             len += distance(p[j - 1], p[j]);
                     }
+                    // more knots crossed than k (Bounded): the regular pieces alone
+                    std::size_t crossed{};
+                    if (bounded)
+                        for (std::size_t d{}; d < 2; ++d)
+                            for (std::size_t j{}; j < 8; ++j)
+                            {
+                                const T x0 = p[j][d], x1 = p[j + 1][d];
+                                crossed += static_cast<std::size_t>(std::ranges::lower_bound(knots[d], std::max(x0, x1)) - std::ranges::upper_bound(knots[d], std::min(x0, x1)));
+                            }
+                    const bool by_knots = !bounded || crossed <= k;
+                    if (!by_knots && coarse)
+                        *coarse = true;
                     std::vector<T> cuts{a, b};
-                    for (std::size_t d{}; d < 2; ++d)
+                    for (std::size_t d{}; by_knots && d < 2; ++d)
                         for (std::size_t j{}; j < 8; ++j)
                         {
                             const T x0 = p[j][d], x1 = p[j + 1][d];
@@ -566,13 +622,20 @@ namespace gbs::brep
         T ulo = nodes.front().u, uhi = ulo, vlo = nodes.front().v, vhi = vlo;
         for (const auto &q : nodes)
             ulo = std::min(ulo, q.u), uhi = std::max(uhi, q.u), vlo = std::min(vlo, q.v), vhi = std::max(vhi, q.v);
-        auto grid = [k](T a, T b, const std::vector<T> &kn) {
+        auto grid = [k, bounded, coarse](T a, T b, const std::vector<T> &kn) {
             std::vector<T> r;
             for (std::size_t i{}; i <= k; ++i)
                 r.push_back(a + (b - a) * T(i) / T(k));
-            for (T x : kn)
-                if (a < x && x < b)
-                    r.push_back(x);
+            const auto inside = std::ranges::count_if(kn, [&](T x) { return a < x && x < b; });
+            if (bounded && static_cast<std::size_t>(inside) > k) // more knots than k: the regular breaks alone
+            {
+                if (coarse)
+                    *coarse = true;
+            }
+            else
+                for (T x : kn)
+                    if (a < x && x < b)
+                        r.push_back(x);
             std::ranges::sort(r);
             const auto [first, last] = std::ranges::unique(r);
             r.erase(first, last);
@@ -584,7 +647,7 @@ namespace gbs::brep
         const auto [bu1, bu2, bv1, bv2] = srf.bounds();
         auto integrand = [&](T u, T v) {
             u = detail::onto_bounds(u, bu1, bu2), v = detail::onto_bounds(v, bv1, bv2);
-            return srf.value(u, v) * (srf.value(u, v, 1, 0) ^ srf.value(u, v, 0, 1));
+            return (srf.value(u, v) - origin) * (srf.value(u, v, 1, 0) ^ srf.value(u, v, 0, 1));
         };
         auto along_u = [&](T v, T a, T b) {
             T s{};
@@ -632,14 +695,73 @@ namespace gbs::brep
      * the rounding on planar faces and polynomial B-spline faces of degree up
      * to 3 with straight pcurves, holes included; on curved and trimmed faces
      * the error falls as a high power of 1 / n.
+     *
+     * `VolumeAccuracy::Bounded`: n bounds the work (`VolumeAccuracy`), and the
+     * faces are integrated about a vertex of the shell, (S - x0) · (Su × Sv):
+     * the same volume for a closed shell, with less cancellation between faces
+     * far from the origin. Its difference with `Exact` where no knot is left
+     * out is that of a shell whose faces meet within the tolerance of their
+     * edges, not exactly: the gaps times the distance to the origin.
      */
-    template <std::floating_point T>
-    [[nodiscard]] auto signed_volume(const Model<T> &m, ShellId sid, std::size_t n = 64) -> T
+    namespace detail
     {
+        /// A vertex of the shell (the first of its first face), the origin if none.
+        template <std::floating_point T>
+        [[nodiscard]] auto shell_origin(const Model<T> &m, ShellId sid) -> point<T, 3>
+        {
+            for (const auto &fu : m.shell(sid).faces)
+                if (const auto &ws = m.face(fu.face).wires; !ws.empty() && !m.wire(ws.front()).coedges.empty())
+                    return m.vertex(m.edge(m.wire(ws.front()).coedges.front().edge).v1).pnt;
+            return point<T, 3>{};
+        }
+    } // namespace detail
+
+    template <std::floating_point T>
+    [[nodiscard]] auto signed_volume(const Model<T> &m, ShellId sid, std::size_t n = 64, VolumeAccuracy accuracy = VolumeAccuracy::Exact) -> T
+    {
+        const auto origin = accuracy == VolumeAccuracy::Bounded ? detail::shell_origin(m, sid) : point<T, 3>{};
         T v{};
         for (const auto &fu : m.shell(sid).faces)
-            v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, fu.face, n);
+            v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * detail::face_volume_integral(m, fu.face, n, accuracy, nullptr, origin);
         return v;
     }
+
+    namespace detail
+    {
+        /**
+         * The sign of the volume of a closed shell (+1, -1; 0 when it is zero or not finite), as the
+         * sign of `signed_volume(m, sid, n)`, for less work on faces with many knots. The shell is
+         * integrated `Bounded` at n about one of its vertices (the volume of a closed shell does not
+         * depend on the origin; about a point of the shell, the faces cancel less); where no knot
+         * was left out, that is the exact integral. Else it is integrated `Bounded` again at n / 2
+         * (half the panels), and the sign is taken when both agree and differ by less than an eighth
+         * of the smaller (the coarser estimate already within an eighth of the finer); otherwise from
+         * the exact integral at n, as `signed_volume`. `pause`, if given, is called before each face.
+         */
+        template <std::floating_point T>
+        [[nodiscard]] int volume_sign(const Model<T> &m, ShellId sid, std::size_t n, const std::function<void()> &pause = {})
+        {
+            const auto origin = shell_origin(m, sid);
+            auto integrate = [&](std::size_t q, VolumeAccuracy acc, bool *coarse, const point<T, 3> &o) {
+                T v{};
+                for (const auto &fu : m.shell(sid).faces)
+                {
+                    if (pause)
+                        pause();
+                    v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, fu.face, q, acc, coarse, o);
+                }
+                return v;
+            };
+            auto sign = [](T v) { return std::isfinite(v) && v != T(0) ? (v > T(0) ? 1 : -1) : 0; };
+            bool coarse = false;
+            const T a = integrate(n, VolumeAccuracy::Bounded, &coarse, origin);
+            if (!coarse)
+                return sign(a);
+            const T b = integrate(n / 2, VolumeAccuracy::Bounded, nullptr, origin);
+            if (sign(a) != 0 && sign(a) == sign(b) && std::abs(a - b) < std::min(std::abs(a), std::abs(b)) / T(8))
+                return sign(a);
+            return sign(integrate(n, VolumeAccuracy::Exact, nullptr, point<T, 3>{}));
+        }
+    } // namespace detail
 
 } // namespace gbs::brep

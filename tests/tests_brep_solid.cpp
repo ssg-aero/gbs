@@ -344,6 +344,20 @@ namespace
         return std::make_shared<BSSurface<T, 3>>(poles, even_knots(spans_u, 3), even_knots(spans_v, 3), 3, 3);
     }
 
+    // a bicubic surface of spans x spans spans on [0, 1]^2, smooth across them (as a fitted surface)
+    std::shared_ptr<BSSurface<T, 3>> smooth_patch(std::size_t spans_u, std::size_t spans_v)
+    {
+        const std::size_t nu = spans_u + 3, nv = spans_v + 3;
+        std::vector<std::array<T, 3>> poles;
+        for (std::size_t j{}; j < nv; ++j)
+            for (std::size_t i{}; i < nu; ++i)
+            {
+                const T x = T(i) / T(nu - 1), y = T(j) / T(nv - 1);
+                poles.push_back({x, y, 0.5 + 0.3 * std::sin(7. * x + 5. * y)});
+            }
+        return std::make_shared<BSSurface<T, 3>>(poles, even_knots(spans_u, 3), even_knots(spans_v, 3), 3, 3);
+    }
+
     // a face on srf bounded by the polygon c of (u,v), its sides straight pcurves of degree 1 with `spans` even spans
     FaceId uv_polygon_face(Model<T> &m, const std::shared_ptr<Surface<T, 3>> &srf, const std::vector<std::array<T, 2>> &c, std::size_t spans = 1)
     {
@@ -416,4 +430,87 @@ TEST(tests_brep_solid, face_volume_on_bspline_surfaces)
         ASSERT_NEAR(face_volume_integral(m, f, 64), ref, 1e-12 * std::abs(ref));
         ASSERT_LT(srf->count, 600'000u);
     }
+}
+
+TEST(tests_brep_solid, face_volume_bounded)
+{
+    const std::vector<std::array<T, 2>> diamond{{0.5, 0.05}, {0.95, 0.5}, {0.5, 0.95}, {0.05, 0.5}};
+    // no more knots than k = n / 16 in any range: Bounded is the exact integral, to the bit
+    {
+        Model<T> m;
+        const auto f = uv_polygon_face(m, waving_patch(3, 3), diamond, 3);
+        for (std::size_t n : {64u, 160u})
+            ASSERT_EQ(face_volume_integral(m, f, n, VolumeAccuracy::Bounded), face_volume_integral(m, f, n));
+    }
+    // a smooth surface of 100 x 100 and 200 x 200 spans (as a fitted one), pcurves of as many spans: Exact
+    // pays the knots whatever n; Bounded is bounded by n (about the same work at 100 and 200 spans) and
+    // converges to the exact integral. Poles alternately up and down (a relief at the scale of a span): the
+    // rule needs panels as small as the relief, n of 512 for 4e-6
+    std::array<std::size_t, 2> bounded_count{};
+    for (std::size_t i{}; i < 2; ++i)
+    {
+        const std::size_t spans = i == 0 ? 100 : 200;
+        INFO(spans);
+        Model<T> m;
+        const auto srf = std::make_shared<CountingSurface>(*smooth_patch(spans, spans));
+        const auto f = uv_polygon_face(m, srf, diamond, spans);
+        srf->count = 0;
+        const T ref = face_volume_integral(m, f, 64);
+        const auto exact_count = srf->count;
+        srf->count = 0;
+        const T coarse = face_volume_integral(m, f, 64, VolumeAccuracy::Bounded);
+        bounded_count[i] = srf->count;
+        ASSERT_LT(20 * bounded_count[i], exact_count);
+        ASSERT_NEAR(coarse, ref, 1e-5 * std::abs(ref));
+        ASSERT_NEAR(face_volume_integral(m, f, 256, VolumeAccuracy::Bounded), ref, 1e-7 * std::abs(ref));
+    }
+    ASSERT_LT(bounded_count[1], 2 * bounded_count[0]);
+    {
+        Model<T> m;
+        const auto f = uv_polygon_face(m, waving_patch(100, 100), diamond, 100);
+        const T ref = face_volume_integral(m, f, 64);
+        ASSERT_NEAR(face_volume_integral(m, f, 512, VolumeAccuracy::Bounded), ref, 1e-5 * std::abs(ref));
+    }
+}
+
+TEST(tests_brep_solid, orientation_of_shells_with_many_knots)
+{
+    // a box of 1 far from the origin (at 1e3), its faces B-splines of 60 x 60 spans (knots inserted: the same
+    // geometry), sewn inward: make_solid turns it outwards, check sees an outward solid (and an inward one when
+    // turned back), and their work does not grow with the knots as the exact volume does
+    Model<T> m;
+    const auto sh = sewn_box(m, {1e3, -2e3, 5e2});
+    std::vector<std::shared_ptr<CountingSurface>> srfs;
+    for (const auto &fu : m.shell(sh).faces)
+    {
+        auto &face = m.face(fu.face);
+        auto c = std::make_shared<CountingSurface>(*std::dynamic_pointer_cast<const BSSurface<T, 3>>(face.surface));
+        const auto [u1, u2, v1, v2] = c->bounds();
+        for (int i = 1; i < 60; ++i)
+        {
+            c->insertKnotU(u1 + (u2 - u1) * (i + 0.37) / 60.);
+            c->insertKnotV(v1 + (v2 - v1) * (i + 0.41) / 60.);
+        }
+        face.surface = c;
+        srfs.push_back(c);
+    }
+    auto evaluations = [&] {
+        std::size_t c{};
+        for (auto &s : srfs)
+            c += std::exchange(s->count, 0);
+        return c;
+    };
+    ASSERT_NEAR(signed_volume(m, sh), -1., 1e-9);
+    const auto exact = evaluations();
+    ASSERT_NEAR(signed_volume(m, sh, 64, VolumeAccuracy::Bounded), -1., 1e-9);
+    ASSERT_LT(20 * evaluations(), exact);
+    const auto so = unwrap(make_solid(m, sh));
+    ASSERT_LT(20 * evaluations(), exact);
+    ASSERT_NEAR(signed_volume(m, sh), 1., 1e-9);
+    evaluations();
+    ASSERT_TRUE(check(m, ShapeId{so}).ok());
+    ASSERT_LT(20 * evaluations(), exact);
+    for (auto &fu : m.shell(sh).faces)
+        fu.orient = reverse(fu.orient);
+    ASSERT_TRUE(check(m, ShapeId{so}).has(Issue::SolidNotOutward, so));
 }

@@ -213,3 +213,127 @@ découpes et de la lecture et de l'écriture STEP.
 | La note de la PR 8 décrivait toujours la grille ; cette note se trompait sur le coût et sur les points évalués | corrigé : renvoi dans `brep_pr08_solid.md` § 3.1, §§ 3.1 à 3.3 et 6 réécrits |
 | La table de Gauss-Legendre écrite à la main doublait celle de Boost | corrigé : `boost::math::quadrature::gauss<T, 10>` (tabulée par Boost) |
 | Boucles par indices sur les coupures et les intervalles | corrigé : `std::views::zip(x, x \| std::views::drop(1))`, l'idiome déjà employé dans gbs (`curve_pieces.h`, `bscanalysis.h`) ; `std::views::pairwise` manque à la libc++ d'Apple, avec laquelle la CI compile sur macOS. `std::ranges::upper_bound` pour la dernière coupure avant u |
+
+## 9. Coût sur les faces à nombreux nœuds : mode borné, signe de l'orientation
+
+### 9.1 Constat
+
+Les coupures aux nœuds (§ 8) rendent l'intégrale exacte, mais son coût suit les
+travées de la surface et non `n`. Les intégrales en u sont tabulées aux 16 points
+de Tchebychev de chaque intervalle de v (un par travée), sur `k` + les nœuds en u
+panneaux, avec 10 points chacun. Les nœuds des pcurves et leurs traversées des nœuds
+de la surface ajoutent des morceaux. Sur une surface ajustée de 60 à 100 travées
+par direction, c'est 4 à 16 millions d'évaluations par face, à n'importe quel `n`.
+`make_solid` (orientation des shells) puis `check` (orientation des solides)
+intègrent chacun le solide lu : un fichier STEP de telles faces se lisait 20 à 25
+fois plus lentement que ses faces analytiques.
+
+Cas neutre mesuré (pied d'aube de stator de `tests/in`, ses B-splines portées à 60
+travées par direction par insertion de nœuds, même géométrie, écrit en STEP) :
+
+| | master | branche |
+|---|---|---|
+| `read_step_file`, bord de fuite (9 faces) | 582 ms | 24 ms |
+| `read_step_file`, bord d'attaque (9 faces) | 490 ms | 30 ms |
+| `read_step_file`, bord de fuite, nœuds d'origine | 24 ms | 12 ms |
+| `signed_volume` exact, n = 16 / 64 / 256 (bord de fuite, 60 travées) | 268 / 287 / 416 ms | identique (mêmes valeurs au bit) |
+| `signed_volume` borné, n = 16 / 64 / 256 | — | 1,1 / 3,0 / 47 ms |
+
+### 9.2 `VolumeAccuracy::Bounded`
+
+`face_volume_integral` et `signed_volume` prennent un dernier paramètre
+`VolumeAccuracy` (`Exact` par défaut : résultats inchangés).
+
+- `Bounded` : `n` borne de nouveau le travail. Les nœuds ne sont des coupures que là
+  où ils ne sont pas plus de `k = max(2, n / 16)` dans un intervalle : le long de u,
+  le long de v, et le long d'une co-arête (nœuds de sa pcurve, traversées des nœuds
+  de la surface). Sinon, seules les `k` coupures régulières servent.
+- Là où aucun nœud n'est écarté, le résultat est l'intégrale exacte, au bit près
+  (testé).
+- `signed_volume` en `Bounded` intègre autour d'un sommet du shell,
+  `(S - x0) · (Su × Sv)`. Le volume d'un shell fermé n'en dépend pas, mais les
+  faces se compensent beaucoup moins : sur le pied d'aube, à quelques centaines de
+  millimètres de l'origine, la somme des |intégrales de face| vaut 125 fois le
+  volume. `face_volume_integral` garde l'origine : c'est la contribution d'une
+  face.
+
+Précision du mode borné (erreur relative, mesurée) :
+
+| Cas | n = 16 | n = 64 | n = 256 | n = 512 |
+|---|---|---|---|---|
+| patch bicubique lisse de 100 × 100 travées, pcurves de 100 travées | 1,2e-6 | 1,9e-6 | 2,6e-8 | 2,1e-8 |
+| le même à 200 × 200 travées | 3,1e-7 | 1,4e-7 | 3,2e-9 | 9,4e-10 |
+| patch à pôles alternés (relief à l'échelle de la travée), 100 × 100 | 1,7e-1 | 7,4e-2 | 4,2e-5 | 4,3e-6 |
+| pied d'aube, bord de fuite (shell, réf. : exact autour d'un sommet) | 1,3e-5 | 1,0e-7 | 7,6e-9 | — |
+| pied d'aube, bord d'attaque (shell, idem) | 5,9e-7 | 4,5e-7 | 3,5e-7 | — |
+
+Le mode borné convient à une surface lisse d'une travée à l'autre, comme une surface
+ajustée. Il ne convient pas à un relief plus fin que `1 / k` de la face : il faut
+alors des panneaux aussi petits que ce relief.
+
+Le travail de `Bounded` à `n` = 64 ne dépend presque pas des travées : 11 190
+évaluations à 100 comme à 200 travées, contre 4,4 et 16,4 millions en `Exact`
+(testé : moins de deux fois plus de travail pour deux fois plus de travées).
+
+### 9.3 Signe de l'orientation : `detail::volume_sign`
+
+`make_solid` et `check` n'ont besoin que du signe. `detail::volume_sign(m, shell, n)`
+procède ainsi :
+
+1. intégrer en `Bounded` à `n`, autour d'un sommet du shell. Si aucun nœud n'a été
+   écarté, c'est l'intégrale exacte (autour de ce sommet), et son signe est pris ;
+2. sinon, intégrer encore en `Bounded` à `n / 2`. Le signe est pris si les deux
+   estimations ont le même signe et diffèrent de moins d'un huitième de la plus
+   petite : l'estimation grossière est déjà à moins d'un huitième de la fine ;
+3. sinon, prendre le signe de l'intégrale exacte à `n`, comme `signed_volume`.
+
+**Critère** : « même signe et écart < min(|a|, |b|) / 8 ». Ce n'est pas une
+tolérance géométrique : c'est un test de convergence, sans unité. Le facteur 8
+laisse à l'erreur de l'estimation fine une marge d'au moins 8 sur sa propre taille.
+Ce n'est pas une preuve : deux estimations fausses de la même façon passeraient.
+Cela suppose une erreur commune aux deux découpages (k et k/2 panneaux), plus grande
+que le volume, et de même signe.
+
+Le calcul autour d'un sommet ne change le signe que pour un shell dont l'écart de
+fermeture (ses arêtes dans leur tolérance), multiplié par sa taille, dépasse le
+volume. Un tel shell est dégénéré dans les deux calculs.
+
+Mesures :
+
+- coût du signe sur le pied d'aube : 4 ms au lieu de 15 ms (nœuds d'origine) et de
+  270 ms (60 travées) pour l'intégrale exacte ;
+- `check` : de 280 ms à 13 ms sur la version à 60 travées.
+
+`n_volume` de `make_solid` garde son sens : la finesse du calcul.
+
+### 9.4 Constat : l'intégrale exacte dépend de l'origine sur un shell lu
+
+Un shell lu d'un fichier n'est fermé qu'à la tolérance de ses arêtes près. Sur un tel
+shell, `∮ x0 · n dA` n'est pas nul, et l'intégrale exacte dépend de l'origine :
+
+| | origine 0 | autour d'un sommet | autour du centre des sommets |
+|---|---|---|---|
+| bord de fuite (tolérance d'arête 1e-3 mm, à ~770 mm de l'origine) | 429,09277 | 429,07886 | 429,07875 |
+| bord d'attaque (idem, à ~180 mm) | 98,94877 | 99,02591 | 99,02664 |
+
+L'écart à l'origine 0 atteint 7,8e-4 en relatif. C'est l'écart de fermeture
+multiplié par la distance à l'origine, et non une erreur de quadrature : à l'origine
+0, l'intégrale à n = 64 et celle à n = 256 donnent la même valeur. Intégrer le mode
+`Exact` autour d'un point du shell le rendrait plus juste. Cela changerait ses
+résultats par défaut : décision à prendre (§ 9.6).
+
+### 9.5 Tests (`tests_brep_solid`)
+
+| Test | Couvre |
+|---|---|
+| `face_volume_bounded` | `Bounded` égal à `Exact` au bit quand aucun nœud n'est écarté ; patch lisse de 100 et 200 travées : plus de 20 fois moins d'évaluations, moins de deux fois plus de travail pour deux fois plus de travées, erreur < 1e-5 à n = 64 et < 1e-7 à 256 ; relief à pôles alternés : < 1e-5 à n = 512 |
+| `orientation_of_shells_with_many_knots` | boîte à 1e3 de l'origine, faces à 60 × 60 travées, cousue vers l'intérieur : volumes exact et borné de −1 ; `make_solid` la retourne, `check` voit un solide vers l'extérieur puis, retourné, `SolidNotOutward` ; `make_solid` et `check` font chacun plus de 20 fois moins d'évaluations que l'intégrale exacte |
+
+### 9.6 Points à valider
+
+1. `VolumeAccuracy` (`Exact` par défaut, `Bounded` sur demande), en C++ et en Python
+   (`brep.VolumeAccuracy`, argument `accuracy` de `brep.signed_volume`).
+2. Le critère de `detail::volume_sign` (§ 9.3), et son emploi par `make_solid` et par
+   `check`.
+3. Le mode `Exact` autour d'un point du shell (§ 9.4) : plus juste sur les shells lus,
+   mais il change les valeurs par défaut.
