@@ -696,30 +696,69 @@ namespace gbs::brep
      * to 3 with straight pcurves, holes included; on curved and trimmed faces
      * the error falls as a high power of 1 / n.
      *
-     * `VolumeAccuracy::Bounded`: n bounds the work (`VolumeAccuracy`), and the
-     * faces are integrated about a vertex of the shell, (S - x0) · (Su × Sv):
-     * the same volume for a closed shell, with less cancellation between faces
-     * far from the origin. Its difference with `Exact` where no knot is left
-     * out is that of a shell whose faces meet within the tolerance of their
-     * edges, not exactly: the gaps times the distance to the origin.
+     * The faces are integrated about x0, the point of the box of the vertices
+     * of the shell nearest to the origin (the origin itself when the box holds
+     * it), (S - x0) · (Su × Sv): the same volume for a shell closed exactly (up
+     * to the rounding), with less cancellation between faces far from the
+     * origin. On a shell whose faces meet only within the tolerance of their
+     * edges, the result depends on the point it is integrated about, by the
+     * gaps times its distance to them: about x0, at most the size of the
+     * shell, where about the origin (as `face_volume_integral`) it was the
+     * distance of the shell to the origin.
+     *
+     * `VolumeAccuracy::Bounded`: n bounds the work (`VolumeAccuracy`).
      */
     namespace detail
     {
-        /// A vertex of the shell (the first of its first face), the origin if none.
+        /**
+         * The point about which `signed_volume` integrates a shell: the point of the box of its vertices
+         * nearest to the origin; the origin itself when the box holds it, or when the shell has no live
+         * vertex.
+         */
         template <std::floating_point T>
         [[nodiscard]] auto shell_origin(const Model<T> &m, ShellId sid) -> point<T, 3>
         {
+            point<T, 3> lo{}, hi{};
+            bool any = false;
             for (const auto &fu : m.shell(sid).faces)
-                if (const auto &ws = m.face(fu.face).wires; !ws.empty() && !m.wire(ws.front()).coedges.empty())
-                    return m.vertex(m.edge(m.wire(ws.front()).coedges.front().edge).v1).pnt;
-            return point<T, 3>{};
+            {
+                if (!m.alive(fu.face))
+                    continue;
+                for (auto w : m.face(fu.face).wires)
+                {
+                    if (!m.alive(w))
+                        continue;
+                    for (const auto &ce : m.wire(w).coedges)
+                    {
+                        if (!m.alive(ce.edge))
+                            continue;
+                        for (auto v : {m.edge(ce.edge).v1, m.edge(ce.edge).v2})
+                        {
+                            if (!m.alive(v))
+                                continue;
+                            const auto &p = m.vertex(v).pnt;
+                            for (std::size_t d{}; d < 3; ++d)
+                            {
+                                lo[d] = any ? std::min(lo[d], p[d]) : p[d];
+                                hi[d] = any ? std::max(hi[d], p[d]) : p[d];
+                            }
+                            any = true;
+                        }
+                    }
+                }
+            }
+            point<T, 3> x0{};
+            if (any)
+                for (std::size_t d{}; d < 3; ++d)
+                    x0[d] = std::clamp(T(0), lo[d], hi[d]);
+            return x0;
         }
     } // namespace detail
 
     template <std::floating_point T>
     [[nodiscard]] auto signed_volume(const Model<T> &m, ShellId sid, std::size_t n = 64, VolumeAccuracy accuracy = VolumeAccuracy::Exact) -> T
     {
-        const auto origin = accuracy == VolumeAccuracy::Bounded ? detail::shell_origin(m, sid) : point<T, 3>{};
+        const auto origin = detail::shell_origin(m, sid);
         T v{};
         for (const auto &fu : m.shell(sid).faces)
             v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * detail::face_volume_integral(m, fu.face, n, accuracy, nullptr, origin);
@@ -731,8 +770,7 @@ namespace gbs::brep
         /**
          * The sign of the volume of a closed shell (+1, -1; 0 when it is zero or not finite), as the
          * sign of `signed_volume(m, sid, n)`, for less work on faces with many knots. The shell is
-         * integrated `Bounded` at n about one of its vertices (the volume of a closed shell does not
-         * depend on the origin; about a point of the shell, the faces cancel less); where no knot
+         * integrated `Bounded` at n about the point `signed_volume` takes (`shell_origin`); where no knot
          * was left out, that is the exact integral. Else it is integrated `Bounded` again at n / 2
          * (half the panels), and the sign is taken when both agree and differ by less than an eighth
          * of the smaller (the coarser estimate already within an eighth of the finer); otherwise from
@@ -760,7 +798,7 @@ namespace gbs::brep
             const T b = integrate(n / 2, VolumeAccuracy::Bounded, nullptr, origin);
             if (sign(a) != 0 && sign(a) == sign(b) && std::abs(a - b) < std::min(std::abs(a), std::abs(b)) / T(8))
                 return sign(a);
-            return sign(integrate(n, VolumeAccuracy::Exact, nullptr, point<T, 3>{}));
+            return sign(integrate(n, VolumeAccuracy::Exact, nullptr, origin));
         }
     } // namespace detail
 

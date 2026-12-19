@@ -343,11 +343,12 @@ void gbs_bind_brep(py::module &parent)
     py::enum_<VolumeAccuracy>(m, "VolumeAccuracy",
                               "How signed_volume spends its work: Exact cuts its quadratures at every knot (a cost that grows with the "
                               "knots whatever n); Bounded lets n bound the work (the knots are breaks only where they are no more than "
-                              "max(2, n / 16) in a range), and integrates about a vertex of the shell")
+                              "max(2, n / 16) in a range)")
         .value("Exact", VolumeAccuracy::Exact)
         .value("Bounded", VolumeAccuracy::Bounded);
     m.def("signed_volume", &signed_volume<T>, py::arg("model"), py::arg("shell"), py::arg("n") = 64, py::arg("accuracy") = VolumeAccuracy::Exact,
-          "Signed volume enclosed by a closed shell, positive when its normals point outwards; accuracy: VolumeAccuracy");
+          "Signed volume enclosed by a closed shell, positive when its normals point outwards, integrated about the point of "
+          "the box of its vertices nearest to the origin; accuracy: VolumeAccuracy");
     m.def("uv_signed_area", py::overload_cast<const M &, WireId, std::size_t>(&uv_signed_area<T>),
           py::arg("model"), py::arg("wire"), py::arg("n_per_coedge") = 16);
 

@@ -514,3 +514,26 @@ TEST(tests_brep_solid, orientation_of_shells_with_many_knots)
         fu.orient = reverse(fu.orient);
     ASSERT_TRUE(check(m, ShapeId{so}).has(Issue::SolidNotOutward, so));
 }
+
+TEST(tests_brep_solid, volume_about_a_point_of_the_shell)
+{
+    // signed_volume integrates about the point of the box of the vertices nearest to the origin: on a shell
+    // closed exactly the same volume as about the origin (the sum of face_volume_integral), to the rounding
+    // of the faces summed about the origin
+    for (const point<T, 3> at : {point<T, 3>{0., 0., 0.}, point<T, 3>{-0.5, -0.5, -0.5}, point<T, 3>{1e3, -2e3, 5e2}, point<T, 3>{1e5, 1e5, 1e5}})
+    {
+        Model<T> m;
+        const auto sh = sewn_box(m, at);
+        T about_origin{};
+        for (const auto &fu : m.shell(sh).faces)
+            about_origin += (fu.orient == Orientation::Forward ? 1. : -1.) * face_volume_integral(m, fu.face, 64);
+        const T v = signed_volume(m, sh);
+        const T scale = std::max(T(1), std::abs(at[0]) + std::abs(at[1]) + std::abs(at[2]));
+        // (far from the origin the faces cancel less about that point: at 1e5, 2e-13 against 3e-8 about the origin)
+        ASSERT_NEAR(v, -1., 1e-12);
+        ASSERT_NEAR(v, about_origin, 1e-12 * scale);
+        ASSERT_LE(std::abs(v + 1.), std::abs(about_origin + 1.) + 1e-15);
+        if (at[0] == 0. || at[0] == -0.5) // the box holds the origin: integrated about the origin itself
+            ASSERT_EQ(v, about_origin);
+    }
+}
