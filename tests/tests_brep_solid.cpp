@@ -8,6 +8,7 @@
 #include "tests_brep_helpers.h"
 
 #include <algorithm>
+#include <functional>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -444,8 +445,9 @@ TEST(tests_brep_solid, face_volume_bounded)
     }
     // a smooth surface of 100 x 100 and 200 x 200 spans (as a fitted one), pcurves of as many spans: Exact
     // pays the knots whatever n; Bounded is bounded by n (about the same work at 100 and 200 spans) and
-    // converges to the exact integral. Poles alternately up and down (a relief at the scale of a span): the
-    // rule needs panels as small as the relief, n of 512 for 4e-6
+    // converges to the exact integral. Poles alternately up and down (a relief at the scale of a span): finer
+    // than a panel of 25 spans (n of 64), the knots are kept, the exact integral; on panels of 3 spans (n of
+    // 512), the rule follows the relief (4e-6)
     std::array<std::size_t, 2> bounded_count{};
     for (std::size_t i{}; i < 2; ++i)
     {
@@ -469,6 +471,7 @@ TEST(tests_brep_solid, face_volume_bounded)
         Model<T> m;
         const auto f = uv_polygon_face(m, waving_patch(100, 100), diamond, 100);
         const T ref = face_volume_integral(m, f, 64);
+        ASSERT_NEAR(face_volume_integral(m, f, 64, VolumeAccuracy::Bounded), ref, 1e-12 * std::abs(ref));
         ASSERT_NEAR(face_volume_integral(m, f, 512, VolumeAccuracy::Bounded), ref, 1e-5 * std::abs(ref));
     }
 }
@@ -536,4 +539,91 @@ TEST(tests_brep_solid, volume_about_a_point_of_the_shell)
         if (at[0] == 0. || at[0] == -0.5) // the box holds the origin: integrated about the origin itself
             ASSERT_EQ(v, about_origin);
     }
+}
+
+namespace
+{
+    // a plate of 1 x 1 x h: below the plane z = 0, above a bicubic B-spline of spans x spans spans at z = h plus
+    // relief(i, j) at its pole (i, j), four ruled sides; sewn (outwards)
+    ShellId relief_plate(Model<T> &m, std::size_t spans, T h, const std::function<T(std::size_t, std::size_t)> &relief)
+    {
+        const std::size_t np = spans + 3;
+        const auto kn = even_knots(spans, 3), k1 = even_knots(1, 1);
+        std::vector<T> g(np); // the Greville abscissae: the poles of the plane z = 0
+        for (std::size_t i{}; i < np; ++i)
+            g[i] = (kn[i + 1] + kn[i + 2] + kn[i + 3]) / 3.;
+        auto top = [&](std::size_t i, std::size_t j) { return point<T, 3>{g[i], g[j], h + relief(i, j)}; };
+        points_vector<T, 3> net;
+        for (std::size_t j{}; j < np; ++j)
+            for (std::size_t i{}; i < np; ++i)
+                net.push_back(top(i, j));
+        // a side along u (at the row j) or along v (at the column i): from z = 0 up to the top
+        auto side = [&](bool along_u, std::size_t at) {
+            points_vector<T, 3> p;
+            for (std::size_t q{}; q < np; ++q)
+                p.push_back(along_u ? point<T, 3>{g[q], g[at], 0.} : point<T, 3>{g[at], g[q], 0.});
+            for (std::size_t q{}; q < np; ++q)
+                p.push_back(along_u ? top(q, at) : top(at, q));
+            return std::make_shared<BSSurface<T, 3>>(p, kn, k1, 3, 1);
+        };
+        std::vector<FaceId> faces;
+        for (const auto &s : std::vector<std::shared_ptr<Surface<T, 3>>>{std::make_shared<BSSurface<T, 3>>(net, kn, kn, 3, 3), side(true, 0), side(true, np - 1),
+                                                                        side(false, 0), side(false, np - 1),
+                                                                        quad({0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.}, {1., 1., 0.})})
+            faces.push_back(unwrap(make_face(m, s)));
+        auto r = unwrap(sew(m, faces));
+        REQUIRE(r.shells.size() == 1);
+        return r.shells.front();
+    }
+}
+
+TEST(tests_brep_solid, orientation_of_thin_plates_with_a_fine_relief)
+{
+    // a thin plate (h = 1e-2) whose top waves from pole to pole by 1.5 h: a relief at the scale of a span, much
+    // finer than a panel of Bounded. Its knots are kept (the exact integral there), the sign is right: make_solid
+    // keeps the plate outwards, check sees it outward, and a fuse with a box apart from it makes two solids
+    const T h = 1e-2, a = 1.5 * h;
+    {
+        Model<T> m;
+        const auto sh = relief_plate(m, 160, h, [a](std::size_t i, std::size_t) { return i % 2 ? a : -a; });
+        const T v = signed_volume(m, sh);
+        ASSERT_NEAR(v, h, 1e-6);
+        ASSERT_NEAR(signed_volume(m, sh, 64, VolumeAccuracy::Bounded), v, 1e-12);
+        ASSERT_EQ(detail::volume_sign(m, sh, 64), 1);
+        const auto so = unwrap(make_solid(m, sh));
+        ASSERT_GT(signed_volume(m, m.solid(so).outer), 0.);
+        ASSERT_TRUE(check(m, ShapeId{so}).ok()) << dump(check(m, ShapeId{so}));
+        const auto far = unwrap(make_solid(m, sewn_box(m, {2., 0., 0.})));
+        const auto f = unwrap(fuse(m, ShapeId{so}, ShapeId{far}));
+        ASSERT_EQ(f.solids.size(), 2u);
+        ASSERT_TRUE(check(m, f.shape).ok()) << dump(check(m, f.shape));
+        for (auto &fu : m.shell(m.solid(so).outer).faces)
+            fu.orient = reverse(fu.orient);
+        ASSERT_TRUE(check(m, ShapeId{so}).has(Issue::SolidNotOutward, so));
+    }
+    // a small n (k of 2): the second estimate is on 3 panels, not the same 2
+    {
+        Model<T> m;
+        const auto sh = relief_plate(m, 58, h, [a](std::size_t i, std::size_t) { return i % 2 ? a : -a; });
+        const auto so = unwrap(make_solid(m, sh, std::span<const ShellId>{}, std::size_t{32}));
+        ASSERT_GT(signed_volume(m, m.solid(so).outer), 0.);
+    }
+    // reliefs of other periods and directions, at n from 16 to 128: no wrong sign
+    const std::vector<std::function<T(std::size_t, std::size_t, T)>> reliefs{
+        [](std::size_t i, std::size_t, T r) { return i % 2 ? r : -r; },
+        [](std::size_t, std::size_t j, T r) { return j % 2 ? r : -r; },
+        [](std::size_t i, std::size_t, T r) { return i % 3 == 0 ? 2. * r : -r; },
+        [](std::size_t i, std::size_t, T r) { return (i / 2) % 2 ? r : -r; },
+        [](std::size_t i, std::size_t j, T r) { return (i + j) % 2 ? r : -r; },
+        [](std::size_t i, std::size_t j, T r) { return r * std::sin(1.7 * T(i)) * std::cos(2.3 * T(j)); }};
+    for (std::size_t p{}; p < reliefs.size(); ++p)
+        for (std::size_t spans : {20u, 58u})
+            for (const T ratio : {0.3, 2.5})
+            {
+                INFO(p, " ", spans, " ", ratio);
+                Model<T> m;
+                const auto sh = relief_plate(m, spans, h, [&](std::size_t i, std::size_t j) { return reliefs[p](i, j, ratio * h); });
+                for (std::size_t n : {16u, 32u, 64u, 128u})
+                    ASSERT_EQ(detail::volume_sign(m, sh, n), 1);
+            }
 }

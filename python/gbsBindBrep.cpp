@@ -342,8 +342,8 @@ void gbs_bind_brep(py::module &parent)
           "(min, max) corners of the exact box: the extrema of the coordinates on the edges and inside the faces (the default deflection of mesh is 1e-3 of its diagonal)");
     py::enum_<VolumeAccuracy>(m, "VolumeAccuracy",
                               "How signed_volume spends its work: Exact cuts its quadratures at every knot (a cost that grows with the "
-                              "knots whatever n); Bounded lets n bound the work (the knots are breaks only where they are no more than "
-                              "max(2, n / 16) in a range)")
+                              "knots whatever n); Bounded lets n bound the work on smooth faces (the knots are breaks only where they are no "
+                              "more than max(2, n / 16) in a range; a face whose relief is finer than a panel keeps them)")
         .value("Exact", VolumeAccuracy::Exact)
         .value("Bounded", VolumeAccuracy::Bounded);
     m.def("signed_volume", &signed_volume<T>, py::arg("model"), py::arg("shell"), py::arg("n") = 64, py::arg("accuracy") = VolumeAccuracy::Exact,

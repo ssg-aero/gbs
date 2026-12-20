@@ -334,6 +334,186 @@ namespace gbs::brep
             return r;
         }
 
+        /**
+         * The shape of a B-spline of degree deg on the flat knots kn, given by np control points of poles
+         * from first, stride apart (components c0 to c1), over [lo, hi] at the scale w:
+         * - its kinks, the knots where its first derivative jumps (by more than 1e-9 of its size): those
+         *   of multiplicity deg or more (every knot for a degree of 1) where the control points of the
+         *   derivative on each side differ;
+         * - whether it is smooth at the scale w: over every window of w (from lo - w / 2, by steps of
+         *   w / 2), the variation of the control polygon of its second derivative (the second hodograph,
+         *   each point at the middle of its support), not taken across a kink, is at most 4 times its
+         *   largest norm there: at most about one wave of curvature per window.
+         */
+        template <std::floating_point T, std::size_t D>
+        void row_shape(const std::vector<std::array<T, D>> &poles, std::size_t first, std::size_t stride, std::size_t np, const std::vector<T> &kn,
+                       std::size_t deg, std::size_t c0, std::size_t c1, T lo, T hi, T w, bool &smooth, std::vector<T> &kinks)
+        {
+            if (deg < 1 || np < 2)
+                return;
+            using V = std::array<T, D>;
+            auto norm = [&](const V &a) {
+                T s{};
+                for (std::size_t c = c0; c < c1; ++c)
+                    s += a[c] * a[c];
+                return std::sqrt(s);
+            };
+            const T p = T(deg);
+            std::vector<V> q1(np - 1);
+            std::vector<std::uint8_t> valid1(np - 1, 1);
+            T size{};
+            for (std::size_t i{}; i + 1 < np; ++i)
+            {
+                const T dt = kn[i + deg + 1] - kn[i + 1];
+                if (!(dt > T(0)))
+                {
+                    valid1[i] = 0;
+                    continue;
+                }
+                for (std::size_t c = c0; c < c1; ++c)
+                    q1[i][c] = p * (poles[first + (i + 1) * stride][c] - poles[first + i * stride][c]) / dt;
+                size = std::max(size, norm(q1[i]));
+            }
+            if (np < 3)
+                return;
+            std::vector<V> q2(np - 2);
+            std::vector<std::uint8_t> state(np - 2, 0); // 0: a control point; 1: a knot of no width, smooth; 2: a kink
+            std::vector<T> at(np - 2);
+            for (std::size_t i{}; i + 2 < np; ++i)
+            {
+                const T dt = kn[i + deg + 1] - kn[i + 2];
+                at[i] = (kn[i + 2] + kn[i + deg + 1]) / 2;
+                if (dt > T(0) && valid1[i] && valid1[i + 1])
+                {
+                    for (std::size_t c = c0; c < c1; ++c)
+                        q2[i][c] = (p - 1) * (q1[i + 1][c] - q1[i][c]) / dt;
+                    continue;
+                }
+                V d{};
+                for (std::size_t c = c0; c < c1; ++c)
+                    d[c] = q1[i + 1][c] - q1[i][c];
+                state[i] = !valid1[i] || !valid1[i + 1] || norm(d) > T(1e-9) * size ? 2 : 1;
+                if (state[i] == 2)
+                    kinks.push_back(kn[i + 2]);
+            }
+            if (!smooth || deg < 2)
+                return;
+            if (!(w > T(0)))
+            {
+                smooth = false;
+                return;
+            }
+            for (T a = lo - w / 2; a < hi && smooth; a += w / 2)
+            {
+                T var{}, big{};
+                std::optional<std::size_t> prev;
+                for (std::size_t i{}; i < q2.size(); ++i)
+                {
+                    if (state[i] == 2)
+                        prev.reset(); // a kink: no variation across it
+                    if (state[i] != 0 || at[i] < a || at[i] > a + w)
+                        continue;
+                    big = std::max(big, norm(q2[i]));
+                    if (prev)
+                    {
+                        V d{};
+                        for (std::size_t c = c0; c < c1; ++c)
+                            d[c] = q2[i][c] - q2[*prev][c];
+                        var += norm(d);
+                    }
+                    prev = i;
+                }
+                smooth = var <= T(4) * big;
+            }
+        }
+
+        /// The distinct values of x, sorted.
+        template <std::floating_point T>
+        void sort_unique(std::vector<T> &x)
+        {
+            std::ranges::sort(x);
+            const auto [first, last] = std::ranges::unique(x);
+            x.erase(first, last);
+        }
+
+        /// `row_shape` of every row of poles of a B-spline surface in u and every column in v, at the scales of
+        /// a panel of [lo, hi] cut in k each way, the Cartesian part and the weights (rational) apart: its kinks
+        /// in u and in v, or nullopt when it is not smooth at that scale.
+        template <std::floating_point T, std::size_t D>
+        [[nodiscard]] auto net_shape(const std::vector<std::array<T, D>> &poles, const std::vector<T> &ku, const std::vector<T> &kv, std::size_t pu,
+                                     std::size_t pv, const point<T, 2> &lo, const point<T, 2> &hi, std::size_t k)
+            -> std::optional<std::array<std::vector<T>, 2>>
+        {
+            const std::size_t nu = ku.size() - pu - 1, nv = kv.size() - pv - 1;
+            std::array<std::vector<T>, 2> kinks;
+            bool smooth = true;
+            for (const auto [c0, c1] : {std::pair<std::size_t, std::size_t>{0, 3}, {3, D}})
+            {
+                if (c0 >= c1)
+                    continue;
+                for (std::size_t j{}; j < nv; ++j)
+                    row_shape(poles, j * nu, 1, nu, ku, pu, c0, c1, lo[0], hi[0], (hi[0] - lo[0]) / T(k), smooth, kinks[0]);
+                for (std::size_t i{}; i < nu; ++i)
+                    row_shape(poles, i, nu, nv, kv, pv, c0, c1, lo[1], hi[1], (hi[1] - lo[1]) / T(k), smooth, kinks[1]);
+                if (!smooth)
+                    return std::nullopt;
+            }
+            sort_unique(kinks[0]);
+            sort_unique(kinks[1]);
+            return kinks;
+        }
+
+        /**
+         * Whether the knots of a surface may be left out on the box [lo, hi] of (u,v) cut in k panels each
+         * way (`VolumeAccuracy::Bounded`), and then its kinks in u and in v, kept whatever: a surface
+         * without knots (no kinks), or a B-spline smooth at the scale of a panel between its kinks
+         * (`row_shape`); nullopt for any other, the basis of an offset included (its normal adds a
+         * derivative).
+         */
+        template <std::floating_point T>
+        [[nodiscard]] auto surface_shape(const Surface<T, 3> &s, const point<T, 2> &lo, const point<T, 2> &hi, std::size_t k)
+            -> std::optional<std::array<std::vector<T>, 2>>
+        {
+            if (const auto *b = dynamic_cast<const BSSurface<T, 3> *>(&s))
+                return net_shape(b->poles(), b->knotsFlatsU(), b->knotsFlatsV(), b->degreeU(), b->degreeV(), lo, hi, k);
+            if (const auto *b = dynamic_cast<const BSSurfaceRational<T, 3> *>(&s))
+                return net_shape(b->poles(), b->knotsFlatsU(), b->knotsFlatsV(), b->degreeU(), b->degreeV(), lo, hi, k);
+            const auto flat = surface_flat_knots(s);
+            if (flat[0] || flat[1])
+                return std::nullopt;
+            return std::array<std::vector<T>, 2>{};
+        }
+
+        /// The ends of the pieces of a pcurve over [a, b] cut in k (`VolumeAccuracy::Bounded`): a, its kinks
+        /// between, b; nullopt when its spans are to be kept (not smooth at that scale, or not a B-spline).
+        template <std::floating_point T>
+        [[nodiscard]] auto merged_spans(const Curve<T, 2> &c, T a, T b, std::size_t k) -> std::optional<std::vector<T>>
+        {
+            const T lo = std::min(a, b), hi = std::max(a, b), w = (hi - lo) / T(k);
+            bool smooth = true;
+            std::vector<T> kinks;
+            if (const auto *bc = dynamic_cast<const BSCurve<T, 2> *>(&c))
+                row_shape(bc->poles(), 0, 1, bc->poles().size(), bc->knotsFlats(), bc->degree(), 0, 2, lo, hi, w, smooth, kinks);
+            else if (const auto *bc = dynamic_cast<const BSCurveRational<T, 2> *>(&c))
+            {
+                row_shape(bc->poles(), 0, 1, bc->poles().size(), bc->knotsFlats(), bc->degree(), 0, 2, lo, hi, w, smooth, kinks);
+                row_shape(bc->poles(), 0, 1, bc->poles().size(), bc->knotsFlats(), bc->degree(), 2, 3, lo, hi, w, smooth, kinks);
+            }
+            else
+                return std::nullopt;
+            if (!smooth)
+                return std::nullopt;
+            std::vector<T> r{a};
+            for (T x : kinks)
+                if (lo < x && x < hi)
+                    r.push_back(x);
+            r.push_back(b);
+            sort_unique(r);
+            if (b < a)
+                std::ranges::reverse(r);
+            return r;
+        }
+
         /// x brought onto [a, b] when it lies beyond them by at most 1e-5 of b - a; as it is otherwise.
         template <std::floating_point T>
         [[nodiscard]] auto onto_bounds(T x, T a, T b) -> T
@@ -448,11 +628,15 @@ namespace gbs::brep
      * - `Exact`: the quadratures are cut at every knot of the surface (and where a pcurve
      *   crosses one), exact on polynomial B-spline faces of degree up to 3, a cost that grows
      *   with the product of the knot spans whatever n;
-     * - `Bounded`: n bounds the work. The knots are breaks only where they are no more than
-     *   k = max(2, n / 16) in a range (along u, along v, along a co-edge: the knots of its pcurve,
-     *   and those of the surface it crosses in each span); else the k regular breaks alone. Where no knot is left out the result is the exact one; on a face
-     *   with many knots the rule then spans several of them, and its error falls as a power of
-     *   1 / n set by the continuity of the surface at its knots.
+     * - `Bounded`: n bounds the work on smooth faces. The knots are breaks only where they are no
+     *   more than k = max(2, n / 16) in a range (along u, along v, along a co-edge: the knots of its
+     *   pcurve, and those of the surface it crosses in each span); else the k regular breaks alone,
+     *   and the kinks (`detail::row_shape`). Where no knot is left out the result is the exact one;
+     *   on a face with many knots the rule then spans several of them, and its error falls as a
+     *   power of 1 / n set by the continuity of the surface at its knots. The knots are left out only
+     *   where the face is smooth at the scale of a panel: a surface (a pcurve) whose second
+     *   derivative waves more than about once a panel, a relief finer than a panel the rule would
+     *   miss, keeps its knots (the exact integral there, at its cost), as does the basis of an offset.
      */
     enum class VolumeAccuracy : std::uint8_t
     {
@@ -536,6 +720,10 @@ namespace gbs::brep
             return T(0);
         const auto flat = surface_flat_knots(srf);
         const std::array<std::vector<T>, 2> knots{detail::distinct_knots(flat[0]), detail::distinct_knots(flat[1])};
+        // Bounded: the knots of the surface are left out only where its relief is smooth at the scale of a panel
+        const auto shape = bounded ? detail::surface_shape(srf, lo, hi, k) : std::nullopt;
+        const bool drop = shape.has_value();
+        const auto kinks = shape.value_or(std::array<std::vector<T>, 2>{}); // breaks kept whatever
 
         // the nodes along the wires: (u, v) and the weight of F there (that of the rule times dv/dt, signed by
         // the senses of the co-edge and of its wire); an iso v (dv = 0, a degenerate edge at a pole) gives none
@@ -553,12 +741,13 @@ namespace gbs::brep
                 const auto &pc = *ce.pcurve; // checked by uv_polygon
                 const T sign = ce.orient == Orientation::Forward ? wire_sign : -wire_sign; // a Reversed co-edge runs backwards
                 auto spans = smooth_spans(pc, e.u1, e.u2);
-                if (bounded && spans.size() > k + 1) // more spans than k (Bounded): the co-edge as one, cut by its length
-                {
-                    spans = {spans.front(), spans.back()};
-                    if (coarse)
-                        *coarse = true;
-                }
+                if (bounded && spans.size() > k + 1) // more spans than k (Bounded), smooth: the co-edge as one but for its kinks, cut by its length
+                    if (auto merged = detail::merged_spans(pc, spans.front(), spans.back(), k); merged && merged->size() < spans.size())
+                    {
+                        spans = std::move(*merged);
+                        if (coarse)
+                            *coarse = true;
+                    }
                 for (const auto [a, b] : std::views::zip(spans, spans | std::views::drop(1)))
                 {
                     // a chord polygon of 8 sides: the (u,v) length of the span, and where it crosses the knots
@@ -574,23 +763,24 @@ namespace gbs::brep
                     }
                     // more knots crossed than k (Bounded): the regular pieces alone
                     std::size_t crossed{};
-                    if (bounded)
+                    if (drop)
                         for (std::size_t d{}; d < 2; ++d)
                             for (std::size_t j{}; j < 8; ++j)
                             {
                                 const T x0 = p[j][d], x1 = p[j + 1][d];
                                 crossed += static_cast<std::size_t>(std::ranges::lower_bound(knots[d], std::max(x0, x1)) - std::ranges::upper_bound(knots[d], std::min(x0, x1)));
                             }
-                    const bool by_knots = !bounded || crossed <= k;
+                    const bool by_knots = !drop || crossed <= k;
                     if (!by_knots && coarse)
                         *coarse = true;
                     std::vector<T> cuts{a, b};
-                    for (std::size_t d{}; by_knots && d < 2; ++d)
+                    for (std::size_t d{}; d < 2; ++d)
                         for (std::size_t j{}; j < 8; ++j)
                         {
+                            const auto &at = by_knots ? knots[d] : kinks[d]; // left out: the kinks alone
                             const T x0 = p[j][d], x1 = p[j + 1][d];
-                            const auto first = std::ranges::upper_bound(knots[d], std::min(x0, x1));
-                            const auto last = std::ranges::lower_bound(knots[d], std::max(x0, x1));
+                            const auto first = std::ranges::upper_bound(at, std::min(x0, x1));
+                            const auto last = std::ranges::lower_bound(at, std::max(x0, x1));
                             for (auto it = first; it < last; ++it)
                                 cuts.push_back(detail::crossing(pc, d, t[j], t[j + 1], x0 < x1, *it));
                         }
@@ -622,15 +812,18 @@ namespace gbs::brep
         T ulo = nodes.front().u, uhi = ulo, vlo = nodes.front().v, vhi = vlo;
         for (const auto &q : nodes)
             ulo = std::min(ulo, q.u), uhi = std::max(uhi, q.u), vlo = std::min(vlo, q.v), vhi = std::max(vhi, q.v);
-        auto grid = [k, bounded, coarse](T a, T b, const std::vector<T> &kn) {
+        auto grid = [k, drop, coarse](T a, T b, const std::vector<T> &kn, const std::vector<T> &kink) {
             std::vector<T> r;
             for (std::size_t i{}; i <= k; ++i)
                 r.push_back(a + (b - a) * T(i) / T(k));
             const auto inside = std::ranges::count_if(kn, [&](T x) { return a < x && x < b; });
-            if (bounded && static_cast<std::size_t>(inside) > k) // more knots than k: the regular breaks alone
+            if (drop && static_cast<std::size_t>(inside) > k) // more knots than k: the regular breaks alone
             {
                 if (coarse)
                     *coarse = true;
+                for (T x : kink)
+                    if (a < x && x < b)
+                        r.push_back(x);
             }
             else
                 for (T x : kn)
@@ -643,7 +836,7 @@ namespace gbs::brep
                 r.push_back(r.front()); // a single value: one interval of no width
             return r;
         };
-        const auto ub = grid(ulo, uhi, knots[0]), vb = grid(vlo, vhi, knots[1]);
+        const auto ub = grid(ulo, uhi, knots[0], kinks[0]), vb = grid(vlo, vhi, knots[1], kinks[1]);
         const auto [bu1, bu2, bv1, bv2] = srf.bounds();
         auto integrand = [&](T u, T v) {
             u = detail::onto_bounds(u, bu1, bu2), v = detail::onto_bounds(v, bv1, bv2);
@@ -771,34 +964,53 @@ namespace gbs::brep
          * The sign of the volume of a closed shell (+1, -1; 0 when it is zero or not finite), as the
          * sign of `signed_volume(m, sid, n)`, for less work on faces with many knots. The shell is
          * integrated `Bounded` at n about the point `signed_volume` takes (`shell_origin`); where no knot
-         * was left out, that is the exact integral. Else it is integrated `Bounded` again at n / 2
-         * (half the panels), and the sign is taken when both agree and differ by less than an eighth
-         * of the smaller (the coarser estimate already within an eighth of the finer); otherwise from
-         * the exact integral at n, as `signed_volume`. `pause`, if given, is called before each face.
+         * was left out, that is the exact integral. Else it is integrated `Bounded` again on k - 1 panels
+         * (3 for k of 2) instead of k = max(2, n / 16) (no break in common inside a range, an error of the
+         * rule on the finer relief of a face then not the same), and the sign is taken when both agree and the
+         * differences of the faces, in absolute value, add up to less than an eighth of the smaller
+         * total; otherwise from the exact integral at n, as `signed_volume`. Only the faces whose knots
+         * were left out are integrated again, the others being exact. Two estimates may still be wrong the same way:
+         * `Bounded` leaves out the knots only of faces and pcurves smooth at the scale of a panel
+         * (`VolumeAccuracy`). `pause`, if given, is called before each face.
          */
         template <std::floating_point T>
         [[nodiscard]] int volume_sign(const Model<T> &m, ShellId sid, std::size_t n, const std::function<void()> &pause = {})
         {
             const auto origin = shell_origin(m, sid);
-            auto integrate = [&](std::size_t q, VolumeAccuracy acc, bool *coarse, const point<T, 3> &o) {
-                T v{};
-                for (const auto &fu : m.shell(sid).faces)
-                {
-                    if (pause)
-                        pause();
-                    v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, fu.face, q, acc, coarse, o);
-                }
-                return v;
+            const auto &uses = m.shell(sid).faces;
+            auto face = [&](std::size_t i, std::size_t q, VolumeAccuracy acc, bool *coarse) {
+                if (pause)
+                    pause();
+                return (uses[i].orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, uses[i].face, q, acc, coarse, origin);
             };
             auto sign = [](T v) { return std::isfinite(v) && v != T(0) ? (v > T(0) ? 1 : -1) : 0; };
-            bool coarse = false;
-            const T a = integrate(n, VolumeAccuracy::Bounded, &coarse, origin);
-            if (!coarse)
+            // the faces whose knots were left out, the others exact already
+            std::vector<T> fa(uses.size());
+            std::vector<std::uint8_t> coarse(uses.size(), 0);
+            T a{};
+            for (std::size_t i{}; i < uses.size(); ++i)
+            {
+                bool c = false;
+                a += fa[i] = face(i, n, VolumeAccuracy::Bounded, &c);
+                coarse[i] = c;
+            }
+            if (std::ranges::none_of(coarse, [](std::uint8_t c) { return c != 0; }))
                 return sign(a);
-            const T b = integrate(n / 2, VolumeAccuracy::Bounded, nullptr, origin);
-            if (sign(a) != 0 && sign(a) == sign(b) && std::abs(a - b) < std::min(std::abs(a), std::abs(b)) / T(8))
+            // k - 1 panels (3 for k of 2): no break in common with the k of the first inside a range, less work
+            const std::size_t k = std::max<std::size_t>(n / 16, 2), k2 = k > 2 ? k - 1 : 3;
+            T b{}, spread{};
+            for (std::size_t i{}; i < uses.size(); ++i)
+            {
+                const T f = coarse[i] ? face(i, 16 * k2, VolumeAccuracy::Bounded, nullptr) : fa[i];
+                b += f;
+                spread += std::abs(f - fa[i]);
+            }
+            if (sign(a) != 0 && sign(a) == sign(b) && spread < std::min(std::abs(a), std::abs(b)) / T(8))
                 return sign(a);
-            return sign(integrate(n, VolumeAccuracy::Exact, nullptr, origin));
+            T exact{};
+            for (std::size_t i{}; i < uses.size(); ++i)
+                exact += coarse[i] ? face(i, n, VolumeAccuracy::Exact, nullptr) : fa[i];
+            return sign(exact);
         }
     } // namespace detail
 

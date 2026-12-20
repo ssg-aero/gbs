@@ -247,7 +247,15 @@ travées par direction par insertion de nœuds, même géométrie, écrit en STE
 - `Bounded` : `n` borne de nouveau le travail. Les nœuds ne sont des coupures que là
   où ils ne sont pas plus de `k = max(2, n / 16)` dans un intervalle : le long de u,
   le long de v, et le long d'une co-arête (nœuds de sa pcurve, traversées des nœuds
-  de la surface). Sinon, seules les `k` coupures régulières servent.
+  de la surface). Sinon, seules les `k` coupures régulières servent, plus les **plis**
+  (nœuds où la dérivée première saute : multiplicité égale au degré, ou tout nœud
+  d'un degré 1, quand les points de contrôle de la dérivée diffèrent de part et
+  d'autre).
+- **Garde de relief** (passe de correction, § 9.8) : les nœuds d'une surface ne sont
+  écartés que si elle est lisse à l'échelle d'un panneau, et ceux d'une pcurve que si
+  elle l'est à l'échelle d'un morceau. Sinon, la face (la co-arête) garde tous ses
+  nœuds : l'intégrale exacte, à son coût. La base d'une surface décalée garde aussi
+  ses nœuds.
 - Là où aucun nœud n'est écarté, le résultat est l'intégrale exacte, au bit près
   (testé).
 - `signed_volume` intègre, dans les deux modes, autour d'un point `x0` lié au
@@ -273,7 +281,11 @@ Il faut compter environ 1e-5 à n = 64 et 1e-6 à n = 256.
 
 Le mode borné convient à une surface lisse d'une travée à l'autre, comme une surface
 ajustée. Il ne convient pas à un relief plus fin que `1 / k` de la face : il faut
-alors des panneaux aussi petits que ce relief.
+alors des panneaux aussi petits que ce relief. Depuis la passe de correction, un tel
+relief est reconnu (§ 9.8) et la face est intégrée exactement : la ligne « pôles
+alternés » du tableau vaut à n = 16 et 64 l'intégrale exacte (relief plus fin qu'un
+panneau de 25 travées) ; à n = 256 et 512 (panneaux de 6 et 3 travées), la règle suit
+le relief, et les erreurs du tableau restent.
 
 Le travail de `Bounded` à `n` = 64 ne dépend presque pas des travées : 11 190
 évaluations à 100 comme à 200 travées, contre 4,4 et 16,4 millions en `Exact`
@@ -286,17 +298,34 @@ procède ainsi :
 
 1. intégrer en `Bounded` à `n`, autour du point `x0` de `signed_volume` (§ 9.7). Si
    aucun nœud n'a été écarté, c'est l'intégrale exacte, et son signe est pris ;
-2. sinon, intégrer encore en `Bounded` à `n / 2`. Le signe est pris si les deux
-   estimations ont le même signe et diffèrent de moins d'un huitième de la plus
-   petite : l'estimation grossière est déjà à moins d'un huitième de la fine ;
+2. sinon, intégrer encore en `Bounded` sur `k − 1` panneaux au lieu de `k` (3 pour
+   k = 2), seulement les faces dont des nœuds ont été écartés. Le
+   signe est pris si les deux estimations ont le même signe et si la somme des
+   écarts **face par face**, en valeur absolue, est inférieure au huitième de la plus
+   petite des deux ;
 3. sinon, prendre le signe de l'intégrale exacte à `n`, comme `signed_volume`.
 
-**Critère** : « même signe et écart < min(|a|, |b|) / 8 ». Ce n'est pas une
-tolérance géométrique : c'est un test de convergence, sans unité. Le facteur 8
-laisse à l'erreur de l'estimation fine une marge d'au moins 8 sur sa propre taille.
-Ce n'est pas une preuve : deux estimations fausses de la même façon passeraient.
-Cela suppose une erreur commune aux deux découpages (k et k/2 panneaux), plus grande
-que le volume, et de même signe.
+**Critère** : « même signe et Σ |a_f − b_f| < min(|a|, |b|) / 8 ». Ce n'est pas
+une tolérance géométrique : c'est un test de convergence, sans unité. Le facteur 8
+laisse à l'erreur de l'estimation une marge d'au moins 8 sur sa propre taille.
+
+**Mode d'échec (vérification de 8fce4b4b)** : deux estimations fausses de la même
+façon passaient. Cas de la revue : plaque de 1 × 1 × 1e-2, dessus bicubique de
+160 × 160 travées à pôles alternés de ± 1,5e-2 (relief à l'échelle de la travée,
+plus épais que la plaque). À n = 32 et 64 (k = 2 et 4, coupures emboîtées), les deux
+estimations valaient −1,41e-2 et −1,27e-2, d'accord entre elles et de signe faux
+(volume +1e-2) : `make_solid` retournait la plaque sans rien dire, `check` la voyait
+bonne, et `fuse` avec une boîte disjointe échouait. Pour n < 48, k(n) = k(n/2) = 2 :
+les deux estimations étaient identiques, et l'étape 2 acceptait toujours.
+
+**Correction** (§ 9.8) : le relief plus fin qu'un panneau n'est plus écarté (garde de
+`Bounded`, cause de l'erreur), la seconde estimation n'a aucune coupure commune avec
+la première à l'intérieur d'un intervalle (k et k − 1, 2 et 3 pour n < 48), et
+l'accord est jugé face par face (une erreur de face ne se cache plus derrière une
+autre de signe contraire). Ce n'est toujours pas une preuve : il resterait une face
+dont le relief passe la garde (moins d'une onde de courbure par panneau, relief
+faible devant la forme) et dont l'erreur, la même sur deux découpages non emboîtés,
+dépasse le volume du shell. Le balayage du § 9.8 n'en trouve aucune.
 
 Le calcul autour de `x0` plutôt que de l'origine ne change le signe que pour un
 shell dont l'écart de fermeture (ses arêtes dans leur tolérance), multiplié par sa
@@ -333,6 +362,7 @@ mode `Exact` intègre désormais autour d'un tel point (§ 9.7).
 |---|---|
 | `face_volume_bounded` | `Bounded` égal à `Exact` au bit quand aucun nœud n'est écarté ; patch lisse de 100 et 200 travées : plus de 20 fois moins d'évaluations, moins de deux fois plus de travail pour deux fois plus de travées, erreur < 1e-5 à n = 64 et < 1e-7 à 256 ; relief à pôles alternés : < 1e-5 à n = 512 |
 | `volume_about_a_point_of_the_shell` | boîte cousue exactement, en 0, autour de 0, à 1e3 et à 1e5 de l'origine : `signed_volume` égal au volume à 1e-12 près, égal à la somme des faces autour de l'origine à l'arrondi près (au bit quand la boîte contient l'origine), et jamais moins juste qu'elle (à 1e5 : 2e-13 contre 3e-8) |
+| `orientation_of_thin_plates_with_a_fine_relief` | plaque de 1 × 1 × 1e-2 à dessus bicubique de 160 travées, pôles alternés de ± 1,5e-2 (cas de la revue) : `Bounded` égal à l'exact, signe juste ; `make_solid` la garde vers l'extérieur, `check` ok puis, retournée, `SolidNotOutward` ; `fuse` avec une boîte disjointe : 2 solides, `check` ok. La même à 58 travées avec `make_solid(…, 32)` (k = 2). Six reliefs (périodes 2, 3, 4, croisés, sinus), 20 et 58 travées, amplitudes 0,3 et 2,5 fois l'épaisseur, n de 16 à 128 : aucun signe faux |
 | `orientation_of_shells_with_many_knots` | boîte à 1e3 de l'origine, faces à 60 × 60 travées, cousue vers l'intérieur : volumes exact et borné de −1 ; `make_solid` la retourne, `check` voit un solide vers l'extérieur puis, retourné, `SolidNotOutward` ; `make_solid` et `check` font chacun plus de 20 fois moins d'évaluations que l'intégrale exacte |
 
 ### 9.6 Points validés
@@ -405,3 +435,75 @@ s'écartent jusqu'à 7 % de l'exact, sur des tubes pliés. Si les deux plus gran
 à moins d'un huitième l'une de l'autre, l'ordre est repris en `Exact`.
 
 Les résultats des booléens et des balayages sont inchangés sur les suites.
+
+### 9.8 Passe de correction : garde de relief
+
+**Le défaut.** `Bounded` écartait les nœuds de toute face qui en avait plus que `k`
+par intervalle, que la surface soit lisse ou non. Sur un relief plus fin qu'un
+panneau, les 10 points de Gauss d'un panneau échantillonnent des dizaines d'ondes :
+l'estimation peut être de signe faux, et deux découpages emboîtés se trompent de
+la même façon (§ 9.3).
+
+**La garde** (`detail::row_shape`, `surface_shape`, `merged_spans`). Pour chaque
+rangée de pôles (en u, puis en v ; les poids d'une surface rationnelle à part), le
+polygone de contrôle de la dérivée seconde (le second hodographe) est comparé à
+lui-même sur chaque fenêtre de la taille d'un panneau, décalée d'un demi-panneau :
+sa variation doit rester sous 4 fois sa plus grande norme. C'est au plus une onde
+de courbure par panneau. Un relief qui alterne d'une travée à l'autre donne environ
+2 fois le nombre de travées de la fenêtre et est refusé dès 3 travées par panneau.
+Une forme lisse (bord d'attaque, raccord) donne moins de 2.
+
+- La mesure est sans unité, sur les pôles seulement (pas d'évaluation de la
+  surface), d'un coût proportionnel au nombre de pôles.
+- Les **plis** (nœud où la dérivée première saute) restent des coupures, même
+  quand les autres nœuds sont écartés ; la variation n'est pas prise à travers. Une
+  surface en arcs raccordés en G1 par des nœuds doubles (le bord de fuite du pied
+  d'aube) garde ainsi le mode borné.
+- Une surface refusée garde tous ses nœuds : son intégrale est exacte. Une pcurve
+  refusée garde ses travées. La base d'une surface décalée garde ses nœuds.
+- Ce n'est pas une borne d'erreur prouvée : une face au relief faible devant sa
+  forme, à moins d'une onde par panneau, passe la garde. Elle est alors intégrée
+  comme avant, et la seconde estimation la contrôle.
+
+**La seconde estimation.** Elle se fait sur `k − 1` panneaux (3 pour k = 2), sans
+coupure commune avec `k` à l'intérieur d'un intervalle, sur les seules faces dont
+des nœuds ont été écartés. L'accord est jugé sur la somme des écarts face par face.
+`k + 1` a été essayé d'abord : aussi sûr sur le balayage, mais plus coûteux que la
+première estimation (le coût des tables croît comme k²).
+
+**Balayage** (sonde hors dépôt, sur le modèle de celui de la revue). Plaque de
+1 × 1 × h, dessus bicubique de N × N travées, et un relief parmi huit motifs :
+- période 2 en u, puis en v ;
+- période 3 ;
+- période 4 ;
+- en damier ;
+- sinus croisés ;
+- période 6 ;
+- pseudo-aléatoire.
+
+Les paramètres balayés :
+- N : 28 valeurs de 20 à 200 ;
+- amplitude : 0,3, 1,5 et 2,5 fois h ;
+- h : 1e-2 et 1e-3 ;
+- plaque à l'origine et à 1e3 ;
+- n : 16, 32, 64 et 128.
+
+Résultat : 10 752 signes, **aucun faux**. Il y en avait 16 sur 280 configurations
+en `Bounded` seul, dont 2 passaient le critère de 8fce4b4b.
+
+**Mesures** (lecture STEP, meilleure de 3, machine au repos) :
+
+| Fichier | master | 8fce4b4b | après correction |
+|---|---|---|---|
+| pied d'aube, bord de fuite, nœuds d'origine | 26,1 ms | 12,6 ms | 14,4 ms |
+| bord de fuite, 60 travées | 622 ms | 25,5 ms | 29,0 ms |
+| bord d'attaque, 60 travées | 528 ms | 31,6 ms | 80,9 ms |
+
+Le bord d'attaque perd une partie du gain : sa face rationnelle du nez a une courbure
+qui varie de plus d'une onde par panneau dans le sens de l'envergure. La garde la
+refuse, et elle est intégrée exactement. Sur un modèle lu d'un fichier, à faces
+de peu de nœuds mais à pcurves de nombreuses travées, le gain de lecture tombe
+d'environ 26 % à environ 6 % : toutes les faces y ont des travées de pcurve
+fusionnées, et la seconde estimation porte sur toutes.
+
+`face_volume_integral` en `Exact` (le défaut) est inchangé.
