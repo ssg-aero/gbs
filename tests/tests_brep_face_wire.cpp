@@ -709,14 +709,14 @@ TEST(tests_brep_face_wire, edges_on_the_seam_within_the_tolerance)
     const T etol = 1e-4;
     auto srf = cylinder(1., 2.);
     auto at = [](T a, T z) { return point<T, 3>{std::cos(a), std::sin(a), z}; };
-    auto build = [&](Model<T> &m, T d, T e) {
+    auto build = [&](Model<T> &m, T d, T e, T ptol = 1e-4) { // ptol: the tolerance by default
         auto seg = [](point<T, 3> p, point<T, 3> q) { return std::make_shared<AnalyticCurve>([p, q](T t) { return p + (q - p) * t; }, std::array<T, 2>{0., 1.}); };
         auto arc = [](T z, T s) { return std::make_shared<AnalyticCurve>([z, s](T t) { return point<T, 3>{std::cos(s * t), std::sin(s * t), z}; }, std::array<T, 2>{-1e9, 1e9}); };
         const auto v0 = m.add(Vertex<T>{at(-e, 0.), etol}), v1 = m.add(Vertex<T>{at(pi, 0.), etol});
         const auto v2 = m.add(Vertex<T>{at(pi, 1.), etol}), v3 = m.add(Vertex<T>{at(-e, 1.), etol});
         const std::vector<EdgeId> edges{unwrap(make_edge(m, arc(0., 1.), -d, pi, v0, v1, etol)), unwrap(make_edge(m, seg(at(pi, 0.), at(pi, 1.)), 0., 1., v1, v2, etol)),
                                         unwrap(make_edge(m, arc(1., -1.), -pi, d, v2, v3, etol)), unwrap(make_edge(m, seg(at(-e, 1.), at(-e, 0.)), 0., 1., v3, v0, etol))};
-        return make_face(m, srf, unwrap(make_wire(m, edges, etol)), MakeFaceOptions<T>{.tol = etol, .pcurve_tol = etol});
+        return make_face(m, srf, unwrap(make_wire(m, edges, etol)), MakeFaceOptions<T>{.tol = etol, .pcurve_tol = ptol});
     };
     struct Case
     {
@@ -745,6 +745,28 @@ TEST(tests_brep_face_wire, edges_on_the_seam_within_the_tolerance)
         INFO(d);
         Model<T> m;
         ASSERT_TRUE(build(m, d, e).error().code == BuildErrc::CrossesSeam);
+    }
+    // a pcurve accuracy above the tolerance (a reader scales it up to its largest one): the seam is
+    // accepted at that accuracy, an end past it by d brought onto it; the edge takes the gap measured
+    // there as its tolerance (the chord of d), and the face passes check
+    struct Wide
+    {
+        T ptol, d;
+    };
+    for (const auto [ptol, d] : {Wide{1e-3, 2e-4}, Wide{1e-3, 9e-4}, Wide{1e-2, 2e-4}, Wide{1e-2, 5e-3}})
+    {
+        INFO(ptol, " ", d);
+        Model<T> m;
+        const auto f = build(m, d, d, ptol);
+        if (!f)
+            FAIL(f.error().message);
+        ASSERT_TRUE(check(m, ShapeId{*f}).ok());
+        T worst{};
+        for (const auto &ce : m.wire(m.face(*f).wires[0]).coedges)
+            worst = std::max(worst, m.edge(ce.edge).tol);
+        const T chord = 2. * std::sin(d / 2.);
+        ASSERT_GE(worst, chord * (1. - 1e-9));
+        ASSERT_LE(worst, chord + etol);
     }
 }
 

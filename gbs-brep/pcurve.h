@@ -201,8 +201,9 @@ namespace gbs::brep
          * samples within `seam_tol` of the seam in 3D (`near_seam`: an edge ending on the seam
          * a little past it, within the accuracy the seam is accepted at) that lie
          * on the other side are brought onto the seam on the side of their
-         * neighbours (moved in 3D by less than `seam_tol`; the deviation of the
-         * pcurve is then measured as any other). Returns false if a jump remains
+         * neighbours (moved in 3D by less than `seam_tol`; `project_pcurve` measures
+         * the deviation of the pcurve at the samples too, and the edge takes it as
+         * its tolerance). Returns false if a jump remains
          * (the edge crosses the seam).
          */
         template <std::floating_point T>
@@ -606,8 +607,14 @@ namespace gbs::brep
                 const auto w = pc->value(s);
                 return distance(srf.value(w[0], w[1]), crv.value(s));
             };
-            dev = detail::interpolation_gap(std::span<const T>{t}, gap, dev, opts.pcurve_tol);
-            if (dev <= opts.pcurve_tol)
+            // the gap at the samples themselves: one brought onto the seam (make_continuous) is off the edge by
+            // its move, up to the accuracy of the seam, the largest gap near it; allowed as it is measured
+            T at_samples{};
+            for (const T s : t)
+                at_samples = std::max(at_samples, gap(s));
+            const T limit = std::max(opts.pcurve_tol, at_samples);
+            dev = detail::interpolation_gap(std::span<const T>{t}, gap, std::max(dev, at_samples), limit);
+            if (dev <= limit)
                 return PCurveFit<T>{std::move(pc), dev, false};
             if (n >= opts.n_samples_max)
                 return std::unexpected(PCurveErrc::NotConverged);
