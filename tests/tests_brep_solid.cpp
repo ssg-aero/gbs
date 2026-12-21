@@ -3,6 +3,7 @@
     import vecop;
 #endif
 #include <gbs-brep/brep>
+#include <gbs-io/brep_json.h>
 #include <gbs-io/step/reader.h>
 #include "tests_brep_geom.h"
 #include "tests_brep_helpers.h"
@@ -608,6 +609,17 @@ TEST(tests_brep_solid, orientation_of_thin_plates_with_a_fine_relief)
         const auto so = unwrap(make_solid(m, sh, std::span<const ShellId>{}, std::size_t{32}));
         ASSERT_GT(signed_volume(m, m.solid(so).outer), 0.);
     }
+    // a thinner plate (h = 1e-3) and a relief of 0.1 h: the slope missed is small (the knots are left out), but its
+    // size over the plate is more than an eighth of the volume, and the sign is that of the exact integral
+    {
+        Model<T> m;
+        const auto sh = relief_plate(m, 40, 1e-3, [](std::size_t i, std::size_t) { return i % 2 ? 1e-4 : -1e-4; });
+        detail::LeftOut<T> left;
+        (void)detail::face_volume_integral(m, m.shell(sh).faces.front().face, 64, VolumeAccuracy::Bounded, &left);
+        ASSERT_TRUE(left.any);
+        ASSERT_GT(left.volume, 2e-3 / 8.);
+        ASSERT_EQ(detail::volume_sign(m, sh, 64), 1);
+    }
     // reliefs of other periods and directions, at n from 16 to 128: no wrong sign
     const std::vector<std::function<T(std::size_t, std::size_t, T)>> reliefs{
         [](std::size_t i, std::size_t, T r) { return i % 2 ? r : -r; },
@@ -626,4 +638,71 @@ TEST(tests_brep_solid, orientation_of_thin_plates_with_a_fine_relief)
                 for (std::size_t n : {16u, 32u, 64u, 128u})
                     ASSERT_EQ(detail::volume_sign(m, sh, n), 1);
             }
+}
+
+namespace
+{
+    // knots inserted at the middle of the widest span until s has as many spans each way: the same surface
+    template <typename S>
+    void refine_knots(S &s, std::size_t spans)
+    {
+        auto distinct = [](std::vector<T> k) {
+            k.erase(std::unique(k.begin(), k.end()), k.end());
+            return k;
+        };
+        for (bool along_v : {false, true})
+            for (auto k = distinct(along_v ? s.knotsFlatsV() : s.knotsFlatsU()); k.size() <= spans; k = distinct(along_v ? s.knotsFlatsV() : s.knotsFlatsU()))
+            {
+                std::size_t w{};
+                for (std::size_t i = 1; i + 1 < k.size(); ++i)
+                    if (k[i + 1] - k[i] > k[w + 1] - k[w])
+                        w = i;
+                const T x = (k[w] + k[w + 1]) / 2.;
+                along_v ? s.insertKnotV(x) : s.insertKnotU(x);
+            }
+    }
+}
+
+TEST(tests_brep_solid, relief_does_not_depend_on_the_knots)
+{
+    // two blade roots, their B-spline faces as they are and with knots inserted (60 spans each way): the slope a
+    // panel misses is that of the shape, the same up to the points it is taken at, and the knots of the refined
+    // faces are left out, those of the rational one (a second derivative uneven from span to span) too
+    for (const std::string name : {"trailing", "leading"})
+    {
+        INFO(name);
+        auto m = unwrap(io::read_brep_file<T>(std::string(GBS_TESTS_IN_DIR) + "/blade_root_" + name + "_edge.json"));
+        const auto sid = m.solid(m.ids<SolidId>().front()).outer;
+        const int sign = signed_volume(m, sid) > 0. ? 1 : -1;
+        int refined{};
+        for (auto f : m.ids<FaceId>())
+        {
+            auto &face = m.face(f);
+            const auto [u1, u2, v1, v2] = face.surface->bounds();
+            auto missed = [&](const Surface<T, 3> &s) {
+                const auto shape = detail::surface_shape(s, point<T, 2>{u1, v1}, point<T, 2>{u2, v2}, std::size_t{4});
+                REQUIRE(shape.has_value());
+                return shape->missed;
+            };
+            auto refine = [&]<typename S>(const S &s) {
+                auto fine = std::make_shared<S>(s);
+                refine_knots(*fine, 60);
+                const T a = missed(s), b = missed(*fine);
+                ASSERT_LE(a, b * 1.01 + 1e-10);
+                ASSERT_LE(b, a * 2. + 1e-10);
+                face.surface = fine;
+                detail::LeftOut<T> left;
+                const T v = detail::face_volume_integral(m, f, 64, VolumeAccuracy::Bounded, &left);
+                ASSERT_TRUE(left.any);
+                ASSERT_LE(std::abs(v - face_volume_integral(m, f, 64)), left.volume);
+                ++refined;
+            };
+            if (const auto b = std::dynamic_pointer_cast<BSSurface<T, 3>>(face.surface))
+                refine(*b);
+            else if (const auto b = std::dynamic_pointer_cast<BSSurfaceRational<T, 3>>(face.surface))
+                refine(*b);
+        }
+        ASSERT_EQ(refined, 4);
+        ASSERT_EQ(detail::volume_sign(m, sid, 64), sign);
+    }
 }
