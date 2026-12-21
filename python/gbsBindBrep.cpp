@@ -8,6 +8,7 @@
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
 #include <pybind11/functional.h>
+#include <pybind11/typing.h>
 
 #include <gbs-brep/brep>
 #include <gbs-io/step/reader.h>
@@ -523,6 +524,14 @@ void gbs_bind_brep(py::module &parent)
         .def_readonly("id", &StepIssue::id, "#id of the entity")
         .def_readonly("type", &StepIssue::type)
         .def_readonly("message", &StepIssue::message)
+        .def_readonly("kept", &StepIssue::kept,
+                      "what the model holds of the entity: the shell returned instead of a solid; with keep_refused, also the free wires, "
+                      "edges, vertices and void shells kept in result.refused")
+        .def_readonly("code", &StepIssue::code, "cause, a BuildErrc")
+        .def_readonly("deviation", &StepIssue::deviation,
+                      "distance that caused the refusal, NaN if not measured: a vertex to its curve; with keep_refused, the edges of a face to its surface")
+        .def_readonly("surfaces", &StepIssue::surfaces,
+                      "with keep_refused, the surface of a face refused, if it can be read, on the box of its edges: one for each place of the face")
         .def("__repr__", [](const StepIssue &i) { return "#" + std::to_string(i.id) + " " + i.type + ": " + i.message; });
     py::class_<StepReadReport>(m, "StepReadReport", "Report of a STEP reading")
         .def_readonly("schemas", &StepReadReport::schemas)
@@ -549,27 +558,49 @@ void gbs_bind_brep(py::module &parent)
             return os.str();
         });
 
-    auto options = [](std::optional<T> target_unit_mm, bool strict, T max_tolerance, const MakeFaceOptions<T> &face) {
-        return step::StepReadOptions{.target_unit_mm = target_unit_mm, .strict = strict, .face = face, .max_tolerance = max_tolerance};
+    // the pair (root, report) as it was, a named tuple with one more attribute, `refused`
+    auto fields = py::dict();
+    fields["__doc__"] = "The pair (root, report) of a STEP reading, with the attribute refused: the compound of what "
+                        "keep_refused kept beside root, or None.";
+    fields["__module__"] = m.attr("__name__");
+    fields["refused"] = py::none();
+    m.attr("StepReadResult") = py::module_::import("builtins").attr("type")(
+        "StepReadResult", py::make_tuple(py::module_::import("collections").attr("namedtuple")("StepReadResult", py::make_tuple("root", "report"))), fields);
+    using StepReadPair = py::typing::Tuple<ShapeId, StepReadReport>;
+    auto read = [type = py::handle{m.attr("StepReadResult")}](auto &&reading, std::optional<T> target_unit_mm, bool strict, T max_tolerance,
+                                                             const MakeFaceOptions<T> &face, bool keep_refused) {
+        auto r = [&] {
+            const py::gil_scoped_release nogil;
+            return value_or_raise(reading(step::StepReadOptions{
+                .target_unit_mm = target_unit_mm, .strict = strict, .face = face, .max_tolerance = max_tolerance, .keep_refused = keep_refused}));
+        }();
+        py::object result = type(r.root, std::move(r.report));
+        if (r.refused)
+            result.attr("refused") = *r.refused;
+        return py::reinterpret_steal<StepReadPair>(result.release());
     };
     m.def("read_step",
-          [options](M &mdl, const std::filesystem::path &path, std::optional<T> target_unit_mm, bool strict, T max_tolerance, const MakeFaceOptions<T> &face) {
-              auto r = value_or_raise(step::read_step_file(mdl, path, options(target_unit_mm, strict, max_tolerance, face)));
-              return std::make_pair(r.root, std::move(r.report));
+          [read](M &mdl, const std::filesystem::path &path, std::optional<T> target_unit_mm, bool strict, T max_tolerance, const MakeFaceOptions<T> &face,
+                 bool keep_refused) {
+              return read([&](const step::StepReadOptions &o) { return step::read_step_file(mdl, path, o); }, target_unit_mm, strict, max_tolerance, face,
+                          keep_refused);
           },
           py::arg("model"), py::arg("path"), py::arg("target_unit_mm") = std::nullopt, py::arg("strict") = false,
-          py::arg("max_tolerance") = 1e-2, py::arg_v("face_options", MakeFaceOptions<T>{}, "MakeFaceOptions()"),
+          py::arg("max_tolerance") = 1e-2, py::arg_v("face_options", MakeFaceOptions<T>{}, "MakeFaceOptions()"), py::arg("keep_refused") = false,
           "Reads the BREP shapes of a STEP file into the model; returns (root, report). Lengths are converted "
           "to the model unit (target_unit_mm sets it on an empty model). Raises BRepError if the file cannot be "
-          "read, or in strict mode on the first face or entity that cannot be read (the model is then unchanged).", release_gil());
+          "read, or in strict mode on the first face or entity that cannot be read (the model is then unchanged). "
+          "With keep_refused, the geometry of the faces and edges refused is kept beside root, which is the same without it: "
+          "the attribute refused of the result is their compound (None if there is none), and StepIssue.kept tells them apart.");
     m.def("read_step_text",
-          [options](M &mdl, const std::string &text, std::optional<T> target_unit_mm, bool strict, T max_tolerance, const MakeFaceOptions<T> &face) {
-              auto r = value_or_raise(step::read_step(mdl, text, options(target_unit_mm, strict, max_tolerance, face)));
-              return std::make_pair(r.root, std::move(r.report));
+          [read](M &mdl, const std::string &text, std::optional<T> target_unit_mm, bool strict, T max_tolerance, const MakeFaceOptions<T> &face,
+                 bool keep_refused) {
+              return read([&](const step::StepReadOptions &o) { return step::read_step(mdl, text, o); }, target_unit_mm, strict, max_tolerance, face,
+                          keep_refused);
           },
           py::arg("model"), py::arg("text"), py::arg("target_unit_mm") = std::nullopt, py::arg("strict") = false,
-          py::arg("max_tolerance") = 1e-2, py::arg_v("face_options", MakeFaceOptions<T>{}, "MakeFaceOptions()"),
-          "Same as read_step, from the content of a STEP file.", release_gil());
+          py::arg("max_tolerance") = 1e-2, py::arg_v("face_options", MakeFaceOptions<T>{}, "MakeFaceOptions()"), py::arg("keep_refused") = false,
+          "Same as read_step, from the content of a STEP file.");
 
     // ---- STEP writer ----------------------------------------------------------
     using KnotCleanupStats = gbs::nurbs_export::KnotCleanupStats<T>;

@@ -123,6 +123,34 @@ def reading():
     # 156 MANIFOLD_SOLID_BREP
     # [/partial]
 
+    # [refused]
+    # a box whose top face lies on a plane 0.5 above its edges
+    text = (STEP_DIR / "box.stp").read_text()
+    text = text.replace("#142=CARTESIAN_POINT('',(0.,0.,4.));",
+                        "#142=CARTESIAN_POINT('',(0.,0.,4.5));")
+    k = brep.Model()
+    kept = brep.read_step_text(k, text, keep_refused=True)
+    print(kept.report.faces)                    # 5: the shape read, as without the option
+    top = kept.report.failed[0]
+    print(top.type, top.code, round(top.deviation, 6))
+    # ADVANCED_FACE BuildErrc.edge_off_surface 0.5
+    print(list(k.compound(kept.refused).shapes) == top.kept)    # True
+    wire = top.kept[0]
+    print(len(k.wire(wire).coedges), k.wire(wire).closed)   # 4 True
+    print(type(top.surfaces[0]).__name__)       # Plane
+    # [/refused]
+
+    # [repair]
+    # the face on the plane of its edges, put back in the shell: the solid
+    z = k.vertex(brep.explore_vertices(k, wire)[0]).pnt[2]      # 4.0
+    plane = gbs.Plane([[0., 0., z], [0., 0., 1.], [1., 0., 0.]], [-1., 3., -1., 4.])
+    face = brep.make_face(k, plane, wire)
+    faces5 = brep.explore_faces(k, kept.root)
+    sewn = brep.sew(k, [*faces5, face])
+    whole = brep.make_solid(k, sewn.shells[0])
+    print(round(volume(k, whole), 6))           # 24.0
+    # [/repair]
+
     # [strict]
     s = brep.Model()
     try:
@@ -133,7 +161,15 @@ def reading():
     # [/strict]
 
     return dict(m=m, box=box, faces=faces, mm=mm, plate=plate, inch=inch, plate_in=plate_in,
-                t=t, elbow=elbow, p=p, shell=shell, partial=report, s=s)
+                t=t, elbow=elbow, p=p, shell=shell, partial=report, s=s, k=k, kept=kept, top=top, whole=whole)
+
+
+def kept_is_apart(r):
+    k, kept, top = r["k"], r["kept"], r["top"]
+    root_wires = {w.index for w in brep.explore_wires(k, kept.root)}
+    return (list(k.compound(kept.refused).shapes) == top.kept and kept.report.check.ok()
+            and brep.check(k, kept.refused).ok() and not {w.index for w in top.kept} & root_wires
+            and abs(top.deviation - 0.5) < 1e-9 and brep.check(k, r["whole"]).ok() and abs(volume(k, r["whole"]) - 24.) < 1e-9)
 
 
 def assembly():
@@ -353,6 +389,9 @@ def verify():
     assert brep.read_step(brep.Model(), STEP_DIR / "torus_elbow.stp")[1].edges == 3
     assert math.isclose(volume(t, elbow), 2.5 * math.pi**2, rel_tol=1e-6)
     assert brep.check(t, elbow).ok()
+    # what is kept of the face refused: beside the shape read, then the solid made with it
+    assert kept_is_apart(r)
+
     # partial import
     part = r["partial"]
     assert isinstance(r["shell"], brep.ShellId) and part.faces == 5 and part.solids == 0
@@ -783,6 +822,17 @@ def render(out=None):
     rd.add_shape(p, r["p"], r["shell"])
     view(p, (1.0, -0.8, 1.4), 0.9)
     rd.save(p, out / "dx_partial.png")
+
+    # what is kept of a face refused: its edges in red, its surface translucent, beside the shell read
+    k, kept, top = r["k"], r["kept"], r["top"]
+    p = rd.plotter()
+    rd.add_shape(p, k, kept.root, color="#c8ccd0")
+    p.add_mesh(rd.edge_lines(k, kept.refused, seams=True), color="#d62728",
+               line_width=8, render_lines_as_tubes=True)
+    apart = brep.Model()
+    rd.add_shape(p, apart, brep.make_face(apart, top.surfaces[0]), color="#ff9896", opacity=0.45, edges=False)
+    rd.frame(p, 0.95)
+    rd.save(p, out / "dx_refused.png")
 
     # round trip: the loft read from OpenCascade's file, and read back from the file gbs wrote
     with tempfile.TemporaryDirectory() as tmp:

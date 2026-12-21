@@ -592,7 +592,8 @@ way round: `read_step` takes a path, `read_step_text` a text.
 ```
 
 `StepReadOptions` has the fields `target_unit_mm` (the unit of the model, the millimetre for a new
-model), `strict`, `face` (the options of the faces built), `max_tolerance` and `edge_samples`. The
+model), `strict`, `face` (the options of the faces built), `max_tolerance`, `edge_samples`, `stop` and
+`keep_refused`. The
 report gives the units of the file, the counts read, the entities not supported or not built, the
 largest tolerance of the result, and the result of `check`.
 
@@ -615,6 +616,16 @@ the model is left as it was.
 :language: cpp
 :start-after: "// [partial]"
 :end-before: "// [/partial]"
+:dedent: 4
+```
+
+With `keep_refused`, the edges and the surface of a refused face are kept beside the shape read, which
+is the same without it ([Keeping what is refused](11_data_exchange.md#keeping-what-is-refused)):
+
+```{literalinclude} ../examples/cpp/mesh_and_files.cpp
+:language: cpp
+:start-after: "// [refused]"
+:end-before: "// [/refused]"
 :dedent: 4
 ```
 

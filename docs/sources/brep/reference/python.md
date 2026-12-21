@@ -514,6 +514,10 @@ See [the chapter of the guide](../guide/11_data_exchange.md).
 
 .. autofunction:: pygbs.gbs.brep.read_step_text
 
+.. autoclass:: pygbs.gbs.brep.StepReadResult
+   :members:
+   :undoc-members:
+
 .. autoclass:: pygbs.gbs.brep.StepReadReport
    :members:
    :undoc-members:

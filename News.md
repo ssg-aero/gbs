@@ -10,6 +10,11 @@ Features
 * Topology (186, 5xx BREP entities) is not read.
 * A 126 or a 128 with a knot of multiplicity degree + 1 inside its domain (a curve or a surface in two pieces) is read, alone, in a composite curve (102) and as a rail of a ruled surface (118); it was reported unsupported.
 
+**STEP reading: the entities refused can be kept** (`gbs-io/step/reader.h`, design in `docs/sources/design/step_keep_refused.md`)
+* `StepReadOptions::keep_refused`, off by default: the geometry of the faces and edges the reader refuses is kept in a compound apart, `StepReadResult::refused`, never in the shape read, which is the same with and without the option. A face is kept as the free wires of its edges and its surface (`StepIssue::surfaces`), an edge off its vertices as a free edge with the tolerance it needs, at each place of their part in an assembly.
+* `StepIssue` also has, with or without the option, the `code` of the refusal, the `deviation` that caused it when it is measured, and `kept`, what the model holds of the entity: for a solid refused, the shell returned in its place.
+* Python: `gbs.brep.read_step(..., keep_refused=True)`; the result, still the pair `(root, report)`, has the attribute `refused`.
+
 Fixes
 
 * STEP reading: a B-spline whose end knot already has the multiplicity degree + 1, with knots outside its domain, was clamped with a knot too many and a dead pole (NaN at its end); decreasing knots and an empty domain are now refused.

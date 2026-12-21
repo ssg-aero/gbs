@@ -75,7 +75,10 @@ entity read is its external identifier:
 | `sense_mismatches` | the number of faces whose loops run against the `same_sense` of their `ADVANCED_FACE` |
 | `check` | the result of `check` on the shape returned ([Checking and editing](04_checking_and_editing.md)) |
 
-A `StepIssue` has the `id` of the entity, its STEP `type` and a `message` that gives the cause.
+A `StepIssue` has the `id` of the entity, its STEP `type`, a `message` that gives the cause and its
+`code`, a `BuildErrc`. `deviation` is the distance that caused the refusal, NaN when it is not
+measured. `kept` lists what the model holds of the entity: for a solid, the shell returned in its
+place; for the faces and edges, see [Keeping what is refused](#keeping-what-is-refused).
 
 The vertices and edges take the uncertainty of the file as tolerance, `brep_default_tolerance`
 (1e-6) at least: 1e-6 for the box above, whose file says 1e-7. An edge is raised to contain its
@@ -171,7 +174,51 @@ model is left as it was:
 :dedent: 4
 ```
 
-Two more options steer the faces:
+### Keeping what is refused
+
+A face left out leaves a hole, and the shape read does not show what was there. With
+`keep_refused=True`, the geometry of the faces and edges refused is kept as well, beside the shape
+read: the attribute `refused` of the result is a compound of it, to display apart or to repair.
+Here the top face of a box lies on a plane 0.5 above its edges:
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [refused]"
+:end-before: "# [/refused]"
+:dedent: 4
+```
+
+```{image} ../images/dx_refused.png
+:alt: The open shell read, in grey; apart from it, the four edges of the refused face in red and its plane, translucent, above them
+```
+
+The option is off by default, and changes nothing in the shape read: `root`, its identifiers and the
+report are the same with and without it, nothing kept is in `root`, and `report.check` covers
+`root` only. `refused` is `None` when nothing was kept.
+
+| Refused | Kept, in `kept` of its issue |
+|---|---|
+| a face | its edges as free wires in the order of the file, one for each chain of edges that meet (a wire is open where an edge is missing), and the vertices of its vertex loops. Its surface, if it can be read, is in `surfaces`, bounded by the box of these edges |
+| an edge more than `max_tolerance` from its vertices, or against the sense of its curve | a free edge, with the tolerance it needs |
+| an edge whose curve cannot be read | nothing: the report only |
+| a solid | the shell returned in its place, which is `root` or a part of it, with or without the option; with it, the shells of its voids too, in `refused` |
+
+No face is made of a refused one: its surface is not a shape of the model. `deviation` gives the
+distance of its edges to its surface when that is the cause (`edge_off_surface`,
+`pcurve_approximation`). The wires use the edges of the neighbouring faces, as the file does, so that
+a face made on them closes the shell:
+
+```{literalinclude} ../examples/exchange.py
+:start-after: "# [repair]"
+:end-before: "# [/repair]"
+:dedent: 4
+```
+
+A part placed several times in an assembly has the entities kept at each of its places. Names and
+external identifiers follow: a wire has those of its face. In strict mode the option has no effect.
+
+### Options of the faces
+
+Two options steer the faces:
 
 - `max_tolerance` (1e-2, in the unit of the model): the largest distance accepted between a vertex
   and its curve, or an edge and its surface. When an edge strays from its surface beyond the
