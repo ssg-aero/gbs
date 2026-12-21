@@ -536,10 +536,11 @@ namespace gbs::brep
      * the parametric samples are made continuous across the seam and the
      * poles, and a B-spline of degree `pcurve_degree` interpolates (t_i, uv_i):
      * the pcurve is parametrized like the edge. The 3D deviation is measured
-     * at the middle of each span, then, once within `pcurve_tol`, at its
-     * quarters and at the top of the parabola through these three gaps (the
+     * at the samples and at the middle of each span, then, once within `pcurve_tol`,
+     * at its quarters and at the top of the parabola through these three gaps (the
      * interpolation error peaks off the middle in the end spans); the sampling
-     * is refined until it is <= `pcurve_tol`.
+     * is refined until it is <= `pcurve_tol`, or the gap of the samples brought
+     * onto the seam of a closed surface (`detail::make_continuous`) when larger.
      *
      * @param hint parametric point where the previous co-edge of the wire ends,
      *             used only when the whole edge lies on a seam.
@@ -592,8 +593,15 @@ namespace gbs::brep
                 uv[i] = {r[0], r[1]};
                 dev = std::max(dev, r[2]);
             }
+            const auto projected = uv;
             if (!detail::make_continuous(srf, cl, uv, hint, std::max(opts.tol, opts.pcurve_tol)))
                 return std::unexpected(PCurveErrc::CrossesSeam);
+            // the gap of the samples brought onto the seam, at most its accuracy: the pcurve cannot be
+            // closer to the edge there, whatever the sampling
+            T at_seam{};
+            for (std::size_t i = 0; i < n; ++i)
+                if ((cl.closed_u && uv[i][0] != projected[i][0]) || (cl.closed_v && uv[i][1] != projected[i][1]))
+                    at_seam = std::max(at_seam, distance(srf.value(uv[i][0], uv[i][1]), crv.value(t[i])));
 
             std::vector<constrType<T, 2, 1>> q(n);
             for (std::size_t i = 0; i < n; ++i)
@@ -607,13 +615,13 @@ namespace gbs::brep
                 const auto w = pc->value(s);
                 return distance(srf.value(w[0], w[1]), crv.value(s));
             };
-            // the gap at the samples themselves: one brought onto the seam (make_continuous) is off the edge by
-            // its move, up to the accuracy of the seam, the largest gap near it; allowed as it is measured
-            T at_samples{};
+            // measured at the samples too, where the pcurve is off the edge once a sample was brought onto the
+            // seam, or once clamp_poles moved a pole. Only the former raises the limit (1e-6 of it for the
+            // rounding of the interpolation); the latter fades as the sampling is refined
             for (const T s : t)
-                at_samples = std::max(at_samples, gap(s));
-            const T limit = std::max(opts.pcurve_tol, at_samples);
-            dev = detail::interpolation_gap(std::span<const T>{t}, gap, std::max(dev, at_samples), limit);
+                dev = std::max(dev, gap(s));
+            const T limit = std::max(opts.pcurve_tol, at_seam * (T(1) + T(1e-6)));
+            dev = detail::interpolation_gap(std::span<const T>{t}, gap, dev, limit);
             if (dev <= limit)
                 return PCurveFit<T>{std::move(pc), dev, false};
             if (n >= opts.n_samples_max)

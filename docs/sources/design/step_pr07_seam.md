@@ -169,7 +169,7 @@ restait ouvert. Trois causes, chacune reproduite par un cas réduit (ci-dessous)
 
 | Cause | Correctif |
 |---|---|
-| A. Une arête finit **au-delà du seam** d'une surface fermée, à moins de la tolérance du fichier (quelques 1e-5 mm). Le dernier point est projeté de l'autre côté, et `make_continuous` y voit une traversée (« edge goes across the seam ») | `detail::make_continuous` reçoit `seam_tol = max(opts.tol, opts.pcurve_tol)`. S'il reste un saut, les échantillons à moins de `seam_tol` du seam en 3D (distance de S(u, v) à S sur la ligne du seam) sont repris sans résolution : ceux de l'autre côté sont ramenés **sur** le seam, du côté de leurs voisins (jamais décalés d'une période, ce qui sortirait du rectangle). Leur écart est ensuite mesuré, aux échantillons eux-mêmes (celui ramené sur le seam est le plus loin de l'arête, de son déplacement) puis entre eux : la pcurve doit tenir `max(pcurve_tol, écart aux échantillons)`, et l'arête prend l'écart mesuré pour tolérance. Une vraie traversée garde son saut et reste refusée |
+| A. Une arête finit **au-delà du seam** d'une surface fermée, à moins de la tolérance du fichier (quelques 1e-5 mm). Le dernier point est projeté de l'autre côté, et `make_continuous` y voit une traversée (« edge goes across the seam ») | `detail::make_continuous` reçoit `seam_tol = max(opts.tol, opts.pcurve_tol)`. S'il reste un saut, les échantillons à moins de `seam_tol` du seam en 3D (distance de S(u, v) à S sur la ligne du seam) sont repris sans résolution : ceux de l'autre côté sont ramenés **sur** le seam, du côté de leurs voisins (jamais décalés d'une période, ce qui sortirait du rectangle). L'écart de la pcurve est ensuite mesuré, aux échantillons eux-mêmes (celui ramené sur le seam est le plus loin de l'arête, de son déplacement) puis entre eux. La pcurve doit tenir `pcurve_tol`, ou l'écart des **seuls échantillons ramenés sur le seam** s'il est plus grand, et l'arête prend l'écart mesuré pour tolérance. Une vraie traversée garde son saut et reste refusée |
 | A′. Une arête **le long du seam**, décalée de moins de la tolérance mais de plus que `seam_eps` (1e-7 de la période, en paramètre). Elle n'était pas reconnue comme arête du seam, ne prenait pas le côté de ses voisines, et la boucle « faisait le tour » (« wire goes around the seam ») | étape 2 de `make_face_from_wires` : un échantillon est sur le seam s'il est à `seam_eps` en paramètre **ou** à `seam_tol` en 3D. Dans `make_continuous`, une arête dont tous les échantillons sont à `seam_tol` du seam (et qui a un `hint`) est placée d'emblée du côté du `hint` |
 | B. Une **bande de plan** plus étroite que la tolérance (deux droites qui se rejoignent en un sommet dans sa tolérance). Le lecteur borne le plan au dixième de l'étendue des boucles, soit moins que la tolérance : `surface_closure` voyait le plan fermé en v, puis la boucle faisait le tour du « seam » | `unbounded_box` agrandit aussi, dans une direction ouverte, une boîte qui n'est pas plus large que `tol` (même marge qu'avant : un dixième de l'étendue, et `tol` au moins). Un plan ne se ferme pas, et ses bords ne sont plus pris pour un seam |
 
@@ -193,14 +193,28 @@ STEP, `pcurve_tol` suit l'échelle de précision : après un échec de précisio
 une face (`EdgeOffSurface`, `PCurveApproximation`), elle est multipliée par 10, jusqu'à
 `max_tolerance` (1e-2 par défaut, dans l'unité cible). `seam_tol` la suit : un débord
 de 5e-3 mm peut alors être reporté sur le seam, et l'arête prend cet écart pour
-tolérance. La marge de `unbounded_box` est inchangée. Les fichiers déjà lus donnent
-les mêmes résultats (suites STEP et BREP inchangées).
+tolérance. La marge de `unbounded_box` est inchangée.
+
+**Écart mesuré aux échantillons, sur toute surface.** Une pcurve peut aussi s'écarter de
+ses échantillons sans seam : `clamp_poles` ramène dans le rectangle les pôles qui en
+sortent. C'est le cas d'une arête qui touche un côté du rectangle : la pcurve cubique
+d'une parabole tangente à v = 0 a un pôle en v < 0. Cet écart ne relève pas la limite :
+la pcurve doit tenir `pcurve_tol`, et comme il diminue avec le pas (en h² sur la
+parabole), l'échantillonnage est raffiné. Il compte en revanche dans la déviation rendue.
+
+**Effet sur les fichiers déjà lus** : les suites STEP et BREP donnent les mêmes
+résultats. Ailleurs, la tolérance d'une arête peut changer : là où l'écart était le plus
+grand à un échantillon, la mesure entre les échantillons le manquait, et la tolérance
+augmente un peu ; des entrées « same parameter violated » de `check`, dues à cette
+sous-estimation, disparaissent alors. La mesure reste un échantillonnage : l'écart
+réel peut encore dépasser un peu la tolérance entre deux points de mesure.
 
 **Tests** (`tests_brep_face_wire`) :
 
 | Test | Couvre |
 |---|---|
 | `edges_on_the_seam_within_the_tolerance` | demi-cylindre [0, π], tolérance 1e-4 : arc du bas qui commence 5e-5 avant le seam (A), côté le long du seam à 1e-5 (A′), les deux ensemble. Face valide (`check`), aire π, pcurves dans [0, π]. À 1e-3 et à 0,3 rad, la traversée reste refusée (`CrossesSeam`). Avec `pcurve_tol` de 1e-3 et 1e-2 (au-dessus de `tol`, comme après l'échelle du lecteur), débords de 2e-4 à 5e-3 : face valide (`check`), tolérance de l'arête égale à la corde du débord |
+| `pcurve_touching_the_border_of_an_open_surface` | arête v = c (u − 1/2)² tangente au côté v = 0 d'une surface ouverte, c de 0,05 à 2 : `clamp_poles` y déplace un pôle. Déviation sous `pcurve_tol` (1e-4), égale à l'écart mesuré à 4 097 points. Avec la limite relevée à tout écart aux échantillons, la pcurve à 9 échantillons était acceptée à 1,7e-4, 1,4e-3 et 6,9e-3 |
 | `seam_of_a_cylinder_narrower_than_the_tolerance` | cylindre de rayon 1e-6, tolérance 1e-5 : face [π/2, 3π/2] construite telle quelle (sans la garde de `near_seam`, refusée : « wire goes around the seam ») |
 | `plane_strip_narrower_than_the_tolerance` | bande de plan de 10 × 1,5e-4, tolérance 2,5e-4, deux droites jointes en un sommet ; plan borné comme le fait le lecteur (B). Face valide, boîte agrandie au-delà de la tolérance |
 
@@ -215,3 +229,10 @@ mais une bande aussi fine peut gêner le mailleur ailleurs dans le solide.
 | C1. Débord entre `tol` et `pcurve_tol` : face construite, puis refusée par `check` (« same parameter violated »). La tolérance de l'arête venait de l'écart entre les échantillons, pas de l'échantillon ramené sur le seam, le plus loin de l'arête | corrigé : l'écart est mesuré aussi aux échantillons, sur la pcurve ajustée ; l'arête prend l'écart mesuré, sans facteur forfaitaire, et le report n'est pas limité à `tol`. Testé (`edges_on_the_seam_within_the_tolerance`, `pcurve_tol` de 1e-3 et 1e-2) |
 | T1. La tolérance du report suit l'échelle de précision du lecteur | dit plus haut (« Aucune tolérance nouvelle ») et dans la News |
 | T2. Perte d'étendue sur une surface étroite autour de son seam | dit plus haut (« Surface étroite autour de son seam »), avec les mesures de la revue |
+
+**Revue de 6de4255d** :
+
+| Point | Suite |
+|---|---|
+| N1. La limite suivait l'écart à **tout** échantillon : sur une surface ouverte, une pcurve écartée de ses échantillons par `clamp_poles` était acceptée sans raffinement (jusqu'à 69 fois `pcurve_tol` sur le cas réduit) | corrigé : seul l'écart des échantillons ramenés sur le seam relève la limite. Testé (`pcurve_touching_the_border_of_an_open_surface`) |
+| N2. « Les fichiers déjà lus donnent les mêmes résultats » : faux | remplacé par « Effet sur les fichiers déjà lus » |

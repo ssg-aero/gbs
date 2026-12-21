@@ -770,6 +770,38 @@ TEST(tests_brep_face_wire, edges_on_the_seam_within_the_tolerance)
     }
 }
 
+TEST(tests_brep_face_wire, pcurve_touching_the_border_of_an_open_surface)
+{
+    // an edge v = c (u - 1/2)^2 touching the side v = 0 of an open surface: the cubic pcurve through its
+    // samples is that parabola, but the pole at the contact is outside (v < 0) and clamp_poles brings it
+    // onto the side, which moves the pcurve off its samples, the most at the contact; the sampling is
+    // refined until the pcurve holds pcurve_tol, there too
+    auto srf = std::make_shared<Analytic>([](T u, T v) { return point<T, 3>{u, v, 0.2 * u * u}; }, std::array<T, 4>{0., 1., 0., 1.});
+    const T ptol = 1e-4;
+    for (const T c : {0.05, 0.4, 2.})
+    {
+        INFO(c);
+        Edge<T> e;
+        e.curve = std::make_shared<AnalyticCurve>([c](T t) { return point<T, 3>{t, c * (t - 0.5) * (t - 0.5), 0.2 * t * t}; }, std::array<T, 2>{0., 1.});
+        e.u1 = 0., e.u2 = 1.;
+        const auto cl = surface_closure<T>(*srf, ptol);
+        ASSERT_FALSE(cl.closed_u || cl.closed_v);
+        const auto fit = project_pcurve<T>(e, *srf, cl, std::optional<point<T, 2>>{}, MakeFaceOptions<T>{.tol = 1e-4, .pcurve_tol = ptol});
+        ASSERT_TRUE(fit.has_value());
+        ASSERT_LE(fit->deviation, ptol);
+        T worst{};
+        for (int i = 0; i <= 4096; ++i)
+        {
+            const T t = T(i) / 4096;
+            const auto w = fit->pcurve->value(t);
+            ASSERT_GE(w[1], 0.);
+            worst = std::max(worst, distance(srf->value(w[0], w[1]), e.curve->value(t)));
+        }
+        ASSERT_GT(worst, 0.01 * ptol); // the pole was moved
+        ASSERT_LE(worst, fit->deviation * (1. + 1e-6));
+    }
+}
+
 TEST(tests_brep_face_wire, seam_of_a_cylinder_narrower_than_the_tolerance)
 {
     // a cylinder of radius 1e-6, under the tolerance 1e-5: every point is within the tolerance of
