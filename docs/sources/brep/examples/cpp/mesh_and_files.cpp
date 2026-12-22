@@ -83,6 +83,27 @@ TEST_CASE("STEP files in C++")
     CHECK(strict.empty());                           // the model unchanged
     // [/partial]
 
+    // [refused]
+    // the same file, what is refused kept apart
+    Model<T> with;
+    const auto kept =
+        gbs::step::read_step_file(with, file, {.keep_refused = true});
+    REQUIRE(kept.has_value());
+    CHECK(kept->root == five->root);                 // the same shape read
+    REQUIRE(kept->report.refused.has_value());       // a compound apart
+    // the details of an issue, at its index
+    const auto &face = kept->report.failed_details.front();
+    CHECK(std::holds_alternative<WireId>(face.kept.at(0))); // its four edges
+    CHECK(face.surfaces.empty());                    // its surface is not read
+    // to drop what is kept: the compound and its wires, not their
+    // edges and vertices, which root shares
+    for (auto w : explore<WireId>(with, *kept->report.refused))
+        with.erase(w);
+    with.erase(*kept->report.refused);
+    CHECK(check(with, kept->root).entries.size() ==
+          kept->report.check.entries.size());
+    // [/refused]
+
     // [missing]
     const auto missing =
         gbs::step::read_step_file(strict, step_dir / "no_such_file.stp");

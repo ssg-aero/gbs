@@ -522,6 +522,10 @@ See [the chapter of the guide](../guide/11_data_exchange.md).
    :members:
    :undoc-members:
 
+.. autoclass:: pygbs.gbs.brep.StepIssueDetail
+   :members:
+   :undoc-members:
+
 .. autofunction:: pygbs.gbs.brep.write_step
 
 .. autofunction:: pygbs.gbs.brep.write_step_text
