@@ -577,6 +577,8 @@ See [the chapter of the guide](../guide/08_editing_and_joining.md).
 
 .. autofunction:: pygbs.gbs.find_span_range
 
+.. autofunction:: pygbs.gbs.offset_polyline
+
 .. autofunction:: pygbs.gbs.offset_surface
 
 .. autofunction:: pygbs.gbs.offset_margin

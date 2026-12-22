@@ -10,6 +10,9 @@ Features
 * Topology (186, 5xx BREP entities) is not read.
 * A 126 or a 128 with a knot of multiplicity degree + 1 inside its domain (a curve or a surface in two pieces) is read, alone, in a composite curve (102) and as a rail of a ruled surface (118); it was reported unsupported.
 
+**Curves**
+* `gbs/curveoffset.h`, Python: `offset_polyline(crv, f)`, the offset of a curve of degree 1 by a law of degree 1 at least, as an exact B-spline mitred at the vertices, where `CurveOffset2D` jumps with the normal.
+
 Fixes
 
 * Faces on closed surfaces whose edges reach the seam a little off it, within the tolerance: an edge ending just past the seam, or running along it a little off, was taken for a crossing (`edge goes across the seam`, `wire goes around the seam`); it is now placed on the seam, on the side of its neighbours (`make_face`, STEP reading). A plane face narrower than the tolerance (a sliver whose box was taken for a seam) is built. No new tolerance: the seam accuracy `max(tol, pcurve_tol)` already used to detect the seam; when reading STEP, `pcurve_tol` follows the accuracy steps of the reader, up to `max_tolerance`, and so does this accuracy. An edge brought onto the seam takes the gap measured there as its tolerance. The gap of a projected pcurve is measured at its samples too, not only between them: the tolerance of an edge may be slightly larger than before. On a surface only a few tolerances wide around its seam (a fillet of a radius of a few `tol`), a crossing that stays within the tolerance in 3D is placed on the seam, and the face loses the angle it went past. See `docs/sources/design/step_pr07_seam.md` § 8.

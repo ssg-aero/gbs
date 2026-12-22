@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -192,6 +193,108 @@ namespace gbs
     {
         return offset_detail::offset_value(this->basisCurve(), this->offset(), u, d,
                                            [](const point<T, 2> &v) { return point<T, 2>{-v[1], v[0]}; });
+    }
+
+    /**
+     * @brief Offset of a polyline (a B-spline curve of degree 1), its joints mitred: an exact B-spline
+     * curve, of the degree of the law and on the knots of both.
+     *
+     * `CurveOffset2D` jumps at a vertex, as the normal does. Here the vertex p_i goes to
+     * p_i + f(u_i) (n1 + n2) / (1 + n1 . n2), n1 and n2 the normals of the segments it joins, and the
+     * point at u is at the signed distance f(u) from the line of its segment, along which it moves linearly
+     * from one vertex to the next: a vertex added on a segment moves its points along it. The ends follow the
+     * normal of their segment, those of a closed polyline (ends equal to rounding) are mitred. The offset
+     * jumps where the law does, a knot of the law within `knot_tol` of a vertex being at the vertex. An offset
+     * that folds is computed as it is.
+     *
+     * @param crv Curve of degree 1, clamped
+     * @param f_offset Offset function, of degree 1 at least, clamped
+     * @throws std::invalid_argument on another degree, knots not clamped, a curve in several pieces, or knots
+     * too close to be told apart (`knot_tol`)
+     * @throws std::domain_error on a segment null to rounding, or a mitre beyond 100 |f|
+     */
+    template <typename T>
+    auto offset_polyline(const BSCurve<T, 2> &crv, const BSCfunction<T> &f_offset) -> BSCurve<T, 2>
+    {
+        const std::size_t p = f_offset.basisCurve().degree();
+        if (crv.degree() != 1 || p == 0)
+            throw std::invalid_argument("offset_polyline: a curve of degree 1 and a law of degree 1 at least are expected");
+        const auto clamped = [](const auto &c) {
+            const auto &k = c.knotsFlats();
+            return k[c.degree()] == k.front() && k[k.size() - c.degree() - 1] == k.back();
+        };
+        if (!clamped(crv) || !clamped(f_offset.basisCurve()))
+            throw std::invalid_argument("offset_polyline: the knots must be clamped");
+        const auto [u1, u2] = crv.bounds();
+        f_offset(u1), f_offset(u2); // throws where the law does not cover the curve, as CurveOffset2D
+        auto base = crv;
+        base.trim(u1, u2); // its poles are the vertices, also of a curve trimmed on its bounds only
+        const auto &poles = base.poles();
+        const auto &u = base.knotsFlats(); // the vertex i is at u[i + 1]
+        const std::size_t n = poles.size() - 1; // segments
+
+        const auto &k_law = f_offset.basisCurve().knotsFlats();
+        auto law_on_crv = f_offset.basisCurve(); // the law beyond the curve does not count
+        law_on_crv.trim(snap_to_knot(k_law, u.front()), snap_to_knot(k_law, u.back()));
+        T size{}, height{};
+        for (const auto &q : poles)
+            size = std::max({size, std::abs(q[0]), std::abs(q[1])});
+        for (const auto &f : law_on_crv.poles())
+            height = std::max(height, std::abs(f[0]));
+        const T tol = knot_eps<T> * size, law_tol = knot_eps<T> * height; // the rounding of the coordinates, of the law
+        const bool closed = norm(poles.back() - poles.front()) <= tol;
+        auto normal = [&](std::size_t i) -> point<T, 2> {
+            const auto d = poles[i + 1] - poles[i];
+            if (norm(d) <= tol)
+                throw std::domain_error(std::format("offset_polyline: null segment {}", i));
+            return point<T, 2>{-d[1], d[0]} / norm(d);
+        };
+        // the vertex i at the distance f of its segments
+        auto offset_vertex = [&](std::size_t i, T f) -> point<T, 2> {
+            if (std::abs(f) <= law_tol)
+                return poles[i];
+            const auto n1 = normal(i > 0 ? i - 1 : closed ? n - 1 : 0);
+            const auto n2 = normal(i < n ? i : closed ? 0 : n - 1);
+            const auto m = n1 + n2;
+            const T c = m * m / T(2); // 1 + n1 . n2, without its cancellation at a U-turn
+            if (c <= T(2e-4))         // the mitre is |f| sqrt(2 / c)
+                throw std::domain_error(std::format("offset_polyline: no mitre at the vertex {}", i));
+            return poles[i] + (f / c) * m;
+        };
+
+        points_vector<T, 2> new_poles;
+        std::vector<T> knots(p + 1, u1);
+        T f2{}; // the law at the end of a segment
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            if (u[i + 2] - u[i + 1] < knot_tol(u))
+                throw std::invalid_argument(std::format("offset_polyline: a curve in several pieces, cut at {}", u[i + 1]));
+            auto law = f_offset.basisCurve(); // cut at the same knot on both sides of a vertex
+            law.trim(snap_to_knot(k_law, u[i + 1]), snap_to_knot(k_law, u[i + 2]));
+            const auto &f = law.poles();
+            const auto &k = law.knotsFlats();
+            const T f1 = f.front()[0];
+            if (i > 0)
+            {
+                const bool jump = std::abs(f1 - f2) > law_tol;
+                knots.insert(knots.end(), jump ? p + 1 : p, u[i + 1]);
+                if (!jump)
+                    new_poles.pop_back();
+            }
+            f2 = f.back()[0];
+            const auto q1 = offset_vertex(i, f1), q2 = offset_vertex(i + 1, f2), ni = normal(i);
+            for (std::size_t j = 0; j < f.size(); ++j)
+            {
+                T s{}; // the Greville abscissa of the pole, from 0 to 1 on the segment
+                for (std::size_t l = 1; l <= p; ++l)
+                    s += k[j + l] - k.front();
+                s /= T(p) * (k.back() - k.front());
+                new_poles.push_back((T(1) - s) * q1 + s * q2 + (f[j][0] - (T(1) - s) * f1 - s * f2) * ni);
+            }
+            knots.insert(knots.end(), k.begin() + p + 1, k.end() - p - 1);
+        }
+        knots.insert(knots.end(), p + 1, u2);
+        return BSCurve<T, 2>{new_poles, knots, p};
     }
 
     /**

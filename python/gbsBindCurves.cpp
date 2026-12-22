@@ -64,6 +64,12 @@ void gbs_bind_curves(py::module &m)
                 }
         ));
 
+        m.def("offset_polyline",
+                &gbs::offset_polyline<double>,
+                "Offset of a curve of degree 1, its joints mitred: an exact B-spline of the degree of the law",
+                py::arg("crv"), py::arg("offset")
+        );
+
         py::class_<
                 gbs::CurveOffset3D<double, gbs::BSCfunction<double>>, 
                 std::shared_ptr<gbs::CurveOffset3D<double, gbs::BSCfunction<double>>>, 
