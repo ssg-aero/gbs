@@ -367,6 +367,7 @@ mode `Exact` intègre désormais autour d'un tel point (§ 9.7).
 | `volume_about_a_point_of_the_shell` | boîte cousue exactement, en 0, autour de 0, à 1e3 et à 1e5 de l'origine : `signed_volume` égal au volume à 1e-12 près, égal à la somme des faces autour de l'origine à l'arrondi près (au bit quand la boîte contient l'origine), et jamais moins juste qu'elle (à 1e5 : 2e-13 contre 3e-8) |
 | `orientation_of_thin_plates_with_a_fine_relief` | plaque de 1 × 1 × 1e-2 à dessus bicubique de 160 travées, pôles alternés de ± 1,5e-2 (cas de la revue) : `Bounded` égal à l'exact, signe juste ; `make_solid` la garde vers l'extérieur, `check` ok puis, retournée, `SolidNotOutward` ; `fuse` avec une boîte disjointe : 2 solides, `check` ok. La même à 58 travées avec `make_solid(…, 32)` (k = 2). Six reliefs (périodes 2, 3, 4, croisés, sinus), 20 et 58 travées, amplitudes 0,3 et 2,5 fois l'épaisseur, n de 16 à 128 : aucun signe faux. Plaque de 1e-3 à relief de 0,1 fois l'épaisseur : la garde passe, l'erreur estimée dépasse le huitième du volume, le signe vient de l'exact |
 | `relief_does_not_depend_on_the_knots` | les faces B-spline des deux pieds d'aube, telles quelles puis portées à 60 travées dans chaque sens par insertion de nœuds : même pente manquée (à moins d'un facteur 2 près, par les points de mesure), garde passée dans les deux cas, erreur de `Bounded` sous l'estimation, signe juste |
+| `orientation_of_thin_rational_plates` | plaque mince inclinée, faces rationnelles, poids de 1 à 46 le long de u (cas de la troisième vérification) : la garde garde les nœuds, `make_solid` la garde vers l'extérieur, `check` ok ; pente identique quand tous les poids sont multipliés par 7, et pour une surface polynomiale écrite en rationnelle de poids 1 ; poids jusqu'à 100 dans chaque sens (montée, creux, bosse étroite), paramétrage droit et cisaillé, reliefs de 0,3 et 2,5 fois l'épaisseur, n de 16 à 128 : aucun signe faux |
 | `orientation_of_shells_with_many_knots` | boîte à 1e3 de l'origine, faces à 60 × 60 travées, cousue vers l'intérieur : volumes exact et borné de −1 ; `make_solid` la retourne, `check` voit un solide vers l'extérieur puis, retourné, `SolidNotOutward` ; `make_solid` et `check` font chacun plus de 20 fois moins d'évaluations que l'intégrale exacte |
 
 ### 9.6 Points validés
@@ -460,9 +461,16 @@ règle manque. Pour chaque rangée de pôles (en u, puis en v), sur chaque panne
 
 Les **plis** (nœud où la dérivée première saute) restent des coupures : les panneaux y
 sont coupés aussi. Une surface refusée garde tous ses nœuds, et son intégrale est
-exacte. Les pôles d'une surface rationnelle sont pris homogènes, autour du premier
-pôle, le poids à l'échelle du réseau. Une pcurve se mesure de même, dans la boîte
-(u, v) de la face.
+exacte. Une pcurve se mesure de même, dans la boîte (u, v) de la face.
+
+**Surfaces rationnelles** (`RowRelief::add_rational`). Chaque rangée est mesurée sur sa
+géométrie : la dérivée de la courbe C = P / w, C' = (P' − C w') / w, et celle de
+`e` ln w, où `e` est la taille du réseau (plus grande distance d'un pôle au premier).
+Le second terme compte les poids d'une rangée à l'autre, qui déplacent les
+iso-courbes entre les rangées. L'écart est rapporté à la plus grande |C'| du panneau.
+Un poids nul ou négatif garde les nœuds. Les pcurves rationnelles se mesurent de même.
+La mesure ne change pas quand tous les poids sont multipliés par un même nombre, et une
+surface polynomiale écrite en rationnelle de poids 1 donne la même pente (testé).
 
 Cette mesure porte sur la fonction et non sur ses nœuds : insérer des nœuds ne fait
 qu'ajouter des points de mesure. **La garde précédente** (variation du polygone du
@@ -481,13 +489,18 @@ changeait rien : cette face n'en a pas. Pente manquée à k = 4 :
 
 **L'erreur estimée** (`detail::LeftOut::volume`). Pour une face dont des nœuds ont
 été écartés : (pente manquée de la surface + celle des pcurves) × (1/3) ∬ |S − x0|
-|Su × Sv| du dv. `volume_sign` ne prend un signe borné que si leur somme sur le shell
+|Su| |Sv| du dv. Le produit |Su| |Sv|, et non |Su × Sv| : une pente manquée le long
+de u déplace la normale d'elle-même fois |Su| |Sv|, quel que soit l'angle entre Su et
+Sv. Avec |Su × Sv|, un paramétrage oblique sous-estimait l'erreur. `volume_sign` ne prend un signe borné que si leur somme sur le shell
 reste sous le huitième du volume estimé. C'est elle qui protège les solides minces :
 la garde seule est relative à la face et ne sait rien de l'épaisseur.
 
 - Erreur réelle rapportée à l'erreur estimée, sur 6 730 faces de plaques (7 motifs,
   nœuds simples et doubles, 12 à 60 travées, amplitudes de 3e-6 à 1e-3, n de 32 à
-  128) : médiane 2,5e-4, 9e-2 au 99e centile, **0,14 au plus**.
+  128) : médiane 2,5e-4, 9e-2 au 99e centile, 0,14 au plus **sur ce balayage**. Ce
+  n'est pas une borne : la vérification a mesuré 0,53 sur une plaque polynomiale non
+  cisaillée (N = 69, n = 65). Le seuil du huitième garde une marge de 15 sur ce cas,
+  et non de 57.
 - Sur les pieds d'aube, l'erreur estimée vaut au plus 1,7e-2 fois le volume : le mode
   borné suffit.
 
@@ -513,6 +526,7 @@ croît comme k²).
 |---|---|---|
 | Plaque de 1 × 1 × h, dessus bicubique de N × N travées. 8 motifs (période 2 en u, en v ; 3 ; 4 ; damier ; sinus croisés ; 6 ; pseudo-aléatoire), N de 20 à 200, amplitudes de 0,3, 1,5 et 2,5 h, h de 1e-2 et 1e-3, à l'origine et à 1e3, n de 16 à 128 | 10 752 | **0** |
 | La même, mêmes motifs, à nœuds doubles ou triples en série, ou rationnelle à poids alternés (1 ± 1e-3, 5e-2, 0,3) ; N de 7 à 58, amplitudes de 0,03 à 2,5 h | 23 040 | **0** |
+| Plaque mince inclinée, dessus et dessous rationnels (§ 9.9) : poids de rapport 1, 10, 46 et 100 le long de u et 1, 10 et 100 le long de v (montée, descente, creux, bosse étroite, tirage par pôle), paramétrage droit ou cisaillé (x + 0,9 y, x + 3 y), 4 reliefs, amplitudes de 0,3, 1 et 2,5 h, h de 5e-3 et 1e-3, N de 16, 40 et 72, n de 16 à 128 | 44 352 | **0** |
 | Plaque courbée (z = C x², C jusqu'à 1e6), avec ou sans pli à x = 0,5, relief contre le pli sur une bande de 0,02 à 0,5, paramétrage accéléré ou non, N de 64 et 160, n de 16 à 128 | 5 376 | **0** |
 
 **Mesures.** Les fichiers se construisent ainsi, à partir des deux pieds d'aube des tests
@@ -538,3 +552,37 @@ Là où les faces ont peu de nœuds, elles sont intégrées exactement, une fois
 master : le gain y est faible.
 
 `face_volume_integral` en `Exact` (le défaut) est inchangé au bit près.
+
+### 9.9 Surfaces rationnelles à poids très variables
+
+**Le défaut** (troisième vérification). Une plaque mince rationnelle, aux poids de 1 à 46
+le long de u, recevait un volume borné de signe faux : `make_solid` la retournait et
+`check` l'acceptait. La garde mesurait les pôles homogènes (w P). Là où le poids est
+petit, un relief géométrique réel y a une petite amplitude, rapportée à la dérivée des
+zones de grand poids. La pente manquée et l'erreur estimée étaient sous-évaluées.
+
+**Cause vérifiée.** Pour un même relief de pôles, la pente manquée mesurée sur les pôles
+homogènes décroît avec le rapport des poids (k = 4) :
+
+| Rapport des poids | 1 | 3,2 | 10 | 46 | 100 |
+|---|---|---|---|---|---|
+| pôles homogènes | 0,65 | 0,11 | 1,7e-2 | 2,1e-3 | 1,7e-3 |
+| pôles géométriques | 0,65 | 0,65 | 0,65 | 0,65 | 0,65 |
+
+La sous-estimation atteint 300 à un rapport de 46, bien plus que le rapport lui-même :
+multiplier la pente par max(w) / min(w) n'en fait pas une borne.
+
+**Correction.** La pente d'une rangée rationnelle est prise sur sa géométrie (§ 9.8,
+« Surfaces rationnelles »), et l'erreur estimée sur |Su| |Sv|. Les surfaces polynomiales
+ne changent pas : leur garde, leur intégrale et leur signe sont les mêmes. Les faces
+rationnelles des deux pieds d'aube ont des poids constants par rangée : même pente
+manquée, au chiffre près, avant et après.
+
+**Balayage** (tableau du § 9.8, dernière ligne) : 44 352 signes, aucun faux. L'erreur
+réelle y vaut au plus 0,81 fois l'erreur estimée. 1 008 plaques ne se cousent pas (relief
+alterné égal à l'épaisseur : le dessus touche le dessous) et ne comptent pas.
+
+**Temps de lecture** après correction (meilleur de 9, deux séries, même ordre de grandeur
+que le tableau du § 9.8) : 15,1, 41,2, 26,0 et 59,9 ms pour les quatre fichiers, contre
+26,0, 828, 42,1 et 673 ms sur master. Aucun n'est plus lent que sur master.
+

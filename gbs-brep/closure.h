@@ -375,15 +375,16 @@ namespace gbs::brep
          * rows of the poles of a surface, or one curve): on each panel, cut at the kinks too, the first derivative is
          * compared with the polynomial of degree 9 through its values at the 10 Chebyshev points of the panel, at the
          * knots and at 3 points between two of them. It depends on the functions, not on the knots they are written on:
-         * inserting knots only adds points of comparison.
+         * inserting knots only adds points of comparison. A rational row (`add_rational`) is measured on its geometry.
          */
         template <std::floating_point T>
         class RowRelief
         {
-            struct Sample // the derivatives of the basis functions first to first + deg, at a point
+            struct Sample // the basis functions first to first + deg and their derivatives, at a point
             {
                 std::size_t first, count;
-                std::size_t at; // its values in d_
+                std::size_t at; // the values in d_, the derivatives after them (deg + 1 further)
+                std::size_t der;
             };
             struct Panel
             {
@@ -398,9 +399,9 @@ namespace gbs::brep
             auto sample(const std::vector<T> &kn, std::size_t deg, T x) -> Sample
             {
                 const auto [span, first, last] = basis_band_extent(kn.size() - deg - 1, deg, x, kn);
-                const Sample s{first, last + 1, d_.size()};
-                d_.resize(d_.size() + deg + 1);
-                basis_ders(span, deg, std::size_t{1}, x, kn, d_.data() + s.at);
+                const Sample s{first, last + 1, d_.size(), d_.size() + deg + 1};
+                d_.resize(d_.size() + 2 * (deg + 1));
+                ders_basis_funs(span, deg, std::size_t{1}, x, kn, d_.data() + s.at);
                 return s;
             }
 
@@ -457,42 +458,89 @@ namespace gbs::brep
                 }
             }
 
+        private:
+            /// The derivative of a row at each node and test of each panel, value(sample) with its size (squared),
+            /// compared with the polynomial through the nodes.
+            template <typename Value>
+            void compare(const Value &value)
+            {
+                for (Panel &q : panels_)
+                {
+                    using V = decltype(value(q.node[0]).first);
+                    std::array<V, relief_count> y;
+                    for (std::size_t j{}; j < relief_count; ++j)
+                    {
+                        const auto [d, size] = value(q.node[j]);
+                        y[j] = d, q.size = std::max(q.size, size);
+                    }
+                    for (std::size_t i{}; i < q.test.size(); ++i)
+                    {
+                        auto [r, size] = value(q.test[i]);
+                        q.size = std::max(q.size, size);
+                        T gap{};
+                        for (std::size_t c{}; c < r.size(); ++c)
+                        {
+                            for (std::size_t j{}; j < relief_count; ++j)
+                                r[c] -= q.weight[i][j] * y[j][c];
+                            gap += r[c] * r[c];
+                        }
+                        q.missed = std::max(q.missed, gap);
+                    }
+                }
+            }
+
+        public:
             /// Takes the row of control points pole(i) into account.
             template <typename Pole>
             void add(const Pole &pole)
             {
                 using V = std::remove_cvref_t<decltype(pole(std::size_t{}))>;
-                auto value = [&](const Sample &s) {
+                compare([&](const Sample &s) {
                     V r{};
                     for (std::size_t i{}; i < s.count; ++i)
                     {
                         const V p = pole(s.first + i);
                         for (std::size_t c{}; c < r.size(); ++c)
-                            r[c] += d_[s.at + i] * p[c];
+                            r[c] += d_[s.der + i] * p[c];
                     }
-                    return r;
-                };
-                auto norm2 = [](const V &r) {
-                    T s{};
+                    T size{};
                     for (T c : r)
-                        s += c * c;
-                    return s;
-                };
-                for (Panel &q : panels_)
-                {
-                    std::array<V, relief_count> y;
-                    for (std::size_t j{}; j < relief_count; ++j)
-                        y[j] = value(q.node[j]), q.size = std::max(q.size, norm2(y[j]));
-                    for (std::size_t i{}; i < q.test.size(); ++i)
+                        size += c * c;
+                    return std::pair{r, size};
+                });
+            }
+
+            /**
+             * Takes the rational row pole(i) into account, its control points homogeneous (the weight last,
+             * positive): the first derivative of the curve C = P / w, C' = (P' - C w') / w, and that of
+             * `extent` ln w, the weight relative to the others, which moves the iso-curves of a surface between
+             * its rows. Both are compared with the polynomial through the nodes, relative to the largest C' of
+             * the panel: the slope missed by the geometry, whatever the weights (the homogeneous control points
+             * scale the relief by the weight).
+             */
+            template <typename Pole>
+            void add_rational(const Pole &pole, T extent)
+            {
+                using V = std::remove_cvref_t<decltype(pole(std::size_t{}))>;
+                constexpr std::size_t D = std::tuple_size_v<V> - 1;
+                compare([&](const Sample &s) {
+                    V p{}, dp{};
+                    for (std::size_t i{}; i < s.count; ++i)
                     {
-                        V r = value(q.test[i]);
-                        q.size = std::max(q.size, norm2(r));
-                        for (std::size_t j{}; j < relief_count; ++j)
-                            for (std::size_t c{}; c < r.size(); ++c)
-                                r[c] -= q.weight[i][j] * y[j][c];
-                        q.missed = std::max(q.missed, norm2(r));
+                        const V a = pole(s.first + i);
+                        for (std::size_t c{}; c <= D; ++c)
+                            p[c] += d_[s.at + i] * a[c], dp[c] += d_[s.der + i] * a[c];
                     }
-                }
+                    V r{};
+                    T size{};
+                    for (std::size_t c{}; c < D; ++c)
+                    {
+                        r[c] = (dp[c] - p[c] / p[D] * dp[D]) / p[D];
+                        size += r[c] * r[c];
+                    }
+                    r[D] = extent * dp[D] / p[D];
+                    return std::pair{r, size};
+                });
             }
 
             /// The largest gap of a panel relative to the largest derivative of the rows there.
@@ -561,8 +609,9 @@ namespace gbs::brep
         }
 
         /// `RowRelief` of the rows of poles of a B-spline surface in u and of its columns in v, over the box [lo, hi] cut
-        /// in k each way, or nullopt where a panel misses more than `missed_slope_max`. The poles are taken about the
-        /// first one; those of a rational surface as they are (homogeneous), the weight times the size of the net.
+        /// in k each way, or nullopt where a panel misses more than `missed_slope_max`. The rows of a rational surface are
+        /// measured on their geometry (`RowRelief::add_rational`), its weights by the size of the net; a weight that is not
+        /// positive keeps the knots. The kinks are found on the poles about the first one, homogeneous where rational.
         template <std::floating_point T, std::size_t D>
         [[nodiscard]] auto net_shape(const std::vector<std::array<T, D>> &poles, const std::vector<T> &ku, const std::vector<T> &kv, std::size_t pu,
                                      std::size_t pv, const point<T, 2> &lo, const point<T, 2> &hi, std::size_t k)
@@ -571,14 +620,18 @@ namespace gbs::brep
             const std::size_t nu = ku.size() - pu - 1, nv = kv.size() - pv - 1;
             auto q = poles;
             const auto o = poles.front();
-            T extent{};
+            T extent{}, size{}; // that of the homogeneous poles, that of the net
             for (auto &p : q)
             {
                 const T w = D > 3 ? p[D - 1] / o[D - 1] : T(1);
+                if constexpr (D > 3)
+                    if (!(p[D - 1] > T(0)) || !(o[D - 1] > T(0)))
+                        return std::nullopt;
                 T r{};
                 for (std::size_t c{}; c < 3; ++c)
                     p[c] -= w * o[c], r += p[c] * p[c];
                 extent = std::max(extent, std::sqrt(r));
+                size = std::max(size, D > 3 ? std::sqrt(r) / p[D - 1] : std::sqrt(r)); // p[D - 1]: its weight
             }
             if constexpr (D > 3)
                 for (auto &p : q)
@@ -589,12 +642,16 @@ namespace gbs::brep
                 const auto &kn = d == 0 ? ku : kv;
                 const std::size_t deg = d == 0 ? pu : pv, np = d == 0 ? nu : nv, rows = d == 0 ? nv : nu;
                 auto row = [&](std::size_t j) { return [&q, nu, d, j](std::size_t i) -> const std::array<T, D> & { return d == 0 ? q[i + j * nu] : q[j + i * nu]; }; };
+                auto raw = [&](std::size_t j) { return [&poles, nu, d, j](std::size_t i) -> const std::array<T, D> & { return d == 0 ? poles[i + j * nu] : poles[j + i * nu]; }; };
                 for (std::size_t j{}; j < rows; ++j)
                     row_kinks(row(j), np, kn, deg, shape.kinks[d]);
                 sort_unique(shape.kinks[d]);
                 RowRelief<T> relief{kn, deg, lo[d], hi[d], k, shape.kinks[d]};
                 for (std::size_t j{}; j < rows; ++j)
-                    relief.add(row(j));
+                    if constexpr (D > 3)
+                        relief.add_rational(raw(j), size);
+                    else
+                        relief.add(row(j));
                 shape.missed = std::max(shape.missed, relief.missed());
                 if (!(relief.missed() <= missed_slope_max<T>))
                     return std::nullopt;
@@ -644,7 +701,22 @@ namespace gbs::brep
                 row_kinks(pole, poles.size(), kn, bc.degree(), kinks);
                 sort_unique(kinks);
                 RowRelief<T> relief{kn, bc.degree(), std::min(a, b), std::max(a, b), k, kinks};
-                relief.add(pole);
+                if constexpr (std::tuple_size_v<std::remove_cvref_t<decltype(poles.front())>> > 2)
+                {
+                    // rational: on its geometry, its weights by the size of its polygon (positive, else the spans kept)
+                    T size{};
+                    const auto o = pole(0);
+                    for (std::size_t i{}; i < poles.size(); ++i)
+                    {
+                        const auto p = pole(i);
+                        if (!(p[2] > T(0)))
+                            return false;
+                        size = std::max(size, std::hypot(p[0] / p[2] - o[0] / o[2], p[1] / p[2] - o[1] / o[2]));
+                    }
+                    relief.add_rational(pole, size);
+                }
+                else
+                    relief.add(pole);
                 missed = relief.missed();
                 return missed <= missed_slope_max<T>;
             };
@@ -795,8 +867,10 @@ namespace gbs::brep
      *   where that divides the work by 3 at least, and where the face is smooth at the scale of a panel:
      *   a surface (a pcurve) on which a panel misses a slope of more than 2e-2 (`detail::RowRelief`), a
      *   relief finer than a panel, keeps its knots, as does the basis of an offset: the exact integral
-     *   there, at its cost. It depends on the shape of the face, not on the knots it is written on. The
-     *   volume of a solid thinner than the relief missed times its size may still be wrong, its sign too.
+     *   there, at its cost. It depends on the shape of the face, not on the knots it is written on; the
+     *   slope of a rational surface is taken on its geometry, whatever its weights. A slope missed of up
+     *   to 2e-2 is still an error: the volume of a solid thinner than that slope times its size may be
+     *   wrong, its sign too (`make_solid` and `check` take the sign otherwise, `detail::volume_sign`).
      */
     enum class VolumeAccuracy : std::uint8_t
     {
@@ -807,7 +881,8 @@ namespace gbs::brep
     namespace detail
     {
         /// What `Bounded` left out of a face: whether it left out a knot, and what the slopes missed may be worth
-        /// in the integral: their sum times (1/3) ∬ |S - origin| |Su × Sv| du dv.
+        /// in the integral: their sum times (1/3) ∬ |S - origin| |Su| |Sv| du dv (|Su| |Sv|, not |Su × Sv|: a slope
+        /// missed along u moves the normal by it times |Su| |Sv|, however oblique the parametrization).
         template <std::floating_point T>
         struct LeftOut
         {
@@ -1096,7 +1171,7 @@ namespace gbs::brep
             sum += q.w * F(q.u, q.v);
         if (left && coarse)
         {
-            // (1/3) ∬ |S - origin| |Su × Sv| over the box of the nodes, by the middles of 8 x 8 cells: a size
+            // (1/3) ∬ |S - origin| |Su| |Sv| over the box of the nodes, by the middles of 8 x 8 cells: a size
             constexpr std::size_t cells = 8;
             T w{};
             for (std::size_t i{}; i < cells; ++i)
@@ -1104,7 +1179,7 @@ namespace gbs::brep
                 {
                     const T u = detail::onto_bounds(ulo + (uhi - ulo) * (T(i) + T(0.5)) / T(cells), bu1, bu2);
                     const T v = detail::onto_bounds(vlo + (vhi - vlo) * (T(j) + T(0.5)) / T(cells), bv1, bv2);
-                    w += distance(srf.value(u, v), origin) * norm(srf.value(u, v, 1, 0) ^ srf.value(u, v, 0, 1));
+                    w += distance(srf.value(u, v), origin) * norm(srf.value(u, v, 1, 0)) * norm(srf.value(u, v, 0, 1));
                 }
             *left = {true, (missed + missed_pcurve) * w * (uhi - ulo) * (vhi - vlo) / T(3 * cells * cells)};
         }

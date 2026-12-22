@@ -706,3 +706,125 @@ TEST(tests_brep_solid, relief_does_not_depend_on_the_knots)
         ASSERT_EQ(detail::volume_sign(m, sid, 64), sign);
     }
 }
+
+namespace
+{
+    // a thin plate (1 x 1 x h, tilted) whose two faces are rational bicubics of n x n spans, its top waving from pole
+    // to pole (relief(i, j)), the weights weight(u, v) at the Greville abscissae; x sheared by shear y. Its four sides
+    // are rational too
+    template <typename Relief, typename Weight>
+    auto rational_plate(Model<T> &m, std::size_t n, T h, T shear, const Relief &relief, const Weight &weight) -> ShellId
+    {
+        const std::size_t np = n + 3;
+        const T ct = std::cos(0.896), st = std::sin(0.896);
+        std::vector<T> kn{0., 0., 0., 0.}, k1{0., 0., 1., 1.}, g(np);
+        for (std::size_t i = 1; i < n; ++i)
+            kn.push_back(T(i) / T(n));
+        for (int i{}; i < 4; ++i)
+            kn.push_back(1.);
+        for (std::size_t i{}; i < np; ++i)
+            g[i] = (kn[i + 1] + kn[i + 2] + kn[i + 3]) / 3.;
+        auto pole = [&](bool top, std::size_t i, std::size_t j) -> point<T, 4> {
+            const T x = g[i] + shear * g[j], d = top ? h + relief(i, j) : 0., w = weight(g[i], g[j]);
+            return {(x * ct - d * st) * w, g[j] * w, (x * st + d * ct) * w, w};
+        };
+        std::vector<std::shared_ptr<Surface<T, 3>>> s;
+        for (bool top : {true, false})
+        {
+            points_vector<T, 4> q;
+            for (std::size_t j{}; j < np; ++j)
+                for (std::size_t i{}; i < np; ++i)
+                    q.push_back(pole(top, i, j));
+            s.push_back(std::make_shared<BSSurfaceRational<T, 3>>(q, kn, kn, 3, 3));
+        }
+        for (std::size_t k{}; k < 4; ++k)
+        {
+            points_vector<T, 4> q;
+            const std::size_t at = k % 2 ? np - 1 : 0;
+            for (bool top : {false, true})
+                for (std::size_t t{}; t < np; ++t)
+                    q.push_back(k < 2 ? pole(top, t, at) : pole(top, at, t));
+            s.push_back(std::make_shared<BSSurfaceRational<T, 3>>(q, kn, k1, 3, 1));
+        }
+        std::vector<FaceId> faces;
+        for (const auto &x : s)
+            faces.push_back(unwrap(make_face(m, x)));
+        auto r = unwrap(sew(m, faces));
+        REQUIRE(r.shells.size() == 1);
+        return r.shells.front();
+    }
+}
+
+TEST(tests_brep_solid, orientation_of_thin_rational_plates)
+{
+    // the relief of a rational surface is measured on its geometry: weights from 1 to 46 along u (constant along v)
+    // shrank the relief of the homogeneous control points where they are small, and a plate of 5.12e-3 under a relief
+    // of 4.86e-3 lost its knots, its bounded volume of the wrong sign. Its knots are kept now: make_solid keeps it
+    // outwards, check sees it outward
+    const auto wave = [](std::size_t i, std::size_t) {
+        const T a = 4.86e-3, b = -0.07389579655;
+        return a * ((1. - std::abs(b)) * std::sin(2.114575758 * T(i) + 0.4653166586) + b * std::sin(1.093417701 * T(i) + 1.478260826));
+    };
+    {
+        Model<T> m;
+        const auto sh = rational_plate(m, 72, 5.12e-3, 0., wave, [](T u, T) { return std::pow(10., 1.66 * u); });
+        const T v = signed_volume(m, sh);
+        ASSERT_GT(v, 0.);
+        const auto &top = dynamic_cast<const BSSurfaceRational<T, 3> &>(*m.face(m.shell(sh).faces.front().face).surface);
+        ASSERT_FALSE(detail::surface_shape(top, point<T, 2>{0., 0.}, point<T, 2>{1., 1.}, std::size_t{4}).has_value());
+        const auto so = unwrap(make_solid(m, sh));
+        ASSERT_NEAR(signed_volume(m, m.solid(so).outer), v, 1e-12);
+        ASSERT_TRUE(check(m, ShapeId{so}).ok()) << dump(check(m, ShapeId{so}));
+    }
+    // the measure does not change when the weights are all scaled, and a polynomial surface written as a rational
+    // one of weights 1 misses the same slope
+    {
+        const std::size_t n = 40, np = n + 3;
+        std::vector<T> kn{0., 0., 0., 0.};
+        for (std::size_t i = 1; i < n; ++i)
+            kn.push_back(T(i) / T(n));
+        for (int i{}; i < 4; ++i)
+            kn.push_back(1.);
+        points_vector<T, 3> p;
+        for (std::size_t j{}; j < np; ++j)
+            for (std::size_t i{}; i < np; ++i)
+                p.push_back({T(i) / T(np - 1), T(j) / T(np - 1), 0.3 * std::sin(0.4 * T(i)) * std::cos(0.3 * T(j))});
+        auto rational = [&](T scale) {
+            points_vector<T, 4> q;
+            for (const auto &x : p)
+                q.push_back({x[0] * scale, x[1] * scale, x[2] * scale, scale});
+            return BSSurfaceRational<T, 3>{q, kn, kn, 3, 3};
+        };
+        auto missed = [](const Surface<T, 3> &s) {
+            const auto shape = detail::surface_shape(s, point<T, 2>{0., 0.}, point<T, 2>{1., 1.}, std::size_t{4});
+            REQUIRE(shape.has_value());
+            return shape->missed;
+        };
+        const T a = missed(BSSurface<T, 3>{p, kn, kn, 3, 3});
+        ASSERT_GT(a, 0.);
+        ASSERT_NEAR(missed(rational(1.)), a, 1e-12);
+        ASSERT_NEAR(missed(rational(7.)), a, 1e-12);
+    }
+    // weights up to 100 each way (rising, a dip, a narrow bump), parametrizations straight and sheared, reliefs of
+    // 0.3 and 2.5 times the thickness, n from 16 to 128: no wrong sign
+    const std::vector<std::function<T(T, T)>> weights{
+        [](T u, T v) { return std::pow(100., u) * std::pow(100., 1. - v); },
+        [](T u, T v) { return std::pow(46., -std::abs(2. * u - 1.)) * std::pow(10., v); },
+        [](T u, T) { return 1. + 99. * std::exp(-std::pow((u - 0.37) / 0.05, 2)); }};
+    const std::vector<std::function<T(std::size_t, std::size_t, T)>> reliefs{
+        [](std::size_t i, std::size_t, T r) { return i % 2 ? r : -r; },
+        [](std::size_t i, std::size_t j, T r) { return r * std::sin(1.7 * T(i)) * std::cos(2.3 * T(j)); }};
+    for (std::size_t w{}; w < weights.size(); ++w)
+        for (std::size_t p{}; p < reliefs.size(); ++p)
+            for (const T shear : {0., 0.9})
+                for (const T ratio : {0.3, 2.5})
+                {
+                    INFO(w, " ", p, " ", shear, " ", ratio);
+                    const T h = 5e-3;
+                    Model<T> m;
+                    const auto sh = rational_plate(m, 16, h, shear, [&](std::size_t i, std::size_t j) { return reliefs[p](i, j, ratio * h); }, weights[w]);
+                    const int sign = signed_volume(m, sh) > 0. ? 1 : -1;
+                    for (std::size_t n : {16u, 32u, 64u, 128u})
+                        ASSERT_EQ(detail::volume_sign(m, sh, n), sign);
+                }
+}
