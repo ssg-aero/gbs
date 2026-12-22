@@ -700,3 +700,149 @@ TEST(tests_brep_face_wire, faces_beyond_a_shared_plane_still_merge)
     ASSERT_EQ(r.faces_merged, 1u);
     ASSERT_TRUE(check(m, ShapeId{uses.front().face}).ok());
 }
+
+TEST(tests_brep_face_wire, edges_on_the_seam_within_the_tolerance)
+{
+    // a half cylinder [0, pi] whose bottom arc starts past the seam by d (in 3D) and whose side runs
+    // along the seam, e off it: within the tolerance (1e-4) the edges are on the seam, on the side of
+    // their neighbours; beyond it (or across the surface) they still go across the seam
+    const T etol = 1e-4;
+    auto srf = cylinder(1., 2.);
+    auto at = [](T a, T z) { return point<T, 3>{std::cos(a), std::sin(a), z}; };
+    auto build = [&](Model<T> &m, T d, T e, T ptol = 1e-4) { // ptol: the tolerance by default
+        auto seg = [](point<T, 3> p, point<T, 3> q) { return std::make_shared<AnalyticCurve>([p, q](T t) { return p + (q - p) * t; }, std::array<T, 2>{0., 1.}); };
+        auto arc = [](T z, T s) { return std::make_shared<AnalyticCurve>([z, s](T t) { return point<T, 3>{std::cos(s * t), std::sin(s * t), z}; }, std::array<T, 2>{-1e9, 1e9}); };
+        const auto v0 = m.add(Vertex<T>{at(-e, 0.), etol}), v1 = m.add(Vertex<T>{at(pi, 0.), etol});
+        const auto v2 = m.add(Vertex<T>{at(pi, 1.), etol}), v3 = m.add(Vertex<T>{at(-e, 1.), etol});
+        const std::vector<EdgeId> edges{unwrap(make_edge(m, arc(0., 1.), -d, pi, v0, v1, etol)), unwrap(make_edge(m, seg(at(pi, 0.), at(pi, 1.)), 0., 1., v1, v2, etol)),
+                                        unwrap(make_edge(m, arc(1., -1.), -pi, d, v2, v3, etol)), unwrap(make_edge(m, seg(at(-e, 1.), at(-e, 0.)), 0., 1., v3, v0, etol))};
+        return make_face(m, srf, unwrap(make_wire(m, edges, etol)), MakeFaceOptions<T>{.tol = etol, .pcurve_tol = ptol});
+    };
+    struct Case
+    {
+        T d, e;
+    };
+    for (const auto [d, e] : {Case{0., 0.}, Case{5e-5, 0.}, Case{0., 1e-5}, Case{5e-5, 1e-5}})
+    {
+        INFO(d, " ", e);
+        Model<T> m;
+        const auto f = build(m, d, e);
+        if (!f)
+            FAIL(f.error().message);
+        ASSERT_TRUE(check(m, ShapeId{*f}).ok());
+        ASSERT_NEAR(std::abs(uv_signed_area(m, m.face(*f).wires[0])), pi, 1e-4);
+        for (const auto &ce : m.wire(m.face(*f).wires[0]).coedges) // every pcurve in [0, pi] (up to the tolerance)
+            for (T s : {0., 0.5, 1.})
+            {
+                const auto &ed = m.edge(ce.edge);
+                const T u = ce.pcurve->value(ed.u1 + (ed.u2 - ed.u1) * s)[0];
+                ASSERT_GE(u, -1e-9);
+                ASSERT_LE(u, pi + 1e-4);
+            }
+    }
+    for (const auto [d, e] : {Case{1e-3, 1e-3}, Case{0.3, 0.3}})
+    {
+        INFO(d);
+        Model<T> m;
+        ASSERT_TRUE(build(m, d, e).error().code == BuildErrc::CrossesSeam);
+    }
+    // a pcurve accuracy above the tolerance (a reader scales it up to its largest one): the seam is
+    // accepted at that accuracy, an end past it by d brought onto it; the edge takes the gap measured
+    // there as its tolerance (the chord of d), and the face passes check
+    struct Wide
+    {
+        T ptol, d;
+    };
+    for (const auto [ptol, d] : {Wide{1e-3, 2e-4}, Wide{1e-3, 9e-4}, Wide{1e-2, 2e-4}, Wide{1e-2, 5e-3}})
+    {
+        INFO(ptol, " ", d);
+        Model<T> m;
+        const auto f = build(m, d, d, ptol);
+        if (!f)
+            FAIL(f.error().message);
+        ASSERT_TRUE(check(m, ShapeId{*f}).ok());
+        T worst{};
+        for (const auto &ce : m.wire(m.face(*f).wires[0]).coedges)
+            worst = std::max(worst, m.edge(ce.edge).tol);
+        const T chord = 2. * std::sin(d / 2.);
+        ASSERT_GE(worst, chord * (1. - 1e-9));
+        ASSERT_LE(worst, chord + etol);
+    }
+}
+
+TEST(tests_brep_face_wire, pcurve_touching_the_border_of_an_open_surface)
+{
+    // an edge v = c (u - 1/2)^2 touching the side v = 0 of an open surface: the cubic pcurve through its
+    // samples is that parabola, but the pole at the contact is outside (v < 0) and clamp_poles brings it
+    // onto the side, which moves the pcurve off its samples, the most at the contact; the sampling is
+    // refined until the pcurve holds pcurve_tol, there too
+    auto srf = std::make_shared<Analytic>([](T u, T v) { return point<T, 3>{u, v, 0.2 * u * u}; }, std::array<T, 4>{0., 1., 0., 1.});
+    const T ptol = 1e-4;
+    for (const T c : {0.05, 0.4, 2.})
+    {
+        INFO(c);
+        Edge<T> e;
+        e.curve = std::make_shared<AnalyticCurve>([c](T t) { return point<T, 3>{t, c * (t - 0.5) * (t - 0.5), 0.2 * t * t}; }, std::array<T, 2>{0., 1.});
+        e.u1 = 0., e.u2 = 1.;
+        const auto cl = surface_closure<T>(*srf, ptol);
+        ASSERT_FALSE(cl.closed_u || cl.closed_v);
+        const auto fit = project_pcurve<T>(e, *srf, cl, std::optional<point<T, 2>>{}, MakeFaceOptions<T>{.tol = 1e-4, .pcurve_tol = ptol});
+        ASSERT_TRUE(fit.has_value());
+        ASSERT_LE(fit->deviation, ptol);
+        T worst{};
+        for (int i = 0; i <= 4096; ++i)
+        {
+            const T t = T(i) / 4096;
+            const auto w = fit->pcurve->value(t);
+            ASSERT_GE(w[1], 0.);
+            worst = std::max(worst, distance(srf->value(w[0], w[1]), e.curve->value(t)));
+        }
+        ASSERT_GT(worst, 0.01 * ptol); // the pole was moved
+        ASSERT_LE(worst, fit->deviation * (1. + 1e-6));
+    }
+}
+
+TEST(tests_brep_face_wire, seam_of_a_cylinder_narrower_than_the_tolerance)
+{
+    // a cylinder of radius 1e-6, under the tolerance 1e-5: every point is within the tolerance of
+    // its seam, which is then told by the parameter alone; a face [pi/2, 3pi/2] is built as given
+    const T r = 1e-6, etol = 1e-5;
+    Model<T> m;
+    const auto srf = std::make_shared<Analytic>([r](T u, T v) { return point<T, 3>{r * std::cos(u), r * std::sin(u), v}; }, std::array<T, 4>{0., 2. * pi, 0., 1.});
+    auto at = [r](T a, T z) { return point<T, 3>{r * std::cos(a), r * std::sin(a), z}; };
+    auto seg = [](point<T, 3> p, point<T, 3> q) { return std::make_shared<AnalyticCurve>([p, q](T t) { return p + (q - p) * t; }, std::array<T, 2>{0., 1.}); };
+    auto arc = [r](T z, T s) { return std::make_shared<AnalyticCurve>([r, z, s](T t) { return point<T, 3>{r * std::cos(s * t), r * std::sin(s * t), z}; }, std::array<T, 2>{-1e9, 1e9}); };
+    const T a0 = pi / 2, a1 = 3. * pi / 2, h = 1e-4;
+    const auto v0 = m.add(Vertex<T>{at(a0, 0.), etol}), v1 = m.add(Vertex<T>{at(a1, 0.), etol});
+    const auto v2 = m.add(Vertex<T>{at(a1, h), etol}), v3 = m.add(Vertex<T>{at(a0, h), etol});
+    const std::vector<EdgeId> edges{unwrap(make_edge(m, arc(0., 1.), a0, a1, v0, v1, etol)), unwrap(make_edge(m, seg(at(a1, 0.), at(a1, h)), 0., 1., v1, v2, etol)),
+                                    unwrap(make_edge(m, arc(h, -1.), -a1, -a0, v2, v3, etol)), unwrap(make_edge(m, seg(at(a0, h), at(a0, 0.)), 0., 1., v3, v0, etol))};
+    const auto f = make_face(m, srf, unwrap(make_wire(m, edges, etol)), MakeFaceOptions<T>{.tol = etol, .pcurve_tol = etol});
+    if (!f)
+        FAIL(f.error().message);
+    ASSERT_NEAR(std::abs(uv_signed_area(m, m.face(*f).wires[0])), pi * h, 1e-9);
+}
+
+TEST(tests_brep_face_wire, plane_strip_narrower_than_the_tolerance)
+{
+    // a sliver of a plane: two lines 10 long, w = 1.5e-4 apart at x = 10 (joined there by a line) and
+    // meeting at x = 0 in one vertex within the tolerance (2.5e-4) of both; the plane bounded as a
+    // reader bounds it (a tenth of the extent of the wire around it), narrower than the tolerance: its
+    // sides are not a seam (a plane does not close), the face is built
+    const T etol = 2.5e-4, w = 1.5e-4;
+    Model<T> m;
+    const auto plane = std::make_shared<Plane<T>>(ax2<T, 3>{{{0., 0., 0.}, {0., 0., 1.}, {1., 0., 0.}}}, std::array<T, 4>{-1., 11., -0.1 * w, 1.1 * w});
+    auto seg = [](point<T, 3> p, point<T, 3> q) { return std::make_shared<AnalyticCurve>([p, q](T t) { return p + (q - p) * t; }, std::array<T, 2>{0., 1.}); };
+    const point<T, 3> a{0., 0., 0.}, b{10., 0., 0.}, c{10., w, 0.}, d{0., w, 0.};
+    const auto v0 = m.add(Vertex<T>{(a + d) * 0.5, etol}), v1 = m.add(Vertex<T>{b, etol}), v2 = m.add(Vertex<T>{c, etol});
+    const std::vector<EdgeId> edges{unwrap(make_edge(m, seg(a, b), 0., 1., v0, v1, etol)), unwrap(make_edge(m, seg(b, c), 0., 1., v1, v2, etol)),
+                                    unwrap(make_edge(m, seg(c, d), 0., 1., v2, v0, etol))};
+    const auto f = make_face(m, plane, unwrap(make_wire(m, edges, etol)), MakeFaceOptions<T>{.tol = etol});
+    if (!f)
+        FAIL(f.error().message);
+    ASSERT_TRUE(check(m, ShapeId{*f}).ok());
+    const auto box = m.face(*f).surface->bounds();
+    ASSERT_GT(box[3] - box[2], etol); // grown in its open direction
+    ASSERT_LE(box[2], -0.1 * w);
+    ASSERT_GE(box[3], 1.1 * w);
+}

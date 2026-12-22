@@ -755,7 +755,9 @@ namespace gbs::brep
          * working rectangle. Where the edges of the wires (65 points each, and a B-spline at its
          * knots and 4 points in each span; those on the surface within `tol`) run beyond it in an open direction, a copy of the primitive with a box
          * enclosing them, a tenth of their extent wider on each side (as the STEP reader gives a
-         * face its box), not past the apex of a cone; otherwise `srf` itself, shared. Another
+         * face its box), and `tol` at least, not past the apex of a cone; the same where the box is
+         * not wider than `tol` in an open direction (a strip narrower than the tolerance: its sides
+         * would be taken for a seam); otherwise `srf` itself, shared. Another
          * surface is bounded by its box, and returned as it is.
          */
         template <std::floating_point T>
@@ -830,7 +832,9 @@ namespace gbs::brep
                 if (!open[k] || !(hi[k] >= lo[k]))
                     continue;
                 const T eps = T(1e-9) * (T(1) + box[2 * k + 1] - box[2 * k]);
-                if (lo[k] >= box[2 * k] - eps && hi[k] <= box[2 * k + 1] + eps)
+                // (a box narrower than tol is grown too: its two sides within tol of each other would
+                // read as a seam, `surface_closure`, and a plane does not close)
+                if (lo[k] >= box[2 * k] - eps && hi[k] <= box[2 * k + 1] + eps && box[2 * k + 1] - box[2 * k] > tol)
                     continue;
                 const T margin = std::max(T(0.1) * (hi[k] - lo[k]), tol);
                 nb[2 * k] = std::min(box[2 * k], lo[k] - margin);
@@ -997,12 +1001,18 @@ namespace gbs::brep
             // edge (both sides of a seam); an exact pcurve stays where it is; else the side makes the wire
             // turn in the sense of the face (see below).
             const auto seam_eps = [&](std::size_t k) { return T(1e-7) * period[k]; };
+            // (on the seam: within seam_eps of it in parameter, or within the accuracy the seam is
+            // accepted at in 3D, an edge along it a little off as files write them; `near_seam`)
+            const T seam_tol = std::max(opts.tol, opts.pcurve_tol);
             auto on_seam = [&](const CoEdge<T> &ce, std::size_t k) {
                 const auto &e = m.edge(ce.edge);
                 for (int j = 0; j <= 4; ++j)
                 {
-                    const T x = ce.pcurve->value(e.u1 + (e.u2 - e.u1) * T(j) / T(4))[k];
-                    if (std::abs(x - lo[k]) > seam_eps(k) && std::abs(x - hi[k]) > seam_eps(k))
+                    const auto w = ce.pcurve->value(e.u1 + (e.u2 - e.u1) * T(j) / T(4));
+                    const T x = w[k];
+                    if (std::abs(x - lo[k]) <= seam_eps(k) || std::abs(x - hi[k]) <= seam_eps(k))
+                        continue;
+                    if (!near_seam(*srf, w, k, lo[k], hi[k], seam_tol))
                         return false;
                 }
                 return true;
