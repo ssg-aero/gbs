@@ -166,6 +166,18 @@ def test_reduce_degree():
     assert not ok and err > 1e-6
     assert elevated.degree() == 2
 
+def test_increase_degree_with_close_knots():
+    # #303: two close interior knots, the curve unchanged by the elevation
+    p = 6
+    poles = [[float(i), float(i % 2)] for i in range(p + 3)]
+    for h in (1e-1, 1e-6, 1e-9):
+        crv = gbs.BSCurve2d(poles, [0.] * (p + 1) + [0.4, 0.4 + h] + [1.] * (p + 1), p)
+        elevated = gbs.BSCurve2d(crv)
+        elevated.increaseDegree()
+        assert elevated.degree() == p + 1
+        gap = max(gbs.dist(crv(u), elevated(u)) for u in np.linspace(0., 1., 1001))
+        assert gap < 1e-13
+
 def test_to_3d():
     crv_2d = gbs.BSCurve2d(
         [[0.,0.],[1.,0.]],

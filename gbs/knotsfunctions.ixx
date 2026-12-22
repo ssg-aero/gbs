@@ -972,6 +972,79 @@ GBS_MODULE_EXPORT namespace gbs
         for (size_t i = 0; i < n_params; ++i)
             fill_basis_band(N, Eigen::Index(nc * i), u[i], k_flat, deg, nc - 1);
     }
+    /**
+     * @brief Removes `num` times an interior knot that is known to be removable that many times
+     * (the curve has the continuity of the lower multiplicity there), without rounding growth.
+     *
+     * Each removal solves the equations of the insertion of u back (NURBS Book §5.4, Eqs. 5.28 and
+     * 5.29), P_i = a_i Q_i + (1 - a_i) Q_(i-1), with a_i = (u - U_i) / (U_(i+p+1) - U_i), decreasing
+     * along i. A5.8 solves them from both ends up to the middle index, and so divides by a_i or by
+     * 1 - a_i however small: next to a close knot the error of the poles grows as the inverse of the gap.
+     * Here the forward recurrence is taken where a_i >= 1/2 and the backward one beyond, so that no
+     * division is by less than 1/2 and no error grows along either recurrence; the equation left out is
+     * the one where they meet. The result is the same curve, to the rounding of its poles.
+     *
+     * @param u   The knot to remove (an interior knot of U)
+     * @param num The number of times to remove it, at most its multiplicity
+     * @param U   Flat knots (updated)
+     * @param P   Poles (updated)
+     * @param p   Degree
+     */
+    template <typename T, size_t dim>
+    void remove_removable_knot(T u, size_t num, std::vector<T> &U, std::vector<std::array<T, dim>> &P, size_t p)
+    {
+        using idx = std::ptrdiff_t;
+        // last index of u, and its multiplicity
+        const auto it = std::ranges::upper_bound(U, u);
+        if (it == U.begin())
+            return;
+        const auto r = static_cast<idx>(std::distance(U.begin(), it)) - 1;
+        const auto pp = static_cast<idx>(p);
+        if (std::abs(U[r] - u) > knot_eps<T> || r <= pp || r + pp + 1 >= static_cast<idx>(U.size()))
+            return; // not an interior knot
+        const auto s = static_cast<idx>(multiplicity(u, U));
+        const auto n = std::min(static_cast<idx>(num), s);
+        if (n < 1)
+            return;
+        // The removals touch only the knots ua..ub and the poles pa..pb (each removal moves the
+        // knots and the poles after u by one): they are made on a copy of these, put back once.
+        const auto ua = r - n + 1 - pp, ub = r - s + pp + n;
+        const auto pa = r - n - pp, pb = r - s + n;
+        std::vector<T> Uw(std::next(U.begin(), ua), std::next(U.begin(), ub + 1));
+        std::vector<std::array<T, dim>> Pw(std::next(P.begin(), pa), std::next(P.begin(), pb + 1));
+        // the equation i (a knot index of Uw) is on the pole i + 1 of Pw
+        for (idx k{}; k < n; k++)
+        {
+            const auto rk = r - ua - k; // the last u in Uw
+            const auto first = rk - pp, last = rk - (s - k); // equations first..last, unknowns Q_first..Q_(last-1)
+            const auto a = [&](idx i) { return (u - Uw[i]) / (Uw[i + pp + 1] - Uw[i]); };
+            const auto n_q = last - first;
+            std::vector<std::array<T, dim>> Q(static_cast<std::size_t>(n_q));
+            // forward while a_i >= 1/2 (a decreases along i)
+            idx f{};
+            for (; f < n_q && a(first + f) >= T(0.5); f++)
+            {
+                const auto i = first + f;
+                const auto &prev = f == 0 ? Pw[first] : Q[f - 1];
+                Q[f] = (Pw[i + 1] - (T(1) - a(i)) * prev) / a(i);
+            }
+            // backward from the last equation down to first + f + 1, where a_i < 1/2
+            for (auto j = last; j > first + f; j--)
+            {
+                const auto q = j - first; // Q_j, or the pole after the last unknown
+                const auto &next = q == n_q ? Pw[last + 2] : Q[q];
+                Q[q - 1] = (Pw[j + 1] - a(j) * next) / (T(1) - a(j));
+            }
+            std::copy(Q.begin(), Q.end(), std::next(Pw.begin(), first + 1));
+            Pw.erase(std::next(Pw.begin(), last + 1));
+            Uw.erase(std::next(Uw.begin(), rk));
+        }
+        std::copy(Pw.begin(), Pw.end(), std::next(P.begin(), pa));
+        P.erase(std::next(P.begin(), pa + static_cast<idx>(Pw.size())), std::next(P.begin(), pb + 1));
+        std::copy(Uw.begin(), Uw.end(), std::next(U.begin(), ua));
+        U.erase(std::next(U.begin(), ua + static_cast<idx>(Uw.size())), std::next(U.begin(), ub + 1));
+    }
+
     template <typename T, size_t dim>
     auto increase_degree(std::vector<T> &k, std::vector<std::array<T, dim>> &poles,size_t p, size_t t)
     {
@@ -1017,7 +1090,7 @@ GBS_MODULE_EXPORT namespace gbs
         auto m = U.size()-1;
         for(size_t i{1}; i < m; i++){
             if (M[i] <= p)
-                remove_knot(U[i], p - M[i], k_new, poles_new, p_new);
+                remove_removable_knot(U[i], p - M[i], k_new, poles_new, p_new);
         }
         k=std::move(k_new);
         poles=std::move(poles_new);
