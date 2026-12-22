@@ -869,8 +869,8 @@ namespace gbs::brep
      *   relief finer than a panel, keeps its knots, as does the basis of an offset: the exact integral
      *   there, at its cost. It depends on the shape of the face, not on the knots it is written on; the
      *   slope of a rational surface is taken on its geometry, whatever its weights. A slope missed of up
-     *   to 2e-2 is still an error: the volume of a solid thinner than that slope times its size may be
-     *   wrong, its sign too (`make_solid` and `check` take the sign otherwise, `detail::volume_sign`).
+     *   to 2e-2 is still an error: the volume of a solid thinner than that slope times its size, or with
+     *   a face narrower than its relief, may be wrong, its sign too (`make_solid` and `check` take the sign otherwise, `detail::volume_sign`).
      */
     enum class VolumeAccuracy : std::uint8_t
     {

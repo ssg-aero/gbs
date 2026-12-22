@@ -493,7 +493,8 @@ changeait rien : cette face n'en a pas. Pente manquée à k = 4 :
 de u déplace la normale d'elle-même fois |Su| |Sv|, quel que soit l'angle entre Su et
 Sv. Avec |Su × Sv|, un paramétrage oblique sous-estimait l'erreur. `volume_sign` ne prend un signe borné que si leur somme sur le shell
 reste sous le huitième du volume estimé. C'est elle qui protège les solides minces :
-la garde seule est relative à la face et ne sait rien de l'épaisseur.
+la garde seule est relative à la face et ne sait rien de l'épaisseur. Elle ne voit pas
+non plus une face plus étroite que son relief (§ 9.9).
 
 - Erreur réelle rapportée à l'erreur estimée, sur 6 730 faces de plaques (7 motifs,
   nœuds simples et doubles, 12 à 60 travées, amplitudes de 3e-6 à 1e-3, n de 32 à
@@ -579,8 +580,19 @@ rationnelles des deux pieds d'aube ont des poids constants par rangée : même p
 manquée, au chiffre près, avant et après.
 
 **Balayage** (tableau du § 9.8, dernière ligne) : 44 352 signes, aucun faux. L'erreur
-réelle y vaut au plus 0,81 fois l'erreur estimée. 1 008 plaques ne se cousent pas (relief
-alterné égal à l'épaisseur : le dessus touche le dessous) et ne comptent pas.
+réelle y vaut au plus 0,81 fois l'erreur estimée : c'est le maximum de ce balayage, pas
+une borne. 1 008 plaques ne se cousent pas (relief alterné égal à l'épaisseur : le dessus
+touche le dessous) et ne comptent pas.
+
+**Limite : une face plus étroite que son relief.** La quatrième vérification a mesuré un
+rapport de 22 sur une face latérale réglée, large de l'épaisseur, dont le bord porte le
+relief. La garde y mesure la pente le long de la bande, rapportée à sa longueur : elle
+reste petite. L'erreur vient de la largeur de la bande, qui varie avec le relief et
+qu'il faut rapporter à l'épaisseur. Ce défaut ne vient pas des poids : il existe aussi
+en polynomial, avant cette correction. Il n'a retourné aucun signe : l'erreur reste une
+fraction de l'intégrale de la bande, elle-même de l'ordre du volume, et la vérification
+n'a pas dépassé une erreur de 5 à 7 % du volume. Faire porter à l'erreur estimée la
+variation de la largeur d'une face réglée reste à faire.
 
 **Temps de lecture** après correction (meilleur de 9, deux séries, même ordre de grandeur
 que le tableau du § 9.8) : 15,1, 41,2, 26,0 et 59,9 ms pour les quatre fichiers, contre
