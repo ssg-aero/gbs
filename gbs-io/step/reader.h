@@ -61,7 +61,7 @@ namespace gbs::step
         /// Asked while the text is parsed, between two faces built, two instances placed, and along
         /// the final check (between two faces): true stops the reading (`Cancelled`, the model unchanged).
         brep::StopRequested stop{};
-        /// Keep the geometry of the faces and edges refused, in `StepReadResult::refused`, beside the
+        /// Keep the geometry of the faces and edges refused, in `StepReadReport::refused`, beside the
         /// shape read, which is the same with and without it. Without effect in strict mode.
         bool keep_refused{false};
     };
@@ -72,17 +72,26 @@ namespace gbs::step
         std::uint64_t id{};  ///< #id of the entity
         std::string type;    ///< its STEP type
         std::string message; ///< cause
+    };
+
+    /// The rest of what the reading says of an entity it did not read (`StepReadReport::failed_details`,
+    /// `unsupported_details`: one per `StepIssue`, in the same order).
+    struct StepIssueDetail
+    {
         /// What the model holds of the entity. For a solid refused, always: the shell returned instead
         /// (part of `root`), one for each place of the solid in an assembly. With `keep_refused`, also,
         /// all of them in `refused`: the edges of a face as free wires and the vertices of its vertex
-        /// loops, a free edge for an edge_curve, the void shells of a solid.
+        /// loops, a free edge for an edge_curve, the void shells of a solid that `root` does not hold.
         std::vector<brep::ShapeId> kept{};
         brep::BuildErrc code{brep::BuildErrc::UnsupportedEntity}; ///< cause, as a code
         /// The distance that caused the refusal, NaN if it was not measured: from a vertex to its curve;
-        /// with `keep_refused`, from the edges of a face to its surface (`EdgeOffSurface`, `PCurveApproximation`).
+        /// with `keep_refused`, from the edges of a face to its surface where they have parameters on it
+        /// (`EdgeOffSurface`, `PCurveApproximation`; NaN for an edge beyond the bounds of the surface).
         double deviation{std::numeric_limits<double>::quiet_NaN()};
-        /// With `keep_refused`, the surface of a face refused, if it can be read, bounded by the box of
-        /// the edges kept (not by them: no face is made); one for each place of the face in an assembly.
+        /// With `keep_refused`, the surface of a face refused, if it can be read and its edges give it
+        /// a box (none on a surface without bounds whose edges are all refused): bounded by that box,
+        /// not by the edges (no face is made), so an offset may fold there. One for each place of the
+        /// face in an assembly.
         std::vector<std::shared_ptr<Surface<double, 3>>> surfaces{};
     };
 
@@ -99,16 +108,19 @@ namespace gbs::step
         std::size_t raised_tolerances{};       ///< edges whose tolerance had to exceed the file uncertainty
         std::size_t sense_mismatches{};        ///< faces whose sense differs from advanced_face.same_sense
         brep::CheckReport check;               ///< check() of the result
+        std::vector<StepIssueDetail> unsupported_details; ///< one per entry of `unsupported`, in its order
+        std::vector<StepIssueDetail> failed_details;      ///< one per entry of `failed`, in its order
+        /// With `StepReadOptions::keep_refused`, the compound of what was kept of the entities refused
+        /// (`StepIssueDetail::kept`), if any. Not in `root`, not covered by `check`. Its wires use the
+        /// edges and vertices of `root` where the file shares them: erase the compound and its wires,
+        /// not their edges and vertices (`StepIssueDetail` gives what is kept of each entity).
+        std::optional<brep::ShapeId> refused{};
     };
 
     struct StepReadResult
     {
         brep::ShapeId root; ///< the shape read, or a compound of the shapes read
         StepReadReport report;
-        /// With `StepReadOptions::keep_refused`, the compound of what was kept of the entities refused
-        /// (`StepIssue::kept`), if any. Not in `root`, not covered by `report.check`; its wires use
-        /// the edges of `root` where the file shares them.
-        std::optional<brep::ShapeId> refused{};
     };
 
     namespace detail
@@ -175,20 +187,22 @@ namespace gbs::step
                 if (o_.strict)
                     stop(BuildErrc::UnsupportedEntity, "#" + std::to_string(id) + " " + std::string(type) + ": " + msg);
                 rep_.unsupported.push_back({.id = id, .type = std::string(type), .message = std::move(msg)});
+                rep_.unsupported_details.emplace_back();
             }
 
             void failed(std::uint64_t id, std::string_view type, std::string msg, BuildErrc code = BuildErrc::InvalidFile)
             {
                 if (o_.strict)
                     stop(code, "#" + std::to_string(id) + " " + std::string(type) + ": " + msg);
-                rep_.failed.push_back({.id = id, .type = std::string(type), .message = std::move(msg), .code = code});
+                rep_.failed.push_back({.id = id, .type = std::string(type), .message = std::move(msg)});
+                rep_.failed_details.push_back({.code = code});
             }
 
             /// The same for an exception, its cause given to the report (strict: `InvalidFile`).
             void failed(std::uint64_t id, std::string_view type, const std::exception &e)
             {
                 failed(id, type, e.what());
-                auto &issue = rep_.failed.back();
+                auto &issue = rep_.failed_details.back();
                 if (const auto *b = dynamic_cast<const brep::BuildFailure *>(&e))
                     issue.code = b->error().code;
                 else if (const auto *g = dynamic_cast<const VertexGap *>(&e))
@@ -209,7 +223,7 @@ namespace gbs::step
             {
                 Refused kind;
                 std::uint64_t id;
-                bool in_failed;             // the issue: rep_.failed[issue], or rep_.unsupported[issue]
+                bool in_failed;             // the issue: rep_.failed[issue], or rep_.unsupported[issue] (and their details)
                 std::size_t issue;
                 std::uint64_t item;         // the root item it is read from
                 GeometryReader *g;          // its context
@@ -217,6 +231,9 @@ namespace gbs::step
             };
             std::vector<Refusal> refusals_;
             std::uint64_t item_{}; // the root item being read
+
+            /// Whether the entities refused are kept apart (`keep_refused`, without effect in strict mode).
+            [[nodiscard]] bool keep() const { return o_.keep_refused && !o_.strict; }
 
             /// Remembers the last issue of `failed`, or of `unsupported`.
             void refused(Refused kind, std::uint64_t id, bool in_failed = true, std::vector<ShellId> voids = {})
@@ -1533,7 +1550,7 @@ namespace gbs::step
                 stop_point();
                 auto copier = std::make_shared<brep::detail::ShapeCopier<double>>(m_, p);
                 const auto r = copier->copy(s);
-                uses_[s].push_back({r, o_.keep_refused ? std::move(copier) : nullptr});
+                uses_[s].push_back({r, keep() ? std::move(copier) : nullptr});
                 return r;
             }
 
@@ -1675,21 +1692,34 @@ namespace gbs::step
             }
 
             /**
-             * Fills `StepIssue::kept` once the shape is read, so that its ids do not depend on the option:
+             * Fills `StepIssueDetail::kept` once the shape is read, so that its ids do not depend on the option:
              * the shells returned instead of solids, and with `keep_refused` the entities kept apart,
-             * at each place of the shape they come from. Returns those kept apart.
+             * at each place of the shape they come from. Returns those kept apart. A void shell that `root`
+             * holds, or whose faces it holds (a malformed file: the void is the outer shell, or takes its
+             * faces), is not kept apart.
              */
-            std::vector<ShapeId> keep_refusals()
+            std::vector<ShapeId> keep_refusals(const ShapeId &root)
             {
                 std::vector<ShapeId> apart;
+                std::unordered_set<ShellId> root_shells;
+                std::unordered_set<FaceId> root_faces;
+                if (keep() && std::ranges::any_of(refusals_, [](const auto &q) { return q.kind == Refused::Solid && !q.voids.empty(); }))
+                {
+                    root_shells.insert_range(brep::explore<ShellId>(m_, root));
+                    root_faces.insert_range(brep::explore<FaceId>(m_, root));
+                }
+                auto in_root = [&](const ShapeId &s) {
+                    const auto *sh = std::get_if<ShellId>(&s);
+                    return sh && (root_shells.contains(*sh) || std::ranges::any_of(m_.shell(*sh).faces, [&](const FaceUse &fu) { return root_faces.contains(fu.face); }));
+                };
                 // vertices merged into others, or replaced by those of a natural face
                 std::erase_if(vertices_, [&](const auto &kv) { return !m_.alive(kv.second); });
                 for (const auto &q : refusals_)
                 {
-                    if (!o_.keep_refused && q.kind != Refused::Solid)
+                    if (!keep() && q.kind != Refused::Solid)
                         continue;
                     stop_point();
-                    auto &issue = (q.in_failed ? rep_.failed : rep_.unsupported)[q.issue];
+                    auto &issue = (q.in_failed ? rep_.failed_details : rep_.unsupported_details)[q.issue];
                     g_ = q.g;
                     Kept k;
                     try
@@ -1698,7 +1728,7 @@ namespace gbs::step
                             k.shapes.push_back(build_edge(q.id, true));
                         else if (q.kind == Refused::Face)
                             k = keep_face(f_.instance(q.id), issue.code);
-                        else if (o_.keep_refused)
+                        else if (keep())
                             k.shapes.assign_range(q.voids);
                     }
                     catch (const std::exception &) // (nothing of it can be read)
@@ -1718,6 +1748,8 @@ namespace gbs::step
                         for (const auto &s : k.shapes)
                         {
                             const auto placed = u.copier ? u.copier->copy(s) : s;
+                            if (q.kind == Refused::Solid && in_root(placed))
+                                continue; // (a copy made for nothing is erased with the orphans)
                             issue.kept.push_back(placed);
                             apart.push_back(placed);
                         }
@@ -1956,9 +1988,9 @@ namespace gbs::step
                 ShapeId root_shape = shapes.size() == 1 ? shapes.front() : ShapeId{brep::unwrap(brep::make_compound(m_, shapes))};
 
                 std::optional<ShapeId> apart;
-                if (const auto kept = keep_refusals(); !kept.empty())
+                if (const auto kept = keep_refusals(root_shape); !kept.empty())
                     apart = brep::unwrap(brep::make_compound(m_, kept));
-                if (o_.keep_refused)
+                if (keep())
                     erase_others(apart ? std::vector{root_shape, *apart} : std::vector{root_shape});
                 else // shapes read but only used through moved copies
                     for (const auto &s : originals_)
@@ -1975,7 +2007,8 @@ namespace gbs::step
                     rep_.max_tolerance = std::max(rep_.max_tolerance, m_.edge(e).tol);
                 rep_.check = brep::detail::check_in_steps(m_, root_shape, {}, o_.stop ? std::function<void()>{[this] { stop_point(); }} : std::function<void()>{});
                 stop_point();
-                return {root_shape, std::move(rep_), apart};
+                rep_.refused = apart;
+                return {root_shape, std::move(rep_)};
             }
         };
     } // namespace detail

@@ -129,12 +129,12 @@ def reading():
     text = text.replace("#142=CARTESIAN_POINT('',(0.,0.,4.));",
                         "#142=CARTESIAN_POINT('',(0.,0.,4.5));")
     k = brep.Model()
-    kept = brep.read_step_text(k, text, keep_refused=True)
-    print(kept.report.faces)                    # 5: the shape read, as without the option
-    top = kept.report.failed[0]
-    print(top.type, top.code, round(top.deviation, 6))
+    kroot, kreport = brep.read_step_text(k, text, keep_refused=True)
+    print(kreport.faces)                        # 5: the shape read, as without the option
+    issue, top = kreport.failed[0], kreport.failed_details[0]
+    print(issue.type, top.code, round(top.deviation, 6))
     # ADVANCED_FACE BuildErrc.edge_off_surface 0.5
-    print(list(k.compound(kept.refused).shapes) == top.kept)    # True
+    print(list(k.compound(kreport.refused).shapes) == top.kept)    # True
     wire = top.kept[0]
     print(len(k.wire(wire).coedges), k.wire(wire).closed)   # 4 True
     print(type(top.surfaces[0]).__name__)       # Plane
@@ -145,11 +145,26 @@ def reading():
     z = k.vertex(brep.explore_vertices(k, wire)[0]).pnt[2]      # 4.0
     plane = gbs.Plane([[0., 0., z], [0., 0., 1.], [1., 0., 0.]], [-1., 3., -1., 4.])
     face = brep.make_face(k, plane, wire)
-    faces5 = brep.explore_faces(k, kept.root)
+    faces5 = brep.explore_faces(k, kroot)
     sewn = brep.sew(k, [*faces5, face])
     whole = brep.make_solid(k, sewn.shells[0])
     print(round(volume(k, whole), 6))           # 24.0
     # [/repair]
+
+    # [drop]
+    # what is kept, dropped without touching the shape read: the wires share its edges and vertices,
+    # so only what root does not hold is erased
+    d = brep.Model()
+    droot, dreport = brep.read_step_text(d, text, keep_refused=True)
+    for explore in (brep.explore_wires, brep.explore_shells, brep.explore_faces,
+                    brep.explore_edges, brep.explore_vertices):
+        held = {x.index for x in explore(d, droot)}
+        for x in explore(d, dreport.refused):
+            if x.index not in held:
+                d.erase(x)
+    d.erase(dreport.refused)
+    print(brep.check(d, droot).ok())            # True
+    # [/drop]
 
     # [strict]
     s = brep.Model()
@@ -161,15 +176,19 @@ def reading():
     # [/strict]
 
     return dict(m=m, box=box, faces=faces, mm=mm, plate=plate, inch=inch, plate_in=plate_in,
-                t=t, elbow=elbow, p=p, shell=shell, partial=report, s=s, k=k, kept=kept, top=top, whole=whole)
+                t=t, elbow=elbow, p=p, shell=shell, partial=report, s=s, k=k, kroot=kroot, kreport=kreport, top=top, whole=whole,
+                d=d, droot=droot, dreport=dreport)
 
 
 def kept_is_apart(r):
-    k, kept, top = r["k"], r["kept"], r["top"]
-    root_wires = {w.index for w in brep.explore_wires(k, kept.root)}
-    return (list(k.compound(kept.refused).shapes) == top.kept and kept.report.check.ok()
-            and brep.check(k, kept.refused).ok() and not {w.index for w in top.kept} & root_wires
-            and abs(top.deviation - 0.5) < 1e-9 and brep.check(k, r["whole"]).ok() and abs(volume(k, r["whole"]) - 24.) < 1e-9)
+    k, kroot, kreport, top = r["k"], r["kroot"], r["kreport"], r["top"]
+    d, droot, dreport = r["d"], r["droot"], r["dreport"]
+    root_wires = {w.index for w in brep.explore_wires(k, kroot)}
+    dropped = all(not d.alive(x) for x in brep.explore_wires(d, dreport.refused)) and not d.alive(dreport.refused)
+    return (list(k.compound(kreport.refused).shapes) == top.kept and kreport.check.ok()
+            and brep.check(k, kreport.refused).ok() and not {w.index for w in top.kept} & root_wires
+            and abs(top.deviation - 0.5) < 1e-9 and brep.check(k, r["whole"]).ok() and abs(volume(k, r["whole"]) - 24.) < 1e-9
+            and dropped and brep.check(d, droot).ok() and len(brep.explore_faces(d, droot)) == 5)
 
 
 def assembly():
@@ -824,10 +843,10 @@ def render(out=None):
     rd.save(p, out / "dx_partial.png")
 
     # what is kept of a face refused: its edges in red, its surface translucent, beside the shell read
-    k, kept, top = r["k"], r["kept"], r["top"]
+    k, kroot, kreport, top = r["k"], r["kroot"], r["kreport"], r["top"]
     p = rd.plotter()
-    rd.add_shape(p, k, kept.root, color="#c8ccd0")
-    p.add_mesh(rd.edge_lines(k, kept.refused, seams=True), color="#d62728",
+    rd.add_shape(p, k, kroot, color="#c8ccd0")
+    p.add_mesh(rd.edge_lines(k, kreport.refused, seams=True), color="#d62728",
                line_width=8, render_lines_as_tubes=True)
     apart = brep.Model()
     rd.add_shape(p, apart, brep.make_face(apart, top.surfaces[0]), color="#ff9896", opacity=0.45, edges=False)

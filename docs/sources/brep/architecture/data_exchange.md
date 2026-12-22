@@ -219,8 +219,9 @@ fails the same way instead of letting the exception go on.
 ### What is refused, kept apart
 
 `StepReadOptions::keep_refused` keeps the geometry of the entities refused in
-`StepReadResult::refused`, a compound that is not part of `root`
-(design note `step_keep_refused.md`):
+`StepReadReport::refused`, a compound that is not part of `root`, and says what is kept of each in
+`StepReadReport::failed_details` and `unsupported_details` (one `StepIssueDetail` per issue, so that
+`StepIssue` keeps its three members). Design note `step_keep_refused.md`:
 
 1. While the shape is read, each refusal is only noted: the entity, its issue, its context, the
    root item it belongs to. Nothing is kept yet, so that the identifiers of the shape read are the same
@@ -233,9 +234,11 @@ fails the same way instead of letting the exception go on.
    that is not known.
 3. Each instance of the item keeps the copier that placed it; the entities kept are placed by the same
    copier, on the edges of that instance.
-4. The entities made by the reading that neither `root` nor `refused` holds are erased. Without the
-   option, the edges read for a refused face and used by no other one stay in the model, outside of
-   `root`.
+4. The shells of the voids of a refused solid are kept apart unless `root` holds them or their faces
+   (a malformed file: the void is the outer shell, or takes its faces).
+5. The entities made by the reading that neither `root` nor `refused` holds are erased. Without the
+   option, or in strict mode where it has no effect, the edges read for a refused face and used by no
+   other one stay in the model, outside of `root`, as before the option.
 
 ### Assemblies flattened, and their provenance
 

@@ -233,27 +233,32 @@ def test_keep_refused():
     result = brep.read_step_text(m, text)
     root, report = result                       # the pair, as before
     assert isinstance(result, tuple) and len(result) == 2
-    assert result.root == root and result.report is report
-    assert result.refused is None
-    face, solid = report.failed
+    assert report.refused is None
+    (face_issue, solid_issue), (face, solid) = report.failed, report.failed_details
+    assert len(report.unsupported_details) == len(report.unsupported)
+    assert face_issue.type == "ADVANCED_FACE"
     assert face.kept == [] and face.surfaces == []
     assert face.code == brep.BuildErrc.edge_off_surface
     assert solid.kept == [root]                 # the shell returned instead of the solid
 
     k = brep.Model()
-    kept = brep.read_step_text(k, text, keep_refused=True)
-    assert kept.root == root and kept.report.faces == report.faces == 5
-    assert isinstance(kept.refused, brep.CompoundId)
-    face, solid = kept.report.failed
-    assert list(k.compound(kept.refused).shapes) == face.kept
+    kroot, kreport = brep.read_step_text(k, text, keep_refused=True)
+    assert kroot == root and kreport.faces == report.faces == 5
+    assert isinstance(kreport.refused, brep.CompoundId)
+    face, solid = kreport.failed_details
+    assert list(k.compound(kreport.refused).shapes) == face.kept
     (wire,), (surface,) = face.kept, face.surfaces
     assert isinstance(wire, brep.WireId)
-    assert k.name(wire) == "TOP" and k.external_id(wire) == face.id
+    assert k.name(wire) == "TOP" and k.external_id(wire) == kreport.failed[0].id
     assert face.deviation == pytest.approx(0.5)
     assert isinstance(surface, gbs.Plane)
     assert math.isnan(solid.deviation)
     assert solid.kept == [root]
 
+    # strict: the option has no effect
+    with pytest.raises(brep.BRepError):
+        brep.read_step_text(brep.Model(), text, strict=True, keep_refused=True)
+
     # from a path, a file read whole
-    whole = brep.read_step(brep.Model(), step_file("box.stp"), keep_refused=True)
-    assert whole.refused is None and not whole.report.failed
+    _, whole = brep.read_step(brep.Model(), step_file("box.stp"), keep_refused=True)
+    assert whole.refused is None and not whole.failed

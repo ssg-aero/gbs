@@ -11,9 +11,9 @@ Features
 * A 126 or a 128 with a knot of multiplicity degree + 1 inside its domain (a curve or a surface in two pieces) is read, alone, in a composite curve (102) and as a rail of a ruled surface (118); it was reported unsupported.
 
 **STEP reading: the entities refused can be kept** (`gbs-io/step/reader.h`, design in `docs/sources/design/step_keep_refused.md`)
-* `StepReadOptions::keep_refused`, off by default: the geometry of the faces and edges the reader refuses is kept in a compound apart, `StepReadResult::refused`, never in the shape read, which is the same with and without the option. A face is kept as the free wires of its edges and its surface (`StepIssue::surfaces`), an edge off its vertices as a free edge with the tolerance it needs, at each place of their part in an assembly.
-* `StepIssue` also has, with or without the option, the `code` of the refusal, the `deviation` that caused it when it is measured, and `kept`, what the model holds of the entity: for a solid refused, the shell returned in its place.
-* Python: `gbs.brep.read_step(..., keep_refused=True)`; the result, still the pair `(root, report)`, has the attribute `refused`.
+* `StepReadOptions::keep_refused`, off by default: the geometry of the faces and edges the reader refuses is kept in a compound apart, `StepReadReport::refused`, never in the shape read, which is the same with and without the option. A face is kept as the free wires of its edges and its surface, an edge off its vertices as a free edge with the tolerance it needs, at each place of their part in an assembly. The wires use the edges and vertices of the shape read where the file shares them: to drop what is kept, erase the compound and what the shape read does not hold. Without effect in strict mode.
+* `StepReadReport::failed_details` and `unsupported_details`, one `StepIssueDetail` per issue, in the same order, with or without the option: the `code` of the refusal, the `deviation` that caused it when it is measured, `kept`, what the model holds of the entity (for a solid refused, the shell returned in its place), and `surfaces`, the surfaces of a face refused. `StepIssue` and `StepReadResult` keep their members: code that decomposes them or builds them compiles as before.
+* Python: `gbs.brep.read_step(..., keep_refused=True)`, still returning `(root, report)`; `report.refused`, `report.failed_details`, `report.unsupported_details` (`StepIssueDetail`).
 
 Fixes
 
