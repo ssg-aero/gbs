@@ -9,6 +9,7 @@
 #include "tests_brep_helpers.h"
 
 #include <algorithm>
+#include <limits>
 #include <functional>
 #include <ranges>
 #include <sstream>
@@ -533,8 +534,13 @@ TEST(tests_brep_solid, volume_about_a_point_of_the_shell)
             about_origin += (fu.orient == Orientation::Forward ? 1. : -1.) * face_volume_integral(m, fu.face, 64);
         const T v = signed_volume(m, sh);
         const T scale = std::max(T(1), std::abs(at[0]) + std::abs(at[1]) + std::abs(at[2]));
-        // (far from the origin the faces cancel less about that point: at 1e5, 2e-13 against 3e-8 about the origin)
-        ASSERT_NEAR(v, -1., 1e-12);
+        INFO("at " << at[0] << " " << at[1] << " " << at[2] << ": v + 1 = " << v + 1. << ", about_origin + 1 = " << about_origin + 1.);
+        // The quadrature points of a face at `at` are rounded to an ulp of their coordinates, eps |at|: each of
+        // the six unit faces may be off by about that, whatever the point integrated about. At 1e5 that is
+        // 2e-11 a face; measured 1.9e-13 with FMA contraction (arm64), 1.05e-12 without (x86-64), against 3e-8
+        // to 4e-8 about the origin, where the faces cancel less.
+        const T max_at = std::max({std::abs(at[0]), std::abs(at[1]), std::abs(at[2])});
+        ASSERT_NEAR(v, -1., 1e-12 + 6. * std::numeric_limits<T>::epsilon() * max_at);
         ASSERT_NEAR(v, about_origin, 1e-12 * scale);
         ASSERT_LE(std::abs(v + 1.), std::abs(about_origin + 1.) + 1e-15);
         if (at[0] == 0. || at[0] == -0.5) // the box holds the origin: integrated about the origin itself
