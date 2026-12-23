@@ -177,6 +177,15 @@ def test_increase_degree_with_close_knots():
         assert elevated.degree() == p + 1
         gap = max(gbs.dist(crv(u), elevated(u)) for u in np.linspace(0., 1., 1001))
         assert gap < 1e-13
+    # degree 9, simple knots well apart: no loss either
+    p = 9
+    knots = [0.14, 0.29, 0.42, 0.59, 0.71, 0.85]
+    poles = [[np.sin(1.7 * i), np.cos(0.9 * i)] for i in range(p + 1 + len(knots))]
+    crv = gbs.BSCurve2d(poles, [0.] * (p + 1) + knots + [1.] * (p + 1), p)
+    elevated = gbs.BSCurve2d(crv)
+    elevated.increaseDegree()
+    gap = max(gbs.dist(crv(u), elevated(u)) for u in np.linspace(0., 1., 1001))
+    assert gap < 1e-13
 
 def test_to_3d():
     crv_2d = gbs.BSCurve2d(

@@ -1220,6 +1220,30 @@ TEST(tests_knotsfunctions, increase_degree_with_close_knots)
                                 d = std::max(d, gbs::norm(crv.value(u) - elevated.value(u)));
                             ASSERT_LT(d, 1e-13);
                         }
+    // degrees 7 to 10 without close knots, simple or multiple: the removals of a knot are many, with
+    // a_i all alike; solving the whole chain one way (the stable side of a_i = 1/2) moved such curves
+    // by up to 2e-4
+    for (size_t p : {7, 8, 9, 10})
+        for (size_t t : {1, 2, 3})
+            for (int c = 0; c < 10; c++)
+            {
+                CAPTURE(p);
+                CAPTURE(t);
+                CAPTURE(c);
+                std::uniform_real_distribution<double> unit(0., 1.);
+                std::vector<double> k(p + 1, 0.);
+                const int n_k = 2 + c % 5;
+                for (int i = 1; i <= n_k; i++)
+                    k.insert(k.end(), c < 5 ? 1 : 1 + gen() % p, (i + 0.4 * (unit(gen) - 0.5)) / (n_k + 1));
+                k.insert(k.end(), p + 1, 1.);
+                gbs::points_vector<double, 3> poles(k.size() - p - 1);
+                for (auto &q : poles)
+                    q = {coord(gen), coord(gen), coord(gen)};
+                const gbs::BSCurve<double, 3> crv(poles, k, p);
+                auto elevated = crv;
+                elevated.increaseDegree(t);
+                ASSERT_LT(sampled_deviation(crv, elevated), 2e-13);
+            }
     // a rational curve and a surface take the same path
     {
         const size_t p = 5;
