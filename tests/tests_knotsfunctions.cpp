@@ -1160,6 +1160,124 @@ TEST(tests_knotsfunctions, increase_degree_of_a_broken_rational_curve)
     ASSERT_LT(sampled_deviation(crv, elevated), 1e-12);
 }
 
+// #303: degree elevation of a curve with two close interior knots moved the curve: the knots
+// removed after the elevation of the Bezier segments divided by the gap between them.
+TEST(tests_knotsfunctions, increase_degree_with_close_knots)
+{
+    // the case of the issue: degree 6, knots 0.4 and 0.4 + h
+    for (double h : {1e-1, 1e-3, 1e-6, 1e-7, 1e-8, 1e-9, 1e-12})
+    {
+        CAPTURE(h);
+        const size_t p = 6;
+        gbs::points_vector<double, 2> poles;
+        for (size_t i = 0; i < p + 3; i++)
+            poles.push_back({double(i), double(i % 2)});
+        std::vector<double> k(p + 1, 0.);
+        k.push_back(0.4);
+        k.push_back(0.4 + h);
+        k.insert(k.end(), p + 1, 1.);
+        const gbs::BSCurve<double, 2> crv(poles, k, p);
+        auto elevated = crv;
+        elevated.increaseDegree();
+        ASSERT_LT(sampled_deviation(crv, elevated), 1e-13);
+    }
+    // degrees 1 to 9, elevated by 1 to 3, the close knots of multiplicities 1 to p, a break or not;
+    // sampled across the close knots too
+    std::mt19937 gen(303);
+    std::uniform_real_distribution<double> coord(-1., 1.);
+    for (size_t p : {1, 2, 3, 5, 6, 9})
+        for (size_t t : {1, 2, 3})
+            for (double h : {1e-3, 1e-9, 1e-12})
+                for (size_t m1 : {size_t{1}, p})
+                    for (size_t m2 : {size_t{1}, std::max<size_t>(1, p - 1)})
+                        for (bool brk : {false, true})
+                        {
+                            CAPTURE(p);
+                            CAPTURE(t);
+                            CAPTURE(h);
+                            CAPTURE(m1);
+                            CAPTURE(m2);
+                            CAPTURE(brk);
+                            std::vector<double> k(p + 1, 0.);
+                            k.insert(k.end(), m1, 0.4);
+                            k.insert(k.end(), m2, 0.4 + h);
+                            if (brk)
+                                k.insert(k.end(), p + 1, 0.7);
+                            k.insert(k.end(), p + 1, 1.);
+                            gbs::points_vector<double, 3> poles(k.size() - p - 1);
+                            for (auto &q : poles)
+                                q = {coord(gen), coord(gen), coord(gen)};
+                            const gbs::BSCurve<double, 3> crv(poles, k, p);
+                            auto elevated = crv;
+                            elevated.increaseDegree(t);
+                            const auto [U, M] = gbs::knots_and_mults(crv.knotsFlats());
+                            const auto [U2, M2] = gbs::knots_and_mults(elevated.knotsFlats());
+                            ASSERT_TRUE(U2 == U);
+                            for (size_t i = 0; i < M.size(); i++)
+                                ASSERT_EQ(M2[i], M[i] + t);
+                            double d = sampled_deviation(crv, elevated);
+                            for (double u : gbs::make_range<double>(0.4 - h, 0.4 + 2. * h, 101))
+                                d = std::max(d, gbs::norm(crv.value(u) - elevated.value(u)));
+                            ASSERT_LT(d, 1e-13);
+                        }
+    // degrees 7 to 10 without close knots, simple or multiple: the removals of a knot are many, with
+    // a_i all alike; solving the whole chain one way (the stable side of a_i = 1/2) moved such curves
+    // by up to 2e-4
+    for (size_t p : {7, 8, 9, 10})
+        for (size_t t : {1, 2, 3})
+            for (int c = 0; c < 10; c++)
+            {
+                CAPTURE(p);
+                CAPTURE(t);
+                CAPTURE(c);
+                std::uniform_real_distribution<double> unit(0., 1.);
+                std::vector<double> k(p + 1, 0.);
+                const int n_k = 2 + c % 5;
+                for (int i = 1; i <= n_k; i++)
+                    k.insert(k.end(), c < 5 ? 1 : 1 + gen() % p, (i + 0.4 * (unit(gen) - 0.5)) / (n_k + 1));
+                k.insert(k.end(), p + 1, 1.);
+                gbs::points_vector<double, 3> poles(k.size() - p - 1);
+                for (auto &q : poles)
+                    q = {coord(gen), coord(gen), coord(gen)};
+                const gbs::BSCurve<double, 3> crv(poles, k, p);
+                auto elevated = crv;
+                elevated.increaseDegree(t);
+                ASSERT_LT(sampled_deviation(crv, elevated), 2e-13);
+            }
+    // a rational curve and a surface take the same path
+    {
+        const size_t p = 5;
+        std::vector<double> k(p + 1, 0.);
+        k.push_back(0.4);
+        k.push_back(0.4 + 1e-9);
+        k.insert(k.end(), p + 1, 1.);
+        const size_t n = k.size() - p - 1;
+        gbs::points_vector<double, 4> wp(n);
+        for (size_t i = 0; i < n; i++)
+        {
+            const double w = 1. + 0.3 * (i % 3);
+            wp[i] = {w * double(i), w * double(i % 2), w * std::cos(0.7 * i), w};
+        }
+        const gbs::BSCurveRational<double, 3> rational(wp, k, p);
+        auto elevated = rational;
+        elevated.increaseDegree();
+        ASSERT_LT(sampled_deviation(rational, elevated), 1e-13);
+
+        gbs::points_vector<double, 3> sp;
+        for (size_t j = 0; j < 3; j++)
+            for (size_t i = 0; i < n; i++)
+                sp.push_back({double(i), double(j), double((i + j) % 2)});
+        const gbs::BSSurface<double, 3> srf(sp, k, {0., 0., 0., 1., 1., 1.}, p, 2);
+        auto raised = srf;
+        raised.increaseDegreeU();
+        double d{};
+        for (double u : gbs::make_range<double>(0., 1., 1001))
+            for (double v : {0., 0.3, 1.})
+                d = std::max(d, gbs::norm(srf(u, v) - raised(u, v)));
+        ASSERT_LT(d, 1e-13);
+    }
+}
+
 // #297: curves brought to one degree and one knot vector, a curve in two pieces among them.
 TEST(tests_knotsfunctions, unify_curves_with_a_broken_curve)
 {
