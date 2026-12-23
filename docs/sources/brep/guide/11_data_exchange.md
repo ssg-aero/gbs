@@ -510,7 +510,11 @@ The coordinates are converted from the unit of the model to millimetres, the uni
 written from Python. The report, an `IgesExportReport`, has `faces`, `wires`, `free_edges`,
 `approximated_curves`, `approximated_surfaces`, `over_tolerance`, `max_deviation` and
 `knot_cleanup`, with the meanings of the STEP report. A co-edge without pcurve fails with
-`missing_pcurve` before anything is written. gbs has no IGES reader.
+`missing_pcurve` before anything is written. The IGES reader, `gbs.read_iges`, gives the geometry
+of a file, curves, surfaces, trimmed surfaces (144) and points as exact NURBS, not a model of the
+kernel: it reads no topology (186 and the other BREP entities), and a trimmed surface comes back
+as its surface with its boundary curves, not as a face (see the
+[files of the geometry guide](../../geometry/guide/14_files.md)).
 
 libIGES refuses a boundary that passes through its first vertex, as those of a natural face of a
 surface of revolution (seam, circle, seam reversed, circle): such a wire starts in the middle of
@@ -678,7 +682,7 @@ The format, its bounds and the reading of a hostile file are in
 | AP203 is not written | below the target |
 | Surfaces of revolution, of extrusion, offsets of surfaces that are not C1, curves on surfaces off their iso lines are approximated when written | below the target |
 | Free wires, edges and vertices are not written to STEP | below the target |
-| IGES: no BREP entities, the sense of the faces is not written, no IGES reader | below the target |
+| IGES: no BREP entities, the sense of the faces is not written; the reader gives the geometry only, not faces or solids (no 186) | below the target |
 | STEP, IGES, STL and the OBJ of a shape's mesh are written in place, not through a temporary file | below the target |
 | The exact files of a model are read by gbs only, in one piece; no partial or incremental saving, no compression | by design |
 | A model written before the elementary surfaces were unbounded (pull request #263, November 2026) is read with the boxes of its planes, cylinders and cones grown to their wires: it is not `brep.equal` to the model written. A face beyond the box of another surface is read as it is, and refused by the booleans: build the shape again | by design |

@@ -1,5 +1,26 @@
 # GBS Release Notes
-Unreleased
+v0.8.1 — [23 déc 2026]
+
+A reader of IGES geometry without libIGES or OpenCascade; a STEP reader that can keep apart what it refuses; faces on closed surfaces read where their edges reach the seam a little off it; solids of many-knot faces oriented without paying the exact volume; degree elevation that keeps the curve next to close or broken knots; and the build with GCC on Linux, as conda-forge makes it. No change of the API.
+
+Highlights
+
+* **IGES reading** (`read_iges`, `gbs.read_iges`): curves, surfaces, trimmed surfaces and points of an IGES 5.3 file as exact NURBS, with a report of what is not read. Geometry only: no topology (186), no faces or solids.
+* **STEP reading**: `keep_refused` keeps the geometry of the faces and edges refused in a compound apart, and `failed_details` / `unsupported_details` say why each was refused.
+* **STEP reading and `make_face`**: an edge reaching the seam of a closed surface a little off it, within the tolerance, is placed on the seam instead of failing the face.
+* **Speed**: `make_solid`, `check` and the booleans take the sign of a shell's volume without the exact integral: two blade roots whose B-spline faces have many knots read from STEP 11 and 20 times faster, little gain on faces of few knots. `signed_volume` stays exact by default.
+* **Degree elevation**: exact next to a knot of multiplicity degree + 1 (it never returned) and next to close knots (it moved the curve), and 15 to 45 % faster.
+* **GCC on Linux** builds and passes its tests, as conda-forge builds it, and has its own CI job.
+
+Results that change
+
+Worth reading before upgrading from 0.8.0.
+
+* `signed_volume` integrates about the point of the shell's box nearest to the origin: the same value to the rounding on a shell closed exactly, but a shell whose faces meet only within their tolerance (read from a file, approximated fillets and sweeps) may move by its gaps times its distance to the origin, up to a few percent on small solids read far from it. No check changes its outcome, no read solid its orientation.
+* Degree elevation of curves and surfaces with close interior knots gives other poles: the curve is kept, where it moved (by 5e-5 at a gap of 1e-6 in degree 6, more below). On curves without close knots the poles may change in their last bits.
+* STEP reading: faces that failed on their seam are read, and the tolerance of an edge may be slightly larger. A B-spline whose end knot already has the multiplicity degree + 1 and knots outside its domain is now clamped without a dead pole; decreasing knots and an empty domain are refused.
+
+The entries below give the details.
 
 Features
 
@@ -15,7 +36,7 @@ Features
 * `StepReadReport::failed_details` and `unsupported_details`, one `StepIssueDetail` per issue, in the same order, with or without the option: the `code` of the refusal, the `deviation` that caused it when it is measured, `kept`, what the model holds of the entity (for a solid refused, the shell returned in its place), and `surfaces`, the surfaces of a face refused. `StepIssue` and `StepReadResult` keep their members: code that decomposes them or builds them compiles as before.
 * Python: `gbs.brep.read_step(..., keep_refused=True)`, still returning `(root, report)`; `report.refused`, `report.failed_details`, `report.unsupported_details` (`StepIssueDetail`).
 
-Results that change
+Changes
 
 * `signed_volume` integrates about the point of the box of the shell's vertices nearest to the origin (the origin itself when the box holds it), in both accuracies; `face_volume_integral` keeps the origin. The same volume on a shell closed exactly, to the rounding (and to the bit when the box holds the origin). On a shell whose faces meet only within their tolerance or deviation (read from a file, approximated fillets and sweeps), the value moves by the gaps times the distance to the origin: up to a few percent on small solids read far from the origin (3e-2 on solids of 0.8 mm³ read from a file, the new value six times nearer their meshed volume), 7.8e-4 on a solid read 180 mm from the origin, now within 2e-5 of any point of the shell; in the test suites, up to 5e-4 on approximated shells. No check changes its outcome, and no read solid its orientation.
 
@@ -26,6 +47,7 @@ Fixes
 * STEP reading: a B-spline whose end knot already has the multiplicity degree + 1, with knots outside its domain, was clamped with a knot too many and a dead pole (NaN at its end); decreasing knots and an empty domain are now refused.
 * Degree elevation of a curve with an interior knot of multiplicity degree + 1 (a curve in two pieces) never returned or crashed (#297): `increase_degree`, `bezier_segments` and the degree reduction now handle the break, and `unify_curves` gives such a knot to the other curves. `bezier_segments` refuses a multiplicity above degree + 1 and poles that do not match the knots.
 * Degree elevation of a curve with two close interior knots moved the curve, without an error (#303): by 5e-5 for a curve of degree 6 with knots 1e-6 apart, by 2.6 at 1e-8, more at higher degrees. The knots that the elevation adds and removes again were removed by A5.8, which divides by a_i or 1 - a_i, of the order of the gap over the width of the basis functions; they are now removed by `remove_removable_knot`, which leaves out the middle equation as A5.8 does but moves it so as never to divide by less than 0.3. The gaps no longer matter (`increaseDegree` of curves, rational curves and surfaces, `unify_curves`, the joins of surfaces). The rounding still grows with the degree, from the many removals of each knot: relative error of the poles, measured on a corpus of random curves (orders of the worst cases, not bounds), about 1e-15 up to degree 4, 1e-12 at degrees 7 and 8, 1e-10 at degree 10, never more than 6 times that of A5.8 on the same curve. Elevation is also 15 to 45 % faster, the removals being made in one pass.
+* Build with GCC on Linux, as conda-forge builds gbs (GCC 15, glibc 2.17 sysroot): the lambda `minor` of `gbs-brep/full_round.h`, a macro of the C library there, is renamed; `gbs` links `Threads::Threads` on Unix and the installed `GBSConfig.cmake` finds `Threads`; two tests no longer keep dangling references of `std::minmax`. The library was built by clang alone on Linux before; a GCC job now runs in the CI.
 * IGES reading: the parameter of a composite curve (102) starts at 0 as the standard defines it (it started at the first parameter of its first segment). The conventions of the reader (chained 124 matrices, 102, 118, 120, 122) are checked against the text of the standard, see `docs/sources/design/iges_reader.md` § 5.
 
 v0.8.0 — 15 déc 2026
