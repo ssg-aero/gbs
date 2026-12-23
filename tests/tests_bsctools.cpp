@@ -172,6 +172,65 @@ TEST(tests_bsctools, trim_at_the_scale_of_the_knots)
     ASSERT_LT(gbs::distance(tail.begin(), ref(400.)), 1e-12);
 }
 
+// #304: trim cut the lower end first, then snapped the upper end with the tolerance of the knots left,
+// knot_eps at their new scale. With the scale of the curve brought from 10 to 1, a cut 1e-13 after a
+// knot was no longer made at the knot, and left a span of 1e-13. Both ends now take the tolerance of
+// the knots given (here 2.2e-13), whatever the other end.
+TEST(tests_bsctools, trim_snaps_both_ends_at_the_scale_of_the_curve)
+{
+    const std::vector<std::array<double, 2>> poles{{0., 0.}, {1., 1.}, {2., 0.}};
+    const double k = 0.5 - 1e-13; // an interior knot just before the cut at 0.5
+    const std::vector<double> knots{-10., -10., k, 1., 1.};
+    ASSERT_GT(gbs::knot_tol(knots), 1e-13);
+    ASSERT_LT(gbs::knot_tol(std::vector<double>{-1., 1.}), 1e-13);
+    for (double u1 : {-10., -1.})
+    {
+        CAPTURE(u1);
+        gbs::BSCurve<double, 2> c{poles, knots, 1};
+        c.trim(u1, 0.5);
+        ASSERT_EQ(c.knotsFlats(), (std::vector<double>{u1, u1, k, k}));
+        auto kf = knots;
+        auto pf = poles;
+        gbs::trim(1, kf, pf, u1, 0.5);
+        ASSERT_EQ(kf, (std::vector<double>{u1, u1, k, k}));
+        ASSERT_EQ(pf.size(), 2u);
+    }
+    // the other way round: a knot just after the lower cut, the upper cut bringing the scale from 10 to 1
+    // (the lower cut, made first, was right already)
+    const double k2 = -0.5 + 1e-13;
+    const std::vector<double> knots2{-1., -1., k2, 10., 10.};
+    for (double u2 : {10., 1.})
+    {
+        CAPTURE(u2);
+        gbs::BSCurve<double, 2> c{poles, knots2, 1};
+        c.trim(-0.5, u2);
+        ASSERT_EQ(c.knotsFlats(), (std::vector<double>{k2, k2, u2, u2}));
+    }
+    // trim_begin and trim_end alone keep the tolerance of the knots they are given
+    {
+        auto kf = std::vector<double>{-1., -1., k, 1., 1.};
+        auto pf = poles;
+        gbs::trim_end(1, kf, pf, 0.5);
+        ASSERT_EQ(kf, (std::vector<double>{-1., -1., k, 0.5, 0.5}));
+        kf = std::vector<double>{-1., -1., k, 1., 1.};
+        pf = poles;
+        gbs::trim_end(1, kf, pf, 0.5, gbs::knot_tol(knots));
+        ASSERT_EQ(kf, (std::vector<double>{-1., -1., k, k}));
+    }
+    // the signatures of 0.8.0 are kept: the tolerance is an overload, not a default argument
+    {
+        double (*snap)(const std::vector<double> &, double) = &gbs::snap_to_knot<double>;
+        void (*begin)(size_t, std::vector<double> &, std::vector<std::array<double, 2>> &, double) = &gbs::trim_begin<double, 2>;
+        void (*end)(size_t, std::vector<double> &, std::vector<std::array<double, 2>> &, double) = &gbs::trim_end<double, 2>;
+        ASSERT_EQ(snap(knots, 0.5), k);
+        auto kf = knots;
+        auto pf = poles;
+        begin(1, kf, pf, -1.);
+        end(1, kf, pf, 0.5);
+        ASSERT_EQ(kf, (std::vector<double>{-1., -1., k, 0.5, 0.5})); // each cut at the scale of its own knots
+    }
+}
+
 TEST(tests_bsctools, unify_curves)
 {
 
