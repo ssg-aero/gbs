@@ -14,11 +14,15 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <boost/math/quadrature/gauss.hpp>
@@ -332,6 +336,413 @@ namespace gbs::brep
             return r;
         }
 
+        /// The distinct values of x, sorted.
+        template <std::floating_point T>
+        void sort_unique(std::vector<T> &x)
+        {
+            std::ranges::sort(x);
+            const auto [first, last] = std::ranges::unique(x);
+            x.erase(first, last);
+        }
+
+        /// Number of points of the polynomial (degree 9) a panel is compared with by `RowRelief`: that of the
+        /// Gauss rule of a panel.
+        inline constexpr std::size_t relief_count = 10;
+
+        /// The largest slope missed by a panel (`RowRelief`), relative to the first derivative there, with which the
+        /// knots may be left out (`VolumeAccuracy::Bounded`): a normal off by about 1 degree.
+        template <std::floating_point T>
+        inline constexpr T missed_slope_max = T(2e-2);
+
+        /// What a face may do without its knots: its kinks in u and in v (kept whatever), the slope missed.
+        template <std::floating_point T>
+        struct SurfaceRelief
+        {
+            std::array<std::vector<T>, 2> kinks;
+            T missed{};
+        };
+
+        /// The same for a pcurve: the ends of its pieces, its kinks between them.
+        template <std::floating_point T>
+        struct PCurveRelief
+        {
+            std::vector<T> spans;
+            T missed{};
+        };
+
+        /**
+         * What a quadrature on k regular panels of [lo, hi] misses of B-splines of degree deg on the flat knots kn (the
+         * rows of the poles of a surface, or one curve): on each panel, cut at the kinks too, the first derivative is
+         * compared with the polynomial of degree 9 through its values at the 10 Chebyshev points of the panel, at the
+         * knots and at 3 points between two of them. It depends on the functions, not on the knots they are written on:
+         * inserting knots only adds points of comparison. A rational row (`add_rational`) is measured on its geometry.
+         */
+        template <std::floating_point T>
+        class RowRelief
+        {
+            struct Sample // the basis functions first to first + deg and their derivatives, at a point
+            {
+                std::size_t first, count;
+                std::size_t at; // the values in d_, the derivatives after them (deg + 1 further)
+                std::size_t der;
+            };
+            struct Panel
+            {
+                std::array<Sample, relief_count> node;
+                std::vector<Sample> test;
+                std::vector<std::array<T, relief_count>> weight; // of the values at the nodes, for each test
+                T missed{}, size{};
+            };
+            std::vector<T> d_;
+            std::vector<Panel> panels_;
+
+            auto sample(const std::vector<T> &kn, std::size_t deg, T x) -> Sample
+            {
+                const auto [span, first, last] = basis_band_extent(kn.size() - deg - 1, deg, x, kn);
+                const Sample s{first, last + 1, d_.size(), d_.size() + deg + 1};
+                d_.resize(d_.size() + 2 * (deg + 1));
+                ders_basis_funs(span, deg, std::size_t{1}, x, kn, d_.data() + s.at);
+                return s;
+            }
+
+        public:
+            /// `kinks`: the knots of [lo, hi] where the first derivative of a row jumps (sorted).
+            RowRelief(const std::vector<T> &kn, std::size_t deg, T lo, T hi, std::size_t k, const std::vector<T> &kinks)
+            {
+                std::vector<T> ends;
+                for (std::size_t i{}; i <= k; ++i)
+                    ends.push_back(lo + (hi - lo) * T(i) / T(k));
+                std::ranges::copy_if(kinks, std::back_inserter(ends), [&](T x) { return lo < x && x < hi; });
+                sort_unique(ends);
+                std::array<T, relief_count> x{}, w{}; // the Chebyshev points of the first kind, their barycentric weights
+                for (std::size_t j{}; j < relief_count; ++j)
+                {
+                    const T a = std::numbers::pi_v<T> * T(2 * j + 1) / T(2 * relief_count);
+                    x[j] = std::cos(a);
+                    w[j] = j % 2 ? -std::sin(a) : std::sin(a);
+                }
+                for (const auto [a, b] : std::views::zip(ends, ends | std::views::drop(1)))
+                {
+                    std::vector<T> at{a}; // the knots inside the panel
+                    for (auto it = std::ranges::upper_bound(kn, a); it != kn.end() && *it < b; ++it)
+                        if (*it != at.back())
+                            at.push_back(*it);
+                    if (at.size() == 1)
+                        continue; // a polynomial: nothing left out
+                    at.push_back(b);
+                    Panel &q = panels_.emplace_back();
+                    for (std::size_t j{}; j < relief_count; ++j)
+                        q.node[j] = sample(kn, deg, (a + b) / 2 + (b - a) / 2 * x[j]);
+                    auto test = [&](T s) {
+                        const T y = (2 * s - a - b) / (b - a);
+                        std::array<T, relief_count> l{};
+                        T sum{};
+                        for (std::size_t j{}; j < relief_count; ++j)
+                        {
+                            if (y == x[j])
+                                return; // a node
+                            sum += l[j] = w[j] / (y - x[j]);
+                        }
+                        for (T &v : l)
+                            v /= sum;
+                        q.test.push_back(sample(kn, deg, s));
+                        q.weight.push_back(l);
+                    };
+                    for (std::size_t i{}; i + 1 < at.size(); ++i)
+                    {
+                        if (i > 0)
+                            test(at[i]);
+                        for (int j = 1; j < 4; ++j)
+                            test(at[i] + (at[i + 1] - at[i]) * T(j) / T(4));
+                    }
+                }
+            }
+
+        private:
+            /// The derivative of a row at each node and test of each panel, value(sample) with its size (squared),
+            /// compared with the polynomial through the nodes.
+            template <typename Value>
+            void compare(const Value &value)
+            {
+                for (Panel &q : panels_)
+                {
+                    using V = decltype(value(q.node[0]).first);
+                    std::array<V, relief_count> y;
+                    for (std::size_t j{}; j < relief_count; ++j)
+                    {
+                        const auto [d, size] = value(q.node[j]);
+                        y[j] = d, q.size = std::max(q.size, size);
+                    }
+                    for (std::size_t i{}; i < q.test.size(); ++i)
+                    {
+                        auto [r, size] = value(q.test[i]);
+                        q.size = std::max(q.size, size);
+                        T gap{};
+                        for (std::size_t c{}; c < r.size(); ++c)
+                        {
+                            for (std::size_t j{}; j < relief_count; ++j)
+                                r[c] -= q.weight[i][j] * y[j][c];
+                            gap += r[c] * r[c];
+                        }
+                        q.missed = std::max(q.missed, gap);
+                    }
+                }
+            }
+
+        public:
+            /// Takes the row of control points pole(i) into account.
+            template <typename Pole>
+            void add(const Pole &pole)
+            {
+                using V = std::remove_cvref_t<decltype(pole(std::size_t{}))>;
+                compare([&](const Sample &s) {
+                    V r{};
+                    for (std::size_t i{}; i < s.count; ++i)
+                    {
+                        const V p = pole(s.first + i);
+                        for (std::size_t c{}; c < r.size(); ++c)
+                            r[c] += d_[s.der + i] * p[c];
+                    }
+                    T size{};
+                    for (T c : r)
+                        size += c * c;
+                    return std::pair{r, size};
+                });
+            }
+
+            /**
+             * Takes the rational row pole(i) into account, its control points homogeneous (the weight last,
+             * positive): the first derivative of the curve C = P / w, C' = (P' - C w') / w, and that of
+             * `extent` ln w, the weight relative to the others, which moves the iso-curves of a surface between
+             * its rows. Both are compared with the polynomial through the nodes, relative to the largest C' of
+             * the panel: the slope missed by the geometry, whatever the weights (the homogeneous control points
+             * scale the relief by the weight).
+             */
+            template <typename Pole>
+            void add_rational(const Pole &pole, T extent)
+            {
+                using V = std::remove_cvref_t<decltype(pole(std::size_t{}))>;
+                constexpr std::size_t D = std::tuple_size_v<V> - 1;
+                compare([&](const Sample &s) {
+                    V p{}, dp{};
+                    for (std::size_t i{}; i < s.count; ++i)
+                    {
+                        const V a = pole(s.first + i);
+                        for (std::size_t c{}; c <= D; ++c)
+                            p[c] += d_[s.at + i] * a[c], dp[c] += d_[s.der + i] * a[c];
+                    }
+                    V r{};
+                    T size{};
+                    for (std::size_t c{}; c < D; ++c)
+                    {
+                        r[c] = (dp[c] - p[c] / p[D] * dp[D]) / p[D];
+                        size += r[c] * r[c];
+                    }
+                    r[D] = extent * dp[D] / p[D];
+                    return std::pair{r, size};
+                });
+            }
+
+            /// The largest gap of a panel relative to the largest derivative of the rows there.
+            [[nodiscard]] auto missed() const -> T
+            {
+                T r{};
+                for (const Panel &q : panels_)
+                    if (q.missed > T(0))
+                        r = std::max(r, std::sqrt(q.missed / q.size));
+                return r;
+            }
+        };
+
+        /**
+         * Adds to kinks the knots where the first derivative of a B-spline of degree deg on the flat knots kn, of
+         * control points pole(0) to pole(np - 1), jumps (by more than 1e-9 of its size): those of multiplicity deg or
+         * more (every knot for a degree of 1) where the control points of the derivative on each side differ.
+         */
+        template <std::floating_point T, typename Pole>
+        void row_kinks(const Pole &pole, std::size_t np, const std::vector<T> &kn, std::size_t deg, std::vector<T> &kinks)
+        {
+            if (deg < 1 || np < 3)
+                return;
+            using V = std::remove_cvref_t<decltype(pole(std::size_t{}))>;
+            auto slope = [&](std::size_t i) -> std::optional<V> { // a control point of the derivative, none on a knot of no width
+                const T dt = kn[i + deg + 1] - kn[i + 1];
+                if (!(dt > T(0)))
+                    return std::nullopt;
+                V a = pole(i), b = pole(i + 1);
+                for (std::size_t c{}; c < a.size(); ++c)
+                    a[c] = T(deg) * (b[c] - a[c]) / dt;
+                return a;
+            };
+            auto norm = [](const V &a) {
+                T s{};
+                for (T c : a)
+                    s += c * c;
+                return std::sqrt(s);
+            };
+            T size{};
+            std::vector<std::pair<T, T>> jump; // the knots of multiplicity deg or more, and the jump there
+            auto prev = slope(0);
+            size = prev ? norm(*prev) : T(0);
+            for (std::size_t i = 1; i + 1 < np; ++i)
+            {
+                const auto next = slope(i);
+                if (next)
+                    size = std::max(size, norm(*next));
+                if (!(kn[i + deg] > kn[i + 1]))
+                {
+                    T d = std::numeric_limits<T>::infinity();
+                    if (prev && next)
+                    {
+                        V v = *next;
+                        for (std::size_t c{}; c < v.size(); ++c)
+                            v[c] -= (*prev)[c];
+                        d = norm(v);
+                    }
+                    jump.emplace_back(kn[i + 1], d);
+                }
+                prev = next;
+            }
+            for (const auto &[x, d] : jump)
+                if (d > T(1e-9) * size)
+                    kinks.push_back(x);
+        }
+
+        /// `RowRelief` of the rows of poles of a B-spline surface in u and of its columns in v, over the box [lo, hi] cut
+        /// in k each way, or nullopt where a panel misses more than `missed_slope_max`. The rows of a rational surface are
+        /// measured on their geometry (`RowRelief::add_rational`), its weights by the size of the net; a weight that is not
+        /// positive keeps the knots. The kinks are found on the poles about the first one, homogeneous where rational.
+        template <std::floating_point T, std::size_t D>
+        [[nodiscard]] auto net_shape(const std::vector<std::array<T, D>> &poles, const std::vector<T> &ku, const std::vector<T> &kv, std::size_t pu,
+                                     std::size_t pv, const point<T, 2> &lo, const point<T, 2> &hi, std::size_t k)
+            -> std::optional<SurfaceRelief<T>>
+        {
+            const std::size_t nu = ku.size() - pu - 1, nv = kv.size() - pv - 1;
+            auto q = poles;
+            const auto o = poles.front();
+            T extent{}, size{}; // that of the homogeneous poles, that of the net
+            for (auto &p : q)
+            {
+                const T w = D > 3 ? p[D - 1] / o[D - 1] : T(1);
+                if constexpr (D > 3)
+                    if (!(p[D - 1] > T(0)) || !(o[D - 1] > T(0)))
+                        return std::nullopt;
+                T r{};
+                for (std::size_t c{}; c < 3; ++c)
+                    p[c] -= w * o[c], r += p[c] * p[c];
+                extent = std::max(extent, std::sqrt(r));
+                size = std::max(size, D > 3 ? std::sqrt(r) / p[D - 1] : std::sqrt(r)); // p[D - 1]: its weight
+            }
+            if constexpr (D > 3)
+                for (auto &p : q)
+                    p[D - 1] *= extent / o[D - 1];
+            SurfaceRelief<T> shape;
+            for (std::size_t d{}; d < 2; ++d)
+            {
+                const auto &kn = d == 0 ? ku : kv;
+                const std::size_t deg = d == 0 ? pu : pv, np = d == 0 ? nu : nv, rows = d == 0 ? nv : nu;
+                auto row = [&](std::size_t j) { return [&q, nu, d, j](std::size_t i) -> const std::array<T, D> & { return d == 0 ? q[i + j * nu] : q[j + i * nu]; }; };
+                auto raw = [&](std::size_t j) { return [&poles, nu, d, j](std::size_t i) -> const std::array<T, D> & { return d == 0 ? poles[i + j * nu] : poles[j + i * nu]; }; };
+                for (std::size_t j{}; j < rows; ++j)
+                    row_kinks(row(j), np, kn, deg, shape.kinks[d]);
+                sort_unique(shape.kinks[d]);
+                RowRelief<T> relief{kn, deg, lo[d], hi[d], k, shape.kinks[d]};
+                for (std::size_t j{}; j < rows; ++j)
+                    if constexpr (D > 3)
+                        relief.add_rational(raw(j), size);
+                    else
+                        relief.add(row(j));
+                shape.missed = std::max(shape.missed, relief.missed());
+                if (!(relief.missed() <= missed_slope_max<T>))
+                    return std::nullopt;
+            }
+            return shape;
+        }
+
+        /**
+         * Whether the knots of a surface may be left out on the box [lo, hi] of (u,v) cut in k panels each
+         * way (`VolumeAccuracy::Bounded`), and then its kinks in u and in v and the slope missed: a surface
+         * without knots (none), or a B-spline (`net_shape`); nullopt for any other, the basis of an offset
+         * included (its normal adds a derivative).
+         */
+        template <std::floating_point T>
+        [[nodiscard]] auto surface_shape(const Surface<T, 3> &s, const point<T, 2> &lo, const point<T, 2> &hi, std::size_t k)
+            -> std::optional<SurfaceRelief<T>>
+        {
+            if (const auto *b = dynamic_cast<const BSSurface<T, 3> *>(&s))
+                return net_shape(b->poles(), b->knotsFlatsU(), b->knotsFlatsV(), b->degreeU(), b->degreeV(), lo, hi, k);
+            if (const auto *b = dynamic_cast<const BSSurfaceRational<T, 3> *>(&s))
+                return net_shape(b->poles(), b->knotsFlatsU(), b->knotsFlatsV(), b->degreeU(), b->degreeV(), lo, hi, k);
+            const auto flat = surface_flat_knots(s);
+            if (flat[0] || flat[1])
+                return std::nullopt;
+            return SurfaceRelief<T>{};
+        }
+
+        /// The ends of the pieces of a pcurve over [a, b] cut in k (`VolumeAccuracy::Bounded`): a, its kinks
+        /// between, b; nullopt when its spans are to be kept: a piece misses more than `missed_slope_max` of it (its
+        /// coordinates relative to the box [lo, hi] of the face), or it is not a B-spline.
+        template <std::floating_point T>
+        [[nodiscard]] auto merged_spans(const Curve<T, 2> &c, T a, T b, std::size_t k, const point<T, 2> &lo, const point<T, 2> &hi)
+            -> std::optional<PCurveRelief<T>>
+        {
+            std::vector<T> kinks;
+            T missed{};
+            auto smooth = [&](const auto &bc) {
+                const auto &poles = bc.poles();
+                const auto &kn = bc.knotsFlats();
+                auto pole = [&](std::size_t i) {
+                    auto p = poles[i];
+                    const T w = p.size() > 2 ? p.back() : T(1);
+                    for (std::size_t d{}; d < 2; ++d)
+                        p[d] = hi[d] > lo[d] ? (p[d] - w * lo[d]) / (hi[d] - lo[d]) : T(0);
+                    return p;
+                };
+                row_kinks(pole, poles.size(), kn, bc.degree(), kinks);
+                sort_unique(kinks);
+                RowRelief<T> relief{kn, bc.degree(), std::min(a, b), std::max(a, b), k, kinks};
+                if constexpr (std::tuple_size_v<std::remove_cvref_t<decltype(poles.front())>> > 2)
+                {
+                    // rational: on its geometry, its weights by the size of its polygon (positive, else the spans kept)
+                    T size{};
+                    const auto o = pole(0);
+                    for (std::size_t i{}; i < poles.size(); ++i)
+                    {
+                        const auto p = pole(i);
+                        if (!(p[2] > T(0)))
+                            return false;
+                        size = std::max(size, std::hypot(p[0] / p[2] - o[0] / o[2], p[1] / p[2] - o[1] / o[2]));
+                    }
+                    relief.add_rational(pole, size);
+                }
+                else
+                    relief.add(pole);
+                missed = relief.missed();
+                return missed <= missed_slope_max<T>;
+            };
+            if (const auto *bc = dynamic_cast<const BSCurve<T, 2> *>(&c))
+            {
+                if (!smooth(*bc))
+                    return std::nullopt;
+            }
+            else if (const auto *br = dynamic_cast<const BSCurveRational<T, 2> *>(&c))
+            {
+                if (!smooth(*br))
+                    return std::nullopt;
+            }
+            else
+                return std::nullopt;
+            std::vector<T> r{a};
+            for (T x : kinks)
+                if (std::min(a, b) < x && x < std::max(a, b))
+                    r.push_back(x);
+            r.push_back(b);
+            sort_unique(r);
+            if (b < a)
+                std::ranges::reverse(r);
+            return PCurveRelief<T>{std::move(r), missed};
+        }
+
         /// x brought onto [a, b] when it lies beyond them by at most 1e-5 of b - a; as it is otherwise.
         template <std::floating_point T>
         [[nodiscard]] auto onto_bounds(T x, T a, T b) -> T
@@ -442,6 +853,51 @@ namespace gbs::brep
     } // namespace detail
 
     /**
+     * How `face_volume_integral` and `signed_volume` spend their work:
+     * - `Exact`: the quadratures are cut at every knot of the surface (and where a pcurve
+     *   crosses one), exact on polynomial B-spline faces of degree up to 3, a cost that grows
+     *   with the product of the knot spans whatever n;
+     * - `Bounded`: n bounds the work on smooth faces. The knots are breaks only where they are no
+     *   more than k = max(2, n / 16) in a range (along u, along v, along a co-edge: the knots of its
+     *   pcurve, and those of the surface it crosses in each span); else the k regular breaks alone,
+     *   and the kinks (the knots where a first derivative jumps). Where no knot is left out the result
+     *   is the exact one;
+     *   on a face with many knots the rule then spans several of them, and its error falls as a
+     *   power of 1 / n set by the continuity of the surface at its knots. The knots are left out only
+     *   where that divides the work by 3 at least, and where the face is smooth at the scale of a panel:
+     *   a surface (a pcurve) on which a panel misses a slope of more than 2e-2 (`detail::RowRelief`), a
+     *   relief finer than a panel, keeps its knots, as does the basis of an offset: the exact integral
+     *   there, at its cost. It depends on the shape of the face, not on the knots it is written on; the
+     *   slope of a rational surface is taken on its geometry, whatever its weights. A slope missed of up
+     *   to 2e-2 is still an error: the volume of a solid thinner than that slope times its size, or with
+     *   a face narrower than its relief, may be wrong, its sign too (`make_solid` and `check` take the sign otherwise, `detail::volume_sign`).
+     */
+    enum class VolumeAccuracy : std::uint8_t
+    {
+        Exact,
+        Bounded,
+    };
+
+    namespace detail
+    {
+        /// What `Bounded` left out of a face: whether it left out a knot, and what the slopes missed may be worth
+        /// in the integral: their sum times (1/3) ∬ |S - origin| |Su| |Sv| du dv (|Su| |Sv|, not |Su × Sv|: a slope
+        /// missed along u moves the normal by it times |Su| |Sv|, however oblique the parametrization).
+        template <std::floating_point T>
+        struct LeftOut
+        {
+            bool any = false;
+            T volume{};
+        };
+
+        /// `face_volume_integral`; `left`, if given, what was left out (`Bounded`); the
+        /// integrand (S - origin) · (Su × Sv) (the same sum over a closed shell, less cancellation).
+        template <std::floating_point T>
+        [[nodiscard]] auto face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n, VolumeAccuracy accuracy, std::type_identity_t<LeftOut<T>> *left,
+                                                const point<T, 3> &origin = point<T, 3>{}) -> T;
+    }
+
+    /**
      * @brief Volume integral of a face, (1/3) ∬ S · (Su × Sv) du dv over the
      * region of (u,v) bounded by its wires (outer minus holes), turned by
      * Green's theorem into the integral over its wires of F(u, v) dv, where
@@ -464,15 +920,25 @@ namespace gbs::brep
      * Exact, up to rounding, on a planar face with straight pcurves and on a
      * polynomial B-spline face of degree up to 3 with straight pcurves,
      * whatever their holes; on a curved one, the error falls as a high power
-     * of 1 / n. A parameter beyond the bounds of the surface by at most 1e-5
+     * of 1 / n. `VolumeAccuracy::Bounded`: the knots are breaks only where
+     * they are no more than k in a range, n then bounds the work (see
+     * `VolumeAccuracy`). A parameter beyond the bounds of the surface by at most 1e-5
      * of their range (a pcurve within its tolerance off a boundary) is taken
      * on them, where a B-spline refuses it. Every co-edge of the face must
      * carry a pcurve. Contribution of the face to the volume of a closed shell
      * when its normal Su × Sv points outwards.
      */
     template <std::floating_point T>
-    [[nodiscard]] auto face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n = 64) -> T
+    [[nodiscard]] auto face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n = 64, VolumeAccuracy accuracy = VolumeAccuracy::Exact) -> T
     {
+        return detail::face_volume_integral(m, fid, n, accuracy, nullptr);
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] auto detail::face_volume_integral(const Model<T> &m, FaceId fid, std::size_t n, VolumeAccuracy accuracy, std::type_identity_t<LeftOut<T>> *left,
+                                                    const point<T, 3> &origin) -> T
+    {
+        bool bounded = accuracy == VolumeAccuracy::Bounded;
         const auto &f = m.face(fid);
         if (!f.surface || f.wires.empty())
             return T(0);
@@ -498,6 +964,35 @@ namespace gbs::brep
             return T(0);
         const auto flat = surface_flat_knots(srf);
         const std::array<std::vector<T>, 2> knots{detail::distinct_knots(flat[0]), detail::distinct_knots(flat[1])};
+        // Bounded: the knots are left out where the relief is smooth at the scale of a panel, and where that
+        // divides the work by 3 at least, else the exact integral. The work, in evaluations of the surface: 100
+        // for a piece of the boundary, 160 for a panel of the tables
+        detail::SurfaceRelief<T> shape;
+        bool drop = false, coarse = false;
+        T missed{}; // the slope missed on the surface, and the largest one on the pcurves
+        if (bounded)
+        {
+            std::array<std::size_t, 2> in{}; // the knots of the surface inside the box
+            for (std::size_t d{}; d < 2; ++d)
+                in[d] = static_cast<std::size_t>(std::ranges::count_if(knots[d], [&](T x) { return lo[d] < x && x < hi[d]; }));
+            std::size_t edges{}, spans{};
+            for (const auto w : f.wires)
+                for (const auto &ce : m.wire(w).coedges)
+                    ++edges, spans += smooth_spans(*ce.pcurve, m.edge(ce.edge).u1, m.edge(ce.edge).u2).size() - 1;
+            auto work = [k](std::size_t ku, std::size_t kv, std::size_t pieces) { return 100 * (3 * k + pieces + 2 * (ku + kv)) + 160 * (k + ku) * (k + kv); };
+            const auto exact = work(in[0], in[1], spans);
+            auto kept = [&](std::size_t d) { return in[d] > k ? std::size_t{0} : in[d]; };
+            bounded = exact >= 3 * work(kept(0), kept(1), edges);
+            if (bounded)
+            {
+                if (auto s = detail::surface_shape(srf, lo, hi, k))
+                    drop = true, missed = s->missed, shape = std::move(*s);
+                else
+                    bounded = exact >= 3 * work(in[0], in[1], edges);
+            }
+        }
+        const auto &kinks = shape.kinks; // breaks kept whatever
+        T missed_pcurve{};
 
         // the nodes along the wires: (u, v) and the weight of F there (that of the rule times dv/dt, signed by
         // the senses of the co-edge and of its wire); an iso v (dv = 0, a degenerate edge at a pole) gives none
@@ -506,6 +1001,23 @@ namespace gbs::brep
             T u, v, w;
         };
         std::vector<Node> nodes;
+        // where knots are left out, the length of a piece is taken relative to the box each way, as its panels
+        auto box_length = [&](const Curve<T, 2> &pc, T a, T b, std::size_t sides) {
+            T len{};
+            auto p = pc.value(a);
+            for (std::size_t j = 1; j <= sides; ++j)
+            {
+                const auto q = pc.value(a + (b - a) * T(j) / T(sides));
+                T step{};
+                for (std::size_t d{}; d < 2; ++d)
+                    if (hi[d] > lo[d])
+                        step = std::max(step, std::abs(q[d] - p[d]) / (hi[d] - lo[d]));
+                len += step;
+                p = q;
+            }
+            return len;
+        };
+        auto pieces_of = [k](T len) { return len >= T(1) ? k : std::max<std::size_t>(static_cast<std::size_t>(std::ceil(T(k) * len)), 1); };
         for (std::size_t w{}; w < f.wires.size(); ++w)
         {
             const T wire_sign = (w == 0 ? areas[w] < T(0) : areas[w] > T(0)) ? T(-1) : T(1);
@@ -514,7 +1026,16 @@ namespace gbs::brep
                 const auto &e = m.edge(ce.edge);
                 const auto &pc = *ce.pcurve; // checked by uv_polygon
                 const T sign = ce.orient == Orientation::Forward ? wire_sign : -wire_sign; // a Reversed co-edge runs backwards
-                const auto spans = smooth_spans(pc, e.u1, e.u2);
+                auto spans = smooth_spans(pc, e.u1, e.u2);
+                bool whole = false;
+                if (bounded && spans.size() > k + 1) // more spans than k (Bounded), smooth: the co-edge as one but for its kinks, cut by its length
+                    if (auto merged = detail::merged_spans(pc, spans.front(), spans.back(), pieces_of(box_length(pc, spans.front(), spans.back(), 16)), lo, hi);
+                        merged && merged->spans.size() < spans.size())
+                    {
+                        spans = std::move(merged->spans);
+                        missed_pcurve = std::max(missed_pcurve, merged->missed);
+                        whole = coarse = true;
+                    }
                 for (const auto [a, b] : std::views::zip(spans, spans | std::views::drop(1)))
                 {
                     // a chord polygon of 8 sides: the (u,v) length of the span, and where it crosses the knots
@@ -528,13 +1049,27 @@ namespace gbs::brep
                         if (j > 0)
                             len += distance(p[j - 1], p[j]);
                     }
+                    // more knots crossed than k (Bounded): the regular pieces alone
+                    std::size_t crossed{};
+                    if (drop)
+                        for (std::size_t d{}; d < 2; ++d)
+                            for (std::size_t j{}; j < 8; ++j)
+                            {
+                                const T x0 = p[j][d], x1 = p[j + 1][d];
+                                crossed += static_cast<std::size_t>(std::ranges::lower_bound(knots[d], std::max(x0, x1)) - std::ranges::upper_bound(knots[d], std::min(x0, x1)));
+                            }
+                    const bool by_knots = !drop || crossed <= k;
+                    if (!by_knots)
+                        coarse = true;
+                    const std::size_t regular = whole || !by_knots ? pieces_of(box_length(pc, a, b, 8)) : 0; // of the span
                     std::vector<T> cuts{a, b};
                     for (std::size_t d{}; d < 2; ++d)
                         for (std::size_t j{}; j < 8; ++j)
                         {
+                            const auto &at = by_knots ? knots[d] : kinks[d]; // left out: the kinks alone
                             const T x0 = p[j][d], x1 = p[j + 1][d];
-                            const auto first = std::ranges::upper_bound(knots[d], std::min(x0, x1));
-                            const auto last = std::ranges::lower_bound(knots[d], std::max(x0, x1));
+                            const auto first = std::ranges::upper_bound(at, std::min(x0, x1));
+                            const auto last = std::ranges::lower_bound(at, std::max(x0, x1));
                             for (auto it = first; it < last; ++it)
                                 cuts.push_back(detail::crossing(pc, d, t[j], t[j + 1], x0 < x1, *it));
                         }
@@ -545,7 +1080,10 @@ namespace gbs::brep
                             continue;
                         // pieces in proportion to the (u,v) length, 1 to k
                         const T q = T(k) * len * (c1 - c0) / ((b - a) * size);
-                        const std::size_t pieces = q >= T(k) ? k : q > T(1) ? static_cast<std::size_t>(std::ceil(q)) : 1;
+                        const std::size_t pieces = regular > 0 ? std::max<std::size_t>(static_cast<std::size_t>(std::ceil(T(regular) * (c1 - c0) / (b - a))), 1)
+                                                   : q >= T(k) ? k
+                                                   : q > T(1)  ? static_cast<std::size_t>(std::ceil(q))
+                                                               : 1;
                         for (std::size_t j{}; j < pieces; ++j)
                             detail::gauss_10_nodes(c0 + (c1 - c0) * T(j) / T(pieces), c0 + (c1 - c0) * T(j + 1) / T(pieces), [&](T s, T ws) {
                                 const T dv = pc.value(s, 1)[1];
@@ -566,13 +1104,22 @@ namespace gbs::brep
         T ulo = nodes.front().u, uhi = ulo, vlo = nodes.front().v, vhi = vlo;
         for (const auto &q : nodes)
             ulo = std::min(ulo, q.u), uhi = std::max(uhi, q.u), vlo = std::min(vlo, q.v), vhi = std::max(vhi, q.v);
-        auto grid = [k](T a, T b, const std::vector<T> &kn) {
+        auto grid = [k, drop, &coarse](T a, T b, const std::vector<T> &kn, const std::vector<T> &kink) {
             std::vector<T> r;
             for (std::size_t i{}; i <= k; ++i)
                 r.push_back(a + (b - a) * T(i) / T(k));
-            for (T x : kn)
-                if (a < x && x < b)
-                    r.push_back(x);
+            const auto inside = std::ranges::count_if(kn, [&](T x) { return a < x && x < b; });
+            if (drop && static_cast<std::size_t>(inside) > k) // more knots than k: the regular breaks alone
+            {
+                coarse = true;
+                for (T x : kink)
+                    if (a < x && x < b)
+                        r.push_back(x);
+            }
+            else
+                for (T x : kn)
+                    if (a < x && x < b)
+                        r.push_back(x);
             std::ranges::sort(r);
             const auto [first, last] = std::ranges::unique(r);
             r.erase(first, last);
@@ -580,11 +1127,11 @@ namespace gbs::brep
                 r.push_back(r.front()); // a single value: one interval of no width
             return r;
         };
-        const auto ub = grid(ulo, uhi, knots[0]), vb = grid(vlo, vhi, knots[1]);
+        const auto ub = grid(ulo, uhi, knots[0], kinks[0]), vb = grid(vlo, vhi, knots[1], kinks[1]);
         const auto [bu1, bu2, bv1, bv2] = srf.bounds();
         auto integrand = [&](T u, T v) {
             u = detail::onto_bounds(u, bu1, bu2), v = detail::onto_bounds(v, bv1, bv2);
-            return srf.value(u, v) * (srf.value(u, v, 1, 0) ^ srf.value(u, v, 0, 1));
+            return (srf.value(u, v) - origin) * (srf.value(u, v, 1, 0) ^ srf.value(u, v, 0, 1));
         };
         auto along_u = [&](T v, T a, T b) {
             T s{};
@@ -622,6 +1169,20 @@ namespace gbs::brep
         T sum{};
         for (const auto &q : nodes)
             sum += q.w * F(q.u, q.v);
+        if (left && coarse)
+        {
+            // (1/3) ∬ |S - origin| |Su| |Sv| over the box of the nodes, by the middles of 8 x 8 cells: a size
+            constexpr std::size_t cells = 8;
+            T w{};
+            for (std::size_t i{}; i < cells; ++i)
+                for (std::size_t j{}; j < cells; ++j)
+                {
+                    const T u = detail::onto_bounds(ulo + (uhi - ulo) * (T(i) + T(0.5)) / T(cells), bu1, bu2);
+                    const T v = detail::onto_bounds(vlo + (vhi - vlo) * (T(j) + T(0.5)) / T(cells), bv1, bv2);
+                    w += distance(srf.value(u, v), origin) * norm(srf.value(u, v, 1, 0)) * norm(srf.value(u, v, 0, 1));
+                }
+            *left = {true, (missed + missed_pcurve) * w * (uhi - ulo) * (vhi - vlo) / T(3 * cells * cells)};
+        }
         return sum / T(3);
     }
 
@@ -632,14 +1193,132 @@ namespace gbs::brep
      * the rounding on planar faces and polynomial B-spline faces of degree up
      * to 3 with straight pcurves, holes included; on curved and trimmed faces
      * the error falls as a high power of 1 / n.
+     *
+     * The faces are integrated about x0, the point of the box of the vertices
+     * of the shell nearest to the origin (the origin itself when the box holds
+     * it), (S - x0) · (Su × Sv): the same volume for a shell closed exactly (up
+     * to the rounding), with less cancellation between faces far from the
+     * origin. On a shell whose faces meet only within the tolerance of their
+     * edges, the result depends on the point it is integrated about, by the
+     * gaps times its distance to them: about x0, at most the size of the
+     * shell, where about the origin (as `face_volume_integral`) it was the
+     * distance of the shell to the origin.
+     *
+     * `VolumeAccuracy::Bounded`: n bounds the work (`VolumeAccuracy`).
      */
-    template <std::floating_point T>
-    [[nodiscard]] auto signed_volume(const Model<T> &m, ShellId sid, std::size_t n = 64) -> T
+    namespace detail
     {
+        /**
+         * The point about which `signed_volume` integrates a shell: the point of the box of its vertices
+         * nearest to the origin; the origin itself when the box holds it, or when the shell has no live
+         * vertex.
+         */
+        template <std::floating_point T>
+        [[nodiscard]] auto shell_origin(const Model<T> &m, ShellId sid) -> point<T, 3>
+        {
+            point<T, 3> lo{}, hi{};
+            bool any = false;
+            for (const auto &fu : m.shell(sid).faces)
+            {
+                if (!m.alive(fu.face))
+                    continue;
+                for (auto w : m.face(fu.face).wires)
+                {
+                    if (!m.alive(w))
+                        continue;
+                    for (const auto &ce : m.wire(w).coedges)
+                    {
+                        if (!m.alive(ce.edge))
+                            continue;
+                        for (auto v : {m.edge(ce.edge).v1, m.edge(ce.edge).v2})
+                        {
+                            if (!m.alive(v))
+                                continue;
+                            const auto &p = m.vertex(v).pnt;
+                            for (std::size_t d{}; d < 3; ++d)
+                            {
+                                lo[d] = any ? std::min(lo[d], p[d]) : p[d];
+                                hi[d] = any ? std::max(hi[d], p[d]) : p[d];
+                            }
+                            any = true;
+                        }
+                    }
+                }
+            }
+            point<T, 3> x0{};
+            if (any)
+                for (std::size_t d{}; d < 3; ++d)
+                    x0[d] = std::clamp(T(0), lo[d], hi[d]);
+            return x0;
+        }
+    } // namespace detail
+
+    template <std::floating_point T>
+    [[nodiscard]] auto signed_volume(const Model<T> &m, ShellId sid, std::size_t n = 64, VolumeAccuracy accuracy = VolumeAccuracy::Exact) -> T
+    {
+        const auto origin = detail::shell_origin(m, sid);
         T v{};
         for (const auto &fu : m.shell(sid).faces)
-            v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, fu.face, n);
+            v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * detail::face_volume_integral(m, fu.face, n, accuracy, nullptr, origin);
         return v;
     }
+
+    namespace detail
+    {
+        /**
+         * The sign of the volume of a closed shell (+1, -1; 0 when it is zero or not finite), as the
+         * sign of `signed_volume(m, sid, n)`, for less work on faces with many knots. The shell is
+         * integrated `Bounded` at n about the point `signed_volume` takes (`shell_origin`); where no knot
+         * was left out, that is the exact integral. Else what was left out (`LeftOut::volume`, from the
+         * slopes the panels miss) must add up to less than an eighth of the volume. The faces whose knots were
+         * left out are then integrated `Bounded` again on k - 1 panels (3 for k of 2) instead of
+         * k = max(2, n / 16) (no break in common inside a range, an error of the rule on the finer relief
+         * of a face then not the same), and the sign is taken when both agree and the differences of the
+         * faces, in absolute value, add up to less than an eighth of the smaller total. Otherwise the
+         * sign is that of the exact integral at n, as `signed_volume`. `pause`, if given, is called
+         * before each face.
+         */
+        template <std::floating_point T>
+        [[nodiscard]] int volume_sign(const Model<T> &m, ShellId sid, std::size_t n, const std::function<void()> &pause = {})
+        {
+            const auto origin = shell_origin(m, sid);
+            const auto &uses = m.shell(sid).faces;
+            auto face = [&](std::size_t i, std::size_t q, VolumeAccuracy acc, LeftOut<T> *left) {
+                if (pause)
+                    pause();
+                return (uses[i].orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, uses[i].face, q, acc, left, origin);
+            };
+            auto sign = [](T v) { return std::isfinite(v) && v != T(0) ? (v > T(0) ? 1 : -1) : 0; };
+            // the faces whose knots were left out, the others exact already
+            std::vector<T> fa(uses.size());
+            std::vector<LeftOut<T>> left(uses.size());
+            T a{}, missed{};
+            for (std::size_t i{}; i < uses.size(); ++i)
+            {
+                a += fa[i] = face(i, n, VolumeAccuracy::Bounded, &left[i]);
+                missed += left[i].volume;
+            }
+            if (std::ranges::none_of(left, &LeftOut<T>::any))
+                return sign(a);
+            if (sign(a) != 0 && missed < std::abs(a) / T(8))
+            {
+                // k - 1 panels (3 for k of 2): no break in common with the k of the first inside a range, less work
+                const std::size_t k = std::max<std::size_t>(n / 16, 2), k2 = k > 2 ? k - 1 : 3;
+                T b{}, spread{};
+                for (std::size_t i{}; i < uses.size(); ++i)
+                {
+                    const T f = left[i].any ? face(i, 16 * k2, VolumeAccuracy::Bounded, nullptr) : fa[i];
+                    b += f;
+                    spread += std::abs(f - fa[i]);
+                }
+                if (sign(a) == sign(b) && spread < std::min(std::abs(a), std::abs(b)) / T(8))
+                    return sign(a);
+            }
+            T exact{};
+            for (std::size_t i{}; i < uses.size(); ++i)
+                exact += left[i].any ? face(i, n, VolumeAccuracy::Exact, nullptr) : fa[i];
+            return sign(exact);
+        }
+    } // namespace detail
 
 } // namespace gbs::brep

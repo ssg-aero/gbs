@@ -296,13 +296,11 @@ TEST(tests_step_read, torus_without_seam_edge)
     ASSERT_NEAR(volume(m, elbow.root), pi / 2. * 5. * pi, 1e-3);
 }
 
-TEST(tests_step_read, faces_on_offset_surfaces)
+namespace
 {
     // a band on the offset (0.5) of a surface of revolution (a frustum) between two circles, without
-    // seam edge: its seam is an iso line on the offset surface; a cap on the offset (0.9, inwards) of
-    // a dome folding inside the cap (meridian radius of curvature 0.71) fails, without leaving the
-    // vertex made at its pole (0, 0, 0.1)
-    const std::string text = R"(ISO-10303-21;
+    // seam edge; a cap on the offset (0.9, inwards) of a dome folding inside the cap
+    const std::string offset_faces = R"(ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('','',(''),(''),'','','');
@@ -364,6 +362,13 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 )";
+}
+
+TEST(tests_step_read, faces_on_offset_surfaces)
+{
+    // the band: its seam is an iso line on the offset surface; the cap (meridian radius of curvature
+    // 0.71) fails, without leaving the vertex made at its pole (0, 0, 0.1)
+    const std::string &text = offset_faces;
     Model<double> m;
     auto r = read_step(m, text);
     if (!r)
@@ -613,4 +618,525 @@ TEST(tests_step_read, assembly_provenance)
     auto r2 = read_ok(m, "assembly.stp");
     const auto first = m.compound(std::get<CompoundId>(r2.root)).shapes[0];
     ASSERT_NE(m.instance(first)->part, i1->part);
+}
+
+namespace
+{
+    std::string content_of(const std::string &name)
+    {
+        std::ifstream in(file(name));
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+
+    /// The text of a file, instances replaced: {"#86=", "#86=PLANE('',#300);\n#300=..."}.
+    std::string edited(const std::string &name, const std::vector<std::pair<std::string, std::string>> &changes)
+    {
+        auto text = content_of(name);
+        for (const auto &[head, line] : changes)
+        {
+            const auto b = text.find("\n" + head);
+            REQUIRE(b != std::string::npos);
+            text.replace(b + 1, text.find('\n', b + 1) - b - 1, line);
+        }
+        return text;
+    }
+
+    template <typename Id>
+    std::vector<std::uint32_t> indices(const Model<double> &m, const ShapeId &s)
+    {
+        std::vector<std::uint32_t> r;
+        for (auto x : explore<Id>(m, s))
+            r.push_back(x.index);
+        std::ranges::sort(r);
+        return r;
+    }
+
+    /// Entities of the model held neither by `root` nor by `refused`.
+    std::size_t orphans(const Model<double> &m, const StepReadResult &r)
+    {
+        std::size_t n = 0;
+        auto count = [&]<typename Id>(std::type_identity<Id>) {
+            auto held = indices<Id>(m, r.root);
+            if (r.report.refused)
+                held.append_range(indices<Id>(m, *r.report.refused));
+            for (auto x : m.ids<Id>())
+                n += std::ranges::find(held, x.index) == held.end();
+        };
+        count(std::type_identity<VertexId>{});
+        count(std::type_identity<EdgeId>{});
+        count(std::type_identity<WireId>{});
+        count(std::type_identity<FaceId>{});
+        count(std::type_identity<ShellId>{});
+        count(std::type_identity<SolidId>{});
+        count(std::type_identity<CompoundId>{});
+        return n;
+    }
+
+    /// The shape under `root` is the same in both models: same ids, same entities.
+    void same_root(const Model<double> &a, const StepReadResult &ra, const Model<double> &b, const StepReadResult &rb)
+    {
+        REQUIRE(ra.root == rb.root);
+        ASSERT_EQ(indices<CompoundId>(a, ra.root), indices<CompoundId>(b, rb.root));
+        ASSERT_EQ(indices<SolidId>(a, ra.root), indices<SolidId>(b, rb.root));
+        ASSERT_EQ(indices<ShellId>(a, ra.root), indices<ShellId>(b, rb.root));
+        REQUIRE(indices<FaceId>(a, ra.root) == indices<FaceId>(b, rb.root));
+        REQUIRE(indices<WireId>(a, ra.root) == indices<WireId>(b, rb.root));
+        REQUIRE(indices<EdgeId>(a, ra.root) == indices<EdgeId>(b, rb.root));
+        REQUIRE(indices<VertexId>(a, ra.root) == indices<VertexId>(b, rb.root));
+        for (auto f : explore<FaceId>(a, ra.root))
+        {
+            ASSERT_EQ(a.face(f).tol, b.face(f).tol);
+            ASSERT_TRUE(a.face(f).wires == b.face(f).wires);
+            ASSERT_TRUE(a.face(f).surface->bounds() == b.face(f).surface->bounds());
+        }
+        for (auto w : explore<WireId>(a, ra.root))
+        {
+            const auto &ca = a.wire(w).coedges, &cb = b.wire(w).coedges;
+            REQUIRE(ca.size() == cb.size());
+            for (std::size_t i = 0; i < ca.size(); ++i)
+                ASSERT_TRUE(ca[i].edge == cb[i].edge && ca[i].orient == cb[i].orient);
+        }
+        for (auto e : explore<EdgeId>(a, ra.root))
+        {
+            const auto &x = a.edge(e), &y = b.edge(e);
+            ASSERT_TRUE(x.u1 == y.u1 && x.u2 == y.u2 && x.tol == y.tol && x.v1 == y.v1 && x.v2 == y.v2);
+        }
+        for (auto v : explore<VertexId>(a, ra.root))
+            ASSERT_TRUE(a.vertex(v).pnt == b.vertex(v).pnt && a.vertex(v).tol == b.vertex(v).tol);
+    }
+
+    struct KeptReading
+    {
+        Model<double> m;
+        StepReadResult r;
+
+        /// The details of the issue on #id.
+        const StepIssueDetail &issue(std::uint64_t id) const
+        {
+            for (std::size_t i = 0; i < r.report.failed.size(); ++i)
+                if (r.report.failed[i].id == id)
+                    return r.report.failed_details.at(i);
+            for (std::size_t i = 0; i < r.report.unsupported.size(); ++i)
+                if (r.report.unsupported[i].id == id)
+                    return r.report.unsupported_details.at(i);
+            FAIL("no issue on #" << id);
+            return r.report.failed_details.front();
+        }
+        std::size_t edges(const ShapeId &wire) const { return m.wire(std::get<WireId>(wire)).coedges.size(); }
+    };
+
+    /// Reads the text without and with `keep_refused`, checks what does not depend on the case, and
+    /// returns the reading with the option.
+    KeptReading read_kept(const std::string &text)
+    {
+        Model<double> m;
+        auto off = read_step(m, text);
+        KeptReading k;
+        auto on = read_step(k.m, text, {.keep_refused = true});
+        REQUIRE(off.has_value());
+        REQUIRE(on.has_value());
+        k.r = std::move(*on);
+        INFO(dump(k.r.report));
+
+        // the same shape and the same report
+        REQUIRE_FALSE(off->report.refused.has_value());
+        same_root(m, *off, k.m, k.r);
+        const auto &p = off->report, &q = k.r.report;
+        ASSERT_TRUE(p.solids == q.solids && p.shells == q.shells && p.faces == q.faces && p.edges == q.edges && p.vertices == q.vertices);
+        ASSERT_TRUE(p.max_tolerance == q.max_tolerance && p.raised_tolerances == q.raised_tolerances && p.sense_mismatches == q.sense_mismatches);
+        ASSERT_EQ(p.check.entries.size(), q.check.entries.size());
+        REQUIRE(p.failed.size() == q.failed.size());
+        REQUIRE(p.unsupported.size() == q.unsupported.size());
+        REQUIRE(p.failed_details.size() == p.failed.size());
+        REQUIRE(q.failed_details.size() == q.failed.size());
+        REQUIRE(p.unsupported_details.size() == p.unsupported.size());
+        REQUIRE(q.unsupported_details.size() == q.unsupported.size());
+        const auto shapes = [](const Model<double> &x, const ShapeId &s) {
+            std::vector<ShapeId> all;
+            for (auto sh : explore<ShellId>(x, s))
+                all.push_back(sh);
+            return all;
+        };
+        for (auto [lp, lq, dp, dq] : {std::tuple{&p.failed, &q.failed, &p.failed_details, &q.failed_details},
+                                      std::tuple{&p.unsupported, &q.unsupported, &p.unsupported_details, &q.unsupported_details}})
+            for (std::size_t i = 0; i < lp->size(); ++i)
+            {
+                ASSERT_TRUE((*lp)[i].id == (*lq)[i].id && (*lp)[i].type == (*lq)[i].type && (*lp)[i].message == (*lq)[i].message);
+                const auto &x = (*dp)[i], &y = (*dq)[i];
+                ASSERT_TRUE(x.code == y.code);
+                ASSERT_TRUE(x.surfaces.empty());
+                const auto shells = shapes(m, off->root);
+                for (const auto &s : x.kept) // without the option: only the shells returned instead of solids
+                    ASSERT_TRUE(std::ranges::find(shells, s) != shells.end());
+                // with it: in root for these shells, else in `refused`
+                std::vector<ShapeId> apart;
+                if (k.r.report.refused)
+                    apart = k.m.compound(std::get<CompoundId>(*k.r.report.refused)).shapes;
+                for (const auto &s : y.kept)
+                {
+                    const bool in_root = std::ranges::find(x.kept, s) != x.kept.end();
+                    ASSERT_NE(in_root, std::ranges::find(apart, s) != apart.end());
+                }
+            }
+
+        // nothing left behind, nothing kept in the shape read, free wires well formed
+        ASSERT_EQ(orphans(k.m, k.r), 0u);
+        if (const auto &apart = k.r.report.refused)
+        {
+            ASSERT_TRUE(explore<SolidId>(k.m, *apart).empty());
+            auto none_in_root = [&]<typename Id>(std::type_identity<Id>) {
+                const auto in_root = indices<Id>(k.m, k.r.root);
+                for (auto x : indices<Id>(k.m, *apart))
+                    ASSERT_TRUE(std::ranges::find(in_root, x) == in_root.end());
+            };
+            none_in_root(std::type_identity<WireId>{});
+            none_in_root(std::type_identity<FaceId>{});
+            none_in_root(std::type_identity<ShellId>{});
+            ASSERT_TRUE(check(k.m, *apart).ok());
+            // dropped as the guide says, root is as it was
+            Model<double> d = k.m;
+            for (auto w : explore<WireId>(d, *apart))
+                d.erase(w);
+            for (auto sh : explore<ShellId>(d, *apart))
+                d.erase(sh);
+            for (auto f : explore<FaceId>(d, *apart))
+                d.erase(f);
+            d.erase(*apart);
+            ASSERT_EQ(check(d, k.r.root).entries.size(), q.check.entries.size());
+        }
+
+        // strict: the option has no effect
+        Model<double> ms;
+        const auto s = read_step(ms, text, {.strict = true, .keep_refused = true});
+        ASSERT_FALSE(s.has_value());
+        ASSERT_TRUE(ms.empty());
+        return k;
+    }
+}
+
+TEST(tests_step_read, keep_refused_edges)
+{
+    // the line of the edge #26, 0.5 away from its vertices: refused with the two faces that use it, and
+    // the solid. The edge is kept free with the tolerance it needs, each face as its three other edges
+    const auto k = read_kept(edited("box.stp", {{"#22=", "#22=CARTESIAN_POINT('',(0.,0.5,0.));"}}));
+    ASSERT_EQ(k.r.report.failed.size(), 4u);
+    const auto &e = k.issue(26);
+    ASSERT_TRUE(e.code == BuildErrc::VertexOffCurve);
+    ASSERT_NEAR(e.deviation, 0.5, 1e-12);
+    ASSERT_EQ(e.kept.size(), 1u);
+    const auto edge = std::get<EdgeId>(e.kept[0]);
+    ASSERT_EQ(k.m.externalId(edge), 26);
+    ASSERT_NEAR(k.m.edge(edge).tol, 0.5005, 1e-12);
+    // (its vertices are its own: those of the shape read keep their tolerance)
+    const auto vertices = indices<VertexId>(k.m, k.r.root);
+    ASSERT_TRUE(std::ranges::find(vertices, k.m.edge(edge).v1.index) == vertices.end());
+    for (std::uint64_t id : {117u, 141u})
+    {
+        const auto &f = k.issue(id);
+        ASSERT_TRUE(std::isnan(f.deviation));
+        ASSERT_EQ(f.kept.size(), 1u);
+        ASSERT_EQ(k.edges(f.kept[0]), 3u);
+        ASSERT_FALSE(k.m.wire(std::get<WireId>(f.kept[0])).closed);
+        ASSERT_EQ(k.m.externalId(f.kept[0]), static_cast<std::int64_t>(id));
+        ASSERT_EQ(f.surfaces.size(), 1u);
+    }
+    // the edges of the wires are those of the faces next to them
+    const auto edges = indices<EdgeId>(k.m, k.r.root);
+    for (auto x : indices<EdgeId>(k.m, k.issue(141).kept[0]))
+        ASSERT_TRUE(std::ranges::find(edges, x) != edges.end());
+
+    // vertices against the sense of the curve: the edge between them all the same
+    const auto s = read_kept(edited("box.stp", {{"#26=", "#26=EDGE_CURVE('',#7,#9,#25,.F.);"}}));
+    ASSERT_TRUE(std::isnan(s.issue(26).deviation));
+    ASSERT_EQ(s.issue(26).kept.size(), 1u);
+    const auto back = std::get<EdgeId>(s.issue(26).kept[0]);
+    ASSERT_LT(distance(s.m.vertex(s.m.edge(back).v1).pnt, point<double, 3>{0., 0., 0.}), 1e-12);
+    ASSERT_LT(distance(edge_point(s.m, back, s.m.edge(back).u2), point<double, 3>{2., 0., 0.}), 1e-12);
+
+    // a curve that is not supported: the report only
+    const auto u = read_kept(edited("box.stp", {{"#25=", "#25=HYPERBOLA('',#22,1.,1.);"}}));
+    ASSERT_TRUE(u.issue(26).kept.empty());
+    ASSERT_TRUE(u.issue(26).code == BuildErrc::UnsupportedEntity);
+    ASSERT_EQ(u.edges(u.issue(141).kept.at(0)), 3u);
+}
+
+TEST(tests_step_read, keep_refused_faces)
+{
+    // no seam can be made: a cylinder bounded by one circle only
+    {
+        const auto k = read_kept(edited("band_cylinder.stp", {{"#33=", "#33=ADVANCED_FACE('',(#24),#32,.T.);"}}));
+        const auto &f = k.issue(33);
+        ASSERT_EQ(f.kept.size(), 1u);
+        ASSERT_TRUE(k.m.wire(std::get<WireId>(f.kept[0])).closed);
+    }
+    // a loop whose edges are not in order: a wire for each chain
+    {
+        const auto k = read_kept(edited("box.stp", {{"#151=", "#151=EDGE_LOOP('',(#147,#149,#148,#150));"}}));
+        const auto &f = k.issue(153);
+        ASSERT_TRUE(f.code == BuildErrc::Disconnected);
+        std::size_t n = 0;
+        for (const auto &w : f.kept)
+            n += k.edges(w);
+        ASSERT_EQ(n, 4u);
+        ASSERT_EQ(f.kept.size(), 3u); // (the last edge meets the first one)
+        ASSERT_EQ(f.surfaces.size(), 1u);
+    }
+    // edges off their surface: the distance measured, the loop whole, the surface on its box
+    {
+        const auto k = read_kept(edited("box.stp", {{"#142=", "#142=CARTESIAN_POINT('',(0.,0.,4.5));"}}));
+        const auto &f = k.issue(153);
+        ASSERT_TRUE(f.code == BuildErrc::EdgeOffSurface);
+        ASSERT_NEAR(f.deviation, 0.5, 1e-12);
+        ASSERT_EQ(f.kept.size(), 1u);
+        const auto w = std::get<WireId>(f.kept[0]);
+        ASSERT_TRUE(k.m.wire(w).closed);
+        ASSERT_EQ(k.m.wire(w).coedges.size(), 4u);
+        ASSERT_EQ(k.m.name(w), "TOP");
+        ASSERT_EQ(f.surfaces.size(), 1u);
+        const auto [u1, u2, v1, v2] = f.surfaces[0]->bounds();
+        ASSERT_NEAR((*f.surfaces[0])(u1, v1)[2], 4.5, 1e-12);
+        ASSERT_GE(u2 - u1, 2.);
+        ASSERT_LE(u2 - u1, 3.);
+        ASSERT_GE(v2 - v1, 3.);
+        ASSERT_LE(v2 - v1, 4.);
+
+        // what is kept repairs the solid: a plane through the wire, the shell closed by the edges shared
+        auto m = k.m;
+        const auto z = unwrap(make_vertex(m, {0., 0., 0.})); // (a model still usable)
+        m.erase(z);
+        std::array<point<double, 3>, 2> ends{point<double, 3>{0., 0., 4.}, point<double, 3>{2., 3., 4.}};
+        auto top = std::make_shared<BSSurface<double, 3>>(
+            points_vector<double, 3>{ends[0], {2., 0., 4.}, {0., 3., 4.}, ends[1]}, std::vector<double>{0., 0., 1., 1.}, std::vector<double>{0., 0., 1., 1.}, 1, 1);
+        auto face = unwrap(make_face_use(m, top, w));
+        auto shell = m.shell(std::get<ShellId>(k.r.root));
+        shell.faces.push_back(face);
+        const auto so = make_solid(m, m.add(std::move(shell)));
+        ASSERT_TRUE(so.has_value());
+        ASSERT_NEAR(volume(m, *so), 24., 1e-9);
+    }
+    // a hole outside of its face
+    {
+        const auto k = read_kept(edited("plate_inch.stp", {{"#53=", "#53=FACE_BOUND('',#49,.F.);"}, {"#50=", "#50=FACE_OUTER_BOUND('',#52,.T.);"}}));
+        const auto &f = k.issue(59);
+        ASSERT_TRUE(f.code == BuildErrc::HoleOutsideOuter);
+        ASSERT_EQ(f.kept.size(), 2u);
+        ASSERT_EQ(f.surfaces.size(), 1u);
+        ASSERT_EQ(k.r.report.faces, 0u);
+    }
+}
+
+TEST(tests_step_read, keep_refused_unsupported)
+{
+    // a surface that is not supported: the edges, without surface; the entity itself keeps nothing
+    {
+        const auto k = read_kept(content_of("box_unsupported_face.stp"));
+        ASSERT_EQ(k.r.report.unsupported.size(), 1u);
+        ASSERT_TRUE(k.r.report.unsupported_details[0].kept.empty());
+        const auto &f = k.r.report.failed_details[0];
+        ASSERT_TRUE(f.code == BuildErrc::UnsupportedEntity);
+        ASSERT_EQ(f.kept.size(), 1u);
+        ASSERT_TRUE(k.m.wire(std::get<WireId>(f.kept[0])).closed);
+        ASSERT_TRUE(f.surfaces.empty());
+    }
+    // a type of face that is not supported, with the attributes of a face_surface
+    {
+        const auto k = read_kept(edited("box.stp", {{"#153=", "#153=OTHER_FACE('TOP',(#152),#146,.T.);"}}));
+        ASSERT_EQ(k.r.report.failed.size(), 1u);
+        const auto &f = k.r.report.unsupported_details.at(0);
+        ASSERT_EQ(f.kept.size(), 1u);
+        ASSERT_EQ(k.edges(f.kept[0]), 4u);
+        ASSERT_EQ(f.surfaces.size(), 1u);
+    }
+    // the only face of a file on a surface not supported: its edges, not read with the shape, are read
+    // for the option; two of them share no edge with the shape
+    {
+        const auto k = read_kept(edited("plate_inch.stp", {{"#59=", "#59=ADVANCED_FACE('PLATE',(#50,#53),#300,.T.);\n#300=SURFACE_REPLICA('',#58,$);"}}));
+        const auto &f = k.r.report.failed_details.at(0);
+        ASSERT_EQ(f.kept.size(), 2u);
+        ASSERT_EQ(k.edges(f.kept[0]), 4u);
+        ASSERT_EQ(explore<EdgeId>(k.m, *k.r.report.refused).size(), 5u);
+        ASSERT_EQ(k.r.report.edges, 0u);
+    }
+}
+
+TEST(tests_step_read, keep_refused_solids)
+{
+    // a shell that is not orientable, returned instead of its solid: the issue gives it, with or
+    // without the option (read_kept), and there is nothing apart
+    {
+        const auto k = read_kept(edited("box.stp", {{"#153=", "#153=ADVANCED_FACE('TOP',(#152),#146,.F.);"}}));
+        const auto &s = k.issue(155);
+        ASSERT_TRUE(s.code == BuildErrc::ShellNotOrientable);
+        ASSERT_EQ(s.kept.size(), 1u);
+        ASSERT_TRUE(s.kept[0] == k.r.root);
+        ASSERT_FALSE(k.r.report.refused.has_value());
+    }
+    // a solid with a void whose outer shell misses a face: the shell of the void apart
+    {
+        const auto text = edited("assembly.stp", {{"#159=", "#159=BREP_WITH_VOIDS('',#158,(#227));"}, {"#157=", "#157=OTHER_FACE('',(#156),#150,.T.);"}});
+        const auto k = read_kept(text);
+        const auto &s = k.issue(159);
+        ASSERT_EQ(s.kept.size(), 4u); // two places, the outer shell and the void in each
+        ASSERT_EQ(k.m.shell(std::get<ShellId>(s.kept[0])).faces.size(), 5u);
+        ASSERT_EQ(k.m.shell(std::get<ShellId>(s.kept[1])).faces.size(), 3u);
+        ASSERT_EQ(explore<ShellId>(k.m, *k.r.report.refused).size(), 2u);
+    }
+    // an open void with faces of its own, which make_solid refuses: the outer shell returned in root,
+    // the void apart with its faces, nothing shared
+    {
+        const auto k = read_kept(edited("assembly.stp", {{"#159=", "#159=BREP_WITH_VOIDS('',#158,(#227));"}, {"#227=", "#227=OPEN_SHELL('',(#208,#217));"}}));
+        const auto &s = k.issue(159);
+        ASSERT_EQ(s.kept.size(), 4u); // two places, the outer shell (in root) and the void (apart) in each
+        REQUIRE(k.r.report.refused.has_value());
+        ASSERT_EQ(explore<ShellId>(k.m, *k.r.report.refused).size(), 2u);
+        ASSERT_EQ(explore<FaceId>(k.m, *k.r.report.refused).size(), 4u);
+    }
+    // malformed: the void is the outer shell, or takes its faces. root holds them: nothing apart
+    for (const auto *voids : {"#159=BREP_WITH_VOIDS('',#158,(#158));", "#159=BREP_WITH_VOIDS('',#158,(#905));\n#905=CLOSED_SHELL('',(#97,#109));"})
+    {
+        INFO(voids);
+        const auto k = read_kept(edited("assembly.stp", {{"#159=", voids}}));
+        const auto &s = k.issue(159);
+        ASSERT_EQ(s.kept.size(), 2u); // the outer shell at each place, in root
+        ASSERT_FALSE(k.r.report.refused.has_value());
+    }
+}
+
+TEST(tests_step_read, keep_refused_in_an_assembly)
+{
+    // a part placed twice with a face refused: the entities kept are at each of its places, on the
+    // edges of the shell there
+    const auto k = read_kept(edited("assembly.stp", {{"#157=", "#157=ADVANCED_FACE('',(#156),#900,.T.);\n#900=PLANE('',#901);\n#901=AXIS2_PLACEMENT_3D('',#902,#903,#904);\n"
+                                                               "#902=CARTESIAN_POINT('',(0.,0.,4.5));\n#903=DIRECTION('',(0.,0.,1.));\n#904=DIRECTION('',(1.,0.,0.));"}}));
+    const auto &f = k.issue(157);
+    ASSERT_EQ(f.kept.size(), 2u);
+    ASSERT_EQ(f.surfaces.size(), 2u);
+    const auto &s = k.issue(159);
+    ASSERT_EQ(s.kept.size(), 2u);
+    // the boxes (2 x 3 x 4) at (10, 0, 0), and turned a quarter about z at (0, 20, 0)
+    const std::array<point<double, 3>, 2> centres{point<double, 3>{11., 1.5, 4.}, point<double, 3>{-1.5, 21., 4.}};
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        const auto b = bounding_box(k.m, f.kept[i]);
+        ASSERT_LT(distance(0.5 * (b.min + b.max), centres[i]), 1e-6);
+        const auto [u1, u2, v1, v2] = f.surfaces[i]->bounds();
+        const auto c = (*f.surfaces[i])(0.5 * (u1 + u2), 0.5 * (v1 + v2));
+        ASSERT_LT(distance(c, centres[i] + point<double, 3>{0., 0., 0.5}), 1e-6);
+        const auto shell = indices<EdgeId>(k.m, s.kept[i]);
+        for (auto e : indices<EdgeId>(k.m, f.kept[i]))
+            ASSERT_TRUE(std::ranges::find(shell, e) != shell.end());
+    }
+}
+
+TEST(tests_step_read, without_keep_refused)
+{
+    // files read whole: nothing kept, the option leaves the model as it is without it
+    for (const char *name : {"box.stp", "assembly.stp", "mapped_items.stp", "band_with_hole.stp", "sphere_cut_through_poles.stp"})
+    {
+        INFO(name);
+        Model<double> a, b;
+        const auto ra = read_ok(a, name);
+        const auto rb = read_ok(b, name, {.keep_refused = true});
+        ASSERT_FALSE(rb.report.refused.has_value());
+        same_root(a, ra, b, rb);
+    }
+    // a refusal without the option: the entities of the model counted as before the option existed
+    Model<double> m;
+    const auto r = read_step(m, edited("box.stp", {{"#22=", "#22=CARTESIAN_POINT('',(0.,0.5,0.));"}}));
+    REQUIRE(r.has_value());
+    ASSERT_EQ(m.ids<VertexId>().size(), 8u);
+    ASSERT_EQ(m.ids<EdgeId>().size(), 11u);
+    ASSERT_EQ(m.ids<WireId>().size(), 4u);
+    ASSERT_EQ(m.ids<FaceId>().size(), 4u);
+    ASSERT_EQ(m.ids<ShellId>().size(), 1u);
+    ASSERT_TRUE(m.ids<CompoundId>().empty());
+
+    // entities already in the model are not touched
+    Model<double> n;
+    const auto v = unwrap(make_vertex(n, {1., 2., 3.}));
+    REQUIRE(read_step(n, content_of("box_unsupported_face.stp"), {.keep_refused = true}).has_value());
+    ASSERT_TRUE(n.alive(v));
+}
+
+TEST(tests_step_read, keep_refused_strict)
+{
+    // the box with a void, a copy of itself scaled by 1/4 inside it, written as an oriented shell (the
+    // shell under it is left outside root): strict reads it, and the option changes nothing, the
+    // entities of the model included
+    std::string text = content_of("box.stp"), inner;
+    const std::regex ref{R"(#(\d+))"}, point{R"(\(([-0-9.eE+]+),([-0-9.eE+]+),([-0-9.eE+]+)\))"};
+    std::istringstream lines{text};
+    for (std::string line; std::getline(lines, line);)
+    {
+        auto id = [](const std::string &n) { return std::stoi(n); };
+        std::smatch head;
+        if (!std::regex_search(line, head, ref) || head.position(0) != 0 || id(head[1]) < 6 || id(head[1]) > 154)
+            continue;
+        std::string out;
+        auto at = line.cbegin();
+        for (std::sregex_iterator it{line.begin(), line.end(), ref}, end; it != end; ++it)
+        {
+            out.append(at, line.cbegin() + it->position(0));
+            const int n = id((*it)[1]);
+            out += "#" + std::to_string(n >= 6 && n <= 154 ? n + 1000 : n);
+            at = line.cbegin() + it->position(0) + it->length(0);
+        }
+        out.append(at, line.cend());
+        if (out.find("CARTESIAN_POINT") != std::string::npos)
+        {
+            std::smatch c;
+            REQUIRE(std::regex_search(out, c, point));
+            auto scaled = [&](int i) { return std::to_string(0.25 * std::stod(c[i]) + 0.5); };
+            out = c.prefix().str() + "(" + scaled(1) + "," + scaled(2) + "," + scaled(3) + ")" + c.suffix().str();
+        }
+        inner += out + "\n";
+    }
+    text = edited("box.stp", {{"#155=", "#155=BREP_WITH_VOIDS('',#154,(#2000));\n#2000=ORIENTED_CLOSED_SHELL('',*,#1154,.F.);\n" + inner}});
+    Model<double> a, b;
+    const auto ra = read_step(a, text, {.strict = true});
+    const auto rb = read_step(b, text, {.strict = true, .keep_refused = true});
+    REQUIRE(ra.has_value());
+    REQUIRE(rb.has_value());
+    ASSERT_EQ(ra->report.shells, 2u);
+    ASSERT_TRUE(ra->report.failed.empty());
+    same_root(a, *ra, b, *rb);
+    ASSERT_FALSE(rb->report.refused.has_value());
+    ASSERT_EQ(a.ids<ShellId>().size(), 3u); // the shell under the oriented one, as without the option
+    auto ids = [](const Model<double> &m) {
+        return std::array{m.ids<VertexId>().size(), m.ids<EdgeId>().size(), m.ids<WireId>().size(), m.ids<FaceId>().size(),
+                          m.ids<ShellId>().size(),  m.ids<SolidId>().size(), m.ids<CompoundId>().size()};
+    };
+    ASSERT_EQ(ids(a), ids(b));
+}
+
+TEST(tests_step_read, api_of_the_previous_release)
+{
+    // what compiled before the option still compiles: the result and an issue decomposed, built by
+    // position and by designation
+    Model<double> m;
+    const auto r = read_step(m, edited("box.stp", {{"#142=", "#142=CARTESIAN_POINT('',(0.,0.,4.5));"}}));
+    REQUIRE(r.has_value());
+    const auto [root, report] = *r;
+    ASSERT_EQ(report.failed.size(), 2u);
+    for (const auto &[id, type, message] : report.failed)
+        ASSERT_FALSE(type.empty() || message.empty() || id == 0u);
+    const StepReadResult by_position{root, report}, designated{.root = root, .report = report};
+    ASSERT_TRUE(by_position.root == r->root && designated.report.faces == r->report.faces);
+    const StepIssue issue{1u, "ADVANCED_FACE", "cause"}, named{.id = 1u, .type = "ADVANCED_FACE", .message = "cause"};
+    ASSERT_TRUE(issue.id == named.id && issue.type == named.type && issue.message == named.message);
+    const StepReadOptions options{std::nullopt, true}, named_options{.strict = true, .max_tolerance = 1e-3};
+    ASSERT_TRUE(options.strict && named_options.strict && !options.keep_refused);
+}
+
+TEST(tests_step_read, keep_refused_offset_that_folds)
+{
+    // the cap on the offset of a dome that folds inside it: its loop kept apart, and its offset surface
+    // in the report, bounded by the box of the loop, where it folds
+    const auto k = read_kept(offset_faces);
+    ASSERT_EQ(k.r.report.failed.size(), 1u);
+    const auto &f = k.r.report.failed_details.front();
+    ASSERT_EQ(f.kept.size(), 1u);
+    ASSERT_TRUE(k.m.wire(std::get<WireId>(f.kept[0])).closed);
+    ASSERT_EQ(f.surfaces.size(), 1u);
+    ASSERT_TRUE(dynamic_cast<const OffsetSurface<double> *>(f.surfaces[0].get()) != nullptr);
 }
