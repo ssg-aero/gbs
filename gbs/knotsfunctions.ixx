@@ -1086,11 +1086,12 @@ GBS_MODULE_EXPORT namespace gbs
      * (exact), and the knots that the cut added are removed again by remove_removable_knot, in one
      * pass.
      *
-     * Rounding, measured against a 50-digit reference (largest error of the poles, relative to the
-     * largest pole; degrees 1 to 10 raised by 1 to 4, rational or not, random knots): 1e-15 up to
-     * degree 4, 1e-14 at degrees 5 and 6, 2e-13 at 7, 2e-12 at 8, 5e-11 at 9 and 1.3e-10 at 10, never
-     * more than 6 times the error of A5.8 on the same curve. With knots as close as 1e-11 the orders
-     * are the same (A5.8 there: up to 1e35). At high degree the error comes from the many removals of
+     * Rounding, measured against a 50-digit reference on a corpus of random curves (largest error of
+     * the poles, relative to the largest pole; degrees 1 to 10 raised by 1 to 4, rational or not, with
+     * or without knots as close as 1e-11). Orders of magnitude of the worst cases, not bounds: 1e-15
+     * up to degree 4, 1e-14 at degrees 5 and 6, 1e-12 at 7 and 8 (up to 7e-12), 1e-11 at 9 (up to
+     * 5e-11) and 1e-10 at 10; never more than 6 times the error of A5.8 on the same curve (A5.8 next
+     * to close knots: up to 1e35). At high degree the error comes from the many removals of
      * each knot, not from the gaps.
      *
      * @param k     Flat knots (updated)

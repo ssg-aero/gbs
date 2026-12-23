@@ -126,10 +126,11 @@ end, and the knots that the cutting added are removed (`remove_removable_knot`, 
 tolerance test, since they are removable by construction), in one pass that moves only the end
 of the arrays. The gaps between the knots no longer matter (#303: with A5.8, two knots 1e-8 apart
 moved a curve of degree 6 by 2.6). The rounding grows with the degree, from the many removals of
-each knot: against a 50-digit reference, the largest error of the poles relative to the largest
-pole is 1e-15 up to degree 4, 1e-14 at degrees 5 and 6, 2e-13 at 7, 2e-12 at 8, 5e-11 at 9 and
-1.3e-10 at 10, with or without close knots, never more than 6 times that of A5.8 on the same
-curve. The comparison of the repository with OpenCascade (`bench/COMPARE_AUDIT.md`, June 2026,
+each knot. Measured against a 50-digit reference on a corpus of random curves, with or without
+close knots, the largest error of the poles relative to the largest pole is of the order of 1e-15
+up to degree 4, 1e-14 at degrees 5 and 6, 1e-12 at 7 and 8 (up to 7e-12), 1e-11 at 9 (up to
+5e-11) and 1e-10 at 10: orders of the worst cases met, not bounds. It is never more than 6 times
+that of A5.8 on the same curve. The comparison of the repository with OpenCascade (`bench/COMPARE_AUDIT.md`, June 2026,
 before #303) had OpenCascade 1.8 times faster on this operation; the removal in one pass has
 since taken 15 to 45 % off, not compared again.
 
