@@ -16,7 +16,7 @@ Features
 * Python: `gbs.brep.read_step(..., keep_refused=True)`, still returning `(root, report)`; `report.refused`, `report.failed_details`, `report.unsupported_details` (`StepIssueDetail`).
 
 **Curves**
-* `gbs/curveoffset.h`, Python: `offset_polyline(crv, f)`, the offset of a curve of degree 1 by a law of degree 1 at least, as an exact B-spline mitred at the vertices, where `CurveOffset2D` jumps with the normal.
+* `gbs/curveoffset.h`, Python: `offset_polyline(crv, f)`, the offset of a curve of degree 1 by a law of degree 1 at least, as an exact B-spline mitred at the vertices, where `CurveOffset2D` jumps with the normal. The point at u is at the distance f(u) from the line of its segment, along which it moves linearly between the mitred vertices: it is not that of `CurveOffset2D` at u. A curve whose ends are within `tol` (1e-6 by default) is closed; a mitre beyond `max_mitre` (100 by default) times |f|, or `tol` if larger, is refused.
 
 Results that change
 

@@ -64,12 +64,6 @@ void gbs_bind_curves(py::module &m)
                 }
         ));
 
-        m.def("offset_polyline",
-                &gbs::offset_polyline<double>,
-                "Offset of a curve of degree 1, its joints mitred: an exact B-spline of the degree of the law",
-                py::arg("crv"), py::arg("offset")
-        );
-
         py::class_<
                 gbs::CurveOffset3D<double, gbs::BSCfunction<double>>, 
                 std::shared_ptr<gbs::CurveOffset3D<double, gbs::BSCfunction<double>>>, 
@@ -144,6 +138,16 @@ void gbs_bind_curves(py::module &m)
                 })
                 .def("__repr__", [](const BSCfunction<double> &self) { return build_rep( self ); } )
                 ;
+
+        m.def("offset_polyline",
+                &gbs::offset_polyline<double>,
+                "Offset of a curve of degree 1, its joints mitred: an exact B-spline of the degree of the law. A positive offset is "
+                "on the left of the curve, as for CurveOffset2d_bs, but the point at u differs: it is at the distance offset(u) from "
+                "the line of its segment, along which it moves linearly between the mitred vertices. A curve whose ends are "
+                "within tol is closed: its ends are mitred too. ValueError for a curve of another degree or in several pieces, a law of degree 0 or that does "
+                "not cover the curve, knots not clamped, a null segment, or a mitre beyond max_mitre times the offset (or tol, if larger)",
+                py::arg("crv"), py::arg("offset"), py::arg("tol") = gbs::extrema_tol<double>, py::arg("max_mitre") = 100.
+        );
 
         py::class_<Circle2d<double>, std::shared_ptr<Circle2d<double>>, Curve<double,2>>(m,"Circle2d")
         .def(py::init<const Circle2d<double> &>())

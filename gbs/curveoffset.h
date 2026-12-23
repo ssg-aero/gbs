@@ -26,6 +26,7 @@
 #include <limits>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace gbs
@@ -203,18 +204,24 @@ namespace gbs
      * p_i + f(u_i) (n1 + n2) / (1 + n1 . n2), n1 and n2 the normals of the segments it joins, and the
      * point at u is at the signed distance f(u) from the line of its segment, along which it moves linearly
      * from one vertex to the next: a vertex added on a segment moves its points along it. The ends follow the
-     * normal of their segment, those of a closed polyline (ends equal to rounding) are mitred. The offset
-     * jumps where the law does, a knot of the law within `knot_tol` of a vertex being at the vertex. An offset
-     * that folds is computed as it is.
+     * normal of their segment, those of a closed polyline (ends within `tol`) are mitred, each from its own
+     * end: the offset closes to the same gap if the law has the same value there. The offset jumps where the law
+     * does, a knot of the law within `knot_tol` of a vertex being at the vertex. An offset null to the rounding of
+     * the law leaves the vertex in place, whatever the corner. An offset that folds is computed as it is.
      *
      * @param crv Curve of degree 1, clamped
      * @param f_offset Offset function, of degree 1 at least, clamped
+     * @param tol Largest gap between the ends of a closed polyline
+     * @param max_mitre Largest distance from a vertex to its mitre, in |f|, or in tol where |f| is smaller (as
+     * `OffsetOptions::max_extension` of gbs-brep)
      * @throws std::invalid_argument on another degree, knots not clamped, a curve in several pieces, or knots
      * too close to be told apart (`knot_tol`)
-     * @throws std::domain_error on a segment null to rounding, or a mitre beyond 100 |f|
+     * @throws std::domain_error on a law that does not cover the curve, a segment null to rounding, or a mitre
+     * beyond max_mitre
      */
     template <typename T>
-    auto offset_polyline(const BSCurve<T, 2> &crv, const BSCfunction<T> &f_offset) -> BSCurve<T, 2>
+    auto offset_polyline(const BSCurve<T, 2> &crv, const BSCfunction<T> &f_offset, std::type_identity_t<T> tol = extrema_tol<T>,
+                         std::type_identity_t<T> max_mitre = T(100)) -> BSCurve<T, 2>
     {
         const std::size_t p = f_offset.basisCurve().degree();
         if (crv.degree() != 1 || p == 0)
@@ -226,12 +233,17 @@ namespace gbs
         if (!clamped(crv) || !clamped(f_offset.basisCurve()))
             throw std::invalid_argument("offset_polyline: the knots must be clamped");
         const auto [u1, u2] = crv.bounds();
-        f_offset(u1), f_offset(u2); // throws where the law does not cover the curve, as CurveOffset2D
+        const auto [f_u1, f_u2] = f_offset.bounds();
+        if (!onto_parameter_bounds(u1, f_u1, f_u2) || !onto_parameter_bounds(u2, f_u1, f_u2))
+            throw std::domain_error(std::format("offset_polyline: a law on [{}, {}] for a curve on [{}, {}]", f_u1, f_u2, u1, u2));
         auto base = crv;
         base.trim(u1, u2); // its poles are the vertices, also of a curve trimmed on its bounds only
         const auto &poles = base.poles();
         const auto &u = base.knotsFlats(); // the vertex i is at u[i + 1]
         const std::size_t n = poles.size() - 1; // segments
+        for (std::size_t i = 0; i < n; ++i)
+            if (u[i + 2] - u[i + 1] < knot_tol(u))
+                throw std::invalid_argument(std::format("offset_polyline: a curve in several pieces, cut at {}", u[i + 1]));
 
         const auto &k_law = f_offset.basisCurve().knotsFlats();
         auto law_on_crv = f_offset.basisCurve(); // the law beyond the curve does not count
@@ -241,25 +253,27 @@ namespace gbs
             size = std::max({size, std::abs(q[0]), std::abs(q[1])});
         for (const auto &f : law_on_crv.poles())
             height = std::max(height, std::abs(f[0]));
-        const T tol = knot_eps<T> * size, law_tol = knot_eps<T> * height; // the rounding of the coordinates, of the law
-        const bool closed = norm(poles.back() - poles.front()) <= tol;
+        const T eps = knot_eps<T> * size, law_eps = knot_eps<T> * height; // the rounding of the coordinates, of the law
+        const bool closed = norm(poles.back() - poles.front()) <= std::max(tol, eps);
         auto normal = [&](std::size_t i) -> point<T, 2> {
             const auto d = poles[i + 1] - poles[i];
-            if (norm(d) <= tol)
+            if (norm(d) <= eps)
                 throw std::domain_error(std::format("offset_polyline: null segment {}", i));
             return point<T, 2>{-d[1], d[0]} / norm(d);
         };
         // the vertex i at the distance f of its segments
         auto offset_vertex = [&](std::size_t i, T f) -> point<T, 2> {
-            if (std::abs(f) <= law_tol)
+            if (std::abs(f) <= law_eps)
                 return poles[i];
             const auto n1 = normal(i > 0 ? i - 1 : closed ? n - 1 : 0);
             const auto n2 = normal(i < n ? i : closed ? 0 : n - 1);
-            const auto m = n1 + n2;
-            const T c = m * m / T(2); // 1 + n1 . n2, without its cancellation at a U-turn
-            if (c <= T(2e-4))         // the mitre is |f| sqrt(2 / c)
-                throw std::domain_error(std::format("offset_polyline: no mitre at the vertex {}", i));
-            return poles[i] + (f / c) * m;
+            // the offset lines meet at v on the bisector w: v . n1 = v . n2 = f
+            const auto m = n1 + n2, d = n2 - n1;
+            const auto w = m * m > T(2) ? m : point<T, 2>{d[1], -d[0]}; // m cancels at a sharp corner, d on a line
+            const T s = w * n1;
+            if (!(std::abs(f) * norm(w) <= std::abs(s) * max_mitre * std::max(std::abs(f), tol)))
+                throw std::domain_error(std::format("offset_polyline: no mitre at the vertex {} within max_mitre = {}", i, max_mitre));
+            return poles[i] + (f / s) * w;
         };
 
         points_vector<T, 2> new_poles;
@@ -267,8 +281,6 @@ namespace gbs
         T f2{}; // the law at the end of a segment
         for (std::size_t i = 0; i < n; ++i)
         {
-            if (u[i + 2] - u[i + 1] < knot_tol(u))
-                throw std::invalid_argument(std::format("offset_polyline: a curve in several pieces, cut at {}", u[i + 1]));
             auto law = f_offset.basisCurve(); // cut at the same knot on both sides of a vertex
             law.trim(snap_to_knot(k_law, u[i + 1]), snap_to_knot(k_law, u[i + 2]));
             const auto &f = law.poles();
@@ -276,7 +288,7 @@ namespace gbs
             const T f1 = f.front()[0];
             if (i > 0)
             {
-                const bool jump = std::abs(f1 - f2) > law_tol;
+                const bool jump = std::abs(f1 - f2) > law_eps;
                 knots.insert(knots.end(), jump ? p + 1 : p, u[i + 1]);
                 if (!jump)
                     new_poles.pop_back();

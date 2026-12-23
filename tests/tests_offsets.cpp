@@ -492,13 +492,16 @@ TEST(tests_offsets, offset_polyline_accuracy)
     const auto o = offset_polyline(elbow, BSCfunction<T>{std::vector<T>{0.1, 0.1, 0.1, 0.1, 0.1}, std::vector<T>{d, d, d, d, d + 0.3125, d + 1., d + 1., d + 1., d + 1.}, 3});
     ASSERT_NEAR(o(d + 0.125)[0], 0.225, 1e-14);
 
-    // a sharp vertex, its mitre 99 times the offset: on the two offset lines
-    const T a = 2. * std::acos(1. / 99.);
-    const P n{-std::sin(a), std::cos(a)};
-    const BSCurve<T, 2> sharp{std::vector<P>{{0., 0.}, {1., 0.}, {1. + std::cos(a), std::sin(a)}}, std::vector<T>{0., 0., 0.5, 1., 1.}, 1};
-    const auto q = offset_polyline(sharp, BSCfunction<T>{std::vector<T>{0.1, 0.1}, std::vector<T>{0., 0., 1., 1.}, 1}).poles()[1];
-    ASSERT_NEAR(q[1], 0.1, 1e-13);
-    ASSERT_NEAR((q - P{1., 0.}) * n, 0.1, 1e-13);
+    // a sharp vertex, its mitre 99 and 1e4 times the offset: on the two offset lines, to the rounding of the mitre
+    for (T mitre : {99., 1e4})
+    {
+        const T a = 2. * std::acos(1. / mitre);
+        const P n{-std::sin(a), std::cos(a)};
+        const BSCurve<T, 2> sharp{std::vector<P>{{0., 0.}, {1., 0.}, {1. + std::cos(a), std::sin(a)}}, std::vector<T>{0., 0., 0.5, 1., 1.}, 1};
+        const auto q = offset_polyline(sharp, BSCfunction<T>{std::vector<T>{0.1, 0.1}, std::vector<T>{0., 0., 1., 1.}, 1}, 1e-6, 1.01 * mitre).poles()[1];
+        ASSERT_NEAR(q[1], 0.1, 1e-15 * mitre);
+        ASSERT_NEAR((q - P{1., 0.}) * n, 0.1, 1e-15 * mitre);
+    }
 
     // the law beyond the curve has no effect, also when it jumps within the tolerance of the end: no span left there
     const BSCurve<T, 2> segment{std::vector<P>{{0., 0.}, {1., 0.}}, std::vector<T>{0., 0., 1., 1.}, 1};
@@ -519,6 +522,17 @@ TEST(tests_offsets, offset_polyline_closed)
     const auto o = offset_polyline(square, BSCfunction<T>{std::vector<T>{0.1, 0.1, 0.3, 0.3}, std::vector<T>{0., 0., 1., 1., 2., 2.}, 1});
     ASSERT_LT(norm(o.begin() - point<T, 2>{a + 0.1, a + 0.1}), 1e-9);
     ASSERT_LT(norm(o.end() - point<T, 2>{a + 0.1, a + 0.1}), 1e-9);
+
+    // the ends a small gap apart, as in a file: closed within the tolerance, the same gap in the offset
+    const BSCfunction<T> f{std::vector<T>{0.1, 0.1}, std::vector<T>{0., 0., 1., 1.}, 1};
+    auto gap = [&](T g, T tol) {
+        const BSCurve<T, 2> c{std::vector<std::array<T, 2>>{{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}, {0., g}}, square.knotsFlats(), 1};
+        const auto r = offset_polyline(c, f, tol);
+        return norm(r.end() - r.begin());
+    };
+    ASSERT_NEAR(gap(1e-7, 1e-6), 1e-7, 1e-15);
+    ASSERT_NEAR(gap(1e-3, 1e-2), 1e-3, 1e-15);
+    ASSERT_GT(gap(1e-3, 1e-6), 0.1);
 }
 
 TEST(tests_offsets, offset_polyline_refusals)
@@ -530,6 +544,8 @@ TEST(tests_offsets, offset_polyline_refusals)
     ASSERT_THROW((void)offset_polyline(parabola, f), std::invalid_argument);
     const BSCurve<T, 2> pieces{std::vector<P>{{0., 0.}, {1., 0.}, {1., 1.}, {2., 1.}}, std::vector<T>{0., 0., 0.5, 0.5, 1., 1.}, 1};
     ASSERT_THROW((void)offset_polyline(pieces, f), std::invalid_argument);
+    const BSCurve<T, 2> touching{std::vector<P>{{0., 0.}, {1., 0.}, {1., 0.}, {1., 1.}}, std::vector<T>{0., 0., 0.5, 0.5, 1., 1.}, 1};
+    ASSERT_THROW((void)offset_polyline(touching, f), std::invalid_argument);
     const BSCurve<T, 2> not_clamped{std::vector<P>{{0., 0.}, {1., 0.}, {1., 1.}}, std::vector<T>{0., 0.2, 0.5, 0.8, 1.}, 1};
     ASSERT_THROW((void)offset_polyline(not_clamped, f), std::invalid_argument);
     const BSCurve<T, 2> back{std::vector<P>{{0., 0.}, {1., 0.}, {0.5, 0.}}, k, 1};
@@ -540,4 +556,25 @@ TEST(tests_offsets, offset_polyline_refusals)
     ASSERT_THROW((void)offset_polyline(elbow, BSCfunction<T>{std::vector<T>{0.1}, std::vector<T>{0., 1.}, 0}), std::invalid_argument);
     const BSCfunction<T> law_too_short{std::vector<T>{0.1, 0.1}, std::vector<T>{0., 0., 0.8, 0.8}, 1};
     ASSERT_THROW((void)offset_polyline(elbow, law_too_short), std::domain_error);
+
+    // a mitre 101 times the offset: beyond the default limit
+    const T a = 2. * std::acos(1. / 101.);
+    const BSCurve<T, 2> sharp{std::vector<P>{{0., 0.}, {1., 0.}, {1. + std::cos(a), std::sin(a)}}, k, 1};
+    ASSERT_THROW((void)offset_polyline(sharp, f), std::domain_error);
+    ASSERT_NEAR(norm(offset_polyline(sharp, f, 1e-6, 102).poles()[1] - P{1., 0.}), 10.1, 1e-10);
+    ASSERT_THROW((void)offset_polyline(back, f, 1e-6, 1e6), std::domain_error);
+    const BSCfunction<T> thin{std::vector<T>{1e-9, 1e-9}, std::vector<T>{0., 0., 1., 1.}, 1}; // its mitre is below the tolerance
+    ASSERT_NEAR(norm(offset_polyline(sharp, thin).poles()[1] - P{1., 0.}), 1.01e-7, 1e-12);
+
+    // a U-turn to rounding, an offset near nothing: refused, or a mitre within the limit, 100 tol
+    const BSCfunction<T> nothing{std::vector<T>{1e-20, 1e-20}, std::vector<T>{0., 0., 1., 1.}, 1};
+    for (T b : make_range(0., 6., 101))
+    {
+        const P e{std::cos(b), std::sin(b)};
+        const BSCurve<T, 2> fold{std::vector<P>{{0., 0.}, e, T(0.3) * e}, k, 1};
+        T mitre{};
+        try { mitre = norm(offset_polyline(fold, nothing).poles()[1] - e); }
+        catch (const std::domain_error &) {}
+        ASSERT_LT(mitre, 1.01e-4) << b;
+    }
 }
