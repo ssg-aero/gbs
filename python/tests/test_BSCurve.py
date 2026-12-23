@@ -166,6 +166,14 @@ def test_reduce_degree():
     assert not ok and err > 1e-6
     assert elevated.degree() == 2
 
+def test_trim_snaps_both_ends_at_the_scale_of_the_curve():
+    # #304: the cut at 0.5 is made at the knot 1e-13 before it, whatever the other end
+    k = 0.5 - 1e-13
+    for u1 in (-10., -1.):
+        crv = gbs.BSCurve2d([[0., 0.], [1., 1.], [2., 0.]], [-10., -10., k, 1., 1.], 1)
+        crv.trim(u1, 0.5)
+        assert crv.knotsFlats() == [u1, u1, k, k]
+
 def test_to_3d():
     crv_2d = gbs.BSCurve2d(
         [[0.,0.],[1.,0.]],

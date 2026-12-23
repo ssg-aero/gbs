@@ -3,8 +3,10 @@ module;
 #include <cassert>
 #include <gbs/gbslib.h>
 #include <list>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <Eigen/Dense>
 

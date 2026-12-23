@@ -4,8 +4,10 @@
 #include <cassert>
 #include <gbs/gbslib.h>
 #include <list>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <Eigen/Dense>
 
@@ -1196,12 +1198,14 @@ GBS_MODULE_EXPORT namespace gbs
      * made at the knot. Cut one ulp before it (a loft knot (0.85 + 0.9 + 0.95) / 3 cut at 0.9), a piece
      * would start with a span of an ulp, which a reader that merges close knots takes for a multiplicity
      * above p + 1 (#213).
+     *
+     * @param tol The tolerance, knot_tol(knots_flats) if not given
      */
     template <typename T>
-    auto snap_to_knot(const std::vector<T> &knots_flats, T u) -> T
+    auto snap_to_knot(const std::vector<T> &knots_flats, T u, std::type_identity_t<std::optional<T>> tol = std::nullopt) -> T
     {
         auto it = std::lower_bound(knots_flats.begin(), knots_flats.end(), u);
-        T nearest = u, d = knot_tol(knots_flats);
+        T nearest = u, d = tol.value_or(knot_tol(knots_flats));
         if (it != knots_flats.end() && std::abs(*it - u) < d)
             nearest = *it, d = std::abs(*it - u);
         if (it != knots_flats.begin() && std::abs(*std::prev(it) - u) < d)
@@ -1217,14 +1221,17 @@ GBS_MODULE_EXPORT namespace gbs
      * @param knots_flats 
      * @param poles 
      * @param u 
-     * @throw std::invalid_argument when the cut is within knot_tol of the last knot or past it (nothing left)
+     * @param tol The tolerance of the cut, knot_tol(knots_flats) if not given: `trim` gives that of the
+     * knots before its first cut to both
+     * @throw std::invalid_argument when the cut is within tol of the last knot or past it (nothing left)
      */
     template <typename T, size_t dim>
-    auto trim_begin(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u) -> void
+    auto trim_begin(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u,
+                    std::type_identity_t<std::optional<T>> tol_ = std::nullopt) -> void
     {
-        const T tol = knot_tol(knots_flats);
+        const T tol = tol_.value_or(knot_tol(knots_flats));
         if(u-knots_flats.front()<tol) return;
-        u = snap_to_knot(knots_flats, u);
+        u = snap_to_knot(knots_flats, u, tol);
         // the cut on the last knot (snapped onto it, or past it): no span left, the piece would have no pole (#272)
         if (knots_flats.back() - u < tol)
             throw std::invalid_argument("trim_begin: the cut is on the last knot, nothing is left of the curve");
@@ -1250,14 +1257,17 @@ GBS_MODULE_EXPORT namespace gbs
      * @param knots_flats 
      * @param poles 
      * @param u 
-     * @throw std::invalid_argument when the cut is within knot_tol of the first knot or before it (nothing left)
+     * @param tol The tolerance of the cut, knot_tol(knots_flats) if not given: `trim` gives that of the
+     * knots before its first cut to both
+     * @throw std::invalid_argument when the cut is within tol of the first knot or before it (nothing left)
      */
     template <typename T, size_t dim>
-    auto trim_end(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u) -> void
+    auto trim_end(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u,
+                  std::type_identity_t<std::optional<T>> tol_ = std::nullopt) -> void
     {
-        const T tol = knot_tol(knots_flats);
+        const T tol = tol_.value_or(knot_tol(knots_flats));
         if(knots_flats.back()-u<tol) return;
-        u = snap_to_knot(knots_flats, u);
+        u = snap_to_knot(knots_flats, u, tol);
         // the cut on the first knot (snapped onto it, or before it): no span left, the piece would have no pole (#272)
         if (u - knots_flats.front() < tol)
             throw std::invalid_argument("trim_end: the cut is on the first knot, nothing is left of the curve");
@@ -1296,6 +1306,9 @@ GBS_MODULE_EXPORT namespace gbs
      * @param u1 
      * @param u2 
      * @throw std::invalid_argument when `trim_leaves_nothing`; knots_flats and poles are then left unchanged
+     *
+     * Both ends are snapped with the tolerance of the knots given, knot_tol(knots_flats): the first cut
+     * may change the scale of the knots, and with it the tolerance of the second one (#304).
      */
     template <typename T, size_t dim>
     auto trim(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u1, T u2) -> void
@@ -1303,8 +1316,9 @@ GBS_MODULE_EXPORT namespace gbs
         // refused before the first cut, so that the curve is left as it was (#272)
         if (trim_leaves_nothing(knots_flats, u1, u2))
             throw std::invalid_argument("trim: the interval is shorter than knot_eps at the scale of the knots, nothing is left of the curve");
-        trim_begin<T,dim>(p,knots_flats,poles,fmin(u1,u2));
-        trim_end<T,dim>(p,knots_flats,poles,fmax(u1,u2));
+        const T tol = knot_tol(knots_flats);
+        trim_begin<T,dim>(p,knots_flats,poles,fmin(u1,u2),tol);
+        trim_end<T,dim>(p,knots_flats,poles,fmax(u1,u2),tol);
     }
 /**
  * Inserts a value into a sorted vector in an ordered and unique manner, with an optional tolerance for equality checking.

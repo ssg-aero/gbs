@@ -972,6 +972,32 @@ TEST(tests_bssurf, reverseU_keeps_exact_ends)
     ASSERT_EQ(near.knotsFlatsU().back(), k2);
 }
 
+// #304: the rows of a surface are trimmed as curves, both ends snapped at the scale of the knots given.
+TEST(tests_bssurf, trim_snaps_both_ends_at_the_scale_of_the_surface)
+{
+    const double k = 0.5 - 1e-13;
+    const std::vector<double> ku{-10., -10., k, 1., 1.}; // degree 1, 3 poles
+    const std::vector<double> kv{0., 0., 1., 1.};       // degree 1, 2 poles
+    gbs::points_vector<double, 3> poles;
+    for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 3; ++i)
+            poles.push_back({double(i), double(j), double(i % 2)});
+    const gbs::BSSurface<double, 3> ref(poles, ku, kv, 1, 1);
+    for (double u1 : {-10., -1.})
+    {
+        CAPTURE(u1);
+        auto s = ref;
+        s.trimU(u1, 0.5);
+        ASSERT_EQ(s.knotsFlatsU(), (std::vector<double>{u1, u1, k, k}));
+        ASSERT_EQ(s.poles().size(), 4u);
+        // and in v, the surface with its directions exchanged
+        auto t = ref;
+        t.invertUV();
+        t.trimV(u1, 0.5);
+        ASSERT_EQ(t.knotsFlatsV(), (std::vector<double>{u1, u1, k, k}));
+    }
+}
+
 // A trim that leaves nothing (issue #272: a cut snapped onto the knot at the other end, an interval
 // without a span) is refused in u and in v, and the surface left as it was: its directions too, which
 // trimV exchanges while it works. split_u and split_v refuse a cut on a bound, where a side is empty.

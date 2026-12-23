@@ -94,7 +94,12 @@ is known to be removable, at the end of the degree elevation below.
 
 **Cuts snap to the knots.** A cut asked within `knot_eps` of a knot is made at the knot, and a cut
 within `knot_eps` of an end does nothing, so that cutting at a parameter computed with a rounding
-error does not leave a span of width 1e-15.
+error does not leave a span of width 1e-15. `knot_eps` is taken at the scale of the knots,
+`knot_tol` = `knot_eps` × max(1, |first knot|, |last knot|). `trim` computes it once, on the knots
+it is given, for both of its cuts: the first cut may change the scale of the knots, and the second
+one took the tolerance of the knots left (#304: on a curve from -10 to 1 cut first at -1, a cut at
+0.5, 1e-13 after a knot, was no longer made at the knot). `trim_begin`, `trim_end` and
+`snap_to_knot` take this tolerance as an optional last argument.
 
 **Isoparametric curves.** `isoU(u)` inserts the knot u up to the multiplicity of the degree along
 u; a column of poles of the refined surface is then the control polygon of the curve.
