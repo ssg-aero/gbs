@@ -1,9 +1,11 @@
 #pragma once
 // Plain header; the C++20 module unit knots_functions is gbs/modules/knotsfunctions.cppm
 // (module directives may not sit inside preprocessor conditionals, P1857 / clang >= 23).
+#include <algorithm>
 #include <cassert>
 #include <gbs/gbslib.h>
 #include <list>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -973,6 +975,131 @@ GBS_MODULE_EXPORT namespace gbs
         for (size_t i = 0; i < n_params; ++i)
             fill_basis_band(N, Eigen::Index(nc * i), u[i], k_flat, deg, nc - 1);
     }
+    namespace knots_detail
+    {
+        /**
+         * @brief Removes n times the knot u, of multiplicity s, last at the index r of U, as
+         * remove_removable_knot does. The knots and the poles are erased in place: the work is the size
+         * of the window r - n - p..r - s + n, plus the length of U and P after it.
+         *
+         * @param w Work buffer, grown as needed (to be reused from one call to the next)
+         */
+        template <typename T, size_t dim>
+        void remove_removable_knot(T u, std::ptrdiff_t r, std::ptrdiff_t s, std::ptrdiff_t n, std::ptrdiff_t pp,
+                                   std::vector<T> &U, std::vector<std::array<T, dim>> &P, std::vector<T> &w)
+        {
+            using idx = std::ptrdiff_t;
+            // The equation i is on the pole i: P_i = a_i Q_i + (1 - a_i) Q_(i-1). For each one,
+            // (1 - a_i) / a_i and a_i / (1 - a_i), the factors of the forward and backward recurrences.
+            const auto n_e = pp + 1;
+            if (std::cmp_less(w.size(), 2 * n_e))
+                w.resize(static_cast<std::size_t>(2 * n_e));
+            const auto CA = w.begin(), CB = std::next(CA, n_e);
+            // A division by a_i or 1 - a_i is taken only if it is at least 0.3: a factor of at most 7/3
+            const T c_max = T(7) / T(3);
+            for (idx k{}; k < n; k++)
+            {
+                const auto rk = r - k; // the last u
+                const auto first = rk - pp, last = rk - (s - k); // equations first..last, unknowns Q_first..Q_(last-1)
+                const auto n_q = last - first;
+                for (idx j{}; j <= n_q; j++)
+                {
+                    const auto i = first + j;
+                    const auto a = u - U[i], b = U[i + pp + 1] - u; // a_i = a / (a + b), 0 < a, 0 < b
+                    CA[j] = b / a;
+                    CB[j] = a / b;
+                }
+                // The equation first + m is left out: the middle one, as A5.8 does, unless the forward
+                // recurrence would then divide by a small a_i (a_i decreases along i) or the backward one
+                // by a small 1 - a_i; m is then moved to the nearest equation where neither does.
+                idx j_f{}; // the forward recurrence may solve the equations before j_f
+                while (j_f < n_q && CA[j_f] <= c_max)
+                    j_f++;
+                idx j_b = n_q; // the backward recurrence may solve the equations after j_b
+                while (j_b > 0 && CB[j_b] <= c_max)
+                    j_b--;
+                const auto m = std::clamp((n_q + 1) / 2, std::min(j_b, j_f), j_f);
+                // In place: Q_(first+j) replaces the pole first + j forward, the pole first + j + 1
+                // backward; the pole first + m, of the equation left out, is erased. Forward,
+                // Q_i = (P_i - (1 - a_i) Q_(i-1)) / a_i = P_i + (1 - a_i) / a_i (P_i - Q_(i-1)), and
+                // backward Q_(i-1) = P_i + a_i / (1 - a_i) (P_i - Q_i).
+                for (idx j{}; j < m; j++)
+                {
+                    auto &q = P[first + j];
+                    q = q + CA[j] * (q - P[first + j - 1]);
+                }
+                for (auto j = n_q; j > m; j--)
+                {
+                    auto &q = P[first + j];
+                    q = q + CB[j] * (q - P[first + j + 1]);
+                }
+                P.erase(std::next(P.begin(), first + m));
+                U.erase(std::next(U.begin(), rk));
+            }
+        }
+    } // namespace knots_detail
+
+    /**
+     * @brief Removes `num` times an interior knot that is known to be removable that many times
+     * (the curve has the continuity of the lower multiplicity there). If it is not, the curve changes,
+     * without an error.
+     *
+     * Each removal solves the equations of the insertion of u back (NURBS Book §5.4, Eqs. 5.28 and
+     * 5.29), P_i = a_i Q_i + (1 - a_i) Q_(i-1), with a_i = (u - U_i) / (U_(i+p+1) - U_i), decreasing
+     * along i: there is one equation more than unknowns, and one is left out. A5.8 solves them forward
+     * and backward up to the middle one, and so divides by a_i or by 1 - a_i however small: next to a
+     * close knot the error of the poles grows as the inverse of the gap. Here the equation left out is
+     * the middle one too, unless the forward recurrence would then divide by an a_i below 0.3, or the
+     * backward one by a 1 - a_i below 0.3: it is then the nearest one for which neither does. This
+     * threshold only picks the equation left out; in exact arithmetic the result is the same.
+     *
+     * The rounding errors still add up over the removals of a knot of high multiplicity: see
+     * increase_degree for what is measured.
+     *
+     * @param u   The knot to remove (an interior knot of U)
+     * @param num The number of times to remove it, at most its multiplicity
+     * @param U   Flat knots (updated)
+     * @param P   Poles (updated)
+     * @param p   Degree
+     */
+    template <typename T, size_t dim>
+    void remove_removable_knot(T u, size_t num, std::vector<T> &U, std::vector<std::array<T, dim>> &P, size_t p)
+    {
+        using idx = std::ptrdiff_t;
+        // last index of u, and its multiplicity
+        const auto it = std::ranges::upper_bound(U, u);
+        if (it == U.begin())
+            return;
+        const auto r = static_cast<idx>(std::distance(U.begin(), it)) - 1;
+        const auto pp = static_cast<idx>(p);
+        if (std::abs(U[r] - u) > knot_eps<T> || r <= pp || r + pp + 1 >= static_cast<idx>(U.size()))
+            return; // not an interior knot
+        const auto s = static_cast<idx>(multiplicity(u, U));
+        const auto n = std::min(static_cast<idx>(num), s);
+        if (n < 1)
+            return;
+        std::vector<T> w;
+        knots_detail::remove_removable_knot(U[r], r, s, n, pp, U, P, w);
+    }
+
+    /**
+     * @brief Raises the degree of a curve by t: the curve is cut into Bezier pieces, each one is raised
+     * (exact), and the knots that the cut added are removed again by remove_removable_knot, in one
+     * pass.
+     *
+     * Rounding, measured against a 50-digit reference on a corpus of random curves (largest error of
+     * the poles, relative to the largest pole; degrees 1 to 10 raised by 1 to 4, rational or not, with
+     * or without knots as close as 1e-11). Orders of magnitude of the worst cases, not bounds: 1e-15
+     * up to degree 4, 1e-14 at degrees 5 and 6, 1e-12 at 7 and 8 (up to 7e-12), 1e-11 at 9 (up to
+     * 5e-11) and 1e-10 at 10; never more than 6 times the error of A5.8 on the same curve (A5.8 next
+     * to close knots: up to 1e35). At high degree the error comes from the many removals of
+     * each knot, not from the gaps.
+     *
+     * @param k     Flat knots (updated)
+     * @param poles Poles (updated)
+     * @param p     Degree
+     * @param t     Degree increment
+     */
     template <typename T, size_t dim>
     auto increase_degree(std::vector<T> &k, std::vector<std::array<T, dim>> &poles,size_t p, size_t t)
     {
@@ -1013,15 +1140,34 @@ GBS_MODULE_EXPORT namespace gbs
             U_new.push_back(seg.second.second);
         }
         M_new.push_back(p_new+1);
-        // Remove knots, back to the continuity of the original curve; nothing to remove at a break
-        auto k_new = flat_knots(U_new, M_new);
-        auto m = U.size()-1;
-        for(size_t i{1}; i < m; i++){
-            if (M[i] <= p)
-                remove_knot(U[i], p - M[i], k_new, poles_new, p_new);
+        // Remove knots, back to the continuity of the original curve; nothing to remove at a break.
+        // In one pass: the knot U[j] is removed once the knots of U[j+1] are in, and the poles up to
+        // its window, so that each removal moves only the end of the knots and of the poles.
+        using idx = std::ptrdiff_t;
+        std::vector<T> k_new;
+        k_new.reserve(std::reduce(M_new.begin(), M_new.end()));
+        std::vector<std::array<T, dim>> P_new;
+        P_new.reserve(poles_new.size());
+        std::vector<T> w;
+        auto next_pole = poles_new.begin();
+        k_new.insert(k_new.end(), M_new.front(), U_new.front());
+        for (size_t i{1}; i < U_new.size(); i++)
+        {
+            k_new.insert(k_new.end(), M_new[i], U_new[i]);
+            const auto j = i - 1;
+            if (j == 0 || M[j] >= p)
+                continue;
+            const auto r = static_cast<idx>(k_new.size() - M_new[i]) - 1; // the last U[j]
+            const auto s = static_cast<idx>(M_new[j]);
+            const auto n = static_cast<idx>(p - M[j]);
+            const auto pb = r - s + n; // the last pole of the window
+            while (static_cast<idx>(P_new.size()) <= pb)
+                P_new.push_back(*next_pole++);
+            knots_detail::remove_removable_knot(U_new[j], r, s, n, static_cast<idx>(p_new), k_new, P_new, w);
         }
-        k=std::move(k_new);
-        poles=std::move(poles_new);
+        P_new.insert(P_new.end(), next_pole, poles_new.end());
+        k = std::move(k_new);
+        poles = std::move(P_new);
     }
 
     /**

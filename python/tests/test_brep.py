@@ -440,3 +440,14 @@ def test_long_operations_release_the_gil():
         stop.set()
         t.join()
     assert during > 1000  # about 21 when the call keeps the GIL, 600 000 when it releases it
+
+
+def test_signed_volume_accuracy():
+    # Bounded: n bounds the work; on a box (planar faces, no knot left out) it gives the exact volume
+    m = brep.Model()
+    s = brep.make_solid(m, brep.sew(m, box_faces(m, 2.0), tol=1e-6).shells[0])
+    shell = m.solid(s).outer
+    exact = brep.signed_volume(m, shell, 64)
+    assert exact == pytest.approx(8.0, abs=1e-12)
+    assert brep.signed_volume(m, shell, 64, brep.VolumeAccuracy.Bounded) == pytest.approx(exact, abs=1e-12)
+    assert brep.signed_volume(m, shell, accuracy=brep.VolumeAccuracy.Exact) == exact

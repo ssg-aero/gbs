@@ -166,6 +166,27 @@ def test_reduce_degree():
     assert not ok and err > 1e-6
     assert elevated.degree() == 2
 
+def test_increase_degree_with_close_knots():
+    # #303: two close interior knots, the curve unchanged by the elevation
+    p = 6
+    poles = [[float(i), float(i % 2)] for i in range(p + 3)]
+    for h in (1e-1, 1e-6, 1e-9):
+        crv = gbs.BSCurve2d(poles, [0.] * (p + 1) + [0.4, 0.4 + h] + [1.] * (p + 1), p)
+        elevated = gbs.BSCurve2d(crv)
+        elevated.increaseDegree()
+        assert elevated.degree() == p + 1
+        gap = max(gbs.dist(crv(u), elevated(u)) for u in np.linspace(0., 1., 1001))
+        assert gap < 1e-13
+    # degree 9, simple knots well apart: no loss either
+    p = 9
+    knots = [0.14, 0.29, 0.42, 0.59, 0.71, 0.85]
+    poles = [[np.sin(1.7 * i), np.cos(0.9 * i)] for i in range(p + 1 + len(knots))]
+    crv = gbs.BSCurve2d(poles, [0.] * (p + 1) + knots + [1.] * (p + 1), p)
+    elevated = gbs.BSCurve2d(crv)
+    elevated.increaseDegree()
+    gap = max(gbs.dist(crv(u), elevated(u)) for u in np.linspace(0., 1., 1001))
+    assert gap < 1e-13
+
 def test_trim_snaps_both_ends_at_the_scale_of_the_curve():
     # #304: the cut at 0.5 is made at the knot 1e-13 before it, whatever the other end
     k = 0.5 - 1e-13

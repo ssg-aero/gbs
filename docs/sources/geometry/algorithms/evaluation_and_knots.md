@@ -78,6 +78,7 @@ for dimension 3 and above only, and is not what the classes use.
 | Insert a knot in a surface | `BSSurface::insertKnotU`, `insertKnotV` | A5.2 (audit): A5.1 on every row |
 | Remove a knot within a tolerance | `remove_knot(u, p, num, U, Pw, tol)` | A5.8 (RemoveCurveKnot), transcribed |
 | Remove a knot without a test | `remove_knot(u, num, U, P, p)` | A5.8 without its tolerance test |
+| Remove a knot known to be removable | `remove_removable_knot(u, num, U, P, p)` | equations 5.28 and 5.29, meeting in the middle away from a small a_i or 1 - a_i |
 | Bézier pieces of a B-spline | `bezier_segments` | repeated knot insertion |
 | The same, in one pass | `bezier_poles` | A5.6 |
 | Cut at a parameter | `trim`, `trim_begin`, `trim_end` | knot insertion up to the multiplicity p + 1, then the poles outside dropped |
@@ -90,7 +91,18 @@ there is counted by exact equality of the knots.
 **Removal with and without a tolerance.** The first form is the algorithm of the book: it removes
 the knot as many times as the curve allows within `tol`, and returns how many. The second removes
 without testing; if the knot was not removable the curve changes. gbs uses it only where the knot
-is known to be removable, at the end of the degree elevation below.
+is known to be removable within a tolerance tested before (degree reduction, joins of surfaces).
+
+A5.8 solves the equations of the insertion of the knot back, P_i = a_i Q_i + (1 - a_i) Q_(i-1),
+from both ends up to the middle index, dividing by a_i on one side and by 1 - a_i on the other.
+Next to a close knot one of them is tiny, and the rounding of the poles grows as the inverse of
+the gap. `remove_removable_knot`, for a knot removable exactly, meets in the middle too, unless
+the forward recurrence would then divide by an a_i below 0.3 or the backward one by a 1 - a_i
+below 0.3 (a_i decreases along i): the meeting moves to the nearest equation where neither does.
+The threshold only picks the equation left out, the result is the same in exact arithmetic; 0.3
+gave the smallest errors among the values tried (0.1 to 0.4). Always taking the stable side
+(threshold 1/2) is worse: with all a_i a little above 1/2, the whole chain is solved forward and
+its errors add up, 70 to 100 times per removal at degree 9.
 
 **Cuts snap to the knots.** A cut asked within `knot_eps` of a knot is made at the knot, and a cut
 within `knot_eps` of an end does nothing, so that cutting at a parameter computed with a rounding
@@ -115,10 +127,17 @@ u; a column of poles of the refined surface is then the control polygon of the c
 
 **Elevation in three steps.** Where A5.9 interleaves them, `increase_degree` runs one after the
 other: the curve is cut into its Bézier pieces, each piece is raised, the pieces are put end to
-end, and the knots that the cutting added are removed (without a tolerance test, since they are
-removable by construction). It is simple and exact, and slower than the interleaved algorithm:
-the comparison of the repository with OpenCascade (`bench/COMPARE_AUDIT.md`, June 2026) has
-OpenCascade 1.8 times faster on this operation.
+end, and the knots that the cutting added are removed (`remove_removable_knot`, without a
+tolerance test, since they are removable by construction), in one pass that moves only the end
+of the arrays. The gaps between the knots no longer matter (#303: with A5.8, two knots 1e-8 apart
+moved a curve of degree 6 by 2.6). The rounding grows with the degree, from the many removals of
+each knot. Measured against a 50-digit reference on a corpus of random curves, with or without
+close knots, the largest error of the poles relative to the largest pole is of the order of 1e-15
+up to degree 4, 1e-14 at degrees 5 and 6, 1e-12 at 7 and 8 (up to 7e-12), 1e-11 at 9 (up to
+5e-11) and 1e-10 at 10: orders of the worst cases met, not bounds. It is never more than 6 times
+that of A5.8 on the same curve. The comparison of the repository with OpenCascade (`bench/COMPARE_AUDIT.md`, June 2026,
+before #303) had OpenCascade 1.8 times faster on this operation; the removal in one pass has
+since taken 15 to 45 % off, not compared again.
 
 **Reduction returns a bound.** `reduce_degree` returns whether it succeeded and a bound on the
 deviation. The bound is rigorous, an upper bound of the largest distance between the two curves:

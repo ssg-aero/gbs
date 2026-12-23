@@ -208,6 +208,10 @@ See [the chapter of the guide](../guide/03_exploring.md).
 
 .. autofunction:: pygbs.gbs.brep.signed_volume
 
+.. autoclass:: pygbs.gbs.brep.VolumeAccuracy
+   :members:
+   :undoc-members:
+
 .. autofunction:: pygbs.gbs.brep.uv_signed_area
 
 .. autofunction:: pygbs.gbs.brep.surface_closure
