@@ -217,6 +217,18 @@ TEST(tests_bsctools, trim_snaps_both_ends_at_the_scale_of_the_curve)
         gbs::trim_end(1, kf, pf, 0.5, gbs::knot_tol(knots));
         ASSERT_EQ(kf, (std::vector<double>{-1., -1., k, k}));
     }
+    // the signatures of 0.8.0 are kept: the tolerance is an overload, not a default argument
+    {
+        double (*snap)(const std::vector<double> &, double) = &gbs::snap_to_knot<double>;
+        void (*begin)(size_t, std::vector<double> &, std::vector<std::array<double, 2>> &, double) = &gbs::trim_begin<double, 2>;
+        void (*end)(size_t, std::vector<double> &, std::vector<std::array<double, 2>> &, double) = &gbs::trim_end<double, 2>;
+        ASSERT_EQ(snap(knots, 0.5), k);
+        auto kf = knots;
+        auto pf = poles;
+        begin(1, kf, pf, -1.);
+        end(1, kf, pf, 0.5);
+        ASSERT_EQ(kf, (std::vector<double>{-1., -1., k, 0.5, 0.5})); // each cut at the scale of its own knots
+    }
 }
 
 TEST(tests_bsctools, unify_curves)

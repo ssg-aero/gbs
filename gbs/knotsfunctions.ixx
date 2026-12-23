@@ -4,7 +4,6 @@
 #include <cassert>
 #include <gbs/gbslib.h>
 #include <list>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -1199,18 +1198,24 @@ GBS_MODULE_EXPORT namespace gbs
      * would start with a span of an ulp, which a reader that merges close knots takes for a multiplicity
      * above p + 1 (#213).
      *
-     * @param tol The tolerance, knot_tol(knots_flats) if not given
+     * @param tol The tolerance: the overload without it takes knot_tol(knots_flats)
      */
     template <typename T>
-    auto snap_to_knot(const std::vector<T> &knots_flats, T u, std::type_identity_t<std::optional<T>> tol = std::nullopt) -> T
+    auto snap_to_knot(const std::vector<T> &knots_flats, T u, std::type_identity_t<T> tol) -> T
     {
         auto it = std::lower_bound(knots_flats.begin(), knots_flats.end(), u);
-        T nearest = u, d = tol.value_or(knot_tol(knots_flats));
+        T nearest = u, d = tol;
         if (it != knots_flats.end() && std::abs(*it - u) < d)
             nearest = *it, d = std::abs(*it - u);
         if (it != knots_flats.begin() && std::abs(*std::prev(it) - u) < d)
             nearest = *std::prev(it);
         return nearest;
+    }
+    /** @brief snap_to_knot within knot_tol(knots_flats) */
+    template <typename T>
+    auto snap_to_knot(const std::vector<T> &knots_flats, T u) -> T
+    {
+        return snap_to_knot(knots_flats, u, knot_tol(knots_flats));
     }
     /**
      * @brief Trim curve's head
@@ -1221,15 +1226,14 @@ GBS_MODULE_EXPORT namespace gbs
      * @param knots_flats 
      * @param poles 
      * @param u 
-     * @param tol The tolerance of the cut, knot_tol(knots_flats) if not given: `trim` gives that of the
-     * knots before its first cut to both
+     * @param tol The tolerance of the cut (the overload without it takes knot_tol(knots_flats)): `trim`
+     * gives that of the knots before its first cut to both
      * @throw std::invalid_argument when the cut is within tol of the last knot or past it (nothing left)
      */
     template <typename T, size_t dim>
     auto trim_begin(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u,
-                    std::type_identity_t<std::optional<T>> tol_ = std::nullopt) -> void
+                    std::type_identity_t<T> tol) -> void
     {
-        const T tol = tol_.value_or(knot_tol(knots_flats));
         if(u-knots_flats.front()<tol) return;
         u = snap_to_knot(knots_flats, u, tol);
         // the cut on the last knot (snapped onto it, or past it): no span left, the piece would have no pole (#272)
@@ -1257,15 +1261,14 @@ GBS_MODULE_EXPORT namespace gbs
      * @param knots_flats 
      * @param poles 
      * @param u 
-     * @param tol The tolerance of the cut, knot_tol(knots_flats) if not given: `trim` gives that of the
-     * knots before its first cut to both
+     * @param tol The tolerance of the cut (the overload without it takes knot_tol(knots_flats)): `trim`
+     * gives that of the knots before its first cut to both
      * @throw std::invalid_argument when the cut is within tol of the first knot or before it (nothing left)
      */
     template <typename T, size_t dim>
     auto trim_end(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u,
-                  std::type_identity_t<std::optional<T>> tol_ = std::nullopt) -> void
+                  std::type_identity_t<T> tol) -> void
     {
-        const T tol = tol_.value_or(knot_tol(knots_flats));
         if(knots_flats.back()-u<tol) return;
         u = snap_to_knot(knots_flats, u, tol);
         // the cut on the first knot (snapped onto it, or before it): no span left, the piece would have no pole (#272)
@@ -1280,6 +1283,18 @@ GBS_MODULE_EXPORT namespace gbs
         knots_flats.push_back(knots_flats.back());
         poles.erase(std::next(poles.begin(), i_h), poles.end());
 
+    }
+    /** @brief trim_begin within knot_tol(knots_flats) */
+    template <typename T, size_t dim>
+    auto trim_begin(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u) -> void
+    {
+        trim_begin(p, knots_flats, poles, u, knot_tol(knots_flats));
+    }
+    /** @brief trim_end within knot_tol(knots_flats) */
+    template <typename T, size_t dim>
+    auto trim_end(size_t p, std::vector<T> &knots_flats, std::vector<std::array<T, dim>> &poles, T u) -> void
+    {
+        trim_end(p, knots_flats, poles, u, knot_tol(knots_flats));
     }
     /**
      * @brief Whether `trim` refuses [u1, u2] (in either order) on these knots: once its ends are snapped onto

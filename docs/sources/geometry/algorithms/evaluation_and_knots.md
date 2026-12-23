@@ -99,7 +99,7 @@ error does not leave a span of width 1e-15. `knot_eps` is taken at the scale of 
 it is given, for both of its cuts: the first cut may change the scale of the knots, and the second
 one took the tolerance of the knots left (#304: on a curve from -10 to 1 cut first at -1, a cut at
 0.5, 1e-13 after a knot, was no longer made at the knot). `trim_begin`, `trim_end` and
-`snap_to_knot` take this tolerance as an optional last argument.
+`snap_to_knot` have an overload that takes this tolerance as a last argument.
 
 **Isoparametric curves.** `isoU(u)` inserts the knot u up to the multiplicity of the degree along
 u; a column of poles of the refined surface is then the control polygon of the curve.
