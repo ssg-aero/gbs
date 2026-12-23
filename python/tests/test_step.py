@@ -223,3 +223,42 @@ def test_offset_surface_round_trip():
     assert back.distance() == pytest.approx(0.3, abs=1e-15)
     for u, v in [(0.3, 0.2), (1.5, 0.8), (2., 1.)]:
         assert back.value(u, v) == pytest.approx(off.value(u, v), abs=1e-12)
+
+
+def test_keep_refused():
+    # the top face of the box on a plane 0.5 above its edges
+    with open(step_file("box.stp")) as f:
+        text = f.read().replace("#142=CARTESIAN_POINT('',(0.,0.,4.));", "#142=CARTESIAN_POINT('',(0.,0.,4.5));")
+    m = brep.Model()
+    result = brep.read_step_text(m, text)
+    root, report = result                       # the pair, as before
+    assert isinstance(result, tuple) and len(result) == 2
+    assert report.refused is None
+    (face_issue, solid_issue), (face, solid) = report.failed, report.failed_details
+    assert len(report.unsupported_details) == len(report.unsupported)
+    assert face_issue.type == "ADVANCED_FACE"
+    assert face.kept == [] and face.surfaces == []
+    assert face.code == brep.BuildErrc.edge_off_surface
+    assert solid.kept == [root]                 # the shell returned instead of the solid
+
+    k = brep.Model()
+    kroot, kreport = brep.read_step_text(k, text, keep_refused=True)
+    assert kroot == root and kreport.faces == report.faces == 5
+    assert isinstance(kreport.refused, brep.CompoundId)
+    face, solid = kreport.failed_details
+    assert list(k.compound(kreport.refused).shapes) == face.kept
+    (wire,), (surface,) = face.kept, face.surfaces
+    assert isinstance(wire, brep.WireId)
+    assert k.name(wire) == "TOP" and k.external_id(wire) == kreport.failed[0].id
+    assert face.deviation == pytest.approx(0.5)
+    assert isinstance(surface, gbs.Plane)
+    assert math.isnan(solid.deviation)
+    assert solid.kept == [root]
+
+    # strict: the option has no effect
+    with pytest.raises(brep.BRepError):
+        brep.read_step_text(brep.Model(), text, strict=True, keep_refused=True)
+
+    # from a path, a file read whole
+    _, whole = brep.read_step(brep.Model(), step_file("box.stp"), keep_refused=True)
+    assert whole.refused is None and not whole.failed

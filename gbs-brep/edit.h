@@ -250,6 +250,9 @@ namespace gbs::brep
         public:
             ShapeCopier(Model<T> &m, const Placement<T> &p) : m_{m}, p_{p} {}
 
+            /// A surface moved as those of the faces copied.
+            std::shared_ptr<Surface<T, 3>> moved(const std::shared_ptr<Surface<T, 3>> &s) { return surface(s); }
+
             VertexId copy(VertexId id)
             {
                 if (auto it = v_.find(id); it != v_.end())

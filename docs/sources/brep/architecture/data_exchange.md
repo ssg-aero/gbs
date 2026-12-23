@@ -216,6 +216,30 @@ the caller (`StepReadOptions::stop`, while the text is parsed, between two faces
 and along the final check: `cancelled`; design note `brep_cooperative_stop.md`); out of memory, the reading
 fails the same way instead of letting the exception go on.
 
+### What is refused, kept apart
+
+`StepReadOptions::keep_refused` keeps the geometry of the entities refused in
+`StepReadReport::refused`, a compound that is not part of `root`, and says what is kept of each in
+`StepReadReport::failed_details` and `unsupported_details` (one `StepIssueDetail` per issue, so that
+`StepIssue` keeps its three members). Design note `step_keep_refused.md`:
+
+1. While the shape is read, each refusal is only noted: the entity, its issue, its context, the
+   root item it belongs to. Nothing is kept yet, so that the identifiers of the shape read are the same
+   with and without the option.
+2. Once the root is made, the loops of each refused face are read again: the edges already read
+   are taken as they are, the others read now. A free wire is made for each chain of edges that share
+   their vertices. No vertex is merged and no tolerance raised on an entity of the shape read: an edge
+   that needs a larger tolerance gets vertices of its own. The surface goes to the report, on the box
+   of the edges found: the model has no free surface, and a face over that box would claim a region
+   that is not known.
+3. Each instance of the item keeps the copier that placed it; the entities kept are placed by the same
+   copier, on the edges of that instance.
+4. The shells of the voids of a refused solid are kept apart unless `root` holds them or their faces
+   (a malformed file: the void is the outer shell, or takes its faces).
+5. The entities made by the reading that neither `root` nor `refused` holds are erased. Without the
+   option, or in strict mode where it has no effect, the edges read for a refused face and used by no
+   other one stay in the model, outside of `root`, as before the option.
+
 ### Assemblies flattened, and their provenance
 
 The model has no placements in its topology. An assembly is therefore flattened
