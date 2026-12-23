@@ -327,16 +327,10 @@ namespace gbs::brep
                     add(id, Issue::ShellNotClosed);
             }
 
-            /// `signed_volume`, with a pause before each face.
-            T volume(ShellId id) const
+            /// The sign of `signed_volume` (`detail::volume_sign`), with a pause before each face.
+            int volume_sign(ShellId id) const
             {
-                T v{};
-                for (const auto &fu : m.shell(id).faces)
-                {
-                    pause();
-                    v += (fu.orient == Orientation::Forward ? T(1) : T(-1)) * face_volume_integral(m, fu.face);
-                }
-                return v;
+                return detail::volume_sign(m, id, 64, [this] { pause(); });
             }
 
             /// Orientation of a solid's shells, only when they are valid enough to integrate.
@@ -357,13 +351,13 @@ namespace gbs::brep
                     return true;
                 };
                 const bool outer = usable(so.outer);
-                if (outer && !(volume(so.outer) > T(0)))
+                if (outer && !(volume_sign(so.outer) > 0))
                     add(id, Issue::SolidNotOutward);
                 for (auto v : so.voids)
                 {
                     if (!usable(v))
                         continue;
-                    if (!(volume(v) < T(0)))
+                    if (!(volume_sign(v) < 0))
                         add(v, Issue::VoidNotInward);
                     // a point of the cavity (inside one of its faces) is inside the region bounded by the
                     // outer shell; undecided (a face without inside, every ray capped) is not reported
