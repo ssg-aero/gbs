@@ -1,5 +1,5 @@
 # GBS Release Notes
-v0.8.1 — [23 déc 2026]
+v0.8.1 — 23 déc 2026
 
 A reader of IGES geometry without libIGES or OpenCascade; a STEP reader that can keep apart what it refuses; faces on closed surfaces read where their edges reach the seam a little off it; solids of many-knot faces oriented without paying the exact volume; degree elevation that keeps the curve next to close or broken knots; and the build with GCC on Linux, as conda-forge makes it. No change of the API.
 
