@@ -86,7 +86,7 @@ The defects found while writing this guide, by running its examples, were fixed 
 | The Delaunay triangulation is of the plane; the insertion is not sorted, and a million points in random order take 42 s. | Below target | [Meshing](algorithms/meshing.md) |
 | A constrained edge that crosses another is refused, not split. | Below target | [Meshing](algorithms/meshing.md) |
 | JSON writes more types than it reads; a type without a description is written as `null`. | Below target | [Files](guide/14_files.md) |
-| No IGES reader; no STEP file of curves and surfaces alone. | Below target | [Files](guide/14_files.md) |
+| The IGES reader gives curves, surfaces, trimmed surfaces and points, not faces or solids (no topology, 186); no STEP file of curves and surfaces alone. | Below target | [Files](guide/14_files.md) |
 | `IgesWriter.add_geometry` does not remove the knot spans that other programs reject. | Below target | [Files](guide/14_files.md) |
 | No test compares a picture; the Plotly helper and the curve editor are covered by no test of the library. | Below target | [Plotting](guide/15_plotting.md) |
 | In Python: no law of refinement along a curve, no Delaunay triangulation, no JSON reader; `import pygbs` needs `ipywidgets`. | Python | [Meshing](guide/13_meshing.md), [Files](guide/14_files.md), [Plotting](guide/15_plotting.md) |

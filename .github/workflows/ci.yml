@@ -156,14 +156,23 @@ jobs:
   # built in); the flags of the activation of the compiler (CXXFLAGS,
   # LDFLAGS) and its CMAKE_ARGS, as the build script of the feedstock. GCC
   # takes more time and memory than clang on the compilations that include
-  # the BREP kernel: two of them at a time, three compilations in all, and
-  # three parts. The gallery is published by the clang job only.
+  # the BREP kernel (GCC 15, measured: up to 5.9 GB for gbsBindBrepOps.cpp
+  # and tests_brep_full_round.cpp, 3.5 GB for gbsBindBrep.cpp, 2.7 GB for
+  # gbsbind.cpp, which is not in the pool): two of them at a time, and
+  # three parts. Part 1, the one with the Python module, compiles two at a
+  # time in all: with a third, a light source of the module beside its two
+  # BREP sources, the runner (16 GB) ran out of memory and was shut down
+  # during the build. The other parts are mostly heavy targets and keep
+  # three. The gallery is published by the clang job only.
   ubuntu-gcc:
     name: ubuntu-latest (gcc) / py3.13 (part ${{ matrix.part }}/3)
     strategy:
       fail-fast: false
       matrix:
         part: [1, 2, 3]
+        include:
+          - part: 1
+            build-jobs: "2"
     uses: ./.github/workflows/build-part.yml
     with:
       platform: ubuntu-gcc
@@ -180,7 +189,7 @@ jobs:
         -DCMAKE_C_COMPILER=x86_64-conda-linux-gnu-gcc
         -DCMAKE_CXX_COMPILER=x86_64-conda-linux-gnu-g++
         -DGBS_HEAVY_COMPILE_JOBS=2
-      build-jobs: "3"
+      build-jobs: ${{ matrix.build-jobs || '3' }}
       test-jobs: 4
       gallery: false
       shell: micromamba-shell {0}

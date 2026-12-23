@@ -666,7 +666,7 @@ The schema of the file is not checked: AP203 (`CONFIG_CONTROL_DESIGN`), AP214
 | A self-intersecting torus whose face covers both parts is approximated | below the target | design note `step_wpr02_geometry.md` § 7, comment 2 |
 | Surfaces of revolution and extrusion, curves on surfaces off their iso lines are approximated at writing, in STEP and IGES; the pcurves on non-planar primitives are approximated in IGES | below the target | design notes `step_wpr02_geometry.md` § 3.1, `brep_pr09_iges.md` § 7, comment 3 |
 | Free wires, edges and vertices are not written to STEP | below the target | design note `step_writer.md` question 8 |
-| IGES: no BREP entities, the sense of the faces is not written, no IGES reader, labels of 8 characters | below the target | design note `brep_pr09_iges.md` § 3.1 and § 4 |
+| IGES: no BREP entities, the sense of the faces is not written, labels of 8 characters; the reader gives the geometry only (curves, surfaces, trimmed surfaces as NURBS), not faces or solids (no 186) | below the target | design notes `brep_pr09_iges.md` § 3.1 and § 4, `iges_reader.md` § 2 |
 | Knot cleanup: an unclamped knot vector is left as it is; the deviation of a pcurve is an estimate; a pcurve along which the surface does not move in one direction is left as it is | below the target | design note `export_knot_cleanup.md` § 3, points 5 and 6 |
 | STEP and IGES files are written in place, not through a temporary file | below the target | design note `base_utilities.md` § 7 |
 | Exact files: read by gbs only, the whole model at once, no compression; a B-spline above degree 24 or geometry deeper than 256 levels is refused | by design | design note `io_brep_json.md` § 11, § 13 |
