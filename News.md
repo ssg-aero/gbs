@@ -10,6 +10,7 @@ Highlights
 * **STEP reading and `make_face`**: an edge reaching the seam of a closed surface a little off it, within the tolerance, is placed on the seam instead of failing the face.
 * **Speed**: `make_solid`, `check` and the booleans take the sign of a shell's volume without the exact integral: two blade roots whose B-spline faces have many knots read from STEP 11 and 20 times faster, little gain on faces of few knots. `signed_volume` stays exact by default.
 * **Degree elevation**: exact next to a knot of multiplicity degree + 1 (it never returned) and next to close knots (it moved the curve), and 15 to 45 % faster.
+* **Offset of a polyline** (`offset_polyline`, `gbs.offset_polyline`): the offset of a curve of degree 1 by a law, as an exact B-spline with mitred corners, where `CurveOffset2D` jumps at the vertices.
 * **GCC on Linux** builds and passes its tests, as conda-forge builds it, and has its own CI job.
 
 Results that change
@@ -36,6 +37,9 @@ Features
 * `StepReadOptions::keep_refused`, off by default: the geometry of the faces and edges the reader refuses is kept in a compound apart, `StepReadReport::refused`, never in the shape read, which is the same with and without the option. A face is kept as the free wires of its edges and its surface, an edge off its vertices as a free edge with the tolerance it needs, at each place of their part in an assembly. The wires use the edges and vertices of the shape read where the file shares them: to drop what is kept, erase the compound and what the shape read does not hold. Without effect in strict mode.
 * `StepReadReport::failed_details` and `unsupported_details`, one `StepIssueDetail` per issue, in the same order, with or without the option: the `code` of the refusal, the `deviation` that caused it when it is measured, `kept`, what the model holds of the entity (for a solid refused, the shell returned in its place), and `surfaces`, the surfaces of a face refused. `StepIssue` and `StepReadResult` keep their members: code that decomposes them or builds them compiles as before.
 * Python: `gbs.brep.read_step(..., keep_refused=True)`, still returning `(root, report)`; `report.refused`, `report.failed_details`, `report.unsupported_details` (`StepIssueDetail`).
+
+**Curves**
+* `gbs/curveoffset.h`, Python: `offset_polyline(crv, f)`, the offset of a curve of degree 1 by a law of degree 1 at least, as an exact B-spline mitred at the vertices, where `CurveOffset2D` jumps with the normal. The point at u is at the distance f(u) from the line of its segment, along which it moves linearly between the mitred vertices: it is not that of `CurveOffset2D` at u. A curve whose ends are within `tol` (1e-6 by default) is closed; a mitre beyond `max_mitre` (100 by default) times |f|, or `tol` if larger, is refused.
 
 Changes
 

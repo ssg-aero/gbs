@@ -228,6 +228,22 @@ def test_offset():
         assert gbs.dist( offset_crv(u) , crv_2d(u) ) == pytest.approx( offset(u) )
 
         
+def test_offset_polyline():
+    crv = gbs.BSCurve2d([[0., 0.], [1., 0.], [1., 1.]], [0., 0., 0.5, 1., 1.], 1)
+    offset = gbs.BSCfunction([0.1, 0.1], [0., 0., 1., 1.], 1)
+
+    crv_offset = gbs.offset_polyline(crv, offset)
+
+    assert crv_offset.degree() == 1
+    assert crv_offset.poles() == [pytest.approx(p) for p in [[0., 0.1], [0.9, 0.1], [0.9, 1.]]]
+
+    u_turn = gbs.BSCurve2d([[0., 0.], [1., 0.], [0.5, 0.]], [0., 0., 0.5, 1., 1.], 1)
+    with pytest.raises(ValueError, match="offset_polyline: no mitre"):
+        gbs.offset_polyline(u_turn, offset)
+    with pytest.raises(ValueError, match="offset_polyline: a law on"):
+        gbs.offset_polyline(crv, gbs.BSCfunction([0.1, 0.1], [0., 0., 0.8, 0.8], 1))
+
+
 def test_ext():
 
     crv_2d = gbs.BSCurve2d(
