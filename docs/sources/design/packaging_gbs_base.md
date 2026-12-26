@@ -192,15 +192,29 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
   aussi sur le nouveau.
 * `__init__.py` ne charge plus `BsCurveEditor` à l'import, mais à la demande
   (`__getattr__` du paquet `pygbs`). `import pygbs` n'importe ni ipywidgets ni
-  VTK.
+  VTK. Sans ipywidgets (`gbs-base`), `BsCurveEditor` et son module sortent du
+  `__all__` et du `dir()` de `pygbs` : `from pygbs import *` marche, et les outils
+  qui lisent chaque nom de `dir()` (stubgen) ne l'importent pas.
+* Sans le rendu, le premier échec du chargement de `pygbs.render.vtk` est gardé :
+  les noms suivants rendent la fonction qui lève sans retenter l'import ; son
+  appel le retente. Avec le rendu, rien n'est gardé dans `pygbs.gbs`, pour que
+  remplacer une fonction de `pygbs.render.vtk` la remplace aussi sous l'ancien
+  nom.
 * **Installation** : `python/CMakeLists.txt` n'installe aujourd'hui que les `*.py`
   à la racine de `python/` ; il doit installer aussi `python/render/`. Les fichiers
   Python des trois moteurs et `bsCurveEditor.py` sont livrés par `gbs-base` ;
   seul le module compilé `pygbs._render` est propre à `gbs` (§ 9, point 3).
-* **Les stubs** (`GBS_BUILD_STUBS`) : `pybind11-stubgen` génère aussi
-  `pygbs/_render.pyi` ; `gbs.pyi` reçoit les noms du rendu en ré-export
-  (`from pygbs._render import plot_curves as plot_curves`, …) pour que
-  l'autocomplétion et les vérificateurs de types les trouvent toujours.
+* **Les stubs** (`GBS_BUILD_STUBS`, cible `pygbs_stubs`, avec la liaison Python) :
+  `pybind11-stubgen` importe `pygbs` d'une copie du paquet faite dans le dossier
+  de construction (ses fichiers Python et les modules compilés qui viennent
+  d'être construits), plus d'un `pygbs` installé. Avec le rendu, il reçoit
+  `pygbs._render pygbs`, dans cet ordre : lire les noms du rendu de `pygbs.gbs`
+  importe `pygbs._render`, ce qui changeait le dictionnaire de `pygbs` pendant
+  que stubgen le parcourait. Il écrit alors `pygbs/_render.pyi`, et
+  `pygbs/gbs/__init__.pyi` ré-exporte de lui-même les noms du rendu
+  (`from pygbs._render import plot_curves`, …, par le `__all__` de `pygbs.gbs`) :
+  l'autocomplétion et les vérificateurs de types les trouvent toujours. Sans le
+  rendu, `gbs/__init__.pyi` les garde, comme fonctions de `pygbs.gbs`.
 
 ### 4.3 Les tests C++
 
@@ -264,9 +278,29 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
   paquets de la liste. Ce job prouve à chaque PR que le cœur se construit et passe
   ses tests sans VTK, sans job de plus ; le rendu reste testé sous clang, macOS
   et Windows.
-* Le contrôle des parties (`ci_parts.py check`) compte les cas exécutés par
-  partie : sans le rendu, les cas sautés et les tests absents doivent rester
-  cohérents entre les parties. À vérifier au premier passage.
+* **Le découpage en parties** (`ci_parts.py plan`) lit `GBS_USE_RENDER` dans le
+  cache de CMake. Sans le rendu, `gbs-render`, `pygbs_render` et
+  `tests/tests_render.cpp` ne sont pas exigés (ils l'étaient : le plan
+  s'arrêtait). Les liaisons forment un groupe, `pygbs`, `pygbs_render` et
+  `gbs-render`, toujours dans la partie 1, celle qui installe et lance pytest :
+  `pygbs` ne lie plus `gbs-render`, et sans ce groupe l'installation de la
+  partie 1 aurait échoué. Le groupe pèse ce que pesait `pygbs`.
+* **Une garde** dans `build-part.yml`, après l'installation de la partie des
+  liaisons : un job construit avec le rendu échoue si `pygbs._render` ne se
+  charge pas, pour que les tests `render` ne soient jamais sautés partout sans
+  que rien n'échoue ; un job sans le rendu vérifie qu'il est absent.
+* La galerie demande le rendu (pyvista) : elle n'est publiée que par un job qui
+  l'a (le job clang ; `ubuntu-gcc` ne la publiait déjà pas). Le job OCCT
+  construit les tests sans la liaison Python et sans option de rendu : le
+  nouveau défaut (ON) lui donne le rendu, comme le forçage d'avant, avec VTK
+  dans son environnement. Rien ne change pour lui.
+* Le contrôle final (`ci_parts.py check`) ne change pas : il compare les cibles
+  de la configuration, que chaque partie lit de la même façon.
+* **Ce qui déclenche la CI** : un push sur `master` ou `dev`, une PR vers
+  `master` ou `dev`, le passage hebdomadaire, ou un lancement à la main
+  (`workflow_dispatch`, sur n'importe quelle branche qui contient le workflow).
+  Un push sur une autre branche, `integration/gbs-base` comprise, ne la lance
+  pas.
 
 ### 4.6 Documentation
 
@@ -274,6 +308,11 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
 * Guide, tracés (`15_plotting.md`) : les trois moteurs de `pygbs.render`, ce que
   chacun trace et demande d'installer, et les anciens noms qui restent.
 * `News.md` : une entrée (prochaine version mineure).
+* La référence Python documente les modules de tracé sous leurs noms de
+  `pygbs.render` : autodoc ne garde que les membres dont le module est celui
+  documenté, et sous les anciens noms (des alias) les sections seraient vides.
+* Le chapitre `plotting` du guide n'exige plus que Plotly : sa partie PyVista
+  est sautée, avec un message, sans PyVista. Il s'exécute donc sans VTK.
 
 ## 5. Les étapes suivantes (hors de cette PR)
 
@@ -383,15 +422,43 @@ aucun fichier : une commande d'installation à deux noms suffit.
   gbs de très près ; même version, même construction.
 * **Retirer le rendu de gbs** : yams et tbs s'en servent.
 
-## 8. Mesures attendues
+## 8. Mesures
 
-À mesurer sur la branche, sous Windows et Linux, et à reporter ici :
+Mesuré le 2026-12-26 sur la branche (macOS arm64 pour les temps et les cas ;
+résolutions par `micromamba create --dry-run --platform …`, conda-forge seul,
+priorité stricte, index téléchargés le jour même). Les dépendances de `gbs-base`
+sont python, numpy, tbb, libiges, `libboost-headers` et eigen-abi ; celles de
+`gbs` y ajoutent `vtk-base` 9.7.2, pyvista, pythreejs, ipywidgets et plotly.
 
-* téléchargement et nombre de paquets de `gbs-base` dans un environnement neuf,
-  puis à côté de cosapp, cantera, matplotlib et pandas récents ;
-* le temps d'`import pygbs.gbs` avec et sans le rendu ;
-* le temps de construction et le nombre de cas exécutés du job `ubuntu-gcc` sans
-  VTK, comparés au passage de la PR 294.
+**Résolutions** (paquets ; taille des archives à télécharger) :
+
+| Environnement | win-64, py 3.12 | win-64, py 3.13 | linux-64, py 3.12 | linux-64, py 3.13 |
+|---|---|---|---|---|
+| `gbs-base` | 38 ; 196 Mo | 36 ; 196 Mo | 44 ; 93 Mo | 40 ; 94 Mo |
+| `gbs-base` + plotly | 40 ; 201 Mo | 39 ; 201 Mo | 46 ; 97 Mo | 43 ; 99 Mo |
+| `gbs-base` + plotly, cosapp, cantera, matplotlib, pandas | 146 ; 324 Mo | 144 ; 325 Mo | 194 ; 384 Mo | 191 ; 386 Mo |
+| dépendances de `gbs` | 176 ; 428 Mo | 174 ; 428 Mo | 240 ; 372 Mo | 237 ; 374 Mo |
+
+* Avec cosapp, cantera 3.2.0, matplotlib 3.11.2 et pandas 3.1.2 : ni VTK, ni
+  rétrogradation.
+* Pour comparaison, `gbs` publié aujourd'hui : sous linux-64, la 0.8.1 (312
+  paquets, 415 Mo ; avec cosapp, cantera, matplotlib et pandas : 339 paquets,
+  566 Mo, cantera 3.2.0 compris : le conflit de fmt du § 1 a disparu de ce
+  côté). Sous win-64, le solveur donne **la 0.4.5** (247 paquets, 462 Mo), en
+  Python 3.12 comme en 3.13 : `gbs=0.8.1` ne se résout pas. La cause trouvée
+  est que `libboost` (1.90 et au-delà) et `ipython` (que tire jupyterlab) ne se
+  résolvent pas ensemble sous win-64. `gbs-base` ne dépend ni de l'un ni de
+  l'autre à l'exécution (§ 5.2 : contrainte de Boost à lever, ipywidgets au lieu
+  de jupyterlab).
+* **`import pygbs.gbs`** (médiane de 5, `perf_counter` autour de l'import) :
+  138 ms à 4e1fde7c (VTK chargé), 10 ms avec le rendu, 10 ms sans.
+* **Cas exécutés** :
+  * ctest : 1351 avec le rendu, 1350 sans (le cas de `tests_render.cpp`) ;
+  * pytest : 275 réussis avec le rendu ; 265 réussis et 10 sautés sans
+    (VTK, pyvista et ipywidgets absents, plotly présent), chacun avec sa raison.
+  * Référence 4e1fde7c : 265 réussis.
+* Le temps de construction du job `ubuntu-gcc` sans VTK et ses nombres de cas
+  sous Linux : à relever au premier passage de la CI, à comparer à la PR 294.
 
 ## 9. Décisions (validées le 2026-12-26)
 
