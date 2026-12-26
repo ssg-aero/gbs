@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | PR | branche `integration/gbs-base` (sur master 4e1fde7c) |
-| Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 1 bis. la 3D avec plotly (§ 5.1, fait sur la même branche, lot 4) ; 2. recette conda-forge à deux sorties, avec la release suivante ; 3. hors gbs (yams, canal ssg-aero) |
+| Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 1 bis. la 3D avec plotly (§ 5.1, fait sur la même branche, lot 4) ; 2. recette conda-forge à deux sorties, avec la release suivante (essayée en local, § 5.2) ; 3. hors gbs (yams, canal ssg-aero) |
 | Fichiers prévus | `CMakeLists.txt`, `cmake/GbsConfig.cmake.in`, `gbs-render/CMakeLists.txt`, `python/CMakeLists.txt`, `python/gbsbind.cpp`, `python/gbsbindmesh.cpp`, `python/gbsbindrender.cpp`, `python/__init__.py`, `python/render/` (nouveau), `python/vtkplot.py`, `python/vistaplot.py`, `python/plotlyplot.py`, `python/tests/conftest.py` et les tests de rendu, `tests/CMakeLists.txt` et les tests C++ qui tracent, `gbs-mesh/tests/CMakeLists.txt`, `.github/workflows/ci.yml`, `.github/workflows/build-part.yml`, `News.md`, le guide (installation, tracés), cette note |
 | Statut | § 9 validé le 2026-12-26 |
 
@@ -377,32 +377,65 @@ ni pyvista ne sont chargés (test en sous-processus qui les refuse).
 
 ### 5.2 Recette conda-forge (étape 2, avec la release suivante)
 
-* Une construction, deux sorties (`outputs` de rattler-build) :
-  * `gbs-base` : tout sauf les fichiers du rendu, c'est-à-dire, sous le
-    préfixe d'installation :
-    * `lib/libgbs-render*` (bibliothèque et liens symboliques ; `bin/` sous
-      Windows) ;
-    * `include/gbs/gbs-render/` (dont `crv_dsp.h`) et
-      `include/gbs/inc/topology/halfEdgeMeshRender.h` ;
-    * `lib/cmake/GBS/GBSRenderTargets*.cmake` et `lib/cmake/GBS/GbsVtkFmt.cmake` ;
-    * dans `site-packages/pygbs/` : `_render*` (module compilé) et
-      `_render.pyi`. `gbs.pyi` reste dans `gbs-base` : ses ré-exports
-      `from pygbs._render import …` ne servent qu'aux vérificateurs de types.
+Essayée le 2026-12-26 avec rattler-build 0.82, en osx-arm64 et Python 3.13 sur un Mac,
+avec une recette d'essai (`recipe/essai/`, version `0.8.2.dev1`) et un workflow win-64
+(`.github/workflows/trial-packages.yml`), tous deux retirés avant master. Ce qui s'est
+avéré :
 
-    Dépendances : python, numpy, tbb, libiges, `libboost-headers` (les
-    en-têtes de gbs incluent Boost) ; plotly n'en est pas une, mais il
-    est présent dans l'environnement de test. Test : import sans VTK,
-    `test_no_render.py`. La liste est à recouper avec le contenu réel du paquet
-    à l'étape 2.
-  * `gbs` : ces fichiers, `gbs-base` à la même version et au même build exacts,
-    pyvista >=0.49, plotly, pythreejs, ipywidgets. Il porte les `run_exports` de
-    VTK.
-* **Boost** : `libboost-devel` reste nécessaire à la construction (`host`) :
-  CMake y trouve la config de Boost. gbs n'utilise que ses en-têtes
-  (`Boost::boost`) : la contrainte de version exacte que `libboost-devel`
-  impose à l'exécution (`run_exports`) est à lever dans la recette
-  (`ignore_run_exports`), à vérifier à l'étape 2.
-* Retrait des patchs 0001 à 0003 de la 0.8.0, corrigés en amont par la PR 294.
+* **Une construction, deux sorties.** Une sortie `staging` (`gbs-build`) compile, installe
+  et lance ctest une seule fois, avec les options de la recette 0.8.1. Les deux paquets
+  héritent de ses fichiers, puis les partagent par des motifs `files` :
+  * `gbs` prend, sous le préfixe (`Library/` et `Lib/site-packages` sous Windows) :
+    * `lib/libgbs-render*` (`Library/bin/gbs-render.dll` et `Library/lib/gbs-render.lib`) ;
+    * `include/gbs/gbs-render/` et `include/gbs/inc/topology/halfEdgeMeshRender.h` ;
+    * `lib/cmake/GBS/GBSRenderTargets*.cmake` et `GbsVtkFmt.cmake` ;
+    * `site-packages/pygbs/_render*`.
+  * `gbs-base` prend tout le reste.
+
+  `--error-overlapping-files` et `--error-unused-staging-files` font de tout fichier en
+  double ou oublié une erreur. Seul écart trouvé avec la liste prévue :
+  `lib/gdk-pixbuf-2.0/2.10.0/loaders.cache`. Le script post-installation de gdk-pixbuf (une
+  dépendance de VTK) l'écrit dans l'hôte, et aucun paquet ne le déclare : la sortie
+  `staging` le prenait pour un fichier de gbs. Le script de construction l'efface. Pas de
+  `.pyi` : la recette garde `GBS_BUILD_STUBS=FALSE`, comme la 0.8.1.
+* **Dépendances de `gbs-base`.** `gbs-base` n'hérite pas des `run_exports` de la
+  construction (`inherit: {from: gbs-build, run_exports: false}`). Il ignore aussi ceux
+  de `vtk`, car l'hôte de la sortie `staging` est aussi le sien. Ses `build` et `host` à
+  lui donnent libc++ (ou le runtime MSVC), `python_abi` et `eigen-abi`. TBB n'y est que
+  sous Linux (`std::execution` de libstdc++) : sous macOS, rattler-build signalait une
+  dépendance en trop. Il reste python, numpy, `libboost-headers` et libiges. En
+  osx-arm64, `pygbs/gbs*.so` ne lie que libiges et libc++.
+* **`gbs`** : les fichiers ci-dessus, `gbs-base ==0.8.2.dev1 <même build>`
+  (`pin_subpackage(exact=True)`), pyvista >=0.49, plotly, pythreejs, ipywidgets, et les
+  `run_exports` de la construction (`vtk-base 9.7.2`, tbb).
+* **Boost** : `libboost-devel` reste dans `host`. Son `run_exports` est ignoré au niveau
+  de la sortie `staging` : aucun des deux paquets ne dépend de `libboost`. Aucune
+  bibliothèque de gbs ne lie Boost (`otool -L`). Un programme C++ qui utilise
+  `GBSConfig.cmake` a besoin de `libboost-devel`, `eigen-abi-devel` et `tbb-devel`
+  (find_dependency), comme avant.
+* **Tests des sorties.**
+  * `gbs-base` : rien de VTK dans l'environnement, un tracé 2D et un tracé 3D avec
+    plotly, puis pytest : 321 passés, 7 sautés, ceux du rendu. Un programme C++ lie
+    `GBS::gbs` ; `find_package(GBS)` n'y cherche pas VTK.
+  * `gbs` : `pygbs._render`, `make_actor` par `pygbs.gbs` et les anciens modules, puis
+    pytest comme la 0.8.1 : 322 passés. Un programme C++ fait un acteur avec `GBS::render`.
+* **Tailles (osx-arm64, Python 3.13).**
+  * `gbs-base` : 4,5 Mo compressé, 17 Mo installé. Ce total comprend 2,1 Mo de fichiers de
+    test, que rattler-build range dans `etc/conda/test-files/`, comme ceux de la 0.8.1.
+  * `gbs` : 0,6 Mo, dont 2,1 Mo installés de fichiers de test.
+* **yams-turbo 0.2.2**, recette de yams telle quelle, construit contre ce `gbs` : ctest,
+  pip check et pytest passent (15 passés, 2 xfail connus). Il dépend de
+  `gbs >=0.8.2.dev1,<0.9`, puisque sa recette borne gbs à la version mineure. Comme son
+  module lie `GBS::render`, il reste sur `gbs` (§ 5.3). Il tire `libboost 1.90` par son
+  propre `libboost-devel`. Ce n'est plus un conflit possible avec gbs, qui ne borne plus
+  Boost.
+* **Environnements neufs depuis le canal local** (osx-arm64, Python 3.13) :
+  * `gbs-base plotly cosapp cantera` : 87 paquets, aucun de VTK, pyvista ou gbs ;
+  * `gbs yams-turbo` : 201 paquets.
+* Retrait des patchs 0001 à 0003 de la 0.8.0, corrigés en amont par la PR 294 : la recette
+  d'essai n'en a aucun.
+* Reste à voir sous Windows : la construction et les tests win-64, et la même résolution
+  avec cosapp et cantera (workflow d'essai).
 
 ### 5.3 Hors gbs (étape 3)
 
