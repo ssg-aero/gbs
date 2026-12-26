@@ -7,6 +7,7 @@ Highlights
 
 * **The rendering module is optional** (`GBS_USE_RENDER`, on by default): `-DGBS_USE_RENDER=OFF` builds gbs, its tests and `pygbs` without `gbs-render` and without VTK. This makes room for two conda packages, from this version on: `gbs`, everything as before, and `gbs-base`, without VTK, PyVista nor Jupyter (not on conda-forge yet; design in `docs/sources/design/packaging_gbs_base.md`).
 * **`pygbs.render`**: one plotting module per engine, each importing its library only when it is imported: `pygbs.render.pyvista`, `pygbs.render.plotly` (Plotly only, no VTK: the engine of `gbs-base`) and `pygbs.render.vtk`. A missing library raises an `ImportError` that says what to install.
+* **Plotly draws in space**: `pygbs.render.plotly` draws curves of space and of the plane, surfaces of any kind and meshes of the BREP, without VTK: `plot_curves`, `plot_surfaces` and `plot_mesh` return a figure, `add_curves_to_fig`, `add_surfaces_to_fig` and `add_mesh_to_fig` add to one, with colors, opacity and names, the axes at the same scale. `pygbs.render.surface_grid` discretizes a surface with gbs alone (points, normals of gbs, triangles), for any engine. Plotly suits up to about 100 000 triangles; beyond, PyVista or VTK.
 * **`import pygbs.gbs` no longer loads VTK** (about 10 ms instead of 140 ms on macOS arm64), nor `import pygbs` ipywidgets.
 
 Compatibility
