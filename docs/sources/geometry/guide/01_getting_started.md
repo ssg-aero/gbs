@@ -28,7 +28,7 @@ From the next version, gbs comes in two packages:
 | `gbs-base` | the C++ headers and libraries, and `pygbs` without its rendering module: no VTK, no PyVista, no Jupyter | a lighter install, beside tools that conflict with VTK |
 
 `gbs-base` is not on conda-forge yet: until it is, install `gbs`. Once it is, Plotly is optional
-with it: installed beside it, it draws the curves of the plane (see [Plotting](15_plotting.md)):
+with it: installed beside it, it draws curves, surfaces and meshes (see [Plotting](15_plotting.md)):
 
 ```bash
 conda install -c conda-forge gbs-base plotly    # from the next version

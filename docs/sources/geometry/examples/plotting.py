@@ -3,9 +3,10 @@
     python plotting.py            # runs the examples and checks their results
     python plotting.py --render   # also renders the figure of the chapter
 
-Curves and surfaces drawn with PyVista through `pygbs.render.pyvista`, off screen, and curves of
-the plane with Plotly through `pygbs.render.plotly`. Without PyVista (the package gbs-base), the
-checks of PyVista are skipped with a message, and those of Plotly still run if Plotly is installed.
+Curves and surfaces drawn with PyVista through `pygbs.render.pyvista`, off screen, and with Plotly
+through `pygbs.render.plotly`: curves of the plane, and in space a surface, a curve and a filleted
+block of the BREP. Without PyVista (the package gbs-base), the checks of PyVista are skipped with a
+message, and those of Plotly still run if Plotly is installed.
 """
 from __future__ import annotations
 
@@ -62,6 +63,39 @@ def with_plotly():
     return figure, curvature
 
 
+def filleted_block(length=4.0, width=3.0, height=1.0, radius=0.4):
+    """A block of the BREP, its four vertical edges filleted: the model and the solid."""
+    brep = gbs.brep
+    m = brep.Model()
+    corners = [[0.0, 0.0, 0.0], [length, 0.0, 0.0], [length, width, 0.0], [0.0, width, 0.0]]
+    v = [brep.make_vertex(m, p) for p in corners]
+    wire = brep.make_wire(m, [brep.make_edge(m, v[i], v[(i + 1) % 4]) for i in range(4)])
+    plane = gbs.Plane([[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]], [-1.0, length + 1.0, -1.0, width + 1.0])
+    face = brep.make_face(m, plane, wire)
+    solid = brep.explore_solids(m, brep.make_prism(m, face, [0.0, 0.0, height]).shape)[0]
+    vertical = [e for e in brep.explore_edges(m, solid)
+                if m.vertex(m.edge(e).v1).pnt[:2] == m.vertex(m.edge(e).v2).pnt[:2]]
+    return m, brep.fillet(m, solid, vertical, radius)
+
+
+def with_plotly_3d():
+    """A surface, a curve and a filleted block of the BREP in one Plotly figure, without VTK."""
+    curve, surface = shapes()
+    m, block = filleted_block()
+    # [plotly3d]
+    from pygbs.render import plotly as plotlyplot
+
+    figure = plotlyplot.plot_surfaces([surface], col_lst=["#8fbcd4"], names=["surface"])
+    plotlyplot.add_curves_to_fig([curve], figure, col_lst=["#d1495b"], line_width=6, names=["curve"])
+    plotlyplot.add_bscurve_control_polygon(curve, figure)
+
+    mesh = gbs.brep.mesh(m, block, gbs.brep.MeshOptions(deflection=0.01))
+    part = plotlyplot.plot_mesh(mesh, color="#e0a458", name="block")   # each face its own points
+    # figure.show() in a notebook; part.write_html("block.html") for a page
+    # [/plotly3d]
+    return figure, part, mesh
+
+
 def verify():
     """Runs the chapter and checks every result it states; returns False when the checks of PyVista
     were skipped (PyVista not installed: gbs-base), True when all ran."""
@@ -69,6 +103,10 @@ def verify():
 
     figure, curvature = with_plotly()
     assert len(figure.data) == 2 and len(curvature.data) == 1
+    figure, part, mesh = with_plotly_3d()
+    assert [t.type for t in figure.data] == ["surface", "scatter3d", "scatter3d"]
+    assert figure.layout.scene.aspectmode == "data"         # the axes at the same scale
+    assert len(part.data[0].i) == len(mesh.triangles) and len(mesh.faces) == 10
     if importlib.util.find_spec("pyvista") is None:
         print("plotting: no PyVista (gbs-base), its checks skipped")
         return False

@@ -52,6 +52,7 @@ Each needs its plotting library: `pygbs.render.pyvista` needs PyVista, `pygbs.re
 Plotly, and `pygbs.render.vtk` the rendering module of gbs, which the package `gbs` installs and,
 from the next version, `gbs-base` (not on conda-forge yet) does not. `pygbs.vistaplot`, `pygbs.plotlyplot` and `pygbs.vtkplot` are the same modules
 under their former names. `pygbs.render.vtk` also gives the functions of the section above.
+`pygbs.render` itself loads no engine: its `surface_grid` discretizes a surface with gbs alone.
 
 ```{eval-rst}
 """

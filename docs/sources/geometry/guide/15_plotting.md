@@ -7,7 +7,7 @@ importing its module. `import pygbs` and `import pygbs.gbs` load none of them.
 | Module | Library | For | Works off screen | Needs |
 |---|---|---|---|---|
 | `pygbs.render.pyvista` | PyVista | curves, surfaces and meshes in space | yes | PyVista (and so VTK) |
-| `pygbs.render.plotly` | Plotly | curves of the plane, in a notebook or a web page | yes | Plotly only |
+| `pygbs.render.plotly` | Plotly | curves, surfaces and meshes, in a notebook or a web page | yes | Plotly only |
 | `pygbs.render.vtk`, and `gbs.plot_curves`, `gbs.make_actor`... | VTK | a quick look in a window, VTK actors | no | the rendering module of gbs |
 
 The package `gbs` installs all three. From the next version (it is not on conda-forge yet), the
@@ -70,14 +70,64 @@ a script or on a server. On Linux without a display, run the script under `xvfb-
 :dedent: 4
 ```
 
-`pygbs.render.plotly` is for curves of the plane, and needs neither VTK nor the rendering module
-of gbs:
+`pygbs.render.plotly` needs neither VTK nor the rendering module of gbs. For curves of the plane:
 
 | Function | Returns |
 |---|---|
 | `plot_bs_curve_2d(curves, ctrl_pts_on=True, ...)` | a Plotly figure of one curve, a list of curves, or a dictionary of named curves, with their control polygons |
 | `plot_curve_curvature(curve)` | a figure of the curvature of a curve along its parameter |
 | `add_bs_curve_to_fig(curve, figure, name="")` | adds a curve to a figure |
+
+### In space
+
+```{literalinclude} ../examples/plotting.py
+:start-after: "# [plotly3d]"
+:end-before: "# [/plotly3d]"
+:dedent: 4
+```
+
+The functions of space go in pairs, named as those of `pygbs.render.pyvista`: one adds to a
+figure of yours and returns it, the other makes the figure and returns it. None shows it.
+
+| Adds to a figure | Makes a figure | Draws |
+|---|---|---|
+| `add_curves_to_fig(curves, figure, col_lst=None, def_col="tomato", line_width=4.0, names=None, opacity=1.0)` | `plot_curves(curves, ...)` | curves, sampled where they turn |
+| `add_surfaces_to_fig(surfaces, figure, col_lst=None, def_col="#33a1c9", nu=30, nv=30, opacity=1.0, names=None)` | `plot_surfaces(surfaces, ...)` | surfaces, on a grid of nu × nv points |
+| `add_mesh_to_fig(mesh, figure, color="#33a1c9", opacity=1.0, name=None, split_faces=True)` | `plot_mesh(mesh, ...)` | a mesh of the BREP (`gbs.brep.mesh`), or a list of them for `plot_mesh` |
+| `add_bscurve_control_polygon(curve, figure)` | | the control polygon of a B-spline and its poles |
+| `add_points(points, figure)` | | points |
+
+They take any curve or surface of gbs, of space or of the plane (drawn at `z = 0`): B-splines,
+rational or not, primitives, offsets. A single object or a list; `col_lst` gives a color per
+object, `def_col` the color of the others, `names` a name per object for the legend. The
+`plot_*` functions also take `width`, `height` and `showlegend`.
+
+The three axes have the same scale (`aspectmode="data"`): a part keeps its proportions. A figure
+of yours whose `scene.aspectmode` is already set keeps it.
+
+The points of a curve are those of `curve_points(curve)`, the parameters of
+`deviation_based_params`, as with PyVista. The grid of a surface is that of
+`pygbs.render.surface_grid(surface, nu, nv)`, which uses gbs alone and returns the points, the
+normals of gbs and the triangles, for any engine.
+
+Plotly computes its own normals from the triangles: it takes neither the normals of gbs nor those
+of a mesh. So that the edges between the faces of a solid stay sharp, `plot_mesh` gives each face
+its own points (`split_faces=True`); with `split_faces=False`, the points and triangles are
+`mesh.vertices` and `mesh.triangles` as they are, and the edges look rounded.
+
+### Size of a figure
+
+A Plotly figure carries its points: the figure is written into the notebook, or into the page.
+Measured with a mesh of the BREP and with a surface (Python 3.13, plotly 7.3, Chromium of an Apple M5 Max):
+
+| Triangles | Figure made and written in Python | JSON of the figure | Shown in the browser | Turning it |
+|---|---|---|---|---|
+| 10 000 | 0.01 s | 0.3 MB | 0.15 s | fluid |
+| 100 000 | 0.05 s | 2.6 to 3.7 MB | 0.2 s | fluid |
+| 1 000 000 | 0.4 s | 26 to 36 MB | 0.8 s, 400 to 700 MB of memory | jerky (40 to 120 ms an image) |
+
+Plotly suits up to about 100 000 triangles. From a few hundred thousand, use PyVista or VTK (the
+package `gbs`): the figure weighs tens of megabytes in the notebook, and turning it lags.
 
 The figures are interactive: `figure.show()` in a notebook, `figure.write_html(path)` for a page.
 Writing them as pictures needs the package `kaleido`, which gbs does not install.
@@ -126,8 +176,9 @@ target `GBS::render` exists only where it is installed (the package `gbs`).
 
 - `pygbs.BsCurveEditor` needs `ipywidgets`, which `gbs-base` does not install; `import pygbs`
   does not need it, and `from pygbs import *` leaves the editor out where it is missing.
-- Plotly draws curves of the plane only: no surface, mesh or curve of space without PyVista or
-  VTK.
+- Plotly takes no normals: the shading of a surface comes from its grid, that of a mesh from its
+  triangles, face by face. A half-transparent surface shows the faces behind it unsorted.
+- Plotly has no option `per`: a part with a rotational symmetry is drawn copy by copy.
 - The default `jupyter_backend` of the `plot_*` functions of `pygbs.render.pyvista` is `'pythreejs'`, which
   recent versions of PyVista no longer provide: pass `jupyter_backend='static'` or `'trame'`.
 - Nothing draws a curvature comb, the isoparametric lines of a surface or a control net; the
