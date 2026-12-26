@@ -278,6 +278,9 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
   paquets de la liste. Ce job prouve à chaque PR que le cœur se construit et passe
   ses tests sans VTK, sans job de plus ; le rendu reste testé sous clang, macOS
   et Windows.
+* **plotly dans tous les jobs** (lot 4) : les jobs avec le rendu l'installent
+  aussi, pour que `test_plotly_3d` et le chapitre `plotting` tournent sous
+  Windows, macOS et clang, et pas seulement dans `ubuntu-gcc`.
 * **Le découpage en parties** (`ci_parts.py plan`) lit `GBS_USE_RENDER` dans le
   cache de CMake. Sans le rendu, `gbs-render`, `pygbs_render` et
   `tests/tests_render.cpp` ne sont pas exigés (ils l'étaient : le plan
@@ -332,14 +335,31 @@ ni pyvista ne sont chargés (test en sous-processus qui les refuse).
   `add_surfaces_to_fig` / `plot_surfaces` (`Surface` sur la grille commune),
   `add_mesh_to_fig` / `plot_mesh` (`Mesh3d`), plus `add_bscurve_control_polygon`
   et `add_points`. Couleurs (`col_lst`, `def_col`), opacité, noms pour la
-  légende ; les fonctions rendent la figure sans l'afficher. Axes à la même
-  échelle par défaut (`aspectmode="data"`).
+  légende ; les fonctions rendent la figure sans l'afficher. Les premiers
+  arguments sont ceux de pyvista, dans le même ordre ; les suivants sont nommés
+  seulement (après `*`). Un objet seul ou tout itérable ; une couleur ou un nom
+  seul pour un objet.
+* **Scène** : axes à la même échelle, et la pièce entière dans la vue, même plate
+  ou allongée. `aspectmode="data"` (première version) normalise la boîte à un
+  volume 1 et la caméra par défaut de plotly, faite pour une boîte de côté au plus
+  1, coupait la plaque 4 × 3 × 0,5 (rapport 2,20 / 1,65 / 0,28). La boîte est
+  maintenant celle des points (ou des bornes posées sur les axes), son plus grand
+  côté 1 (`aspectmode="manual"`, plus petit côté 1e-3 pour une pièce sans
+  épaisseur) ; la caméra n'est pas touchée. Elle est recalculée à chaque ajout,
+  sur une figure faite par ces fonctions comme sur une figure de l'utilisateur
+  sans réglage. Une scène réglée par l'utilisateur (autre `aspectmode`, autre
+  `aspectratio`) est gardée, sa caméra aussi ; la règle se décide sans état
+  caché : la boîte est « à nous » si elle est vide ou égale à celle qu'on
+  calculerait avant l'ajout. `fit_axes(fig)` refait la boîte après des
+  changements faits à la main.
 * **Normales** : plotly (7.3) n'accepte pas de normales ; il les calcule à partir
   des triangles. Pour garder vives les arêtes entre faces, comme les normales de
   gbs dans `vistaplot.mesh_to_polydata`, `plot_mesh` donne à chaque face du BREP
   ses propres points (`split_faces=True`, triangles de `mesh.triangles` dans leur
   ordre) ; `split_faces=False` passe `mesh.vertices` et `mesh.triangles` tels
-  quels.
+  quels. `plot_surfaces` ne calcule pas de normales
+  (`surface_grid(…, normals=False)`) : une surface sans normale en un point de la
+  grille se trace.
 * **`pygbs.render.pyvista` n'est pas changé** : `mesh_surfaces` garde l'acteur
   VTK, dont les résultats diffèrent de la grille commune. L'acteur passe par
   `vtkPolyDataNormals`, qui calcule ses normales en moyennant celles des
@@ -349,6 +369,11 @@ ni pyvista ne sont chargés (test en sous-processus qui les refuse).
   normales de ses résultats.
 * **Taille** (§ 8, la 3D avec plotly) : plotly convient jusqu'à environ 1e5 triangles ; à partir de
   quelques 1e5, le guide conseille PyVista ou VTK.
+* **Versions de plotly** : les tests passent avec plotly 5.0.0 et 7.3.0 (et, à la
+  vérification, 5.24.1, 6.0.0, 6.9.0). Aucune borne n'est écrite ; la recette
+  peut demander `plotly >=5`.
+* **Laissé** : pas de stub pour `pygbs.render.plotly` (stubgen ne traite que les
+  modules compilés ; les vérificateurs de types lisent le `.py`).
 
 ### 5.2 Recette conda-forge (étape 2, avec la release suivante)
 
