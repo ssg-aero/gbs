@@ -20,7 +20,9 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/GBSTargets.cmake")
 
-if(@GBS_USE_RENDER@)
+# The rendering module (GBS::render), if its files are installed: an installation without them
+# (gbs without VTK) gives GBS::gbs and does not look for VTK.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/GBSRenderTargets.cmake")
     find_dependency(VTK QUIET COMPONENTS
         CommonCore
         CommonColor
@@ -44,6 +46,7 @@ if(@GBS_USE_RENDER@)
     )
     # -utf-8 of VTK::fmt for MSVC only, as in the build of gbs
     include("${CMAKE_CURRENT_LIST_DIR}/GbsVtkFmt.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/GBSRenderTargets.cmake")
 endif()
 
 if(@GBS_USE_OCCT_UTILS@)

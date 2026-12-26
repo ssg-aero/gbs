@@ -437,6 +437,21 @@ install(EXPORT GbsTargets
     DESTINATION ${GBS_CMAKE_INSTALL_DIR}
 )
 
+# The rendering module in an export set of its own: GBSConfig.cmake looks for VTK and includes
+# GBSRenderTargets.cmake only if this file is installed, so an installation without the files of
+# the rendering module (gbs-render, its headers, these files) still gives GBS::gbs.
+if(GBS_USE_RENDER)
+    install(EXPORT GbsRenderTargets
+        FILE GBSRenderTargets.cmake
+        NAMESPACE GBS::
+        DESTINATION ${GBS_CMAKE_INSTALL_DIR}
+    )
+    install(FILES
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GbsVtkFmt.cmake
+        DESTINATION ${GBS_CMAKE_INSTALL_DIR}
+    )
+endif()
+
 configure_package_config_file(
     cmake/GbsConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/GBSConfig.cmake
@@ -452,6 +467,5 @@ configure_file(
 install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/GBSConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/GBSConfigVersion.cmake
-    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GbsVtkFmt.cmake
     DESTINATION ${GBS_CMAKE_INSTALL_DIR}
 )
