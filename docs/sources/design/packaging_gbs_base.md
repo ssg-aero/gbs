@@ -106,6 +106,13 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
 * `GBS_USE_RENDER` n'est plus forcé par la liaison Python ni par les tests ; il
   garde sa valeur. **Son défaut passe à ON** pour qu'une construction sans option
   reste ce qu'elle est (§ 9, point 1).
+  * **Un ancien dossier de construction** garde OFF dans son cache (l'ancien
+    défaut) : sans précaution, il perdrait le rendu en silence. Une entrée de
+    l'ancienne version se reconnaît à son aide (« Enable rendering module ») ;
+    elle est remise à ON, avec un avertissement si elle valait OFF. Un
+    `-DGBS_USE_RENDER=OFF` explicite, même à la première reconfiguration d'un
+    ancien dossier, reste respecté : CMake remplace alors l'aide de l'entrée.
+  * Un message de configuration dit toujours si le rendu est construit.
 * `find_package(VTK ...)` et `cmake/GbsVtkFmt.cmake` passent sous
   `if(GBS_USE_RENDER)`.
 * **Deux modules Python compilés** :
@@ -119,7 +126,7 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
     retrouve les types entre modules de la même version.
 * **La config CMake installée** : le rendu sort de l'ensemble d'export
   `GbsTargets` pour un ensemble à lui, `GbsRenderTargets`.
-  `GbsConfig.cmake` cherche VTK et inclut `GbsRenderTargets.cmake` seulement si
+  `GBSConfig.cmake` cherche VTK et inclut `GBSRenderTargets.cmake` seulement si
   ce fichier est installé. Une seule passe CMake peut ainsi produire les deux
   paquets : `gbs-base` ne livre pas ce fichier, et `find_package(GBS)` n'y
   cherche pas VTK. `GBS::render` reste la cible des utilisateurs C++ (yams, tbs).
@@ -139,8 +146,15 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
   tracé : `plot_curves` existe pour VTK et pour pyvista, avec des signatures
   différentes. On choisit donc son moteur en l'important.
 * **Moteur absent** : l'`ImportError` dit quoi installer. Pour plotly :
-  « installez le paquet `plotly` ». Pour VTK et pyvista : « installez le paquet
-  `gbs` (et non `gbs-base`), ou tracez avec `pygbs.render.plotly` ».
+  « installez le paquet `plotly` ». Pour pyvista : « installez le paquet `gbs`
+  (et non `gbs-base`), ou tracez avec `pygbs.render.plotly` ». Pour VTK, deux
+  cas distincts :
+  * `pygbs._render` absent (`gbs-base`) : « installez le paquet `gbs` (et non
+    `gbs-base`), ou tracez avec `pygbs.render.plotly` » ;
+  * `pygbs._render` présent, mais VTK ne se charge pas : installation cassée, le
+    message le dit et donne l'erreur d'origine (chaînée par `from`).
+* `pygbs.render.pyvista` n'importe `pygbs.render.vtk` qu'à l'appel de
+  `mesh_surfaces` : ses autres fonctions n'ont besoin que de pyvista.
 * **Pas de bascule d'un moteur à l'autre** : `gbs.plot_curves` ouvre une fenêtre
   VTK, plotly rend une figure. Sans VTK, l'appel échoue avec le message ci-dessus
   plutôt que de rendre autre chose que ce qui est documenté.
@@ -148,12 +162,29 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
   `pygbs.gbs` un `__getattr__` (PEP 562, valable pour un module compilé). Pour un
   nom du rendu, il importe `pygbs.render.vtk` et rend sa fonction, qui garde sa
   signature et son aide. VTK n'est donc chargé qu'au premier usage, et
-  `from pygbs.gbs import plot_curves` marche aussi.
+  `from pygbs.gbs import plot_curves` marche aussi. Le renvoi ne met rien en
+  cache dans `pygbs.gbs` et ne rappelle jamais `getattr(gbs, …)` : pas de
+  récursion, et un nom qui n'est pas du rendu lève l'`AttributeError` habituelle.
+* **`dir(gbs)` et `from pygbs.gbs import *`** : `pygbs.gbs` reçoit un `__dir__`
+  et un `__all__` qui contiennent toujours les noms du rendu, avec ou sans lui
+  (`__all__` : les noms publics du module compilé et les sept noms du rendu).
+  * Avec le rendu, `import *` lit chaque nom par le renvoi : il charge VTK, comme
+    avant, et donne les vraies fonctions. `import pygbs.gbs` seul ne le charge
+    pas.
+  * Sans le rendu, `import *` marche et donne, pour les noms du rendu, les
+    fonctions qui lèvent l'`ImportError` à l'appel (ci-dessous).
 
   Sans le rendu, le renvoi rend une fonction qui lève l'`ImportError` ci-dessus
   **quand on l'appelle**, pas quand on la lit. Ainsi `hasattr(gbs, "plot_curves")`
   reste vrai (le `conftest.py` des tests s'en sert) et l'erreur arrive à
-  l'endroit où l'on trace.
+  l'endroit où l'on trace. Ces fonctions portent le nom, le module
+  (`pygbs.gbs`) et une aide qui dit quoi installer.
+* **Signatures et aides** : les fonctions du rendu sont les mêmes objets
+  pybind11 qu'avant, définis par le même code dans `pygbs._render` ; surcharges
+  et aides sont identiques. Seule différence : la surcharge maillage de
+  `make_actor` affiche maintenant `pygbs.gbs.brep.Mesh` au lieu de
+  `gbs::brep::Mesh<double>`, parce que `pygbs._render` importe `pygbs.gbs` avant
+  de définir ses fonctions (le type est donc connu de pybind11).
 * **Les anciens modules** `pygbs.plotlyplot`, `pygbs.vistaplot` et
   `pygbs.vtkplot` deviennent des alias : **le même objet module** que le
   sous-module de `pygbs.render`, pas une copie de ses noms. Remplacer une fonction
@@ -186,13 +217,24 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
 ### 4.4 Les tests Python
 
 * Un marqueur `render` (déclaré dans `conftest.py`) : un test marqué est sauté,
-  avec sa raison, si `pygbs._render` ne s'importe pas. Le reçoivent les tests qui
-  tracent ou font des acteurs : `test_mesh.py`, `test_brep_mesh.py`,
-  `test_json.py`, `test_BSCinterp.py`, `test_BSSurface.py`, `test_shaping.py`
-  (au cas par cas : seuls les cas qui tracent), et les exemples du guide qui
-  rendent une image (`test_doc_examples.py`, `test_doc_geometry_examples.py`).
-  Le marqueur ne vise que VTK : les cas qui ne tracent qu'avec plotly restent
-  exécutés sans lui.
+  avec sa raison (le message « `pygbs._render` absent » ci-dessus), si le rendu
+  ne se charge pas. Le marqueur ne vise que VTK : les cas qui ne tracent qu'avec
+  plotly restent exécutés sans lui. Au cas par cas :
+  * marqués : les deux cas VTK de `test_brep_mesh.py` et `test_notebooks.py`
+    (les cahiers importent pyvista) ;
+  * `test_json.py` et les deux cas de `test_mesh.py` sautent la partie qui fait
+    des acteurs par `pytest.importorskip("pygbs.render.vtk")`, placé juste avant :
+    leur partie numérique reste exécutée sans le rendu ;
+  * les chapitres du guide dont la vérification trace avec pyvista (`meshing`
+    dans `test_doc_examples.py`, comme `plotting` dans
+    `test_doc_geometry_examples.py`) sautent sans pyvista ;
+  * non marqués : `test_BSCinterp.py` (ses tracés sont neutralisés par
+    `conftest.py` ; le marquer sauterait ses vérifications numériques),
+    `test_BSSurface.py` (ses imports de pyvista étaient inutiles, retirés) et
+    `test_shaping.py` (il ne trace pas avec VTK).
+* `conftest.py` neutralise les fenêtres par tous les noms : `gbs.plot_*`, les
+  fonctions de `pygbs.render.vtk` (`plot_curves`, `plot_curves_2d`,
+  `plot_surfaces`, `render_actors`) et, par l'alias, celles de `pygbs.vtkplot`.
 * Un test nouveau, toujours exécuté, `test_no_render.py`. Il lance ses imports
   dans un processus à part : `conftest.py` charge pyvista et remplace
   `gbs.plot_curves`, ce qui fausserait le résultat.
@@ -203,7 +245,15 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
     quand leur moteur est là ;
   * sans le rendu : `gbs.plot_curves` existe et son appel lève l'`ImportError`
     qui nomme le paquet `gbs` ;
-  * avec le rendu : `gbs.plot_curves is pygbs.render.vtk.plot_curves`.
+  * avec le rendu : `gbs.plot_curves is pygbs.render.vtk.plot_curves`, et
+    `dir`, `__all__` et `import *` donnent les noms du rendu ;
+  * rendu présent mais VTK introuvable : le message d'installation cassée, avec
+    l'erreur d'origine ;
+  * `BsCurveEditor` se charge à la demande.
+
+  L'absence d'un module est simulée dans le processus fils par un chercheur de
+  `sys.meta_path` qui le refuse ; le test vérifie aussi que le `pygbs` importé
+  est celui des tests (pas un ancien `pygbs` de l'environnement).
 
 ### 4.5 La CI
 
@@ -248,16 +298,30 @@ guide à partir de quelle taille prendre VTK.
 ### 5.2 Recette conda-forge (étape 2, avec la release suivante)
 
 * Une construction, deux sorties (`outputs` de rattler-build) :
-  * `gbs-base` : tout sauf `gbs-render`, `GbsRenderTargets*.cmake`,
-    `pygbs/_render*` et `_render.pyi`. Dépendances : python, numpy, tbb,
-    libiges, `libboost-headers` ; plotly n'en est pas une, mais il est présent
-    dans l'environnement de test. Test : import sans VTK, `test_no_render.py`.
+  * `gbs-base` : tout sauf les fichiers du rendu, c'est-à-dire, sous le
+    préfixe d'installation :
+    * `lib/libgbs-render*` (bibliothèque et liens symboliques ; `bin/` sous
+      Windows) ;
+    * `include/gbs/gbs-render/` (dont `crv_dsp.h`) et
+      `include/gbs/inc/topology/halfEdgeMeshRender.h` ;
+    * `lib/cmake/GBS/GBSRenderTargets*.cmake` et `lib/cmake/GBS/GbsVtkFmt.cmake` ;
+    * dans `site-packages/pygbs/` : `_render*` (module compilé) et
+      `_render.pyi`. `gbs.pyi` reste dans `gbs-base` : ses ré-exports
+      `from pygbs._render import …` ne servent qu'aux vérificateurs de types.
+
+    Dépendances : python, numpy, tbb, libiges, `libboost-headers` (les
+    en-têtes de gbs incluent Boost) ; plotly n'en est pas une, mais il
+    est présent dans l'environnement de test. Test : import sans VTK,
+    `test_no_render.py`. La liste est à recouper avec le contenu réel du paquet
+    à l'étape 2.
   * `gbs` : ces fichiers, `gbs-base` à la même version et au même build exacts,
     pyvista >=0.49, plotly, pythreejs, ipywidgets. Il porte les `run_exports` de
     VTK.
-* `libboost-devel` remplacé par `libboost-headers` dans `host` : gbs n'utilise
-  que les en-têtes de Boost (`Boost::boost`). La contrainte Boost 1.90 exacte
-  disparaît des deux paquets.
+* **Boost** : `libboost-devel` reste nécessaire à la construction (`host`) :
+  CMake y trouve la config de Boost. gbs n'utilise que ses en-têtes
+  (`Boost::boost`) : la contrainte de version exacte que `libboost-devel`
+  impose à l'exécution (`run_exports`) est à lever dans la recette
+  (`ignore_run_exports`), à vérifier à l'étape 2.
 * Retrait des patchs 0001 à 0003 de la 0.8.0, corrigés en amont par la PR 294.
 
 ### 5.3 Hors gbs (étape 3)
