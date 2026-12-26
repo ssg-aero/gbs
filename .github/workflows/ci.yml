@@ -21,13 +21,13 @@
 # - OCCT is OFF in the main matrix (kept lean/portable). It is exercised
 #   by a dedicated Linux-only `occt` job (fastest-compiling platform) over
 #   two versions: occt 8 (target) and occt 7 (legacy) — see bottom of file.
-# - on the CMake side, enabling tests OR bindings forces
-#   GBS_USE_RENDER=ON -> VTK is required even without interactive
-#   rendering (Qt is NOT needed: gbs-render uses the native VTK
-#   interactor, not the Qt modules), and gbs-render
-#   is a SHARED lib the .pyd and
-#   the tests depend on at runtime (hence the PATH / LD_LIBRARY_PATH /
-#   DYLD_LIBRARY_PATH handling below)
+# - the rendering module (gbs-render, pygbs._render) needs VTK (Qt is NOT
+#   needed: gbs-render uses the native VTK interactor, not the Qt modules);
+#   gbs-render is a SHARED lib the rendering module and the tests depend on
+#   at runtime (hence the PATH / LD_LIBRARY_PATH / DYLD_LIBRARY_PATH
+#   handling below). Every job builds it (GBS_USE_RENDER=ON), except
+#   ubuntu-gcc, built without it (`render: false`), as gbs-base: no vtk,
+#   pyvista nor pythreejs in its environment, plotly instead
 # - the C++ tests use doctest (header-only, resolved via conda: `doctest`
 #   in the env); GoogleTest and its submodule have been removed
 # - the Python tests do VTK rendering (test_json.py calls
@@ -164,6 +164,11 @@ jobs:
   # BREP sources, the runner (16 GB) ran out of memory and was shut down
   # during the build. The other parts are mostly heavy targets and keep
   # three. The gallery is published by the clang job only.
+  # Built without the rendering module (`render: false`, GBS_USE_RENDER=OFF),
+  # in an environment without vtk, pyvista nor pythreejs, with plotly: it
+  # shows at each pull request that gbs and pygbs build and pass their tests
+  # without VTK (the package gbs-base); the tests that need the rendering
+  # module are skipped there, with their reason. The other jobs build it.
   ubuntu-gcc:
     name: ubuntu-latest (gcc) / py3.13 (part ${{ matrix.part }}/3)
     strategy:
@@ -192,6 +197,7 @@ jobs:
       build-jobs: ${{ matrix.build-jobs || '3' }}
       test-jobs: 4
       gallery: false
+      render: false
       shell: micromamba-shell {0}
       cold: ${{ github.event_name == 'schedule' || inputs.cold == true }}
 

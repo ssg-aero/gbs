@@ -4,8 +4,9 @@
 # The build of a platform is split in parts that run at the same time on
 # their own runners, the same compiler, options and environment in each:
 # .github/scripts/ci_parts.py deals the targets that include the BREP
-# kernel to the parts, the Python module to part 1 (with the Python tests
-# and the gallery), every other target to the last part. Each part runs
+# kernel to the parts, the Python bindings (with the rendering module) to
+# part 1 (with the Python tests and the gallery), every other target to the
+# last part. Each part runs
 # the ctest cases of its own targets and publishes a manifest of what it
 # built and ran; the final job of the platform in ci.yml (with the name of
 # the former single job, a required check) checks the manifests of all
@@ -71,6 +72,13 @@ on:
       gallery:        # Linux: render and publish the gallery of the examples (one job only)
         type: boolean
         default: true
+      # the rendering module (gbs-render, pygbs._render: VTK). false: built
+      # with -DGBS_USE_RENDER=OFF, in an environment without vtk, pyvista nor
+      # pythreejs, but with plotly (what gbs-base gives, plotly installed):
+      # the tests that need the rendering module are skipped, with their reason
+      render:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -120,7 +128,7 @@ jobs:
             cmake>=3.28
             ninja
             pybind11
-            vtk
+            ${{ inputs.render && 'vtk' || '' }}
             fast_float=8
             eigen>=3.3.9
             libboost
@@ -131,8 +139,7 @@ jobs:
             doctest
             libiges
             numpy
-            pyvista
-            pythreejs
+            ${{ inputs.render && 'pyvista pythreejs' || 'plotly' }}
             pytest
             pytest-timeout
             nbclient
@@ -175,7 +182,7 @@ jobs:
             cmake>=3.28
             ninja
             pybind11
-            vtk
+            ${{ inputs.render && 'vtk' || '' }}
             fast_float=8
             eigen>=3.3.9
             libboost
@@ -186,8 +193,7 @@ jobs:
             doctest
             libiges
             numpy
-            pyvista
-            pythreejs
+            ${{ inputs.render && 'pyvista pythreejs' || 'plotly' }}
             pytest
             pytest-timeout
             nbclient
@@ -270,7 +276,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DGBS_BUILD_TESTS=ON
           -DGBS_USE_PYTHON_BINDINGS=ON
-          -DGBS_USE_RENDER=ON
+          -DGBS_USE_RENDER=${{ inputs.render && 'ON' || 'OFF' }}
           -DGBS_BUILD_STUBS=OFF
           -DGBS_USE_OCCT_UTILS=OFF
           -DGBS_USE_CUDA=OFF
@@ -289,7 +295,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DGBS_BUILD_TESTS=ON
           -DGBS_USE_PYTHON_BINDINGS=ON
-          -DGBS_USE_RENDER=ON
+          -DGBS_USE_RENDER=${{ inputs.render && 'ON' || 'OFF' }}
           -DGBS_BUILD_STUBS=OFF
           -DGBS_USE_OCCT_UTILS=OFF
           -DGBS_USE_CUDA=OFF
@@ -342,6 +348,24 @@ jobs:
       - name: Install
         if: steps.plan.outputs.bindings == 'true'
         run: cmake --install build
+
+      # The Python tests that need the rendering module are skipped, with
+      # their reason, where it cannot be loaded: a job built with it fails
+      # here instead, so that they are never skipped everywhere unseen. A
+      # job built without it checks it is absent.
+      - name: The rendering module (Python)
+        if: steps.plan.outputs.bindings == 'true'
+        env:
+          PYVISTA_OFF_SCREEN: "true"
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export PATH="$CONDA_PREFIX/Library/bin:$PATH"; fi
+          if [ "$RUNNER_OS" = Linux ]; then export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"; fi
+          if [ "$RUNNER_OS" = macOS ]; then export DYLD_LIBRARY_PATH="$CONDA_PREFIX/lib:$DYLD_LIBRARY_PATH"; fi
+          if [ "${{ inputs.render }}" = true ]; then
+            python -c "from pygbs.render import _load_vtk; _load_vtk(); import pygbs._render as r; print('pygbs._render:', r.__file__)"
+          else
+            python -c "import importlib.util as u, pygbs; assert u.find_spec('pygbs._render') is None, 'pygbs._render is installed'; print('no pygbs._render, as configured')"
+          fi
 
       # ------------------------------------------------------------
       # C++ tests (ctest)
@@ -401,7 +425,7 @@ jobs:
       # meshes rendered off screen, published as an artifact of the build to
       # check them visually
       - name: Gallery of the examples (Linux)
-        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery
+        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery && inputs.render
         env:
           PYVISTA_OFF_SCREEN: "true"
         run: |
@@ -409,7 +433,7 @@ jobs:
           xvfb-run -a python docs/sources/examples/gallery.py --out gallery
 
       - name: Publish the gallery (Linux)
-        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery
+        if: runner.os == 'Linux' && steps.plan.outputs.bindings == 'true' && inputs.gallery && inputs.render
         uses: actions/upload-artifact@v4
         with:
           name: gallery
