@@ -1,0 +1,343 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
+#
+# TRIAL ONLY, to remove before master (with variants.yaml, test/ and the workflow
+# .github/workflows/trial-packages.yml): the recipe of gbs-feedstock 0.8.1 cut in two packages, as
+# planned in docs/sources/design/packaging_gbs_base.md, § 5.2, built from this checkout:
+#   gbs-base  everything but the rendering module: no VTK, plotly optional;
+#   gbs       the rendering module (gbs-render, pygbs._render) and gbs-base, same version and build.
+# One CMake build (the staging output gbs-build), whose installed files the two packages share out.
+# Version 0.8.2.dev1: above 0.8.1, below 0.8.2, without taking a minor number.
+context:
+  version: "0.8.2.dev1"
+
+recipe:
+  name: gbs-split
+  version: ${{ version }}
+
+source:
+  path: ../..
+
+build:
+  number: 0
+
+outputs:
+  - staging:
+      name: gbs-build
+    build:
+      script:
+        # as gbs-feedstock 0.8.1: same options, C++ tests built and run with ctest
+        - if: unix
+          then: |
+            cmake ${CMAKE_ARGS} -GNinja \
+              -D CMAKE_BUILD_TYPE:STRING="Release" \
+              -D GBS_USE_OCCT_UTILS:BOOL=FALSE \
+              -D GBS_USE_CUDA:BOOL=FALSE \
+              -D GBS_USE_MODULES:BOOL=FALSE \
+              -D GBS_BUILD_DOC:BOOL=FALSE \
+              -D GBS_BUILD_STUBS:BOOL=FALSE \
+              -D GBS_USE_RENDER:BOOL=TRUE \
+              -D GBS_USE_PYTHON_BINDINGS:BOOL=TRUE \
+              -D GBS_BUILD_TESTS:BOOL=${{ "FALSE" if build_platform != target_platform else "TRUE" }} \
+              -D Python3_EXECUTABLE="$PYTHON" \
+              -D CMAKE_INSTALL_PREFIX=$PREFIX \
+              . -B _build
+            if [[ "${target_platform}" == linux-* ]]; then
+              GBS_JOBS=$(( CPU_COUNT > 2 ? 2 : CPU_COUNT ))
+            else
+              GBS_JOBS=${CPU_COUNT}
+            fi
+            cmake --build _build --parallel ${GBS_JOBS}
+            cmake --install _build
+            if [[ "${{ build_platform }}" == "${{ target_platform }}" ]]; then
+              export LD_LIBRARY_PATH="$PREFIX/lib:${LD_LIBRARY_PATH:-}"
+              export DYLD_FALLBACK_LIBRARY_PATH="$PREFIX/lib:${DYLD_FALLBACK_LIBRARY_PATH:-}"
+              export CI=true
+              ctest --test-dir _build --output-on-failure -C Release --parallel ${CPU_COUNT}
+            fi
+            # written into the host prefix by the post-link script of gdk-pixbuf (a dependency of
+            # VTK), in the paths of no package: the staging output would take it as built here
+            rm -f "$PREFIX"/lib/gdk-pixbuf-2.0/*/loaders.cache
+        - if: win
+          then: |
+            cmake %CMAKE_ARGS% -GNinja ^
+              -D CMAKE_BUILD_TYPE:STRING="Release" ^
+              -D GBS_USE_OCCT_UTILS:BOOL=FALSE ^
+              -D GBS_USE_CUDA:BOOL=FALSE ^
+              -D GBS_USE_MODULES:BOOL=FALSE ^
+              -D GBS_BUILD_DOC:BOOL=FALSE ^
+              -D GBS_BUILD_STUBS:BOOL=FALSE ^
+              -D GBS_USE_RENDER:BOOL=TRUE ^
+              -D GBS_USE_PYTHON_BINDINGS:BOOL=TRUE ^
+              -D GBS_BUILD_TESTS:BOOL=TRUE ^
+              -D CMAKE_INSTALL_PREFIX=%LIBRARY_PREFIX% ^
+              -D CMAKE_RUNTIME_OUTPUT_DIRECTORY=%SRC_DIR%\_build\bin ^
+              . -B _build
+            if errorlevel 1 exit 1
+            cmake --build _build --parallel %CPU_COUNT%
+            if errorlevel 1 exit 1
+            cmake --install _build
+            if errorlevel 1 exit 1
+            set CI=true
+            ctest --test-dir _build --output-on-failure -C Release --parallel %CPU_COUNT%
+            if errorlevel 1 exit 1
+            :: see unix: the cache of the loaders of gdk-pixbuf is no file of gbs
+            del /q "%LIBRARY_PREFIX%\lib\gdk-pixbuf-2.0\2.10.0\loaders.cache" 2>nul
+            exit 0
+    requirements:
+      build:
+        - ${{ compiler('cxx') }}
+        - ${{ stdlib("c") }}
+        - ninja
+        - cmake >=3.28
+        - if: build_platform != target_platform
+          then:
+            - python
+            - cross-python_${{ target_platform }}
+            - pybind11
+      host:
+        - python
+        - pybind11
+        - vtk
+        # see gbs-feedstock: vtk 9.7.2 asks for FastFloat 8 without constraining it
+        - fast_float 8.*
+        - eigen-abi-devel >=3.3.9
+        # CMake finds Boost by its BoostConfig.cmake (libboost-devel); gbs uses its headers
+        # only, so the exact run-time pin of libboost-devel is dropped (libboost-headers below)
+        - libboost-devel
+        - rapidjson
+        - libiges >=1.0.2
+        - tbb-devel
+        - doctest
+      ignore_run_exports:
+        from_package:
+          - libboost-devel
+
+  # Everything but the rendering module. Its run-time requirements are its own: neither the
+  # run_exports of the build (VTK's) nor those of its host are inherited.
+  - package:
+      name: gbs-base
+    inherit:
+      from: gbs-build
+      run_exports: false
+    build:
+      files:
+        include:
+          - "**"
+        exclude:
+          - if: win
+            then:
+              - Library/bin/gbs-render.dll
+              - Library/lib/gbs-render.lib
+              - Library/include/gbs/gbs-render/**
+              - Library/include/gbs/inc/topology/halfEdgeMeshRender.h
+              - Library/lib/cmake/GBS/GBSRenderTargets*.cmake
+              - Library/lib/cmake/GBS/GbsVtkFmt.cmake
+              - Lib/site-packages/pygbs/_render*
+            else:
+              - lib/libgbs-render*
+              - include/gbs/gbs-render/**
+              - include/gbs/inc/topology/halfEdgeMeshRender.h
+              - lib/cmake/GBS/GBSRenderTargets*.cmake
+              - lib/cmake/GBS/GbsVtkFmt.cmake
+              - lib/python*/site-packages/pygbs/_render*
+    requirements:
+      # for the run_exports of the compiler (libc++, the MSVC runtime), Python, Eigen's ABI, and
+      # TBB under Linux (std::execution of libstdc++); macOS and Windows link no TBB
+      build:
+        - ${{ compiler('cxx') }}
+        - ${{ stdlib("c") }}
+      host:
+        - python
+        - eigen-abi-devel >=3.3.9
+        - libiges >=1.0.2
+        - if: linux
+          then: tbb-devel
+      # the host of the build (gbs-build) is that of this package too: its VTK is not
+      ignore_run_exports:
+        from_package:
+          - vtk
+      run:
+        - python
+        - numpy
+        # the headers of gbs include Boost's
+        - libboost-headers
+        - libiges >=1.0.2
+    tests:
+      - python:
+          imports:
+            - pygbs.gbs
+          pip_check: false
+      # no VTK in the environment, a 2D and a 3D plot with plotly, then pytest (the tests of the
+      # rendering module skip themselves; test_notebooks runs notebooks that draw with pyvista)
+      - script:
+          - if: unix
+            then: |
+              python test/check_base.py
+              pytest python/tests/ -v --timeout=120 -ra \
+                --ignore=python/tests/test_notebooks.py
+          - if: win
+            then: |
+              python test\check_base.py
+              if errorlevel 1 exit 1
+              pytest python\tests\ -v --timeout=120 -ra ^
+                --ignore=python/tests/test_notebooks.py ^
+                --deselect "python/tests/test_doc_geometry_examples.py::test_chapter_examples[approximation]"
+        requirements:
+          run:
+            - pytest
+            - pytest-timeout
+            - plotly
+        files:
+          recipe:
+            - test/check_base.py
+          source:
+            - python/tests/
+            - tests/in/
+            - docs/sources/examples/
+            - docs/sources/brep/examples/
+            - docs/sources/brep/reference/
+            - docs/sources/geometry/examples/
+            - docs/sources/geometry/reference/
+            - docs/sources/geometry/bench/
+      # a C++ application with GBS::gbs, without VTK
+      - script:
+          - if: unix
+            then: |
+              cmake -GNinja -S test/base -B _consumer -D CMAKE_BUILD_TYPE=Release -D CMAKE_PREFIX_PATH="$PREFIX"
+              cmake --build _consumer
+              ./_consumer/consumer
+          - if: win
+            then: |
+              cmake -GNinja -S test\base -B _consumer -D CMAKE_BUILD_TYPE=Release -D CMAKE_PREFIX_PATH="%LIBRARY_PREFIX%"
+              if errorlevel 1 exit 1
+              cmake --build _consumer
+              if errorlevel 1 exit 1
+              _consumer\consumer.exe
+              if errorlevel 1 exit 1
+        requirements:
+          run:
+            - ${{ compiler('cxx') }}
+            - ${{ stdlib("c") }}
+            - cmake >=3.28
+            - ninja
+            - eigen-abi-devel >=3.3.9
+            - libboost-devel
+            - tbb-devel
+        files:
+          recipe:
+            - test/base/
+
+  # The rendering module, with gbs-base of the same version and build.
+  - package:
+      name: gbs
+    inherit: gbs-build
+    build:
+      files:
+        - if: win
+          then:
+            - Library/bin/gbs-render.dll
+            - Library/lib/gbs-render.lib
+            - Library/include/gbs/gbs-render/**
+            - Library/include/gbs/inc/topology/halfEdgeMeshRender.h
+            - Library/lib/cmake/GBS/GBSRenderTargets*.cmake
+            - Library/lib/cmake/GBS/GbsVtkFmt.cmake
+            - Lib/site-packages/pygbs/_render*
+          else:
+            - lib/libgbs-render*
+            - include/gbs/gbs-render/**
+            - include/gbs/inc/topology/halfEdgeMeshRender.h
+            - lib/cmake/GBS/GBSRenderTargets*.cmake
+            - lib/cmake/GBS/GbsVtkFmt.cmake
+            - lib/python*/site-packages/pygbs/_render*
+    requirements:
+      host:
+        - python
+      run:
+        - ${{ pin_subpackage('gbs-base', exact=True) }}
+        - python
+        - pyvista >=0.49
+        - plotly
+        - pythreejs
+        - ipywidgets
+    tests:
+      - python:
+          imports:
+            - pygbs.gbs
+            - pygbs._render
+          pip_check: false
+      # the rendering module and the old names, then pytest as in gbs-feedstock 0.8.1
+      - script:
+          - if: unix
+            then: |
+              export PYVISTA_OFF_SCREEN=true
+              python test/check_render.py
+              pytest python/tests/ -v --timeout=120 -ra \
+                --ignore=python/tests/test_json.py \
+                --ignore=python/tests/test_mesh.py \
+                --ignore=python/tests/test_shaping.py \
+                --ignore=python/tests/test_notebooks.py \
+                --deselect "python/tests/test_doc_geometry_examples.py::test_chapter_examples[plotting]"
+          - if: win
+            then: |
+              set PYVISTA_OFF_SCREEN=true
+              python test\check_render.py
+              if errorlevel 1 exit 1
+              pytest python\tests\ -v --timeout=120 -ra ^
+                --ignore=python/tests/test_json.py ^
+                --ignore=python/tests/test_mesh.py ^
+                --ignore=python/tests/test_shaping.py ^
+                --ignore=python/tests/test_notebooks.py ^
+                --deselect "python/tests/test_doc_geometry_examples.py::test_chapter_examples[plotting]" ^
+                --deselect "python/tests/test_doc_geometry_examples.py::test_chapter_examples[approximation]"
+        requirements:
+          run:
+            - pytest
+            - pytest-timeout
+        files:
+          recipe:
+            - test/check_render.py
+          source:
+            - python/tests/
+            - tests/in/
+            - docs/sources/examples/
+            - docs/sources/brep/examples/
+            - docs/sources/brep/reference/
+            - docs/sources/geometry/examples/
+            - docs/sources/geometry/reference/
+            - docs/sources/geometry/bench/
+      # a C++ application with GBS::render
+      - script:
+          - if: unix
+            then: |
+              cmake -GNinja -S test/render -B _consumer -D CMAKE_BUILD_TYPE=Release -D CMAKE_PREFIX_PATH="$PREFIX"
+              cmake --build _consumer
+              ./_consumer/consumer
+          - if: win
+            then: |
+              cmake -GNinja -S test\render -B _consumer -D CMAKE_BUILD_TYPE=Release -D CMAKE_PREFIX_PATH="%LIBRARY_PREFIX%"
+              if errorlevel 1 exit 1
+              cmake --build _consumer
+              if errorlevel 1 exit 1
+              _consumer\consumer.exe
+              if errorlevel 1 exit 1
+        requirements:
+          run:
+            - ${{ compiler('cxx') }}
+            - ${{ stdlib("c") }}
+            - cmake >=3.28
+            - ninja
+            - eigen-abi-devel >=3.3.9
+            - libboost-devel
+            - tbb-devel
+            # find_package(VTK) of GBSConfig.cmake: see yams-feedstock
+            - vtk-io-ffmpeg
+            - fast_float 8.*
+        files:
+          recipe:
+            - test/render/
+
+about:
+  homepage: http://github.com/ssg-aero/gbs
+  summary: Geometry BSplines - A C++ library for BSplines curves and surfaces (trial packages)
+  license: LGPL-3.0-or-later
+  license_file: LICENSE.LGPLv3
