@@ -299,7 +299,8 @@ def test_the_scene_follows_what_is_added():
 
 
 @pytest.mark.parametrize("scene", [dict(aspectmode="cube"), dict(aspectmode="data"), dict(aspectmode="auto"),
-                                   dict(aspectmode="manual", aspectratio=dict(x=1.0, y=1.0, z=1.0))])
+                                   dict(aspectmode="manual", aspectratio=dict(x=1.0, y=1.0, z=1.0)),
+                                   dict(aspectratio=dict(x=1.0, y=1.0, z=2.0))])
 def test_a_scene_set_by_its_user_is_kept(scene):
     _, _, mesh = block()
     fig = go.Figure(layout=dict(scene=dict(scene, camera=dict(eye=dict(x=2.0, y=0.5, z=1.0)))))

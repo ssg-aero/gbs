@@ -310,8 +310,8 @@ def _owns_scene(fig):
     or it is the one they would set for what the scene shows (a figure they sized). An aspect set
     by its user otherwise (``cube``, ``data``, another ratio) is left as it is."""
     scene = fig.layout.scene
-    if scene.aspectmode is None:
-        return True
+    if scene.aspectmode is None:   # a ratio alone is the user's: plotly.js takes it as manual
+        return scene.aspectratio.to_plotly_json() == {}
     if scene.aspectmode != "manual":
         return False
     ratio, current = _ratio(fig), scene.aspectratio
