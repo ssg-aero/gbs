@@ -392,11 +392,6 @@ endif()
 
 # Python bindings
 if(GBS_USE_PYTHON_BINDINGS)
-    if(NOT GBS_USE_RENDER)
-        # the module pygbs.gbs is still linked to gbs-render and VTK
-        message(FATAL_ERROR "The Python bindings (GBS_USE_PYTHON_BINDINGS) need the rendering module for now: "
-            "configure with -DGBS_USE_RENDER=ON, or without the Python bindings (-DGBS_USE_PYTHON_BINDINGS=OFF).")
-    endif()
     message("Configure python binding " ${GBS_USE_PYTHON_BINDINGS})
     add_subdirectory(python)
 endif()
@@ -414,6 +409,20 @@ if(GBS_BUILD_STUBS)
     # Fichier "sentinelle" attendu en sortie (ajuste selon ton module)
     set(GBS_STUB_SENTINEL ${GBS_STUB_OUT_DIR}/pygbs/__init__.pyi)
 
+    # with the rendering module: the stubs of pygbs._render too, and in gbs.pyi the names that
+    # pygbs.gbs gives back from it (cmake/GbsStubsRender.cmake), for completion and type checkers
+    if(GBS_USE_RENDER)
+        set(GBS_STUB_MODULES pygbs pygbs._render)
+        set(GBS_STUB_DEPENDS pygbs pygbs_render)
+        set(GBS_STUB_RENDER_COMMAND
+            COMMAND "${CMAKE_COMMAND}" -DGBS_PYI=${GBS_STUB_OUT_DIR}/pygbs/gbs.pyi
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GbsStubsRender.cmake)
+    else()
+        set(GBS_STUB_MODULES pygbs)
+        set(GBS_STUB_DEPENDS pygbs)
+        set(GBS_STUB_RENDER_COMMAND)
+    endif()
+
     add_custom_command(
         OUTPUT "${GBS_STUB_SENTINEL}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${GBS_STUB_OUT_DIR}"
@@ -421,11 +430,12 @@ if(GBS_BUILD_STUBS)
             # Important: permettre à Python de trouver le package + l'extension
             # PYTHONPATH=${GBS_PYTHON_SRC_DIR}$<SEMICOLON>$<TARGET_FILE_DIR:pygbs>
             "${Python3_EXECUTABLE}" -m pybind11_stubgen
-                pygbs
+                ${GBS_STUB_MODULES}
                 # pybind11-stubgen pygbs
                 # -o "${GBS_STUB_OUT_DIR}"
                 # --ignore-invalid-expressions
-        DEPENDS pygbs
+        ${GBS_STUB_RENDER_COMMAND}
+        DEPENDS ${GBS_STUB_DEPENDS}
         COMMENT "Generating .pyi stubs for pygbs (pybind11-stubgen)"
         VERBATIM
     )

@@ -15,8 +15,6 @@
 #include <gbs/bscapprox.h>
 #include <gbs/extrema.h>
 #include <gbs/transform.h>
-#include <gbs-render/vtkGbsRender.h>
-#include <gbs-render/vtkgridrender.h>
 #include <gbs-mesh/tfi.h>
 #include <gbs-io/iges.h>
 #include <gbs-io/iges_brep.h>
@@ -25,7 +23,6 @@
 
 #include "gbsbindextrema.h" // TODO remove
 
-#include <vtk_bind.h>
 #include <filesystem>
 #include <sstream>
 #include <tuple>
@@ -42,7 +39,6 @@ using gbs::operator^;
 void gbs_bind_curves(py::module &m);
 void gbs_bind_surfaces(py::module &m);
 void gbs_bind_mesh(py::module &m);
-void gbs_bind_render(py::module &m);
 void gbs_bind_interp(py::module &m);
 void gbs_bind_approx(py::module &m);
 void gbs_bind_build_curve(py::module &m);
@@ -658,8 +654,6 @@ PYBIND11_MODULE(gbs, m) {
                 py::arg("srf"), py::arg("u"), py::arg("v") );
         // SHAPING
         gbs_bind_shaping(m);
-        //////// RENDER
-        gbs_bind_render(m);
         //////////// MESH
         gbs_bind_mesh(m);
 

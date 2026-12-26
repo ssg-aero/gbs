@@ -2,9 +2,6 @@
 #include <pybind11/stl.h>
 #include <gbs-mesh/tfi.h>
 #include <gbs-mesh/smoothing.h>
-#include <vtkProperty.h>
-#include <gbs-render/vtkgridrender.h>
-#include <vtk_bind.h>
 
 namespace py = pybind11;
 
@@ -206,14 +203,6 @@ void gbs_bind_mesh(py::module &m)
             py::arg("tol")=1e-4
 
       );
-      m.def("make_structuredgrid",
-            py::overload_cast<const gbs::points_vector<double, 3> &, size_t, size_t>(&gbs::make_structuredgrid<double, 3>),
-            "Make structured grid",
-            py::arg("pts"), py::arg("ni"), py::arg("nj"));
-      m.def("make_structuredgrid",
-            py::overload_cast<const gbs::points_vector<double, 2> &, size_t, size_t>(&gbs::make_structuredgrid<double, 2>),
-            "Make structured grid",
-            py::arg("pts"), py::arg("ni"), py::arg("nj"));
       m.def("project_points",
             [](const gbs::Surface<double, 3> &srf, gbs::points_vector<double, 3> pts, double tol)
             {

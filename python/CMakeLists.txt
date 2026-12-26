@@ -12,7 +12,6 @@ pybind11_add_module(
         ${PROJECT_NAME}
         gbsBindCurves.cpp
         gbsBindSurfaces.cpp
-        gbsbindrender.cpp 
         gbsbindmesh.cpp
         gbsbindinterp.cpp
         gbsbindapprox.cpp
@@ -49,8 +48,6 @@ target_link_libraries(${PROJECT_NAME}
         PRIVATE
                 gbs
                 Eigen3::Eigen
-                ${VTK_LIBRARIES}
-                gbs-render
                 TBB::tbb
                 libIGES::iges
                 ${GBS_MODULES}
@@ -59,31 +56,50 @@ target_link_libraries(${PROJECT_NAME}
 # Exposed as pygbs.gbs.__version__ (single source: the top-level project() VERSION)
 target_compile_definitions(${PROJECT_NAME} PRIVATE GBS_VERSION_STR="${CMAKE_PROJECT_VERSION}")
 
-vtk_module_autoinit(
-        TARGETS  ${PROJECT_NAME}
-        MODULES ${VTK_LIBRARIES}
-        )
-
 set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "gbs")
 
+# pygbs._render: the rendering functions (gbs-render, VTK), with the rendering module only.
+# pygbs.gbs is linked to neither.
+if(GBS_USE_RENDER)
+        pybind11_add_module(pygbs_render gbsbindrender.cpp)
+        target_link_libraries(pygbs_render
+                PRIVATE
+                        gbs
+                        Eigen3::Eigen
+                        ${VTK_LIBRARIES}
+                        gbs-render
+                        TBB::tbb
+                        ${GBS_MODULES}
+        )
+        vtk_module_autoinit(
+                TARGETS pygbs_render
+                MODULES ${VTK_LIBRARIES}
+        )
+        set_target_properties(pygbs_render PROPERTIES OUTPUT_NAME "_render")
+        set(PYGBS_TARGETS ${PROJECT_NAME} pygbs_render)
+else()
+        set(PYGBS_TARGETS ${PROJECT_NAME})
+endif()
+
 file(GLOB PY_SRC_LIST "*.py")
+# pygbs.render: one module per plotting engine (pure Python, with or without the rendering module)
+file(GLOB PY_RENDER_SRC_LIST "render/*.py")
 
 if($ENV{CONDA_BUILD})
-        install(TARGETS ${PROJECT_NAME} 
-        DESTINATION $ENV{SP_DIR}/${PROJECT_NAME}
-        )
-        install(FILES 
-                        ${PY_SRC_LIST}
-                DESTINATION 
-                        $ENV{SP_DIR}/${PROJECT_NAME}
-                )
+        set(PYGBS_INSTALL_DIR $ENV{SP_DIR}/${PROJECT_NAME})
 else($ENV{CONDA_BUILD})
-        install(TARGETS ${PROJECT_NAME} 
-                DESTINATION ${Python3_SITELIB}/${PROJECT_NAME}
-        )
-        install(FILES 
-                        ${PY_SRC_LIST}
-                DESTINATION 
-                        ${Python3_SITELIB}/${PROJECT_NAME}
-        )
+        set(PYGBS_INSTALL_DIR ${Python3_SITELIB}/${PROJECT_NAME})
 endif()
+install(TARGETS ${PYGBS_TARGETS}
+        DESTINATION ${PYGBS_INSTALL_DIR}
+)
+install(FILES
+                ${PY_SRC_LIST}
+        DESTINATION
+                ${PYGBS_INSTALL_DIR}
+)
+install(FILES
+                ${PY_RENDER_SRC_LIST}
+        DESTINATION
+                ${PYGBS_INSTALL_DIR}/render
+)

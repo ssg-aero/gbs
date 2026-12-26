@@ -22,7 +22,7 @@ inline vtkSmartPointer<vtkActor> f_make_surf2d_actor(const gbs::Surface<double, 
 // inline auto f_discretize_curve(const gbs::Curve<double,3> &crv, size_t n, double dev_max, size_t n_max_pts){return discretize(crv,n,dev_max,n_max_pts);}
 
 
-void gbs_bind_render(py::module &m)
+static void gbs_bind_render(py::module &m)
 {
       m.def("plot_curves_2d",
             // &f_plot_curves_2d,
@@ -81,4 +81,23 @@ void gbs_bind_render(py::module &m)
             "Actor from points",
             py::arg("pts"), py::arg("pt_size") =5., py::arg("render_as_sphere") = true, py::arg("col") = std::array<double,3>{0.3,0.3,0.3}
       );
+      m.def("make_structuredgrid",
+            py::overload_cast<const gbs::points_vector<double, 3> &, size_t, size_t>(&gbs::make_structuredgrid<double, 3>),
+            "Make structured grid",
+            py::arg("pts"), py::arg("ni"), py::arg("nj"));
+      m.def("make_structuredgrid",
+            py::overload_cast<const gbs::points_vector<double, 2> &, size_t, size_t>(&gbs::make_structuredgrid<double, 2>),
+            "Make structured grid",
+            py::arg("pts"), py::arg("ni"), py::arg("nj"));
+}
+
+// pygbs._render, the rendering module (gbs-render, VTK), apart from pygbs.gbs so that pygbs.gbs does
+// not need VTK. Its functions take the types of pygbs.gbs (curves, surfaces, meshes of the BREP),
+// registered by pygbs.gbs: it is imported first, and pybind11 finds its types across the modules of
+// one build. The names are given back by pygbs.render.vtk, and by pygbs.gbs as before.
+PYBIND11_MODULE(_render, m)
+{
+      py::module_::import("pygbs.gbs");
+      m.doc() = "The rendering functions of gbs (VTK): use them from pygbs.render.vtk, or pygbs.gbs";
+      gbs_bind_render(m);
 }
