@@ -34,3 +34,8 @@ MACOSX_SDK_VERSION:
 python:
   - 3.12.* *_cpython
   - 3.13.* *_cp313
+# the same VTK and Boost whatever the solver: yams is built against them too
+vtk:
+  - 9.7.2
+libboost_devel:
+  - "1.90"

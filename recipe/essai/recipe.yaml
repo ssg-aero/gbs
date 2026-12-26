@@ -162,6 +162,9 @@ outputs:
         # the headers of gbs include Boost's
         - libboost-headers
         - libiges >=1.0.2
+      # gbs <=0.8.1 holds the same files: going back to it beside gbs-base would mix the two
+      run_constraints:
+        - gbs ==${{ version }}
     tests:
       - python:
           imports:
