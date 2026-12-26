@@ -2,8 +2,6 @@ import pygbs.gbs as gbs
 from math import sqrt
 from pytest import approx, raises
 import numpy as np
-import pyvista as pv
-from pygbs import vistaplot as gbv
 
 tol = 1e-6
 def distance(v1,v2):

@@ -2,10 +2,9 @@ import json
 import ast
 import numpy as np
 from pygbs import gbs
+import pytest
 from pytest import approx
 import pathlib
-from pygbs import vistaplot as gbv
-import pyvista as pv
 
 convertible_args = ['function', 'curve', 'surface', 'curve2d']
 template_args    = ['dim', 'type']
@@ -111,6 +110,11 @@ def test_from_json_file():
     # unif_bounds(u_crv_lst)
     # unif_bounds(v_crv_lst)
     # S1 = gbs.gordonbs(u_crv_lst, v_crv_lst)
+
+    # the plot: with the rendering module only (the surfaces are meshed by VTK actors)
+    pytest.importorskip("pygbs.render.vtk", exc_type=ImportError)
+    import pyvista as pv
+    from pygbs import vistaplot as gbv
 
     plotter = pv.Plotter()
 

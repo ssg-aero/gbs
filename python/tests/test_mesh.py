@@ -1,5 +1,4 @@
 from pygbs import gbs
-from pygbs import vtkplot as vbs
 import pytest
 
 def test_msh_curves_lattice():
@@ -61,7 +60,10 @@ def test_msh_curves_lattice():
     plot = True
 
     if plot:
+        # the actors and the plot: with the rendering module only
+        pytest.importorskip("pygbs.render.vtk", exc_type=ImportError)
         from vtkmodules.vtkCommonColor import vtkNamedColors
+        from pygbs import vtkplot as vbs
 
         sgrid = gbs.make_structuredgrid(pts, dims[0], dims[1])
 
@@ -101,6 +103,9 @@ def test_mesh_surface():
         2)
     pts, ni, nj, n_iso_ksi, n_iso_eth = gbs.tfi_mesh(srf,[0., 0.33, 0.66, 1.],[0., 0.33, 0.66, 1.],30,30)
     pts = gbs.project_points(srf, pts)
+    # the actors and the plot: with the rendering module only
+    pytest.importorskip("pygbs.render.vtk", exc_type=ImportError)
+    from pygbs import vtkplot as vbs
     sgrid = gbs.make_structuredgrid(pts, ni, nj)
     sgridActor = vbs.make_sgrid_actor(sgrid, color='Black' ,grid_only=True)
     # sgridActor = vbs.make_sgrid_actor(sgrid ,grid_only=False)

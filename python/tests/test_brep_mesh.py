@@ -83,6 +83,7 @@ def test_stl_and_obj(tmp_path):
     assert sum(l.startswith("f ") for l in lines) == n
 
 
+@pytest.mark.render
 def test_vtk_and_pyvista():
     m = brep.Model()
     mesh = brep.mesh(m, read(m, "sphere.stp"), brep.MeshOptions(deflection=1e-2))
@@ -123,6 +124,7 @@ def test_paths(tmp_path):
     assert (tmp_path / "box.obj").exists()
 
 
+@pytest.mark.render
 def test_vtk_actor_without_vtk_imported():
     # make_actor returned None when no VTK module had been imported yet (a fresh interpreter)
     code = (
