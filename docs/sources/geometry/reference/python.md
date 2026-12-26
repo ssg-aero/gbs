@@ -810,19 +810,22 @@ See [the chapter of the guide](../guide/15_plotting.md).
 
 ## Plotting modules
 
-The modules written in Python, see [the chapter of the guide](../guide/15_plotting.md). Each needs
-its plotting library, which pygbs does not install.
+The modules of `pygbs.render`, written in Python, see [the chapter of the guide](../guide/15_plotting.md).
+Each needs its plotting library: `pygbs.render.pyvista` needs PyVista, `pygbs.render.plotly` needs
+Plotly, and `pygbs.render.vtk` the rendering module of gbs, which the package `gbs` installs and
+`gbs-base` does not. `pygbs.vistaplot`, `pygbs.plotlyplot` and `pygbs.vtkplot` are the same modules
+under their former names. `pygbs.render.vtk` also gives the functions of the section above.
 
 ```{eval-rst}
-.. automodule:: pygbs.vistaplot
+.. automodule:: pygbs.render.pyvista
    :members:
    :undoc-members:
 
-.. automodule:: pygbs.plotlyplot
+.. automodule:: pygbs.render.plotly
    :members:
    :undoc-members:
 
-.. automodule:: pygbs.vtkplot
+.. automodule:: pygbs.render.vtk
    :members:
    :undoc-members:
 ```

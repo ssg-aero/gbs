@@ -239,7 +239,7 @@ Its volume is that of `Mesh.volume()`. To shade each face with the normals of it
 each triangle its own three points and the corner normals, as the figures of this guide do
 (`face_polydata` in
 [`gbs_examples.py`](https://github.com/ssg-aero/gbs/blob/master/docs/sources/examples/gbs_examples.py));
-`pygbs.vistaplot.mesh_to_polydata(mesh)` does the same.
+`pygbs.render.pyvista.mesh_to_polydata(mesh)` does the same.
 
 ## Convergence
 

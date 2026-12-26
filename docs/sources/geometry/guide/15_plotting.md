@@ -1,12 +1,28 @@
 # Plotting
 
-gbs does not draw by itself, but comes with helpers for three plotting libraries.
+gbs does not draw by itself, but comes with helpers for three plotting libraries, one module of
+`pygbs.render` each. A module imports its library only when it is imported: choose the engine by
+importing its module. `import pygbs` and `import pygbs.gbs` load none of them.
 
-| Module | Library | For | Works off screen |
-|---|---|---|---|
-| `pygbs.vistaplot` | PyVista | curves, surfaces and meshes in space | yes |
-| `pygbs.plotlyplot` | Plotly | curves of the plane, in a notebook or a web page | yes |
-| `gbs.plot_curves`, `gbs.plot_surfaces`, `pygbs.vtkplot` | VTK | a quick look in a window | no |
+| Module | Library | For | Works off screen | Needs |
+|---|---|---|---|---|
+| `pygbs.render.pyvista` | PyVista | curves, surfaces and meshes in space | yes | PyVista (and so VTK) |
+| `pygbs.render.plotly` | Plotly | curves of the plane, in a notebook or a web page | yes | Plotly only |
+| `pygbs.render.vtk`, and `gbs.plot_curves`, `gbs.make_actor`... | VTK | a quick look in a window, VTK actors | no | the rendering module of gbs |
+
+The package `gbs` installs all three. From the next version, the package `gbs-base` installs
+gbs without the rendering module and without VTK: Plotly is then the engine to use, installed
+apart (`conda install -c conda-forge gbs-base plotly`, see
+[Getting started](01_getting_started.md)); `gbs-base` is not on conda-forge yet.
+
+A module whose library is missing raises, when imported, an `ImportError` that says what to
+install:
+
+- `pygbs.render.plotly` without Plotly: install the package `plotly`;
+- `pygbs.render.pyvista` without PyVista, `pygbs.render.vtk` without the rendering module:
+  install the package `gbs` (and not `gbs-base`), or plot with `pygbs.render.plotly`;
+- `pygbs.render.vtk` with a rendering module that cannot load VTK: the installation is broken,
+  and the message gives the error of VTK.
 
 The figures of this guide are drawn with PyVista and Matplotlib by the scripts of
 `docs/sources/geometry/examples`; their helpers are in `_geometry_render.py` of that folder.
@@ -24,7 +40,7 @@ which the tests run.
 ```
 
 ```{image} ../images/pl_vistaplot.png
-:alt: A surface, a red curve above it and the control polygon of the curve, as drawn by the helpers of pygbs.vistaplot
+:alt: A surface, a red curve above it and the control polygon of the curve, as drawn by the helpers of pygbs.render.pyvista
 ```
 
 The functions that add to a plotter you make yourself are the ones to use in a script:
@@ -54,7 +70,8 @@ a script or on a server. On Linux without a display, run the script under `xvfb-
 :dedent: 4
 ```
 
-`pygbs.plotlyplot` is for curves of the plane:
+`pygbs.render.plotly` is for curves of the plane, and needs neither VTK nor the rendering module
+of gbs:
 
 | Function | Returns |
 |---|---|
@@ -67,15 +84,29 @@ Writing them as pictures needs the package `kaleido`, which gbs does not install
 
 ## VTK
 
-The compiled module draws through VTK directly:
+The rendering module of gbs (`pygbs._render`, compiled, installed by the package `gbs`) draws
+through VTK directly; `pygbs.render.vtk` gives its functions:
 
-- `gbs.plot_curves(curves)`, `gbs.plot_curves_2d(curves)`, `gbs.plot_surfaces(surfaces)` open a
-  window and return when it is closed. They take lists of polynomial B-splines.
-- `gbs.make_actor(curve_or_surface)` returns a VTK actor, to put in a scene of your own;
-  `pygbs.vtkplot.render_actors(actors)` shows a list of them in a window.
+- `plot_curves(curves)`, `plot_curves_2d(curves)`, `plot_surfaces(surfaces)` open a window and
+  return when it is closed. They take lists of polynomial B-splines.
+- `make_actor(curve_or_surface)` returns a VTK actor, to put in a scene of your own;
+  `render_actors(actors)` shows a list of them in a window. `make_structuredgrid` turns a
+  structured mesh into a VTK grid.
 
-These open a window and block: they do not work off screen. `gbs.plot_curves` and
-`pygbs.vistaplot.plot_curves` are two different functions with the same name.
+These open a window and block: they do not work off screen. `pygbs.render.vtk.plot_curves` and
+`pygbs.render.pyvista.plot_curves` are two different functions with the same name.
+
+The same functions keep their names in `pygbs.gbs`: `gbs.plot_curves`, `gbs.make_actor` and the
+others are those of `pygbs.render.vtk`, loaded at their first use, so that `import pygbs.gbs` does
+not load VTK. Without the rendering module (`gbs-base`), they still exist, and raise when called
+the `ImportError` above.
+
+## Former names
+
+`pygbs.vistaplot`, `pygbs.plotlyplot` and `pygbs.vtkplot` are `pygbs.render.pyvista`,
+`pygbs.render.plotly` and `pygbs.render.vtk` under their former names: the same modules, which
+code written for them keeps using. They will be removed at version 1.0, as the plotting names
+of `pygbs.gbs`; new code imports `pygbs.render`.
 
 ## Editing a curve in a notebook
 
@@ -87,15 +118,17 @@ slider moves. It is a small tool for trying shapes in a notebook, and no test co
 
 `gbs-render/` wraps VTK for C++ programs: `gbs::plot(...)` takes curves, surfaces and points in
 any number and opens a window; `gbs::make_actor` returns the actors. The folder
-`gbs-render/examples` has two programs. It is built with the option `GBS_USE_RENDER`.
+`gbs-render/examples` has two programs. It is built with the option `GBS_USE_RENDER`, on by
+default; `-DGBS_USE_RENDER=OFF` builds gbs and pygbs without it, and without VTK. The CMake
+target `GBS::render` exists only where it is installed (the package `gbs`).
 
 ## Limits
 
-- `import pygbs` needs `ipywidgets`, for the editor, even in a script that never uses it; the
-  compiled module needs VTK.
-- `pygbs.vistaplot` needs PyVista and `pygbs.plotlyplot` needs Plotly: neither is imported by
-  `import pygbs`, and each must be installed to be used.
-- The default `jupyter_backend` of the `plot_*` functions of `vistaplot` is `'pythreejs'`, which
+- `pygbs.BsCurveEditor` needs `ipywidgets`, which `gbs-base` does not install; `import pygbs`
+  does not need it, and `from pygbs import *` leaves the editor out where it is missing.
+- Plotly draws curves of the plane only: no surface, mesh or curve of space without PyVista or
+  VTK.
+- The default `jupyter_backend` of the `plot_*` functions of `pygbs.render.pyvista` is `'pythreejs'`, which
   recent versions of PyVista no longer provide: pass `jupyter_backend='static'` or `'trame'`.
 - Nothing draws a curvature comb, the isoparametric lines of a surface or a control net; the
   scripts of this guide show how to (`_geometry_render.py`).

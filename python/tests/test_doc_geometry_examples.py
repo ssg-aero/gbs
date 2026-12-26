@@ -12,7 +12,8 @@ import pytest
 
 EXAMPLES = pathlib.Path(__file__).parents[2] / "docs" / "sources" / "geometry" / "examples"
 
-# the chapters whose examples themselves draw: they need PyVista and Plotly, and an OpenGL context
+# the chapters whose examples themselves draw: they need Plotly, and PyVista and an OpenGL context for
+# their part with PyVista (skipped by the chapter, with a message, without PyVista: gbs-base)
 DRAWING = {"plotting"}
 # the chapters that never return on the Windows runners of the CI (a library defect, to fix):
 # skipped there with the reason, run everywhere else
@@ -86,7 +87,6 @@ def test_chapter_examples(name):
         # the Windows runners of the CI have no OpenGL context (see test_notebooks.py)
         if sys.platform == "win32" and os.environ.get("CI"):
             pytest.skip("no OpenGL context on the Windows runners of the CI")
-        pytest.importorskip("pyvista")
         pytest.importorskip("plotly")
     if name in HANGS_ON_WINDOWS and sys.platform == "win32" and os.environ.get("CI"):
         pytest.skip(f"{name}: {HANGS_ON_WINDOWS[name]}")

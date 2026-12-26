@@ -3,8 +3,9 @@
     python plotting.py            # runs the examples and checks their results
     python plotting.py --render   # also renders the figure of the chapter
 
-Curves and surfaces drawn with PyVista through `pygbs.vistaplot`, off screen, and curves of the
-plane with Plotly through `pygbs.plotlyplot`.
+Curves and surfaces drawn with PyVista through `pygbs.render.pyvista`, off screen, and curves of
+the plane with Plotly through `pygbs.render.plotly`. Without PyVista (the package gbs-base), the
+checks of PyVista are skipped with a message, and those of Plotly still run if Plotly is installed.
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ def with_pyvista(path=None):
     curve, surface = shapes()
     # [pyvista]
     import pyvista as pv
-    from pygbs import vistaplot
+    from pygbs.render import pyvista as vistaplot
 
     plotter = pv.Plotter(off_screen=True, window_size=(1200, 800))
     plotter.set_background("white")
@@ -50,7 +51,7 @@ def with_pyvista(path=None):
 def with_plotly():
     """Curves of the plane in a Plotly figure."""
     # [plotly]
-    from pygbs import plotlyplot
+    from pygbs.render import plotly as plotlyplot
 
     profile = gbs.BSCurve2d([[0.0, 0.0], [1.0, 2.0], [3.0, 2.5], [4.0, 0.5], [6.0, 0.0], [7.0, 2.0]],
                             [0.0, 0.0, 0.0, 0.0, 1 / 3, 2 / 3, 1.0, 1.0, 1.0, 1.0], 3)
@@ -63,12 +64,17 @@ def with_plotly():
 
 def verify():
     """Runs the chapter and checks every result it states."""
-    assert with_pyvista() == 4          # the surface, the curve, the polygon and its points
+    import importlib.util
+
     figure, curvature = with_plotly()
     assert len(figure.data) == 2 and len(curvature.data) == 1
+    if importlib.util.find_spec("pyvista") is None:
+        print("plotting: no PyVista (gbs-base), its checks skipped")
+        return
+    assert with_pyvista() == 4          # the surface, the curve, the polygon and its points
     # the plotting helpers take any curve or surface, not only B-splines
     import pyvista as pv
-    from pygbs import vistaplot
+    from pygbs.render import pyvista as vistaplot
 
     plotter = pv.Plotter(off_screen=True)
     vistaplot.add_curves_to_plotter([gbs.build_circle_arc(1.0, 0.0, 2.0),

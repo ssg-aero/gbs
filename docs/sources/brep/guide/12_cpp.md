@@ -34,6 +34,12 @@ cmake --install build
 As in Python, the fillets and chamfers come with version 0.8.0 (see the
 [versions](../index.md)).
 
+The rendering module, `gbs-render` (target `GBS::render`, VTK), is built by default; configure with
+`-DGBS_USE_RENDER=OFF` to build gbs without it, and without VTK. A build directory made by
+version 0.8.1 or earlier had the option off in its cache: it is set back to on, with a warning,
+unless `-DGBS_USE_RENDER=OFF` is given. `find_package(GBS)` looks for VTK only where `GBS::render`
+is installed.
+
 ## A CMake project
 
 The CMake package is named `GBS`; its target `GBS::gbs` carries the include folders and the

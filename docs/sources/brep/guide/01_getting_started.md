@@ -20,6 +20,12 @@ with PyVista for the pictures:
 conda install -c conda-forge gbs
 ```
 
+From the next version, a lighter package, `gbs-base`, will hold the same without VTK, PyVista
+and Jupyter: the BREP kernel, its meshes and files are all there, but not the pictures of
+PyVista nor the plotting functions of VTK (see
+[installing the geometry](../../geometry/guide/01_getting_started.md)). It is not on conda-forge
+yet.
+
 ```python
 import pygbs.gbs as gbs
 

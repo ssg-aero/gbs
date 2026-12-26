@@ -261,7 +261,7 @@ def verify():
     assert near(n, 1162) and sm.open_sides() == 0 and sm.folded == [] and sm.incomplete == [], (n, sm.open_sides(), sm.folded, sm.incomplete)
     assert math.isclose(sm.volume(), 4.13736, abs_tol=2e-3) and sm.volume() < exact, sm.volume()
     assert math.isclose(r["poly"].volume, sm.volume(), rel_tol=1e-12)
-    from pygbs.vistaplot import mesh_to_polydata
+    from pygbs.render.pyvista import mesh_to_polydata
     shaded = mesh_to_polydata(sm)
     assert shaded.n_points == 3 * n and shaded.n_cells == n
     assert np.array_equal(shaded.point_data["Normals"], sm.normals)

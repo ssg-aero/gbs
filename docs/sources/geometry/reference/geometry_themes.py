@@ -75,5 +75,7 @@ THEMES = [
 IN_BREP = ["OffsetSurface", "fill_n_sided", "Ribbon", "NSidedOptions", "GuideSphere", "NSidedSurface", "IgesWriter",
            "IgesExportReport", "IgesModel", "IgesUnit"]
 
-# the plotting modules written in Python
-MODULES = [("pygbs.vistaplot", "PyVista"), ("pygbs.plotlyplot", "Plotly"), ("pygbs.vtkplot", "VTK")]
+# the plotting modules written in Python, under their names in pygbs.render: autodoc keeps the members
+# whose module is the one documented, and pygbs.vistaplot, pygbs.plotlyplot and pygbs.vtkplot are these
+# modules under their former names (their members would be left out)
+MODULES = [("pygbs.render.pyvista", "PyVista"), ("pygbs.render.plotly", "Plotly"), ("pygbs.render.vtk", "VTK")]
