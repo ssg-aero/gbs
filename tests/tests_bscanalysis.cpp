@@ -5,7 +5,7 @@
 #include <gbs/bscanalysis.h>
 #include <gbs/bscbuild.h>
 #include <gbs/curvecircle.h>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 using gbs::operator-;
 
 #ifdef TEST_PLOT_ON

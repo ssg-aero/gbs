@@ -16,7 +16,6 @@
 
 #include <numbers>
 
-#include <gbs-render/vtkGbsRender.h>
 
 using gbs::operator-;
 

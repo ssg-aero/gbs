@@ -13,10 +13,14 @@ foreach(file_name ${GBS_MESH_TEST_FILES})
         target_sources(${exe_name} PRIVATE ${file_name})
         target_include_directories(${exe_name} PRIVATE ${CMAKE_SOURCE_DIR})
         target_link_libraries(${exe_name}
+                gbs
                 gbs_testing
-                ${VTK_LIBRARIES}
-                gbs-render
         )
+        # the plots of the test (testing/plot.h): gbs-render with the rendering module
+        if(GBS_USE_RENDER)
+                target_link_libraries(${exe_name} ${VTK_LIBRARIES} gbs-render)
+                target_compile_definitions(${exe_name} PRIVATE GBS_TESTS_RENDER)
+        endif()
 
         target_compile_options(
                 ${exe_name} PRIVATE

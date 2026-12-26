@@ -4,7 +4,7 @@
 #include <gbs/bsstools.h>
 #include <gbs/bscapprox.h>
 #include <gbs-io/print.h>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 #include <gbs/loft/loftBase.h>
 
 #include <algorithm>

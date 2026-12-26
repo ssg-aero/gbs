@@ -11,7 +11,7 @@
 #include <iostream>
 #include <fstream>
 #include <cmath>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 
 #ifdef TEST_PLOT_ON
     const bool PLOT_ON = true;

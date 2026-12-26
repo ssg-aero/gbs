@@ -4,7 +4,7 @@
 #include <gbs-io/fromtext.h>
 #include <gbs-io/fromjson.h>
 #include <gbs-io/fromjson2.h>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 #include <doctest_gtest.hpp>
 #include "tests_helpers.h"
 #include <type_traits>

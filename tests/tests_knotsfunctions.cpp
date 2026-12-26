@@ -7,7 +7,7 @@
 #include <gbs/bscanalysis.h>
 #include <gbs/bssbuild.h>
 
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 
 #include <Eigen/Dense>
 

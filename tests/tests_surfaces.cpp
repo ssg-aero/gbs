@@ -3,7 +3,7 @@
 #include <gbs/surfaces>
 #include <gbs/bscbuild.h>
 
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 
 using gbs::operator-;
 

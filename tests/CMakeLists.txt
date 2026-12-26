@@ -7,6 +7,11 @@ include(${doctest_DIR}/doctest.cmake)
 
 # Populate tests list
 file(GLOB SRC_LIST "tests_*.cpp")
+# the tests of gbs-render, only with the rendering module; the others plot through testing/plot.h,
+# which does nothing without it
+if(NOT GBS_USE_RENDER)
+        list(REMOVE_ITEM SRC_LIST ${CMAKE_CURRENT_SOURCE_DIR}/tests_render.cpp)
+endif()
 
 find_package(libIGES REQUIRED)
 
@@ -19,14 +24,21 @@ foreach(file_name ${SRC_LIST})
         
         target_link_libraries(${test_exe_name}
                 PRIVATE
+                        gbs
                         gbs_testing
                         Eigen3::Eigen
-                        ${VTK_LIBRARIES}
-                        gbs-render
                         libIGES::iges
                         TBB::tbb
                         ${GBS_MODULES}
         )
+        if(GBS_USE_RENDER)
+                target_link_libraries(${test_exe_name} PRIVATE ${VTK_LIBRARIES} gbs-render)
+                target_compile_definitions(${test_exe_name} PRIVATE GBS_TESTS_RENDER)
+                vtk_module_autoinit(
+                        TARGETS ${test_exe_name}
+                        MODULES ${VTK_LIBRARIES}
+                )
+        endif()
 
         # input data of the tests, independent of the working directory
         target_compile_definitions(${test_exe_name} PRIVATE GBS_TESTS_IN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/in")
@@ -50,10 +62,6 @@ foreach(file_name ${SRC_LIST})
         if ( MSVC )
                 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /bigobj")
         endif ( MSVC )
-        vtk_module_autoinit(
-                TARGETS ${test_exe_name}
-                MODULES ${VTK_LIBRARIES}
-        )
 
 endforeach()
 

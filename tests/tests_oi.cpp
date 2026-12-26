@@ -3,8 +3,7 @@
 #include <gbs-io/fromjson.h>
 #include <gbs-io/fromjson2.h>
 #include <gbs-io/iges.h>
-#include <gbs-render/vtkGbsRender.h>
-#include <gbs-render/vtkgridrender.h>
+#include <plot.h>
 #include <gbs-mesh/mshedge.h>
 #include <gbs-mesh/tfi.h>
 #include <numbers>

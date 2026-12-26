@@ -3,8 +3,7 @@
 #include <gbs-mesh/mshedge.h>
 #include <gbs-mesh/tfi.h>
 #include <gbs-mesh/smoothing.h>
-#include <gbs-render/vtkGbsRender.h>
-#include <gbs-render/vtkgridrender.h>
+#include <plot.h>
 
 #ifdef TEST_PLOT_ON
     const bool PLOT_ON = true;

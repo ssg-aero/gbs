@@ -1,6 +1,6 @@
 #include <doctest_gtest.hpp>
 #include <gbs/curves>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 #include <gbs/bscbuild.h>
 #include <gbs/bscshaping.h>
 using namespace gbs;

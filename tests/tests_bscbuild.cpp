@@ -2,7 +2,6 @@
 #include <gbs/bscurve.h>
 #include <gbs/bscbuild.h>
 #include <gbs/bscapprox.h>
-#include <gbs-render/vtkGbsRender.h>
 
 #include <numbers>
 

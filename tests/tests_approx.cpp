@@ -1,6 +1,6 @@
 #include <doctest_gtest.hpp>
 #include <gbs/bssapprox.h>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 #include <numbers>
 #include <cmath>
 namespace{

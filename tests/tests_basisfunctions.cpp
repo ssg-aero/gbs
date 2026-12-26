@@ -1,7 +1,7 @@
 #include <doctest_gtest.hpp>
 #include <gbs/bscurve.h>
 #include <gbs/bssurf.h>
-#include <gbs-render/vtkfunctionrender.h>
+#include <plot.h>
 #include <chrono>
 #include <cmath>
 #include <iostream>

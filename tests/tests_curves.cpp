@@ -9,7 +9,8 @@
 
 #include <gbs/bscanalysis.h>
 #include <gbs-io/print.h>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
+#include <fstream>
 #include <numbers>
 #ifdef TEST_PLOT_ON
     const bool PLOT_ON = true;

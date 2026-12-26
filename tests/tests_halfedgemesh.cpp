@@ -4,21 +4,24 @@
     import vecop;
     import math;
 #endif
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 #include <topology/tessellations.h>
 #include <topology/halfEdgeMeshData.h>
 #include <gbs-brep/brep>
 #include <topology/baseIntersection.h>
-#include <topology/halfEdgeMeshRender.h>
 #include <topology/halfEdgeMeshQuality.h>
 #include <numbers>
 #include <random>
 #include <list>
 #include <cstdint>
+#ifdef GBS_TESTS_RENDER
+// the VTK polydata of a mesh, and the plots of this file
+#include <topology/halfEdgeMeshRender.h>
 #include <vtkSmartPointer.h>
 #include <vtkPolyData.h>
 #include <vtkPolyDataMapper.h>
 #include <vtkXMLPolyDataWriter.h>
+#endif
 
 #include "tests_helpers.h"
 
@@ -212,7 +215,8 @@ TEST(halfEdgeMesh, getVertexMainLoop)
     auto vertices_map = getVerticesMapFromFaces<T,d>(faces_lst);
 
     ASSERT_EQ( vertices_map.size(), 4 );
-    
+
+#ifdef GBS_TESTS_RENDER
     auto polyData = make_polydata_from_faces<T,d>(faces_lst);
 
     ASSERT_EQ(polyData->GetNumberOfCells(),2);
@@ -223,6 +227,7 @@ TEST(halfEdgeMesh, getVertexMainLoop)
             faces_mesh_actor<T,d>(faces_lst).Get()
         );
     }
+#endif
 }
 
 TEST(halfEdgeMesh, add_vertex)
@@ -297,6 +302,7 @@ TEST(halfEdgeMesh, add_vertex)
     auto local_faces = getFacesAttachedToVertex(vtx_ref);
     ASSERT_EQ(local_faces.size(),3);
 
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         gbs::plot(
@@ -304,6 +310,7 @@ TEST(halfEdgeMesh, add_vertex)
             faces_mesh_actor<T,d>(local_faces,{1.,0.,0.}).Get()
         );
     }
+#endif
 }
 
 TEST(halfEdgeMesh, getFacesAttachedToVertex)
@@ -332,12 +339,14 @@ TEST(halfEdgeMesh, getFacesAttachedToVertex)
 
     auto faces_lst = {hf1, hf2, hf3, hf4, hf5};
 
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         gbs::plot(
             faces_mesh_actor<T,d>(faces_lst).Get()
         );
     }
+#endif
 
 }
 
@@ -395,12 +404,14 @@ TEST(halfEdgeMesh, add_delaunay_point)
     {
         ASSERT_TRUE(is_ccw(hf));
     }
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     { 
         gbs::plot(
             faces_mesh_actor<T,d>(faces_lst).Get()
         );
     }
+#endif
 }
 
 TEST(halfEdgeMesh, add_delaunay_points)
@@ -431,6 +442,7 @@ TEST(halfEdgeMesh, add_delaunay_points)
 
     ASSERT_NEAR(getTriangle2dMeshArea(faces_lst), 1., 1e-6);
 
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     { 
         gbs::plot(
@@ -439,6 +451,7 @@ TEST(halfEdgeMesh, add_delaunay_points)
             coords
         );
     }
+#endif
 }
 
 TEST(halfEdgeMesh, split_edge)
@@ -541,12 +554,14 @@ TEST(halfEdgeMesh, split_edge)
     //         ASSERT_LE(is_locally_delaunay(he3), tol);
     //     }
     // );
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         gbs::plot(
             faces_mesh_actor<T,dim>(faces_lst).Get()
         );
     }
+#endif
 }
 
 TEST(halfEdgeMesh, is_inside_boundary)
@@ -620,6 +635,7 @@ TEST(halfEdgeMesh, is_inside_boundary)
         ASSERT_FALSE(is_in);
     }
 
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     { 
 
@@ -660,6 +676,7 @@ TEST(halfEdgeMesh, is_inside_boundary)
             boundary_mesh_actor<T,d>(boundary).Get()
         );
     }
+#endif
 }
 
 // Regression guard for is_inside robustness. The point-in-polygon test casts a
@@ -718,6 +735,7 @@ TEST(halfEdgeMesh, delaunay2d_non_convex_boundary)
 
     ASSERT_NEAR(getTriangle2dMeshArea(faces_lst), 6.5, 1e-6);
 
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         auto polyData = make_polydata_from_faces<T,2>(faces_lst);
@@ -743,6 +761,7 @@ TEST(halfEdgeMesh, delaunay2d_non_convex_boundary)
             coords
         );
     }
+#endif
 }
 
 TEST(halfEdgeMesh, delaunay2d_inner_boundary)
@@ -790,6 +809,7 @@ TEST(halfEdgeMesh, delaunay2d_inner_boundary)
 
     ASSERT_NEAR(getTriangle2dMeshAreaPar(faces_lst),1-std::numbers::pi_v<T>*r*r,5e-3);
     ASSERT_NEAR(getTriangle2dMeshArea(faces_lst),1-std::numbers::pi_v<T>*r*r,5e-3);
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         gbs::plot(
@@ -798,6 +818,7 @@ TEST(halfEdgeMesh, delaunay2d_inner_boundary)
             boundary_mesh_actor<T,d>(boundary_inner).Get(),
             coords);
     }
+#endif
 }
 
 TEST(halfEdgeMesh, delaunay2d_inner_boundary2)
@@ -918,6 +939,7 @@ TEST(halfEdgeMesh, delaunay2d_inner_boundary2)
 
     // ASSERT_NEAR(getTriangle2dMeshAreaPar(faces_lst),1-std::numbers::pi_v<T>*r*r,5e-3);
     // ASSERT_NEAR(getTriangle2dMeshArea(faces_lst),1-std::numbers::pi_v<T>*r*r,5e-3);
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         gbs::plot(
@@ -926,6 +948,7 @@ TEST(halfEdgeMesh, delaunay2d_inner_boundary2)
             boundary_mesh_actor<T,dim>(boundary_inner).Get(),
             coords);
     }
+#endif
 }    
 
 TEST(halfEdgeMesh, delaunay2d_mesh_cloud)
@@ -948,6 +971,7 @@ TEST(halfEdgeMesh, delaunay2d_mesh_cloud)
     std::cout << getTriangle2dMeshArea(faces_lst) << std::endl;
 
     ASSERT_NEAR(getTriangle2dMeshArea(faces_lst), 1., 1e-6);
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         auto polyData = make_polydata_from_faces<T, d>(faces_lst);
@@ -962,6 +986,7 @@ TEST(halfEdgeMesh, delaunay2d_mesh_cloud)
             boundary_mesh_actor<T,d>(getOrientedFacesBoundary(std::list< std::shared_ptr<HalfEdgeFace<T, d>> >(faces_lst))).Get(),
             coords_boundary);
     }
+#endif
 }
 
 TEST(halfEdgeMesh, delaunay2d_mesh_cloud_unlucky)
@@ -1060,12 +1085,14 @@ TEST(halfEdgeMesh, delaunay2d_mesh_surface)
         }
     );
 
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         gbs::plot(
             surface_mesh_actor<T>(faces_lst, srf, { 51./255.,  161./255.,  201./255.}, true).Get()
         );
     }
+#endif
 }
 
 auto f_curve2d_offset_functor(double r, double h)
@@ -1175,6 +1202,7 @@ TEST(halfEdgeMesh, delaunay2d_mesh_face)
     );
     auto boundary_outer_3d = make_HalfEdges<T>(coords_outer_3d);
 
+#ifdef GBS_TESTS_RENDER
     if (PLOT_ON)
     {
         gbs::plot(
@@ -1187,6 +1215,7 @@ TEST(halfEdgeMesh, delaunay2d_mesh_face)
             faces_mesh_actor<T,d>(internal_faces,{1.,0.,0.}).Get()
         );
     }
+#endif
 }
 
 TEST(halfEdgeMesh, delaunay2DConstrained_square)

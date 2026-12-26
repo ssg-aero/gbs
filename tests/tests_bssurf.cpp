@@ -16,7 +16,7 @@
 #include <gbs/transform.h>
 #include <gbs/bsctools.h>
 #include <gbs/bssbuild.h>
-#include <gbs-render/vtkGbsRender.h>
+#include <plot.h>
 #include "tests_helpers.h"
 
 const double tol = 1e-10;
