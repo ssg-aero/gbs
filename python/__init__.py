@@ -50,6 +50,9 @@ def __dir__():
 # module: `from pygbs.gbs import *` gives them (and loads VTK, as before, when it is there; without
 # it, the functions that raise when called).
 _unavailable = {}
+# set at the first rendering name that fails to load pygbs.render.vtk: the next ones give the
+# function that raises at once, without trying the import again (calling it still tries)
+_render_failed = False
 
 
 def _unavailable_function(name):
@@ -72,10 +75,14 @@ def _unavailable_function(name):
 
 
 def _gbs_getattr(name):
+    global _render_failed
     if name in _VTK_NAMES:
+        if _render_failed:
+            return _unavailable_function(name)
         try:
             render = _importlib.import_module("pygbs.render.vtk")
         except ImportError:
+            _render_failed = True
             return _unavailable_function(name)
         # from the dictionary of the module, never through pygbs.gbs: no recursion
         return render.__dict__[name]

@@ -230,3 +230,24 @@ def test_import_star_without_ipywidgets():
             assert "BsCurveEditor" in pygbs.__all__ and "bsCurveEditor" in pygbs.__all__
             """)
 
+
+def test_render_failure_remembered():
+    # without the rendering module, the import of pygbs.render.vtk is tried at the first rendering
+    # name only; the function given still tries it when called
+    run(f"""
+        import importlib
+        import pygbs.gbs as gbs
+        first = gbs.make_actor
+        tried = []
+        real = importlib.import_module
+        importlib.import_module = lambda name, *a: tried.append(name) or real(name, *a)
+        assert gbs.make_actor is first
+        for n in {VTK_NAMES!r}:
+            getattr(gbs, n)
+        assert tried == [], tried
+        try:
+            first()
+        except ImportError:
+            pass
+        assert tried == ["pygbs.render.vtk"], tried
+        """, blocked=("pygbs._render",))
