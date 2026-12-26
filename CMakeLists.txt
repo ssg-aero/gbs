@@ -450,12 +450,14 @@ if(GBS_BUILD_STUBS AND GBS_USE_PYTHON_BINDINGS)
         DEPENDS "${GBS_STUB_SENTINEL}"
     )
 
-    # Convert backslashes to forward slashes to avoid escape sequence issues on Windows
-    file(TO_CMAKE_PATH "${Python3_SITEARCH}" GBS_PYTHON_SITEARCH)
+    # beside the package pygbs, where python/CMakeLists.txt installs it (SP_DIR in a conda build);
+    # OPTIONAL: nothing is written if the target pygbs_stubs was not built
+    file(TO_CMAKE_PATH "${PYGBS_INSTALL_DIR}" GBS_STUB_INSTALL_DIR)
 
     install(
-    DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/stubs/pygbs
-    DESTINATION ${GBS_PYTHON_SITEARCH}
+    DIRECTORY ${GBS_STUB_OUT_DIR}/pygbs/
+    DESTINATION ${GBS_STUB_INSTALL_DIR}
+    OPTIONAL
     FILES_MATCHING
         PATTERN "*.py"
         PATTERN "*.pyi"

@@ -90,6 +90,8 @@ if($ENV{CONDA_BUILD})
 else($ENV{CONDA_BUILD})
         set(PYGBS_INSTALL_DIR ${Python3_SITELIB}/${PROJECT_NAME})
 endif()
+# the stubs (top CMakeLists.txt) go beside the package
+set(PYGBS_INSTALL_DIR ${PYGBS_INSTALL_DIR} PARENT_SCOPE)
 install(TARGETS ${PYGBS_TARGETS}
         DESTINATION ${PYGBS_INSTALL_DIR}
 )
