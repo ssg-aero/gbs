@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| PR | branche `feat/gbs-base-no-vtk` (sur master 569e9c9) |
+| PR | branche `integration/gbs-base` (sur master 4e1fde7c) |
 | Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 1 bis. la 3D avec plotly, PR à part (§ 5.1) ; 2. recette conda-forge à deux sorties, avec la release suivante ; 3. hors gbs (yams, canal ssg-aero) |
 | Fichiers prévus | `CMakeLists.txt`, `cmake/GbsConfig.cmake.in`, `gbs-render/CMakeLists.txt`, `python/CMakeLists.txt`, `python/gbsbind.cpp`, `python/gbsbindmesh.cpp`, `python/gbsbindrender.cpp`, `python/__init__.py`, `python/render/` (nouveau), `python/vtkplot.py`, `python/vistaplot.py`, `python/plotlyplot.py`, `python/tests/conftest.py` et les tests de rendu, `tests/CMakeLists.txt` et les tests C++ qui tracent, `gbs-mesh/tests/CMakeLists.txt`, `.github/workflows/ci.yml`, `.github/workflows/build-part.yml`, `News.md`, le guide (installation, tracés), cette note |
-| Statut | À valider (§ 9) |
+| Statut | § 9 validé le 2026-12-26 |
 
 ## 1. Le besoin
 
@@ -329,21 +329,20 @@ aucun fichier : une commande d'installation à deux noms suffit.
 * le temps de construction et le nombre de cas exécutés du job `ubuntu-gcc` sans
   VTK, comparés au passage de la PR 294.
 
-## 9. Points à valider
+## 9. Décisions (validées le 2026-12-26)
 
 1. **Défaut de `GBS_USE_RENDER`** : ON, pour qu'une construction sans option ne
-   change pas (proposé) ; OFF le rendrait opt-in, ce qui casse les constructions
-   qui comptent dessus sans le dire.
+   change pas. OFF l'aurait rendu opt-in, ce qui cassait les constructions qui
+   comptent dessus sans le dire.
 2. **Le nom du paquet public et ses sous-modules** : `pygbs.render.plotly`,
-   `pygbs.render.pyvista`, `pygbs.render.vtk` (proposé).
-3. **Les fichiers Python des trois moteurs et `bsCurveEditor.py` dans
-   `gbs-base`** : gardés (proposé), avec un message qui dit quoi installer ; ou
-   ceux de VTK et pyvista déplacés dans `gbs`.
+   `pygbs.render.pyvista`, `pygbs.render.vtk`.
+3. **Les fichiers Python des trois moteurs et `bsCurveEditor.py`** restent dans
+   `gbs-base`, avec un message qui dit quoi installer ; ceux de VTK et de pyvista
+   ne sont pas déplacés dans `gbs`.
 4. **jupyterlab remplacé par ipywidgets** dans `gbs` (§ 7.2).
-5. **Le job `ubuntu-gcc` sans VTK** plutôt qu'un job de plus (§ 4.5).
-6. **Calendrier** : l'étape 1 n'est pas cassante ; elle peut entrer dans la
-   prochaine version mineure, et la recette (étape 2) suivre cette version.
-7. **Plotly facultatif** dans `gbs-base` (proposé, § 7.3), ou dépendance
-   obligatoire (5 Mo).
+5. **Le job `ubuntu-gcc` sans VTK**, plutôt qu'un job de plus (§ 4.5).
+6. **Calendrier** : l'étape 1 n'est pas cassante ; elle entre dans la prochaine
+   version mineure, et la recette (étape 2) suit cette version.
+7. **Plotly facultatif** dans `gbs-base` (§ 7.3), et non dépendance obligatoire.
 8. **La 3D avec plotly dans une PR à part** (étape 1 bis, § 5.1), pour ne pas
    retarder le découplage.
