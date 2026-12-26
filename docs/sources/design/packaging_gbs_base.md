@@ -426,7 +426,11 @@ aucun fichier : une commande d'installation à deux noms suffit.
 
 Mesuré le 2026-12-26 sur la branche (macOS arm64 pour les temps et les cas ;
 résolutions par `micromamba create --dry-run --platform …`, conda-forge seul,
-priorité stricte, index téléchargés le jour même). Les dépendances de `gbs-base`
+priorité stricte, index téléchargés le jour même ; pour win-64 avec
+`CONDA_OVERRIDE_WIN=10.0.26100`, pour linux-64 avec `CONDA_OVERRIDE_GLIBC=2.28` :
+depuis un Mac, le solveur donne sinon la version 0 aux paquets virtuels de ces
+systèmes, ce qui écarte les paquets qui demandent une version de Windows ou de
+glibc). Les dépendances de `gbs-base`
 sont python, numpy, tbb, libiges, `libboost-headers` et eigen-abi ; celles de
 `gbs` y ajoutent `vtk-base` 9.7.2, pyvista, pythreejs, ipywidgets et plotly.
 
@@ -441,15 +445,12 @@ sont python, numpy, tbb, libiges, `libboost-headers` et eigen-abi ; celles de
 
 * Avec cosapp, cantera 3.2.0, matplotlib 3.11.2 et pandas 3.1.2 : ni VTK, ni
   rétrogradation.
-* Pour comparaison, `gbs` publié aujourd'hui : sous linux-64, la 0.8.1 (312
-  paquets, 415 Mo ; avec cosapp, cantera, matplotlib et pandas : 339 paquets,
-  566 Mo, cantera 3.2.0 compris : le conflit de fmt du § 1 a disparu de ce
-  côté). Sous win-64, le solveur donne **la 0.4.5** (247 paquets, 462 Mo), en
-  Python 3.12 comme en 3.13 : `gbs=0.8.1` ne se résout pas. La cause trouvée
-  est que `libboost` (1.90 et au-delà) et `ipython` (que tire jupyterlab) ne se
-  résolvent pas ensemble sous win-64. `gbs-base` ne dépend ni de l'un ni de
-  l'autre à l'exécution (§ 5.2 : contrainte de Boost à lever, ipywidgets au lieu
-  de jupyterlab).
+* Pour comparaison, `gbs` 0.8.1 publié aujourd'hui (VTK 9.7.2, libboost 1.90) :
+  sous win-64, 251 paquets et 476 Mo en Python 3.12, 249 et 476 Mo en 3.13 ;
+  avec cosapp, cantera, matplotlib et pandas, 291 paquets et 463 Mo, cantera
+  3.2.0 compris. Sous linux-64, 312 paquets et 415 Mo ; avec les mêmes, 339
+  paquets et 566 Mo, cantera 3.2.0 compris. Le conflit de fmt du § 1 a disparu
+  des deux côtés.
 * **`import pygbs.gbs`** (médiane de 5, `perf_counter` autour de l'import) :
   138 ms à 4e1fde7c (VTK chargé), 10 ms avec le rendu, 10 ms sans.
 * **Cas exécutés** :
