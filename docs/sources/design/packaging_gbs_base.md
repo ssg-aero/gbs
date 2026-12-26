@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | PR | branche `feat/gbs-base-no-vtk` (sur master 569e9c9) |
-| Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 2. recette conda-forge à deux sorties, avec la release suivante ; 3. hors gbs (yams, canal ssg-aero) |
-| Fichiers prévus | `CMakeLists.txt`, `cmake/GbsConfig.cmake.in`, `gbs-render/CMakeLists.txt`, `python/CMakeLists.txt`, `python/gbsbind.cpp`, `python/gbsbindmesh.cpp`, `python/gbsbindrender.cpp`, `python/__init__.py`, `python/render.py` (nouveau), `python/tests/conftest.py` et les tests de rendu, `tests/CMakeLists.txt` et les tests C++ qui tracent, `gbs-mesh/tests/CMakeLists.txt`, `.github/workflows/ci.yml`, `.github/workflows/build-part.yml`, `News.md`, le guide (installation, tracés), cette note |
+| Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 1 bis. la 3D avec plotly, PR à part (§ 5.1) ; 2. recette conda-forge à deux sorties, avec la release suivante ; 3. hors gbs (yams, canal ssg-aero) |
+| Fichiers prévus | `CMakeLists.txt`, `cmake/GbsConfig.cmake.in`, `gbs-render/CMakeLists.txt`, `python/CMakeLists.txt`, `python/gbsbind.cpp`, `python/gbsbindmesh.cpp`, `python/gbsbindrender.cpp`, `python/__init__.py`, `python/render/` (nouveau), `python/vtkplot.py`, `python/vistaplot.py`, `python/plotlyplot.py`, `python/tests/conftest.py` et les tests de rendu, `tests/CMakeLists.txt` et les tests C++ qui tracent, `gbs-mesh/tests/CMakeLists.txt`, `.github/workflows/ci.yml`, `.github/workflows/build-part.yml`, `News.md`, le guide (installation, tracés), cette note |
 | Statut | À valider (§ 9) |
 
 ## 1. Le besoin
@@ -58,6 +58,9 @@ Trois causes, dont une seule tient à gbs :
   ipywidgets, à chaque `import pygbs`. D'où jupyterlab et pythreejs dans les
   dépendances obligatoires. `vtkplot.py`, `vistaplot.py` et `plotlyplot.py`
   importent VTK, pyvista et plotly, mais seulement quand on les importe.
+  `plotlyplot.py` n'utilise rien de VTK : il ne l'exige que parce que `pygbs.gbs`
+  y est lié. `vistaplot.py` l'exige par pyvista, et par `mesh_surfaces`, qui passe
+  par un acteur VTK (`gbs.make_surf3d_actor`).
 * **Les tests C++** : `tests/CMakeLists.txt` et `gbs-mesh/tests/CMakeLists.txt`
   lient tous les tests à `gbs-render`. 22 fichiers incluent un en-tête de
   `gbs-render` : 19 pour un tracé désactivé (16 sous `#ifdef TEST_PLOT_ON`, 3
@@ -80,19 +83,21 @@ Deux paquets, sur le modèle de conda-forge (`matplotlib-base`/`matplotlib`,
 * **`gbs-base`** : la bibliothèque C++ (en-têtes, `gbs-brep`, `gbs-io`,
   `gbs-mesh`) et `pygbs` sans rendu. Dépendances à l'exécution : python, numpy,
   tbb, libiges, `libboost-headers`, eigen-abi. Pas de VTK, ni pyvista, ni
-  plotly, ni Jupyter.
+  Jupyter. **Plotly y est facultatif** : `mamba install gbs-base plotly` donne les
+  tracés plotly sans VTK (§ 7.3).
 * **`gbs`** : `gbs-base`, plus `gbs-render`, le module Python du rendu, pyvista,
   plotly, pythreejs et ipywidgets. Ce qu'installe `gbs` aujourd'hui, sans
   jupyterlab (§ 7.2).
 
 Qui installe `gbs` aujourd'hui ne voit aucune différence : mêmes noms, mêmes
-fonctions. Qui n'a pas besoin des tracés installe `gbs-base`.
+fonctions. Qui n'a pas besoin des tracés de VTK installe `gbs-base`.
 
 **Aucune rupture d'API** (aucune avant la v1.0) : `gbs.plot_curves`,
 `gbs.make_actor`, `gbs.make_structuredgrid` et les autres restent accessibles
-sous leur nom actuel (§ 4.2). Leur place d'avenir est un module public,
-`pygbs.render` ; les noms de `pygbs.gbs` deviennent des renvois, retirés à la
-v1.0 (à noter dans la liste de la v1.0, issue #94).
+sous leur nom actuel (§ 4.2), comme `pygbs.vtkplot`, `pygbs.vistaplot` et
+`pygbs.plotlyplot`. Leur place d'avenir est un paquet public, `pygbs.render`,
+avec un sous-module par moteur de tracé ; les anciens noms deviennent des
+renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
 
 ## 4. La PR (étape 1)
 
@@ -121,14 +126,27 @@ v1.0 (à noter dans la liste de la v1.0, issue #94).
 
 ### 4.2 Le paquet Python
 
-* `python/render.py` (nouveau, `pygbs.render`) : importe `pygbs._render`, et
-  expose ses fonctions avec `render_actors` et `make_sgrid_actor` de
-  `vtkplot.py`. Sans le module compilé, l'import lève une `ImportError` qui dit
-  quoi installer : « le rendu de gbs n'est pas installé : installez le paquet
-  `gbs` (et non `gbs-base`) ».
+* **`pygbs.render`** (nouveau, dossier `python/render/`) : un sous-module par
+  moteur, chacun n'important que le sien.
+
+  | Sous-module | Contenu | Dépend de |
+  |---|---|---|
+  | `pygbs.render.plotly` | `plotlyplot.py` : courbes 2D et courbure | plotly |
+  | `pygbs.render.pyvista` | `vistaplot.py` | pyvista, donc VTK, et `pygbs._render` pour les surfaces |
+  | `pygbs.render.vtk` | les fonctions de `pygbs._render`, et `vtkplot.py` | VTK, `pygbs._render` |
+
+  `import pygbs.render` ne charge aucun moteur et n'expose aucune fonction de
+  tracé : `plot_curves` existe pour VTK et pour pyvista, avec des signatures
+  différentes. On choisit donc son moteur en l'important.
+* **Moteur absent** : l'`ImportError` dit quoi installer. Pour plotly :
+  « installez le paquet `plotly` ». Pour VTK et pyvista : « installez le paquet
+  `gbs` (et non `gbs-base`), ou tracez avec `pygbs.render.plotly` ».
+* **Pas de bascule d'un moteur à l'autre** : `gbs.plot_curves` ouvre une fenêtre
+  VTK, plotly rend une figure. Sans VTK, l'appel échoue avec le message ci-dessus
+  plutôt que de rendre autre chose que ce qui est documenté.
 * **Les renvois dans `pygbs.gbs`** : `__init__.py` donne à l'objet module
   `pygbs.gbs` un `__getattr__` (PEP 562, valable pour un module compilé). Pour un
-  nom du rendu, il importe `pygbs.render` et rend sa fonction, qui garde sa
+  nom du rendu, il importe `pygbs.render.vtk` et rend sa fonction, qui garde sa
   signature et son aide. VTK n'est donc chargé qu'au premier usage, et
   `from pygbs.gbs import plot_curves` marche aussi.
 
@@ -136,14 +154,18 @@ v1.0 (à noter dans la liste de la v1.0, issue #94).
   **quand on l'appelle**, pas quand on la lit. Ainsi `hasattr(gbs, "plot_curves")`
   reste vrai (le `conftest.py` des tests s'en sert) et l'erreur arrive à
   l'endroit où l'on trace.
+* **Les anciens modules** `pygbs.plotlyplot`, `pygbs.vistaplot` et
+  `pygbs.vtkplot` deviennent des alias : **le même objet module** que le
+  sous-module de `pygbs.render`, pas une copie de ses noms. Remplacer une fonction
+  par l'ancien nom (`conftest.py` le fait pour `vtkplot.render_actors`) agit donc
+  aussi sur le nouveau.
 * `__init__.py` ne charge plus `BsCurveEditor` à l'import, mais à la demande
   (`__getattr__` du paquet `pygbs`). `import pygbs` n'importe ni ipywidgets ni
   VTK.
-* `vtkplot.py`, `vistaplot.py`, `plotlyplot.py` et `bsCurveEditor.py` ne
-  changent pas : ils sont livrés par `gbs-base` aussi, mais n'importent leurs
-  dépendances qu'à l'usage, et le message d'erreur est celui de Python
-  (`No module named 'pyvista'`). Les déplacer dans le paquet `gbs` compliquerait
-  la recette pour peu (§ 9, point 3).
+* **Installation** : `python/CMakeLists.txt` n'installe aujourd'hui que les `*.py`
+  à la racine de `python/` ; il doit installer aussi `python/render/`. Les fichiers
+  Python des trois moteurs et `bsCurveEditor.py` sont livrés par `gbs-base` ;
+  seul le module compilé `pygbs._render` est propre à `gbs` (§ 9, point 3).
 * **Les stubs** (`GBS_BUILD_STUBS`) : `pybind11-stubgen` génère aussi
   `pygbs/_render.pyi` ; `gbs.pyi` reçoit les noms du rendu en ré-export
   (`from pygbs._render import plot_curves as plot_curves`, …) pour que
@@ -169,17 +191,25 @@ v1.0 (à noter dans la liste de la v1.0, issue #94).
   `test_json.py`, `test_BSCinterp.py`, `test_BSSurface.py`, `test_shaping.py`
   (au cas par cas : seuls les cas qui tracent), et les exemples du guide qui
   rendent une image (`test_doc_examples.py`, `test_doc_geometry_examples.py`).
-* Un test nouveau, toujours exécuté, `test_no_render.py` :
-  * `import pygbs.gbs` ne charge pas `vtkmodules`, `pyvista` ni `ipywidgets`
-    (`sys.modules`) ;
+  Le marqueur ne vise que VTK : les cas qui ne tracent qu'avec plotly restent
+  exécutés sans lui.
+* Un test nouveau, toujours exécuté, `test_no_render.py`. Il lance ses imports
+  dans un processus à part : `conftest.py` charge pyvista et remplace
+  `gbs.plot_curves`, ce qui fausserait le résultat.
+  * `import pygbs.gbs` et `import pygbs.render` ne chargent pas `vtkmodules`,
+    `pyvista`, `plotly` ni `ipywidgets` (`sys.modules`) ;
+  * `pygbs.render.plotly` trace une courbe 2D sans charger `vtkmodules` ;
+  * `pygbs.plotlyplot is pygbs.render.plotly`, et de même pour les deux autres
+    quand leur moteur est là ;
   * sans le rendu : `gbs.plot_curves` existe et son appel lève l'`ImportError`
     qui nomme le paquet `gbs` ;
-  * avec le rendu : `gbs.plot_curves is pygbs.render.plot_curves`.
+  * avec le rendu : `gbs.plot_curves is pygbs.render.vtk.plot_curves`.
 
 ### 4.5 La CI
 
 * Le job `ubuntu-gcc` (PR 294) se construit **sans VTK** : `-DGBS_USE_RENDER=OFF`,
-  et un environnement sans `vtk`, `pyvista` ni `pythreejs`. Pour cela,
+  et un environnement sans `vtk`, `pyvista` ni `pythreejs`, mais **avec plotly**,
+  pour y tester `pygbs.render.plotly` sans VTK. Pour cela,
   `build-part.yml` reçoit une entrée `render` (vrai par défaut) qui retire ces
   paquets de la liste. Ce job prouve à chaque PR que le cœur se construit et passe
   ses tests sans VTK, sans job de plus ; le rendu reste testé sous clang, macOS
@@ -191,18 +221,37 @@ v1.0 (à noter dans la liste de la v1.0, issue #94).
 ### 4.6 Documentation
 
 * Guide, installation : `gbs-base` ou `gbs`, et ce qui manque sans le rendu.
-* Guide, tracés (`15_plotting.md`) : `pygbs.render`, et les anciens noms qui
-  restent.
+* Guide, tracés (`15_plotting.md`) : les trois moteurs de `pygbs.render`, ce que
+  chacun trace et demande d'installer, et les anciens noms qui restent.
 * `News.md` : une entrée (prochaine version mineure).
 
 ## 5. Les étapes suivantes (hors de cette PR)
 
-### 5.1 Recette conda-forge (étape 2, avec la release suivante)
+### 5.1 La 3D avec plotly (étape 1 bis, PR à part)
+
+Sans VTK, l'étape 1 ne donne que les tracés 2D de plotly. Une PR à part ajoute à
+`pygbs.render.plotly`, en Python seulement :
+
+* les courbes 3D (`Scatter3d`) : points de `deviation_based_params`, comme
+  `vistaplot.mesh_curves` ;
+* les maillages BREP (`Mesh3d`) : `mesh.vertices`, `mesh.triangles` et
+  `mesh.normals`, comme `vistaplot.mesh_to_polydata` ;
+* les surfaces (`Surface`) : **la discrétisation est à écrire**.
+  `vistaplot.mesh_surfaces` prend la sienne dans un acteur VTK. Une grille de
+  points évaluée par gbs servirait aux deux moteurs, et `pygbs.render.pyvista`
+  n'aurait plus besoin de `pygbs._render`.
+
+Limite attendue : plotly envoie toute la géométrie au navigateur, il restera
+derrière VTK sur les gros maillages. À mesurer dans cette PR, pour dire dans le
+guide à partir de quelle taille prendre VTK.
+
+### 5.2 Recette conda-forge (étape 2, avec la release suivante)
 
 * Une construction, deux sorties (`outputs` de rattler-build) :
   * `gbs-base` : tout sauf `gbs-render`, `GbsRenderTargets*.cmake`,
     `pygbs/_render*` et `_render.pyi`. Dépendances : python, numpy, tbb,
-    libiges, `libboost-headers`. Test : import sans VTK, `test_no_render.py`.
+    libiges, `libboost-headers` ; plotly n'en est pas une, mais il est présent
+    dans l'environnement de test. Test : import sans VTK, `test_no_render.py`.
   * `gbs` : ces fichiers, `gbs-base` à la même version et au même build exacts,
     pyvista >=0.49, plotly, pythreejs, ipywidgets. Il porte les `run_exports` de
     VTK.
@@ -211,7 +260,7 @@ v1.0 (à noter dans la liste de la v1.0, issue #94).
   disparaît des deux paquets.
 * Retrait des patchs 0001 à 0003 de la 0.8.0, corrigés en amont par la PR 294.
 
-### 5.2 Hors gbs (étape 3)
+### 5.3 Hors gbs (étape 3)
 
 * **yams** : son module Python lie `GBS::render`. Reconstruit sur gbs 0.8 et
   VTK 9.7, il dépend de `gbs` ; s'il voulait dépendre de `gbs-base`, son module
@@ -244,7 +293,24 @@ jupyterlab est une application, pas une dépendance de bibliothèque : seul
 JupyterLab l'installe. Changement visible pour qui comptait sur gbs pour
 l'apporter : à signaler dans `News.md`.
 
-### 7.3 Écartés
+### 7.3 Plotly facultatif, sans troisième paquet
+
+Résolutions sous Windows (win-64, Python 3.12, conda-forge, 2026-12-26 ; les
+versions ont bougé depuis le § 1, d'où 196 Mo au lieu de 181) :
+
+| Environnement | Paquets | Téléchargement | VTK |
+|---|---|---|---|
+| dépendances de `gbs-base` | 37 | 196 Mo | non |
+| + plotly | 39 | 201 Mo | non |
+| + plotly, cosapp, cantera, matplotlib | 146 | 324 Mo | non |
+| + plotly, pyvista | 161 | 425 Mo | oui |
+
+Plotly n'ajoute que 5 Mo et n'entre pas en conflit avec Cantera. Il reste pourtant
+facultatif : le calcul n'en a pas besoin, et `gbs-base` garde ses dépendances au
+strict nécessaire. Un paquet intermédiaire (`gbs-base` plus plotly) ne contiendrait
+aucun fichier : une commande d'installation à deux noms suffit.
+
+### 7.4 Écartés
 
 * **Deux passes CMake** (une sans rendu pour `gbs-base`, une avec pour `gbs`) :
   double le temps de construction de la recette, déjà d'une à deux heures et
@@ -268,11 +334,16 @@ l'apporter : à signaler dans `News.md`.
 1. **Défaut de `GBS_USE_RENDER`** : ON, pour qu'une construction sans option ne
    change pas (proposé) ; OFF le rendrait opt-in, ce qui casse les constructions
    qui comptent dessus sans le dire.
-2. **Le nom du module public** : `pygbs.render` (proposé).
-3. **`vtkplot.py`, `vistaplot.py`, `plotlyplot.py`, `bsCurveEditor.py` dans
-   `gbs-base`** : gardés (proposé), avec le message d'erreur de Python ; ou
-   déplacés dans `gbs`.
+2. **Le nom du paquet public et ses sous-modules** : `pygbs.render.plotly`,
+   `pygbs.render.pyvista`, `pygbs.render.vtk` (proposé).
+3. **Les fichiers Python des trois moteurs et `bsCurveEditor.py` dans
+   `gbs-base`** : gardés (proposé), avec un message qui dit quoi installer ; ou
+   ceux de VTK et pyvista déplacés dans `gbs`.
 4. **jupyterlab remplacé par ipywidgets** dans `gbs` (§ 7.2).
 5. **Le job `ubuntu-gcc` sans VTK** plutôt qu'un job de plus (§ 4.5).
 6. **Calendrier** : l'étape 1 n'est pas cassante ; elle peut entrer dans la
    prochaine version mineure, et la recette (étape 2) suivre cette version.
+7. **Plotly facultatif** dans `gbs-base` (proposé, § 7.3), ou dépendance
+   obligatoire (5 Mo).
+8. **La 3D avec plotly dans une PR à part** (étape 1 bis, § 5.1), pour ne pas
+   retarder le découplage.
