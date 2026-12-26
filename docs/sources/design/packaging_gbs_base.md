@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | PR | branche `integration/gbs-base` (sur master 4e1fde7c) |
-| Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 1 bis. la 3D avec plotly, PR à part (§ 5.1) ; 2. recette conda-forge à deux sorties, avec la release suivante ; 3. hors gbs (yams, canal ssg-aero) |
+| Étapes | 1. cette PR, dans gbs (code, tests, CI) ; 1 bis. la 3D avec plotly (§ 5.1, fait sur la même branche, lot 4) ; 2. recette conda-forge à deux sorties, avec la release suivante ; 3. hors gbs (yams, canal ssg-aero) |
 | Fichiers prévus | `CMakeLists.txt`, `cmake/GbsConfig.cmake.in`, `gbs-render/CMakeLists.txt`, `python/CMakeLists.txt`, `python/gbsbind.cpp`, `python/gbsbindmesh.cpp`, `python/gbsbindrender.cpp`, `python/__init__.py`, `python/render/` (nouveau), `python/vtkplot.py`, `python/vistaplot.py`, `python/plotlyplot.py`, `python/tests/conftest.py` et les tests de rendu, `tests/CMakeLists.txt` et les tests C++ qui tracent, `gbs-mesh/tests/CMakeLists.txt`, `.github/workflows/ci.yml`, `.github/workflows/build-part.yml`, `News.md`, le guide (installation, tracés), cette note |
 | Statut | § 9 validé le 2026-12-26 |
 
@@ -138,7 +138,7 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
 
   | Sous-module | Contenu | Dépend de |
   |---|---|---|
-  | `pygbs.render.plotly` | `plotlyplot.py` : courbes 2D et courbure | plotly |
+  | `pygbs.render.plotly` | `plotlyplot.py` : courbes 2D et courbure ; courbes, surfaces et maillages BREP en 3D (§ 5.1) | plotly |
   | `pygbs.render.pyvista` | `vistaplot.py` | pyvista, donc VTK, et `pygbs._render` pour les surfaces |
   | `pygbs.render.vtk` | les fonctions de `pygbs._render`, et `vtkplot.py` | VTK, `pygbs._render` |
 
@@ -316,23 +316,39 @@ renvois, retirés à la v1.0 (à noter dans la liste de la v1.0, issue #94).
 
 ## 5. Les étapes suivantes (hors de cette PR)
 
-### 5.1 La 3D avec plotly (étape 1 bis, PR à part)
+### 5.1 La 3D avec plotly (étape 1 bis) — fait
 
-Sans VTK, l'étape 1 ne donne que les tracés 2D de plotly. Une PR à part ajoute à
-`pygbs.render.plotly`, en Python seulement :
+Fait sur la branche `integration/gbs-base` (lot 4), en Python seulement ; ni VTK
+ni pyvista ne sont chargés (test en sous-processus qui les refuse).
 
-* les courbes 3D (`Scatter3d`) : points de `deviation_based_params`, comme
-  `vistaplot.mesh_curves` ;
-* les maillages BREP (`Mesh3d`) : `mesh.vertices`, `mesh.triangles` et
-  `mesh.normals`, comme `vistaplot.mesh_to_polydata` ;
-* les surfaces (`Surface`) : **la discrétisation est à écrire**.
-  `vistaplot.mesh_surfaces` prend la sienne dans un acteur VTK. Une grille de
-  points évaluée par gbs servirait aux deux moteurs, et `pygbs.render.pyvista`
-  n'aurait plus besoin de `pygbs._render`.
-
-Limite attendue : plotly envoie toute la géométrie au navigateur, il restera
-derrière VTK sur les gros maillages. À mesurer dans cette PR, pour dire dans le
-guide à partir de quelle taille prendre VTK.
+* **Discrétisation commune** : `pygbs.render.surface_grid(srf, nu=30, nv=30)`,
+  sans moteur de tracé, donne les points (u d'abord, bornes du domaine
+  comprises), les normales de gbs (`discretize_surface_with_normals`) et les
+  triangles, deux par cellule, dans l'ordre de l'acteur VTK. Les surfaces du plan
+  (`Surface2d`) y sont à `z = 0`, de normale `(0, 0, 1)`.
+* **`pygbs.render.plotly`**, par paires nommées comme dans `pygbs.render.pyvista` :
+  `add_curves_to_fig` / `plot_curves` (`Scatter3d`, points de
+  `deviation_based_params`, comme `vistaplot.mesh_curves`),
+  `add_surfaces_to_fig` / `plot_surfaces` (`Surface` sur la grille commune),
+  `add_mesh_to_fig` / `plot_mesh` (`Mesh3d`), plus `add_bscurve_control_polygon`
+  et `add_points`. Couleurs (`col_lst`, `def_col`), opacité, noms pour la
+  légende ; les fonctions rendent la figure sans l'afficher. Axes à la même
+  échelle par défaut (`aspectmode="data"`).
+* **Normales** : plotly (7.3) n'accepte pas de normales ; il les calcule à partir
+  des triangles. Pour garder vives les arêtes entre faces, comme les normales de
+  gbs dans `vistaplot.mesh_to_polydata`, `plot_mesh` donne à chaque face du BREP
+  ses propres points (`split_faces=True`, triangles de `mesh.triangles` dans leur
+  ordre) ; `split_faces=False` passe `mesh.vertices` et `mesh.triangles` tels
+  quels.
+* **`pygbs.render.pyvista` n'est pas changé** : `mesh_surfaces` garde l'acteur
+  VTK, dont les résultats diffèrent de la grille commune. L'acteur passe par
+  `vtkPolyDataNormals`, qui calcule ses normales en moyennant celles des
+  triangles (écart jusqu'à 0,04 sur une B-spline de 7 × 5 points) et dédouble
+  les points le long des arêtes vives (76 points au lieu de 35 pour une sphère de
+  7 × 5, 60 pour un cylindre). Prendre la grille changerait les points et les
+  normales de ses résultats.
+* **Taille** (§ 8, la 3D avec plotly) : plotly convient jusqu'à environ 1e5 triangles ; à partir de
+  quelques 1e5, le guide conseille PyVista ou VTK.
 
 ### 5.2 Recette conda-forge (étape 2, avec la release suivante)
 
@@ -460,6 +476,26 @@ sont python, numpy, tbb, libiges, `libboost-headers` et eigen-abi ; celles de
   * Référence 4e1fde7c : 265 réussis.
 * Le temps de construction du job `ubuntu-gcc` sans VTK et ses nombres de cas
   sous Linux : à relever au premier passage de la CI, à comparer à la PR 294.
+
+**La 3D avec plotly** (§ 5.1 ; Python 3.13, plotly 7.3, Chromium du volet de
+navigateur de l'application, Apple M5 Max). Maillage BREP : le bloc à congés de
+`plotting.py`, raffiné par `max_edge` ; surface : une sphère, grille n × n. Le
+temps de rotation est celui d'un `relayout` de la caméra et de deux images ; il
+est bruité dans ce volet (des valeurs isolées de 1 à 2 s, même à 1e4), seules
+les valeurs typiques sont données.
+
+| Triangles | Figure Python (créée, `to_json`, `write_html`) | JSON | Page autonome (plotly.js inclus) | Affichage | Mémoire JS | Rotation |
+|---|---|---|---|---|---|---|
+| maillage 9 842 | 0,02 s | 0,3 Mo | 5,0 Mo | 0,15 s | 170 Mo | ~15 ms |
+| maillage 104 460 | 0,04 s | 3,7 Mo | 8,5 Mo | 0,18 s | 245 Mo | ~15 ms |
+| maillage 1 029 346 | 0,4 s | 36 Mo | 41 Mo | 0,83 s | 420 Mo | 40 à 50 ms |
+| surface 10 082 | 0,01 s | 0,3 Mo | 5,0 Mo | 0,15 s | 187 Mo | ~15 ms |
+| surface 100 352 | 0,05 s | 2,6 Mo | 7,3 Mo | 0,22 s | 295 Mo | ~15 ms |
+| surface 999 698 | 0,4 s | 26 Mo | 30 Mo | 0,79 s | 702 Mo | 95 à 120 ms |
+
+Le coût est dans le navigateur et dans le poids de la figure (enregistrée dans le
+notebook), pas dans Python. Seuil écrit dans le guide : plotly jusqu'à environ
+1e5 triangles, PyVista ou VTK à partir de quelques 1e5.
 
 ## 9. Décisions (validées le 2026-12-26)
 
