@@ -75,7 +75,8 @@ on:
       # the rendering module (gbs-render, pygbs._render: VTK). false: built
       # with -DGBS_USE_RENDER=OFF, in an environment without vtk, pyvista nor
       # pythreejs, but with plotly (what gbs-base gives, plotly installed):
-      # the tests that need the rendering module are skipped, with their reason
+      # the tests that need the rendering module are skipped, with their reason.
+      # plotly is installed in both, so that its tests run on every system
       render:
         type: boolean
         default: true
@@ -139,7 +140,7 @@ jobs:
             doctest
             libiges
             numpy
-            ${{ inputs.render && 'pyvista pythreejs' || 'plotly' }}
+            ${{ inputs.render && 'pyvista pythreejs plotly' || 'plotly' }}
             pytest
             pytest-timeout
             nbclient
@@ -193,7 +194,7 @@ jobs:
             doctest
             libiges
             numpy
-            ${{ inputs.render && 'pyvista pythreejs' || 'plotly' }}
+            ${{ inputs.render && 'pyvista pythreejs plotly' || 'plotly' }}
             pytest
             pytest-timeout
             nbclient
