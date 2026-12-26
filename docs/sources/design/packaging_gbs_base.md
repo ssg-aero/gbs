@@ -437,6 +437,12 @@ avéré :
 * Reste à voir sous Windows : la construction et les tests win-64, et la même résolution
   avec cosapp et cantera (workflow d'essai).
 
+* **Retour à une version d'avant** : `gbs` 0.8.1 contient les mêmes fichiers que
+  `gbs-base`. Sans précaution, `install gbs=0.8.1` laisse `gbs-base` en place, et
+  retirer ensuite `gbs-base` efface pygbs. `gbs-base` porte donc
+  `run_constraints: gbs ==<sa version>` : ce retour est refusé, il faut d'abord
+  retirer les deux paquets.
+
 ### 5.3 Hors gbs (étape 3)
 
 * **yams** : son module Python lie `GBS::render`. Reconstruit sur gbs 0.8 et
