@@ -131,13 +131,13 @@ def test_curves_styles_and_figure():
     assert [t.name for t in fig.data] == ["arc", "ellipse", None]
     assert [t.showlegend for t in fig.data] == [True, True, False]
     assert all(t.opacity == 0.7 and t.line.width == 6 for t in fig.data)
-    assert fig.layout.scene.aspectmode == "data" and fig.layout.showlegend is True
+    assert fig.layout.scene.aspectmode == "manual" and fig.layout.showlegend is True
     assert (fig.layout.width, fig.layout.height) == (500, 400)
     # added to a figure of one's own: the same figure, its own choice of axes kept
     mine = go.Figure(layout=dict(scene_aspectmode="cube"))
     assert pp.add_curves_to_fig(crvs[0], mine) is mine and len(mine.data) == 1
     assert mine.layout.scene.aspectmode == "cube"
-    assert pp.add_curves_to_fig(crvs[0], go.Figure()).layout.scene.aspectmode == "data"
+    assert pp.add_curves_to_fig(crvs[0], go.Figure()).layout.scene.aspectmode == "manual"
 
 
 def test_control_polygon_and_points():
@@ -154,6 +154,8 @@ def test_control_polygon_and_points():
     (lambda: pp.plot_curves(curves()[:1], col_lst=["red", "blue"]), ValueError),
     (lambda: pp.plot_curves(curves()[:1], names=["a", "b"]), ValueError),
     (lambda: pp.plot_curves(curves()[:1], opacity=1.5), ValueError),
+    (lambda: pp.plot_curves(curves()[:1], opacity=True), ValueError),
+    (lambda: pp.plot_curves(curves()[:1], None, "red", 3.0), TypeError),     # line_width is keyword-only
     (lambda: pp.add_bscurve_control_polygon(gbs.EllipseCurve(1.0, 1.0, [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]),
                                             go.Figure()), TypeError),
     (lambda: pp.add_points([[0.0, 0.0, 0.0, 0.0]], go.Figure()), ValueError),
@@ -176,7 +178,7 @@ def test_surfaces_are_the_grid():
         assert trace.opacity == 0.5 and trace.showscale is False
     assert fig.data[0].colorscale[0][1] == "#ff0000" and fig.data[1].colorscale[0][1] == "#33a1c9"
     assert [t.name for t in fig.data] == ["first", None, None]
-    assert fig.layout.scene.aspectmode == "data"
+    assert fig.layout.scene.aspectmode == "manual"
 
 
 def test_surface_alone_and_of_the_plane():
@@ -233,7 +235,7 @@ def test_several_objects_in_one_figure():
     pp.add_curves_to_fig(curves()[:2], fig)
     pp.add_surfaces_to_fig(bspline_surface(), fig, nu=4, nv=4)
     assert [t.type for t in fig.data] == ["mesh3d", "mesh3d", "scatter3d", "scatter3d", "surface"]
-    assert fig.layout.scene.aspectmode == "data"
+    assert fig.layout.scene.aspectmode == "manual"
     # the axes at the same scale: the block is 4 x 3 x 1, as drawn
     x, y, z = (np.asarray(getattr(fig.data[0], a)) for a in "xyz")
     assert math.isclose(x.max() - x.min(), 4.0) and math.isclose(y.max() - y.min(), 3.0)
@@ -249,6 +251,117 @@ def test_several_objects_in_one_figure():
 def test_mesh_wrong_inputs(call, error):
     with pytest.raises(error):
         call()
+
+
+# ---------------------------------------------------------------- the scene: same scale, all in the view
+def ratio(fig):
+    r = fig.layout.scene.aspectratio
+    return np.array([r.x, r.y, r.z], dtype=float)
+
+
+def straight(a, b):
+    return gbs.BSCurve3d([a, b], [0.0, 0.0, 1.0, 1.0], 1)
+
+
+def test_flat_part_fits_the_view():
+    # the block 4 x 3 x 1: the box of the scene is the box of the part, its largest side 1, so that
+    # the default camera of plotly (made for a box of at most 1) sees all of it, at the same scale
+    _, _, mesh = block()
+    fig = pp.plot_mesh(mesh)
+    assert fig.layout.scene.aspectmode == "manual"
+    assert np.allclose(ratio(fig), [1.0, 0.75, 0.25])
+    assert fig.layout.scene.camera.eye.x is None          # the camera of plotly, untouched
+
+
+def test_long_part_fits_the_view():
+    fig = pp.plot_curves([straight([0.0, 0.0, 0.0], [100.0, 0.0, 0.0]), straight([0.0, 0.0, 0.0], [0.0, 5.0, 2.0])])
+    assert np.allclose(ratio(fig), [1.0, 0.05, 0.02])
+    # curves of the plane: no thickness, a thin scene plotly can draw
+    flat = pp.plot_curves(gbs.BSCurve2d([[0.0, 0.0], [2.0, 1.0]], [0.0, 0.0, 1.0, 1.0], 1))
+    assert np.allclose(ratio(flat), [1.0, 0.5, 1e-3])
+
+
+def test_the_scene_follows_what_is_added():
+    _, _, mesh = block()
+    fig = pp.plot_mesh(mesh)
+    pp.add_curves_to_fig(straight([0.0, 0.0, 0.0], [12.0, 0.0, 0.0]), fig)    # three times longer
+    assert np.allclose(ratio(fig), [1.0, 0.25, 1.0 / 12.0])
+    pp.add_points([0.0, 0.0, -12.0], fig)                                       # a single point
+    assert np.allclose(ratio(fig), [12.0 / 13.0, 3.0 / 13.0, 1.0])
+    # a figure of one's own, of no aspect set: sized as well
+    mine = go.Figure()
+    pp.add_mesh_to_fig(mesh, mine)
+    assert mine.layout.scene.aspectmode == "manual" and np.allclose(ratio(mine), [1.0, 0.75, 0.25])
+    # the ranges set on the axes are what the scene shows
+    ranged = go.Figure(layout=dict(scene_xaxis_range=[-10.0, 10.0]))
+    pp.add_mesh_to_fig(mesh, ranged)
+    assert np.allclose(ratio(ranged), [1.0, 0.15, 0.05])
+
+
+@pytest.mark.parametrize("scene", [dict(aspectmode="cube"), dict(aspectmode="data"), dict(aspectmode="auto"),
+                                   dict(aspectmode="manual", aspectratio=dict(x=1.0, y=1.0, z=1.0))])
+def test_a_scene_set_by_its_user_is_kept(scene):
+    _, _, mesh = block()
+    fig = go.Figure(layout=dict(scene=dict(scene, camera=dict(eye=dict(x=2.0, y=0.5, z=1.0)))))
+    before = fig.layout.scene.to_plotly_json()
+    pp.add_mesh_to_fig(mesh, fig)
+    pp.add_curves_to_fig(straight([0.0, 0.0, 0.0], [12.0, 0.0, 0.0]), fig)
+    assert fig.layout.scene.to_plotly_json() == before
+
+
+def test_fit_axes_after_changes_of_ones_own():
+    _, _, mesh = block()
+    fig = pp.plot_mesh(mesh)
+    fig.data[0].z = np.asarray(fig.data[0].z) * 4.0          # changed by hand: 4 x 3 x 4
+    assert pp.fit_axes(fig) is fig and np.allclose(ratio(fig), [1.0, 0.75, 1.0])
+    assert pp.fit_axes(go.Figure()).layout.scene.aspectmode == "data"   # nothing to size
+
+
+# ---------------------------------------------------------------- the arguments of pyvista
+def pyvista_arguments():
+    # read from the source of pygbs.render.pyvista: pyvista is not needed
+    import ast
+    import pathlib
+
+    import pygbs.render
+
+    tree = ast.parse((pathlib.Path(pygbs.render.__file__).parent / "pyvista.py").read_text())
+    return {f.name: [a.arg for a in f.args.args] for f in tree.body if isinstance(f, ast.FunctionDef)}
+
+
+@pytest.mark.parametrize("name, theirs", [
+    ("add_curves_to_fig", "add_curves_to_plotter"), ("plot_curves", "plot_curves"),
+    ("add_surfaces_to_fig", "add_surfaces_to_plotter"), ("plot_surfaces", "plot_surfaces"),
+    ("add_bscurve_control_polygon", "add_bscurve_control_polygon"), ("add_points", "add_points"),
+    ("plot_mesh", "plot_mesh"),
+])
+def test_positional_arguments_are_those_of_pyvista(name, theirs):
+    import inspect
+
+    parameters = inspect.signature(getattr(pp, name)).parameters.values()
+    positional = [p.name for p in parameters if p.kind == p.POSITIONAL_OR_KEYWORD]
+    expected = [("fig" if a == "plotter" else a) for a in pyvista_arguments()[theirs][:len(positional)]]
+    assert positional == expected
+    # what follows is keyword-only: a call copied from pyvista with more arguments fails, loudly
+    assert all(p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY) for p in parameters)
+
+
+def test_any_iterable_and_one_color():
+    crvs = curves()
+    assert len(pp.plot_curves(c for c in crvs).data) == len(crvs)
+    assert len(pp.plot_curves(np.array(crvs[:2], dtype=object)).data) == 2
+    fig = pp.plot_curves(crvs[0], col_lst="red", names="one")
+    assert fig.data[0].line.color == "red" and fig.data[0].name == "one"
+    assert len(pp.plot_surfaces(s() for s in SURFACES.values()).data) == 3
+    fig = pp.add_points([1.0, 2.0], go.Figure())                                 # a single point
+    assert list(fig.data[0].x) == [1.0] and list(fig.data[0].z) == [0.0]
+
+
+def test_surface_grid_without_normals():
+    srf = bspline_surface()
+    points, normals, triangles = surface_grid(srf, 5, 4, normals=False)
+    assert normals is None
+    assert np.array_equal(points, surface_grid(srf, 5, 4)[0]) and len(triangles) == 24
 
 
 # ---------------------------------------------------------------- without VTK
