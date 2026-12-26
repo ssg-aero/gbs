@@ -10,10 +10,10 @@ importing its module. `import pygbs` and `import pygbs.gbs` load none of them.
 | `pygbs.render.plotly` | Plotly | curves of the plane, in a notebook or a web page | yes | Plotly only |
 | `pygbs.render.vtk`, and `gbs.plot_curves`, `gbs.make_actor`... | VTK | a quick look in a window, VTK actors | no | the rendering module of gbs |
 
-The package `gbs` installs all three. From the next version, the package `gbs-base` installs
-gbs without the rendering module and without VTK: Plotly is then the engine to use, installed
-apart (`conda install -c conda-forge gbs-base plotly`, see
-[Getting started](01_getting_started.md)); `gbs-base` is not on conda-forge yet.
+The package `gbs` installs all three. From the next version (it is not on conda-forge yet), the
+package `gbs-base` installs gbs without the rendering module and without VTK: Plotly is then the
+engine to use, installed apart (`conda install -c conda-forge gbs-base plotly`, see
+[Getting started](01_getting_started.md)).
 
 A module whose library is missing raises, when imported, an `ImportError` that says what to
 install:

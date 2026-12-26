@@ -27,14 +27,14 @@ From the next version, gbs comes in two packages:
 | `gbs` | everything: the C++ headers and libraries, `pygbs`, its rendering module (VTK), PyVista, Plotly and ipywidgets | the same as today: nothing changes for whoever installs `gbs` |
 | `gbs-base` | the C++ headers and libraries, and `pygbs` without its rendering module: no VTK, no PyVista, no Jupyter | a lighter install, beside tools that conflict with VTK |
 
-Plotly is optional with `gbs-base`: installed beside it, it draws the curves of the plane (see
-[Plotting](15_plotting.md)):
+`gbs-base` is not on conda-forge yet: until it is, install `gbs`. Once it is, Plotly is optional
+with it: installed beside it, it draws the curves of the plane (see [Plotting](15_plotting.md)):
 
 ```bash
-conda install -c conda-forge gbs-base plotly
+conda install -c conda-forge gbs-base plotly    # from the next version
 ```
 
-`gbs-base` is not on conda-forge yet: until it is, install `gbs`. Without the rendering module,
+Without the rendering module,
 the plotting functions of VTK (`gbs.plot_curves`, `gbs.make_actor`...) still exist and raise,
 when called, an error that says to install `gbs`; everything else is the same.
 

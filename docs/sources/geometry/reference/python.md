@@ -812,8 +812,8 @@ See [the chapter of the guide](../guide/15_plotting.md).
 
 The modules of `pygbs.render`, written in Python, see [the chapter of the guide](../guide/15_plotting.md).
 Each needs its plotting library: `pygbs.render.pyvista` needs PyVista, `pygbs.render.plotly` needs
-Plotly, and `pygbs.render.vtk` the rendering module of gbs, which the package `gbs` installs and
-`gbs-base` does not. `pygbs.vistaplot`, `pygbs.plotlyplot` and `pygbs.vtkplot` are the same modules
+Plotly, and `pygbs.render.vtk` the rendering module of gbs, which the package `gbs` installs and,
+from the next version, `gbs-base` (not on conda-forge yet) does not. `pygbs.vistaplot`, `pygbs.plotlyplot` and `pygbs.vtkplot` are the same modules
 under their former names. `pygbs.render.vtk` also gives the functions of the section above.
 
 ```{eval-rst}
