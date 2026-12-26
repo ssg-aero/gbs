@@ -17,11 +17,19 @@ API. It does not depend on the split.
 
 The split: the targets whose sources include the BREP kernel (the same rule as
 the gbs_heavy pool of the CMake files) are dealt to the parts by weight (lines
-of their sources, heaviest first, to the lightest part); the Python module goes
-to part 1 and weighs as much as --bindings-weight of them; every other target
+of their sources, heaviest first, to the lightest part); the Python bindings go
+to part 1 and weigh as much as --bindings-weight of them; every other target
 goes to the last part, whose load starts at --light-factor times their lines
 (the light compilations do not cost the same on every compiler: they take
 little on clang, a lot on MSVC). A new tests_*.cpp needs no change here.
+
+The Python bindings are a group: the module pygbs, and with the rendering module
+(GBS_USE_RENDER) the module pygbs_render and the library gbs-render it links. They
+stay together in part 1, the part that installs them and runs the Python tests:
+pygbs no longer links gbs-render, and an installation without them would fail, or
+the Python tests of the rendering would be skipped everywhere. Without the
+rendering module (GBS_USE_RENDER=OFF), its targets and tests/tests_render.cpp are
+not configured, and not required.
 
 Standard library only. Every file it writes has LF line ends, on Windows too
 (bash and ninja read them there: a CR would end up in a target name).
@@ -40,6 +48,10 @@ import xml.etree.ElementTree as ET
 HEAVY_INCLUDE = re.compile(r"#include <gbs-brep/")
 NOT_BUILT = re.compile(r"^(.+)_NOT_BUILT-[0-9a-f]+$")
 BINDINGS_TARGET = "pygbs"
+# the Python bindings, one group in part 1: the module, and those of the rendering module
+BINDINGS_GROUP = (BINDINGS_TARGET, "pygbs_render", "gbs-render")
+RENDER_TARGETS = {"gbs-render", "pygbs_render"}
+RENDER_TEST_FILES = {"tests_render"}  # tests/tests_render.cpp, built with the rendering module only
 BINDINGS_WEIGHT = 6  # default, in average BREP tests: the bindings and their link
 LIGHT_FACTOR = 0.0   # default: the light targets add nothing to the load of the last part
 # Weights rounded to this many lines: an edit of a test seldom changes the
@@ -48,8 +60,9 @@ WEIGHT_STEP = 250
 # Test executables that register no case on purpose (any other one that
 # registers none fails the part: a test file emptied by mistake)
 NO_CASES = {"tests_main"}  # tests/tests_main.cpp: the former gtest runner, empty
-# Targets the CI configuration must have, whatever the File API returns
-REQUIRED_TARGETS = {"gbs-render", "gbs_testing_main", BINDINGS_TARGET}
+# Targets the CI configuration must have, whatever the File API returns (and with the rendering
+# module, RENDER_TARGETS)
+REQUIRED_TARGETS = {"gbs_testing_main", BINDINGS_TARGET}
 # The configuration the parts of a platform must share (CMake cache)
 CACHE_ENTRIES = re.compile(r"^(GBS_.*|CMAKE_BUILD_TYPE|CMAKE_(C|CXX)_FLAGS(_RELEASE)?|CMAKE_(C|CXX)_COMPILER(_LAUNCHER)?"
                            r"|CMAKE_(EXE|SHARED|MODULE)_LINKER_FLAGS(_RELEASE)?|CMAKE_CXX_STANDARD)$")
@@ -122,10 +135,12 @@ def split(targets, parts, bindings_weight=BINDINGS_WEIGHT, light_factor=LIGHT_FA
         texts = [read(p) for p in t["sources"] if p.endswith((".cpp", ".cxx", ".cc", ".cu"))]
         lines = sum(x.count("\n") for x in texts)
         lines = max(WEIGHT_STEP, round(lines / WEIGHT_STEP) * WEIGHT_STEP)
-        if name != BINDINGS_TARGET and any(HEAVY_INCLUDE.search(x) for x in texts):
+        if name in BINDINGS_GROUP:
+            continue
+        if any(HEAVY_INCLUDE.search(x) for x in texts):
             heavy.append(name)
             weight[name] = lines
-        elif name != BINDINGS_TARGET:
+        else:
             light_lines += lines
     load = [0] * parts
     assign = {}
@@ -133,7 +148,11 @@ def split(targets, parts, bindings_weight=BINDINGS_WEIGHT, light_factor=LIGHT_FA
     # a new light test seldom moves the others)
     load[parts - 1] += round(light_factor * light_lines / (4 * WEIGHT_STEP)) * 4 * WEIGHT_STEP
     if BINDINGS_TARGET in targets:
-        assign[BINDINGS_TARGET] = 1
+        # the group in part 1, weighed as the module (the rendering module and its library are
+        # light; the module linked gbs-render, built with it, when these weights were measured)
+        for name in BINDINGS_GROUP:
+            if name in targets:
+                assign[name] = 1
         mean = sum(weight.values()) / len(weight) if weight else 1
         weight[BINDINGS_TARGET] = round(bindings_weight * mean)
         load[0] += weight[BINDINGS_TARGET]
@@ -146,15 +165,25 @@ def split(targets, parts, bindings_weight=BINDINGS_WEIGHT, light_factor=LIGHT_FA
     return assign, weight, load
 
 
+def is_on(value):
+    return str(value).upper() in ("ON", "TRUE", "1", "YES", "Y")
+
+
 def cmd_plan(a):
     targets = code_model(a.build)
-    missing = sorted(REQUIRED_TARGETS - set(targets))
+    config = configuration(a.build)
+    render = is_on(config["cmake"].get("GBS_USE_RENDER", "OFF"))
+    required = REQUIRED_TARGETS | (RENDER_TARGETS if render else set())
+    missing = sorted(required - set(targets))
     source_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     files = sorted(os.path.basename(f)[:-4] for f in glob.glob(os.path.join(source_dir, "tests", "tests_*.cpp")))
+    if not render:
+        files = [f for f in files if f not in RENDER_TEST_FILES]
     missing += [f"{f} (tests/{f}.cpp)" for f in files if f not in targets]
     if missing:
         fail(f"targets missing from the configuration: {missing}")
-    config = configuration(a.build)
+    if not render and RENDER_TARGETS & set(targets):
+        fail(f"GBS_USE_RENDER is OFF but the configuration has {sorted(RENDER_TARGETS & set(targets))}")
     assign, weight, load = split(targets, a.parts, a.bindings_weight, a.light_factor)
     mine = sorted(n for n, p in assign.items() if p == a.part)
     os.makedirs(a.out, exist_ok=True)
@@ -172,6 +201,7 @@ def cmd_plan(a):
         print(f"  part {p}: {len(names)} targets, load {load[p - 1]}: {', '.join(heavy) or '-'}"
               f"; {len(names) - len(heavy)} light{' (this part)' if p == a.part else ''}")
     print(f"This part builds: {' '.join(mine)}")
+    print(f"Rendering module (GBS_USE_RENDER): {'ON' if render else 'OFF'}")
     print(f"Configuration: {json.dumps(config['compilers'])}, {config['conda']['packages']} conda packages "
           f"({config['conda']['digest']}), {len(config['cmake'])} CMake entries compared between the parts")
     want_bindings = "true" if BINDINGS_TARGET in mine else "false"
