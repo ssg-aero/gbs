@@ -60,7 +60,7 @@ def _load_vtk():
     return render
 
 
-def surface_grid(srf, nu=30, nv=30):
+def surface_grid(srf, nu=30, nv=30, normals=True):
     """Points, unit normals and triangles of a surface on a grid of ``nu`` x ``nv`` evenly spaced
     parameters over its bounds, with gbs alone: no plotting engine.
 
@@ -71,7 +71,8 @@ def surface_grid(srf, nu=30, nv=30):
     plane (``Surface2d``) gets ``z = 0`` and the normal ``(0, 0, 1)``.
 
     Returns ``(points, normals, triangles)``: arrays of shapes ``(nu * nv, 3)``, ``(nu * nv, 3)``
-    (float64) and ``(2 * (nu - 1) * (nv - 1), 3)`` (int64). Raises ``TypeError`` for what is not a
+    (float64) and ``(2 * (nu - 1) * (nv - 1), 3)`` (int64). With ``normals=False``, the normals
+    are not computed (None): a surface without a normal at a point of the grid is then drawn. Raises ``TypeError`` for what is not a
     surface of gbs of dimension 2 or 3, ``ValueError`` for ``nu`` or ``nv`` below 2.
     """
     import numbers
@@ -85,14 +86,17 @@ def surface_grid(srf, nu=30, nv=30):
         if n < 2:
             raise ValueError(f"surface_grid: {name} must be at least 2 (the two bounds), not {n}")
     nu, nv = int(nu), int(nv)
-    if isinstance(srf, gbs.Surface3d):
+    if isinstance(srf, gbs.Surface3d) and normals:
         points, normals = gbs.discretize_surface_with_normals(srf, nu, nv)
         points = np.asarray(points, dtype=float).reshape(-1, 3)
         normals = np.asarray(normals, dtype=float).reshape(-1, 3)
+    elif isinstance(srf, gbs.Surface3d):
+        points = np.asarray(gbs.discretize_surface_unif(srf, nu, nv), dtype=float).reshape(-1, 3)
+        normals = None
     elif isinstance(srf, gbs.Surface2d):
         flat = np.asarray(gbs.discretize_surface_unif(srf, nu, nv), dtype=float).reshape(-1, 2)
         points = np.column_stack([flat, np.zeros(len(flat))])
-        normals = np.tile([0.0, 0.0, 1.0], (len(flat), 1))
+        normals = np.tile([0.0, 0.0, 1.0], (len(flat), 1)) if normals else None
     else:
         raise TypeError("surface_grid: a surface of gbs of dimension 2 or 3 is expected "
                         f"(Surface2d, Surface3d), not {type(srf).__name__}")
