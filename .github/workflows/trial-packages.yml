@@ -1,0 +1,222 @@
+# TRIAL ONLY, to remove before master (with recipe/essai/): the conda packages gbs-base and gbs
+# of recipe/essai/recipe.yaml, and yams-turbo 0.2.2 built against them, for win-64, Python 3.12
+# and 3.13. Their tests run in the build; then fresh environments are made from the local
+# channel and checked as a user would. The packages come out as an artifact laid out as a conda
+# channel (win-64/, noarch/, repodata.json). Nothing is uploaded to a channel.
+#
+# Triggered by a push to integration/gbs-base that touches the recipe or this file:
+# workflow_dispatch does not work for a workflow that is not on master.
+
+name: Trial packages (win-64)
+
+on:
+  push:
+    branches: [integration/gbs-base]
+    paths:
+      - recipe/essai/**
+      - .github/workflows/trial-packages.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # yams: the recipe of origin/master (c1fa580, 0.2.2 as submitted), the tests of the tag 0.2.2
+  YAMS_RECIPE_REF: c1fa580d6c6fedeb168f89045994845dfca7e5bd
+  YAMS_VERSION: "0.2.2"
+
+defaults:
+  run:
+    shell: bash -el {0}
+
+jobs:
+  build-gbs:
+    name: gbs-base and gbs, Python ${{ matrix.python }}
+    runs-on: windows-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: rb
+          create-args: rattler-build
+          init-shell: bash
+          cache-environment: true
+      - name: Build and test
+        run: |
+          case "${{ matrix.python }}" in
+            3.12) PY='3.12.* *_cpython' ;;
+            3.13) PY='3.13.* *_cp313' ;;
+          esac
+          rattler-build build -r recipe/essai --variant "python=$PY" -c conda-forge \
+            --output-dir output --error-overlapping-files --error-unused-staging-files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gbs-py${{ matrix.python }}
+          path: output/win-64/*.conda
+          if-no-files-found: error
+
+  build-yams:
+    name: yams-turbo, Python ${{ matrix.python }}
+    needs: build-gbs
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: recipe/essai
+      - uses: actions/checkout@v4
+        with:
+          repository: ssg-aero/yams
+          ref: ${{ env.YAMS_RECIPE_REF }}
+          path: yams
+          sparse-checkout: recipe/conda-forge
+      - uses: actions/download-artifact@v4
+        with:
+          name: gbs-py${{ matrix.python }}
+          path: local/win-64
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: rb
+          create-args: rattler-build rattler-index
+          init-shell: bash
+          cache-environment: true
+      - name: Build and test against the trial gbs
+        run: |
+          mkdir -p local/noarch
+          rattler-index fs local
+          case "${{ matrix.python }}" in
+            3.12) PY='3.12.* *_cpython' ;;
+            3.13) PY='3.13.* *_cp313' ;;
+          esac
+          LOCAL="file:///$(cygpath -m "$PWD/local")"
+          # the recipe of yams as it is: the compilers and Pythons of recipe/essai/variants.yaml,
+          # then its own conda_build_config.yaml
+          rattler-build build -r yams/recipe/conda-forge \
+            -m recipe/essai/variants.yaml -m yams/recipe/conda-forge/conda_build_config.yaml \
+            --variant "python=$PY" -c "$LOCAL" -c conda-forge --output-dir output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yams-py${{ matrix.python }}
+          path: output/win-64/yams-turbo-*.conda
+          if-no-files-found: error
+
+  check-base:
+    name: gbs-base + plotly + cosapp + cantera, Python ${{ matrix.python }}
+    needs: build-gbs
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: recipe/essai
+      - uses: actions/download-artifact@v4
+        with:
+          name: gbs-py${{ matrix.python }}
+          path: local/win-64
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: idx
+          create-args: rattler-index
+          init-shell: bash
+      - name: A fresh environment from the local channel
+        run: |
+          mkdir -p local/noarch
+          rattler-index fs local
+          LOCAL="file:///$(cygpath -m "$PWD/local")"
+          micromamba create -y -n user --override-channels --channel-priority strict \
+            -c "$LOCAL" -c conda-forge \
+            python=${{ matrix.python }} gbs-base=0.8.2.dev1 plotly cosapp cantera
+          micromamba list -n user
+          if micromamba list -n user | grep -Ei '(^|\s)(vtk|vtk-base|pyvista|gbs)\s'; then
+            echo "VTK, pyvista or gbs in the environment of gbs-base"; exit 1
+          fi
+      - name: Without VTK, a 2D and a 3D plot with plotly, cosapp and cantera
+        run: |
+          micromamba run -n user python recipe/essai/test/check_base.py
+          micromamba run -n user python -c "import cosapp, cantera; import importlib.metadata as m; print('cosapp', m.version('cosapp'), 'cantera', cantera.__version__)"
+
+  check-yams:
+    name: gbs + yams-turbo, Python ${{ matrix.python }}
+    needs: build-yams
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ssg-aero/yams
+          ref: ${{ env.YAMS_VERSION }}
+          path: yams
+          sparse-checkout: python/tests
+      - uses: actions/download-artifact@v4
+        with:
+          name: gbs-py${{ matrix.python }}
+          path: local/win-64
+      - uses: actions/download-artifact@v4
+        with:
+          name: yams-py${{ matrix.python }}
+          path: local/win-64
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: idx
+          create-args: rattler-index
+          init-shell: bash
+      - name: A fresh environment from the local channel
+        run: |
+          mkdir -p local/noarch
+          rattler-index fs local
+          LOCAL="file:///$(cygpath -m "$PWD/local")"
+          micromamba create -y -n user --override-channels --channel-priority strict \
+            -c "$LOCAL" -c conda-forge \
+            python=${{ matrix.python }} gbs=0.8.2.dev1 yams-turbo pytest pytest-timeout
+          micromamba list -n user
+      - name: pyams.yams and the tests of yams
+        run: |
+          micromamba run -n user python -c "import pyams.yams, pygbs.gbs; from pygbs import _render; print('pyams.yams', pyams.yams.__file__)"
+          cd yams
+          PYVISTA_OFF_SCREEN=true micromamba run -n user pytest python/tests/ -v --timeout=300 -ra
+
+  channel:
+    name: The local channel, as an artifact
+    needs: [build-gbs, build-yams]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-py*"
+          path: channel/win-64
+          merge-multiple: true
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: idx
+          create-args: rattler-index
+          init-shell: bash
+      - name: Index
+        run: |
+          mkdir -p channel/noarch
+          rattler-index fs channel
+          find channel -type f | sort
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-channel
+          path: channel/
+          if-no-files-found: error
