@@ -105,7 +105,8 @@ def verify():
     assert len(figure.data) == 2 and len(curvature.data) == 1
     figure, part, mesh = with_plotly_3d()
     assert [t.type for t in figure.data] == ["surface", "scatter3d", "scatter3d"]
-    assert figure.layout.scene.aspectmode == "data"         # the axes at the same scale
+    assert figure.layout.scene.aspectmode == "manual"       # the axes at the same scale, all in view
+    assert max(part.layout.scene.aspectratio.to_plotly_json().values()) == 1.0
     assert len(part.data[0].i) == len(mesh.triangles) and len(mesh.faces) == 10
     if importlib.util.find_spec("pyvista") is None:
         print("plotting: no PyVista (gbs-base), its checks skipped")

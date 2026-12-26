@@ -87,23 +87,32 @@ a script or on a server. On Linux without a display, run the script under `xvfb-
 ```
 
 The functions of space go in pairs, named as those of `pygbs.render.pyvista`: one adds to a
-figure of yours and returns it, the other makes the figure and returns it. None shows it.
+figure of yours and returns it, the other makes the figure and returns it. None shows it. Their
+first arguments are those of PyVista, in the same order (`col_lst`, `def_col`, `line_width`,
+`point_size`, `color`); the others, shown after `*`, are keyword-only: give them by name.
 
 | Adds to a figure | Makes a figure | Draws |
 |---|---|---|
-| `add_curves_to_fig(curves, figure, col_lst=None, def_col="tomato", line_width=4.0, names=None, opacity=1.0)` | `plot_curves(curves, ...)` | curves, sampled where they turn |
-| `add_surfaces_to_fig(surfaces, figure, col_lst=None, def_col="#33a1c9", nu=30, nv=30, opacity=1.0, names=None)` | `plot_surfaces(surfaces, ...)` | surfaces, on a grid of nu × nv points |
-| `add_mesh_to_fig(mesh, figure, color="#33a1c9", opacity=1.0, name=None, split_faces=True)` | `plot_mesh(mesh, ...)` | a mesh of the BREP (`gbs.brep.mesh`), or a list of them for `plot_mesh` |
-| `add_bscurve_control_polygon(curve, figure)` | | the control polygon of a B-spline and its poles |
-| `add_points(points, figure)` | | points |
+| `add_curves_to_fig(curves, fig, col_lst=None, def_col="tomato", line_width=None, *, names=None, opacity=1.0)` | `plot_curves(curves, col_lst=None, def_col="tomato", *, ...)` | curves, sampled where they turn |
+| `add_surfaces_to_fig(surfaces, fig, col_lst=None, def_col="#33a1c9", *, opacity=1.0, nu=30, nv=30, names=None)` | `plot_surfaces(surfaces, col_lst=None, def_col="#33a1c9", *, ...)` | surfaces, on a grid of nu × nv points |
+| `add_mesh_to_fig(mesh, fig, color="#33a1c9", *, opacity=1.0, name=None, split_faces=True)` | `plot_mesh(mesh, color="#33a1c9", *, ...)` | a mesh of the BREP (`gbs.brep.mesh`), or a list of them for `plot_mesh` |
+| `add_bscurve_control_polygon(curve, fig, point_size=6, color="grey", *, name=None)` | | the control polygon of a B-spline and its poles |
+| `add_points(points, fig, point_size=4, color="black", *, name=None)` | | a point, or points |
 
 They take any curve or surface of gbs, of space or of the plane (drawn at `z = 0`): B-splines,
-rational or not, primitives, offsets. A single object or a list; `col_lst` gives a color per
-object, `def_col` the color of the others, `names` a name per object for the legend. The
-`plot_*` functions also take `width`, `height` and `showlegend`.
+rational or not, primitives, offsets. A single object, or a list or any iterable of them;
+`col_lst` gives a color per object (or one color), `def_col` the color of the others, `names` a
+name per object for the legend. The `plot_*` functions also take `width`, `height` and
+`showlegend`.
 
-The three axes have the same scale (`aspectmode="data"`): a part keeps its proportions. A figure
-of yours whose `scene.aspectmode` is already set keeps it.
+The three axes have the same scale, and the whole figure is in the view, a flat plate or a long
+shaft as well as a cube: the box of the scene is the box of the points, its largest side 1
+(`aspectmode="manual"`), and the camera of Plotly is left as it is. The box follows what each
+function adds, to a figure they made or to a figure of yours. A scene whose aspect you set
+yourself (`scene.aspectmode`, or another `aspectratio`) is kept, and so is your camera; ranges
+set on the axes are what the box holds. After changing the traces yourself, `fit_axes(figure)`
+sizes the box again. (`aspectmode="data"`, the same scale in a box of volume 1, has the default
+camera cut a flat or long part.)
 
 The points of a curve are those of `curve_points(curve)`, the parameters of
 `deviation_based_params`, as with PyVista. The grid of a surface is that of
