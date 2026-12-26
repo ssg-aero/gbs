@@ -227,12 +227,13 @@ The arrays are numpy arrays. The volume, recomputed from them:
 :dedent: 4
 ```
 
-A PyVista mesh of the triangles, with shared vertices:
+A PyVista mesh of the triangles, with shared vertices (PyVista comes with the package `gbs`, not
+with `gbs-base`):
 
 ```{literalinclude} ../examples/meshing.py
 :start-after: "# [pyvista]"
 :end-before: "# [/pyvista]"
-:dedent: 4
+:dedent: 8
 ```
 
 Its volume is that of `Mesh.volume()`. To shade each face with the normals of its surface, give

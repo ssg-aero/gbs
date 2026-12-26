@@ -63,14 +63,15 @@ def with_plotly():
 
 
 def verify():
-    """Runs the chapter and checks every result it states."""
+    """Runs the chapter and checks every result it states; returns False when the checks of PyVista
+    were skipped (PyVista not installed: gbs-base), True when all ran."""
     import importlib.util
 
     figure, curvature = with_plotly()
     assert len(figure.data) == 2 and len(curvature.data) == 1
     if importlib.util.find_spec("pyvista") is None:
         print("plotting: no PyVista (gbs-base), its checks skipped")
-        return
+        return False
     assert with_pyvista() == 4          # the surface, the curve, the polygon and its points
     # the plotting helpers take any curve or surface, not only B-splines
     import pyvista as pv
@@ -82,6 +83,7 @@ def verify():
     vistaplot.add_surfaces_to_plotter([gbs.CylindricalSurface(1.0), gbs.build_sphere(1.0)], plotter)
     assert len(plotter.actors) == 4
     plotter.close()
+    return True
 
 
 def render(out=None):
@@ -100,8 +102,10 @@ def main():
     parser.add_argument("--render", action="store_true", help="also render the figure of the chapter")
     parser.add_argument("--out", help="folder of the figures (default: docs/sources/geometry/images)")
     args = parser.parse_args()
-    verify()
-    print("plotting: all checks passed")
+    if verify():
+        print("plotting: all checks passed")
+    else:
+        print("plotting: the other checks passed")
     if args.render:
         render(args.out)
 

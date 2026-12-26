@@ -12,6 +12,7 @@ of the sphere.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import math
 import pathlib
 import tempfile
@@ -20,6 +21,9 @@ import numpy as np
 import pygbs.gbs as gbs
 
 brep = gbs.brep
+# PyVista is installed with the package gbs, not with gbs-base: without it, the parts of the chapter
+# that use it are skipped, with a message, and the others still run
+HAS_PYVISTA = importlib.util.find_spec("pyvista") is not None
 
 
 # ---------------------------------------------------------------- shapes
@@ -212,14 +216,15 @@ def tutorial(out: pathlib.Path):
     print(np.einsum("ij,ij->i", a, np.cross(b_, c_)).sum() / 6)  # volume
     # [/numpy]
 
-    # [pyvista]
-    import pyvista as pv
+    if HAS_PYVISTA:
+        # [pyvista]
+        import pyvista as pv
 
-    cells = np.hstack([np.full((len(t), 1), 3), t]).ravel()
-    poly = pv.PolyData(v, cells)
-    print(poly.n_cells, poly.volume)          # 1162 4.13736...
-    # [/pyvista]
-    r.update(poly=poly)
+        cells = np.hstack([np.full((len(t), 1), 3), t]).ravel()
+        poly = pv.PolyData(v, cells)
+        print(poly.n_cells, poly.volume)          # 1162 4.13736...
+        # [/pyvista]
+        r.update(poly=poly)
 
     r["rows"] = convergence(m, s, 4 / 3 * math.pi)
     return r
@@ -260,11 +265,12 @@ def verify():
     # the sphere at 1e-2
     assert near(n, 1162) and sm.open_sides() == 0 and sm.folded == [] and sm.incomplete == [], (n, sm.open_sides(), sm.folded, sm.incomplete)
     assert math.isclose(sm.volume(), 4.13736, abs_tol=2e-3) and sm.volume() < exact, sm.volume()
-    assert math.isclose(r["poly"].volume, sm.volume(), rel_tol=1e-12)
-    from pygbs.render.pyvista import mesh_to_polydata
-    shaded = mesh_to_polydata(sm)
-    assert shaded.n_points == 3 * n and shaded.n_cells == n
-    assert np.array_equal(shaded.point_data["Normals"], sm.normals)
+    if HAS_PYVISTA:
+        assert math.isclose(r["poly"].volume, sm.volume(), rel_tol=1e-12)
+        from pygbs.render.pyvista import mesh_to_polydata
+        shaded = mesh_to_polydata(sm)
+        assert shaded.n_points == 3 * n and shaded.n_cells == n
+        assert np.array_equal(shaded.point_data["Normals"], sm.normals)
     v, t = sm.vertices, sm.triangles
     assert math.isclose(np.einsum("ij,ij->i", v[t[:, 0]], np.cross(v[t[:, 1]], v[t[:, 2]])).sum() / 6, sm.volume(),
                         rel_tol=1e-12)
@@ -465,6 +471,6 @@ if __name__ == "__main__":
     parser.add_argument("--out", help="folder of the figures (default: the images of the guide)")
     args = parser.parse_args()
     verify()
-    print("checked")
+    print("checked" if HAS_PYVISTA else "checked, but those of PyVista, not installed (gbs-base): skipped")
     if args.render:
         render(args.out)

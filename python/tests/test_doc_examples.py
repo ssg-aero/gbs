@@ -82,14 +82,9 @@ def load(name):
 render_all = load("render_all")
 
 
-# the chapters whose verify() draws with pyvista (so VTK): skipped without it, with the reason
-PYVISTA = {"meshing"}
-
-
 @pytest.mark.parametrize("name", render_all.CHAPTERS)
 def test_chapter_examples(name):
-    if name in PYVISTA:
-        pytest.importorskip("pyvista")
+    # (meshing skips its parts with PyVista, with a message, where it is not installed)
     run_chapter(EXAMPLES, name)
 
 
