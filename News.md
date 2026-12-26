@@ -1,4 +1,28 @@
 # GBS Release Notes
+Next minor version — not released
+
+gbs without VTK: the rendering module is optional, so that gbs can be installed beside tools that conflict with VTK. No change of the API.
+
+Highlights
+
+* **The rendering module is optional** (`GBS_USE_RENDER`, on by default): `-DGBS_USE_RENDER=OFF` builds gbs, its tests and `pygbs` without `gbs-render` and without VTK. This makes room for two conda packages, from this version on: `gbs`, everything as before, and `gbs-base`, without VTK, PyVista nor Jupyter (not on conda-forge yet; design in `docs/sources/design/packaging_gbs_base.md`).
+* **`pygbs.render`**: one plotting module per engine, each importing its library only when it is imported: `pygbs.render.pyvista`, `pygbs.render.plotly` (Plotly only, no VTK: the engine of `gbs-base`) and `pygbs.render.vtk`. A missing library raises an `ImportError` that says what to install.
+* **`import pygbs.gbs` no longer loads VTK** (about 10 ms instead of 140 ms on macOS arm64), nor `import pygbs` ipywidgets.
+
+Compatibility
+
+* The former names stay, until version 1.0: `gbs.plot_curves`, `gbs.plot_curves_2d`, `gbs.plot_surfaces`, `gbs.make_actor`, `gbs.make_curve3d_actor`, `gbs.make_surf3d_actor` and `gbs.make_structuredgrid` are the functions of `pygbs.render.vtk`, with the same signatures and help, loaded at their first use; `pygbs.vistaplot`, `pygbs.plotlyplot` and `pygbs.vtkplot` are the modules of `pygbs.render` under their former names. Without the rendering module, the plotting functions of `pygbs.gbs` still exist and raise when called.
+* The functions of the rendering module live in a compiled module of their own, `pygbs._render`, built with `GBS_USE_RENDER`; `pygbs.gbs` no longer links VTK nor `gbs-render`.
+* The rendering module installs its CMake targets apart (`GBSRenderTargets.cmake`): `find_package(GBS)` looks for VTK only where `GBS::render` is installed. `GBS::render` keeps its name.
+* A build directory configured by 0.8.1 or earlier has `GBS_USE_RENDER=OFF` in its cache, the former default that the tests and the bindings overrode: it is set back to on, with a warning, unless `-DGBS_USE_RENDER=OFF` is given. A status line says whether the rendering module is built.
+* `BsCurveEditor` is imported at its first use, and needs ipywidgets: the dependency of the package `gbs` on jupyterlab gives way to ipywidgets (the recipe, at the release). `from pygbs import *` leaves it out where ipywidgets is missing.
+
+Build and tests
+
+* The C++ tests build without `gbs-render`; the Python tests that need the rendering module are skipped, with their reason, without it (`render` marker); `test_no_render.py` checks the imports, the redirects and the messages in both cases.
+* CI: the job `ubuntu-gcc` builds without the rendering module, in an environment without VTK, PyVista nor pythreejs, with Plotly; the split of the parts keeps `pygbs`, `pygbs_render` and `gbs-render` together, and a job built with the rendering module fails if `pygbs._render` cannot be imported.
+* The stubs (`pygbs_stubs`) are generated from the build tree, with and without the rendering module.
+
 v0.8.1 — 23 déc 2026
 
 A reader of IGES geometry without libIGES or OpenCascade; a STEP reader that can keep apart what it refuses; faces on closed surfaces read where their edges reach the seam a little off it; solids of many-knot faces oriented without paying the exact volume; degree elevation that keeps the curve next to close or broken knots; and the build with GCC on Linux, as conda-forge makes it. No change of the API.
