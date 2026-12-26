@@ -63,6 +63,7 @@ function(INSTALL_HEADERS DIR_PATH)
             PATTERN "doc" EXCLUDE
             PATTERN "recipe" EXCLUDE
             PATTERN ".*" EXCLUDE
+            ${ARGN}
     )
 endfunction()
 
@@ -101,32 +102,42 @@ endif()
 # Python Dev
 find_package (Python3 COMPONENTS Interpreter Development)
 
-# VTK
-# find_package(VTK REQUIRED)
-find_package(VTK COMPONENTS
-    CommonCore
-    CommonColor
-    CommonDataModel
-    FiltersSources
-    FiltersGeneral
-    InteractionStyle
-    InteractionWidgets
-    RenderingCore
-    RenderingFreeType
-    RenderingOpenGL2
-    RenderingAnnotation
-    ChartsCore
-    RenderingContext2D
-    RenderingContextOpenGL2
-    ViewsContext2D
-    RenderingGL2PSOpenGL2
-    IOXML
-    PythonInterpreter
-    WrappingPythonCore
-)
+# The rendering module (gbs-render, VTK). ON by default: a build with no option is the same as
+# before (the tests and the Python bindings forced it). OFF: gbs without VTK, which is then
+# neither looked for nor needed.
+option(GBS_USE_RENDER "Enable rendering module (gbs-render, needs VTK)" ON)
 
-# -utf-8 of VTK::fmt for MSVC only (installed too, for the projects using gbs-render)
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/GbsVtkFmt.cmake)
+# VTK
+if(GBS_USE_RENDER)
+    find_package(VTK COMPONENTS
+        CommonCore
+        CommonColor
+        CommonDataModel
+        FiltersSources
+        FiltersGeneral
+        InteractionStyle
+        InteractionWidgets
+        RenderingCore
+        RenderingFreeType
+        RenderingOpenGL2
+        RenderingAnnotation
+        ChartsCore
+        RenderingContext2D
+        RenderingContextOpenGL2
+        ViewsContext2D
+        RenderingGL2PSOpenGL2
+        IOXML
+        PythonInterpreter
+        WrappingPythonCore
+    )
+    if(NOT VTK_FOUND)
+        message(FATAL_ERROR "VTK not found: the rendering module (gbs-render) needs it. Install VTK, "
+            "or configure with -DGBS_USE_RENDER=OFF to build gbs without the rendering module.")
+    endif()
+
+    # -utf-8 of VTK::fmt for MSVC only (installed too, for the projects using gbs-render)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/GbsVtkFmt.cmake)
+endif()
 
 if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     # ill detected
@@ -140,11 +151,15 @@ endif()
 
 
 INSTALL_HEADERS(${PROJECT_NAME})
-INSTALL_HEADERS("inc")
+if(GBS_USE_RENDER)
+    INSTALL_HEADERS("inc")
+else()
+    # the VTK polydata of a half-edge mesh, a header of the rendering module (vtkSurfaceRender.h)
+    INSTALL_HEADERS("inc" PATTERN "halfEdgeMeshRender.h" EXCLUDE)
+endif()
 
 #Define defaults
 option(GBS_USE_PYTHON_BINDINGS "Enable Python binding" ON)
-option(GBS_USE_RENDER "Enable rendering module" OFF)
 option(GBS_USE_CUDA "Enable CUDA implementation" OFF)
 option(GBS_BUILD_TESTS "Build tests" ON)
 option(GBS_BUILD_EXAMPLES "Build interactive VTK examples (gbs-render)" OFF)
@@ -296,6 +311,9 @@ if(GBS_BUILD_TESTS)
 
     add_subdirectory(tests)
     if(${GBS_BUILD_TESTS_3RDLIBS})
+        if(NOT GBS_USE_RENDER)
+            message(FATAL_ERROR "GBS_BUILD_TESTS_3RDLIBS links gbs-render: it needs GBS_USE_RENDER=ON.")
+        endif()
         add_subdirectory(tests_3rdlibs)
     endif(${GBS_BUILD_TESTS_3RDLIBS})
     
@@ -318,12 +336,14 @@ if(GBS_USE_CUDA)
 endif()
 
 # Rendering module
-if(GBS_USE_RENDER OR GBS_BUILD_TESTS OR GBS_USE_PYTHON_BINDINGS)
-    set(GBS_USE_RENDER ON)
-endif()
 if(GBS_USE_RENDER)
     message("Configure rendering lib " ${GBS_USE_RENDER})
     add_subdirectory(gbs-render)
+else()
+    message(STATUS "Rendering module (gbs-render) off: gbs without VTK.")
+    if(GBS_BUILD_EXAMPLES)
+        message(FATAL_ERROR "GBS_BUILD_EXAMPLES builds the examples of gbs-render: it needs GBS_USE_RENDER=ON.")
+    endif()
 endif()
 
 if(GBS_USE_CUDA)
@@ -348,6 +368,11 @@ endif()
 
 # Python bindings
 if(GBS_USE_PYTHON_BINDINGS)
+    if(NOT GBS_USE_RENDER)
+        # the module pygbs.gbs is still linked to gbs-render and VTK
+        message(FATAL_ERROR "The Python bindings (GBS_USE_PYTHON_BINDINGS) need the rendering module for now: "
+            "configure with -DGBS_USE_RENDER=ON, or without the Python bindings (-DGBS_USE_PYTHON_BINDINGS=OFF).")
+    endif()
     message("Configure python binding " ${GBS_USE_PYTHON_BINDINGS})
     add_subdirectory(python)
 endif()
