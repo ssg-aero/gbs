@@ -396,7 +396,8 @@ if(GBS_USE_PYTHON_BINDINGS)
     add_subdirectory(python)
 endif()
 
-if(GBS_BUILD_STUBS)
+# the stubs need the Python bindings (the target pygbs)
+if(GBS_BUILD_STUBS AND GBS_USE_PYTHON_BINDINGS)
 
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -409,33 +410,38 @@ if(GBS_BUILD_STUBS)
     # Fichier "sentinelle" attendu en sortie (ajuste selon ton module)
     set(GBS_STUB_SENTINEL ${GBS_STUB_OUT_DIR}/pygbs/__init__.pyi)
 
-    # with the rendering module: the stubs of pygbs._render too, and in gbs.pyi the names that
-    # pygbs.gbs gives back from it (cmake/GbsStubsRender.cmake), for completion and type checkers
+    # pybind11-stubgen imports pygbs from a copy of the package made in the build tree (the Python
+    # files and the compiled modules just built), not from an installed pygbs. With the rendering
+    # module, pygbs._render comes first: stubgen walks the dictionary of pygbs, and reading the
+    # rendering names of pygbs.gbs (its __all__) imports pygbs._render, which adds it to that
+    # dictionary while it is walked. The stubs of pygbs.gbs then re-export these names from
+    # pygbs._render, for completion and type checkers; without the rendering module, they keep
+    # them, as functions of pygbs.gbs that raise when called.
+    set(GBS_STUB_PKG_DIR ${CMAKE_CURRENT_BINARY_DIR}/stubs-pkg)
+    file(GLOB GBS_STUB_PY_FILES "${GBS_PYTHON_SRC_DIR}/*.py")
+    file(GLOB GBS_STUB_PY_RENDER_FILES "${GBS_PYTHON_SRC_DIR}/render/*.py")
     if(GBS_USE_RENDER)
-        set(GBS_STUB_MODULES pygbs pygbs._render)
+        set(GBS_STUB_MODULES pygbs._render pygbs)
         set(GBS_STUB_DEPENDS pygbs pygbs_render)
-        set(GBS_STUB_RENDER_COMMAND
-            COMMAND "${CMAKE_COMMAND}" -DGBS_PYI=${GBS_STUB_OUT_DIR}/pygbs/gbs.pyi
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GbsStubsRender.cmake)
+        set(GBS_STUB_COPY_RENDER
+            COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:pygbs_render>" "${GBS_STUB_PKG_DIR}/pygbs")
     else()
         set(GBS_STUB_MODULES pygbs)
         set(GBS_STUB_DEPENDS pygbs)
-        set(GBS_STUB_RENDER_COMMAND)
+        set(GBS_STUB_COPY_RENDER)
     endif()
 
     add_custom_command(
         OUTPUT "${GBS_STUB_SENTINEL}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${GBS_STUB_OUT_DIR}"
-        COMMAND "${CMAKE_COMMAND}" -E env
-            # Important: permettre à Python de trouver le package + l'extension
-            # PYTHONPATH=${GBS_PYTHON_SRC_DIR}$<SEMICOLON>$<TARGET_FILE_DIR:pygbs>
-            "${Python3_EXECUTABLE}" -m pybind11_stubgen
-                ${GBS_STUB_MODULES}
-                # pybind11-stubgen pygbs
-                # -o "${GBS_STUB_OUT_DIR}"
-                # --ignore-invalid-expressions
-        ${GBS_STUB_RENDER_COMMAND}
-        DEPENDS ${GBS_STUB_DEPENDS}
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${GBS_STUB_PKG_DIR}" "${GBS_STUB_OUT_DIR}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${GBS_STUB_PKG_DIR}/pygbs/render"
+        COMMAND "${CMAKE_COMMAND}" -E copy ${GBS_STUB_PY_FILES} "${GBS_STUB_PKG_DIR}/pygbs"
+        COMMAND "${CMAKE_COMMAND}" -E copy ${GBS_STUB_PY_RENDER_FILES} "${GBS_STUB_PKG_DIR}/pygbs/render"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:pygbs>" "${GBS_STUB_PKG_DIR}/pygbs"
+        ${GBS_STUB_COPY_RENDER}
+        COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${GBS_STUB_PKG_DIR}"
+            "${Python3_EXECUTABLE}" -m pybind11_stubgen ${GBS_STUB_MODULES} -o "${GBS_STUB_OUT_DIR}"
+        DEPENDS ${GBS_STUB_DEPENDS} ${GBS_STUB_PY_FILES} ${GBS_STUB_PY_RENDER_FILES}
         COMMENT "Generating .pyi stubs for pygbs (pybind11-stubgen)"
         VERBATIM
     )

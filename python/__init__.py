@@ -5,12 +5,21 @@
 first use, and the rendering functions of ``pygbs.gbs`` (VTK) too.
 """
 import importlib as _importlib
+import importlib.util as _importlib_util
 
 # absolute imports: pytest also imports this file from the sources, as the package `python`
 from pygbs import gbs
 from pygbs.render import VTK_NAMES as _VTK_NAMES
 
-__all__ = ["BsCurveEditor", "bsCurveEditor", "gbs"]
+# BsCurveEditor and its module in `from pygbs import *` only where ipywidgets is installed (not in
+# gbs-base): import * imports them
+__all__ = ["gbs"]
+try:
+    _has_ipywidgets = _importlib_util.find_spec("ipywidgets") is not None
+except ImportError:  # a finder that refuses it
+    _has_ipywidgets = False
+if _has_ipywidgets:
+    __all__[:0] = ["BsCurveEditor", "bsCurveEditor"]
 
 
 def __getattr__(name):
@@ -23,7 +32,9 @@ def __getattr__(name):
 
 
 def __dir__():
-    return sorted(set(globals()) | {"BsCurveEditor"})
+    # BsCurveEditor where it can be imported only: tools that read every name of dir() (stub
+    # generators) then import it
+    return sorted(set(globals()) | ({"BsCurveEditor"} if _has_ipywidgets else set()))
 
 
 # The rendering functions of pygbs.gbs (plot_curves, make_actor...) are those of pygbs._render, a

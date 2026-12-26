@@ -208,9 +208,25 @@ def test_curve_editor_on_demand():
     # BsCurveEditor (ipywidgets) is imported at its first use, not with pygbs
     run(f"""
         assert "pygbs.bsCurveEditor" not in sys.modules and "ipywidgets" not in sys.modules
-        assert "BsCurveEditor" in dir(pygbs)
+        assert ("BsCurveEditor" in dir(pygbs)) == {HAS_IPYWIDGETS!r}
         if {HAS_IPYWIDGETS!r}:
             from pygbs import BsCurveEditor
             assert BsCurveEditor is pygbs.BsCurveEditor
             assert BsCurveEditor.__module__ == "pygbs.bsCurveEditor"
         """)
+
+
+def test_import_star_without_ipywidgets():
+    # `from pygbs import *` gives BsCurveEditor only where ipywidgets is installed (not in gbs-base)
+    run("""
+        ns = {}
+        exec("from pygbs import *", ns)
+        assert "gbs" in ns and "BsCurveEditor" not in ns and "bsCurveEditor" not in ns
+        assert "BsCurveEditor" not in dir(pygbs)
+        assert "ipywidgets" not in sys.modules
+        """, blocked=("ipywidgets",))
+    if HAS_IPYWIDGETS:
+        run("""
+            assert "BsCurveEditor" in pygbs.__all__ and "bsCurveEditor" in pygbs.__all__
+            """)
+
