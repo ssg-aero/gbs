@@ -105,7 +105,32 @@ find_package (Python3 COMPONENTS Interpreter Development)
 # The rendering module (gbs-render, VTK). ON by default: a build with no option is the same as
 # before (the tests and the Python bindings forced it). OFF: gbs without VTK, which is then
 # neither looked for nor needed.
-option(GBS_USE_RENDER "Enable rendering module (gbs-render, needs VTK)" ON)
+set(_gbs_render_help "Enable rendering module (gbs-render, needs VTK)")
+# A build directory configured by gbs 0.8.1 or earlier has GBS_USE_RENDER=OFF in its cache (the
+# old default, which the tests and the Python bindings overrode), and the cache would win over the
+# new default: the rendering module would be lost without a word. The old entry is known by its
+# help text, which an explicit -DGBS_USE_RENDER=... replaces ("No help, variable specified on the
+# command line."): an old entry still OFF is turned back ON, with a warning, and an explicit
+# -DGBS_USE_RENDER=OFF, in that configuration or a later one, is honoured.
+if(DEFINED CACHE{GBS_USE_RENDER})
+    get_property(_gbs_render_old_help CACHE GBS_USE_RENDER PROPERTY HELPSTRING)
+    if(_gbs_render_old_help STREQUAL "Enable rendering module")
+        if(NOT GBS_USE_RENDER)
+            message(WARNING "GBS_USE_RENDER was OFF in the cache of this build directory, the default of the "
+                "version of gbs that configured it, where the tests and the Python bindings built the rendering "
+                "module anyway. GBS_USE_RENDER is now honoured, and ON by default: it is set back to ON. To build "
+                "gbs without the rendering module (no VTK), configure with -DGBS_USE_RENDER=OFF.")
+        endif()
+        set(GBS_USE_RENDER ON CACHE BOOL "${_gbs_render_help}" FORCE)
+    endif()
+    unset(_gbs_render_old_help)
+endif()
+option(GBS_USE_RENDER "${_gbs_render_help}" ON)
+if(GBS_USE_RENDER)
+    message(STATUS "Rendering module (gbs-render, VTK): built (GBS_USE_RENDER=ON).")
+else()
+    message(STATUS "Rendering module (gbs-render, VTK): not built (GBS_USE_RENDER=OFF).")
+endif()
 
 # VTK
 if(GBS_USE_RENDER)
@@ -340,7 +365,6 @@ if(GBS_USE_RENDER)
     message("Configure rendering lib " ${GBS_USE_RENDER})
     add_subdirectory(gbs-render)
 else()
-    message(STATUS "Rendering module (gbs-render) off: gbs without VTK.")
     if(GBS_BUILD_EXAMPLES)
         message(FATAL_ERROR "GBS_BUILD_EXAMPLES builds the examples of gbs-render: it needs GBS_USE_RENDER=ON.")
     endif()
